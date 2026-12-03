@@ -2,6 +2,8 @@ name: CI
 
 on:
   push:
+    branches: [main]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
@@ -58,6 +60,30 @@ jobs:
           tar -xzf "$gitleaks_archive" -C "$gitleaks_dir" gitleaks
           test "$("$gitleaks_dir/gitleaks" version)" = '8.30.1'
           printf '%s\n' "$gitleaks_dir" >> "$GITHUB_PATH"
+
+      - name: Install OpenSSL 3.5.10
+        run: |
+          ossl_src=$(mktemp -d "$RUNNER_TEMP/openssl-src.XXXXXX")
+          ossl_prefix="$RUNNER_TEMP/openssl-3.5.10"
+          ossl_archive="$ossl_src/openssl-3.5.10.tar.gz"
+          trap 'rm -rf -- "$ossl_src"' EXIT
+          curl --fail --silent --show-error --location --retry 3 \
+            --connect-timeout 15 --max-time 120 --proto '=https' --proto-redir '=https' \
+            'https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz' \
+            -o "$ossl_archive"
+          printf '%s  %s\n' '809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03' "$ossl_archive" \
+            | sha256sum --check
+          tar -xzf "$ossl_archive" -C "$ossl_src"
+          (
+            cd "$ossl_src/openssl-3.5.10"
+            ./Configure linux-x86_64 no-shared no-tests no-docs no-legacy --prefix="$ossl_prefix" --openssldir="$ossl_prefix/ssl"
+            make -j"$(nproc)" build_programs
+            install -D -m 0755 apps/openssl "$ossl_prefix/bin/openssl"
+          )
+          "$ossl_prefix/bin/openssl" version | grep -q '^OpenSSL 3\.5\.10 '
+          "$ossl_prefix/bin/openssl" list -signature-algorithms | grep -qi 'SLH-DSA-SHA2-128s'
+          printf '' | "$ossl_prefix/bin/openssl" dgst -keccak-256 -binary >/dev/null
+          printf '%s\n' "$ossl_prefix/bin" >> "$GITHUB_PATH"
 
       - name: Install the pinned Solidity compilers
         run: |
@@ -168,4 +194,5 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.packages.outcome == 'success' }}
         run: |
           test "$(gitleaks version)" = '8.30.1'
+          openssl version | grep -q '^OpenSSL 3\.5\.10 '
           .venv/bin/python -m pytest scripts test/tools .github/tools -q -rs
