@@ -1,0 +1,10 @@
+# Direct dependencies of the Python tooling, runtime first, then development
+# tools. scripts/requirements.lock pins the complete set with hashes; regenerate
+# it with the command written at its top.
+eth-account==0.13.7
+web3==7.16.0
+eth-abi==5.2.0
+eth-utils==6.0.0
+cryptography==50.0.0
+pytest==9.1.1
+ruff==0.16.1

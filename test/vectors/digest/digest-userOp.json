@@ -1,0 +1,307 @@
+{
+  "format": "glaux.vectors/1",
+  "op": "digest.userOp",
+  "seed": "0xa255a12784a9ad5b",
+  "vectors": [
+    {
+      "id": "digest-userop/case-0",
+      "op": "digest.userOp",
+      "calldata": "0x",
+      "pre": {
+        "account": "0x5e8846462fb8bf08f5b12c5f7879ba333424a58a",
+        "userOpHash": "0x7d529981024c443341bbadfca3389aff0d0678a30ca1f5ca18531505dfbe2d6e",
+        "validUntil": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0xc28e8f2de6c8611ea92407440bcb4096d1278230611bffe6c5bf331bb02a63f1",
+        "value": "0xdb25887c8b62c4ac3d13dcbb3dc199ee01843cf862000b59de74311da63dd81f"
+      }
+    },
+    {
+      "id": "digest-userop/case-0/mut/pre/account",
+      "op": "digest.userOp",
+      "calldata": "0x",
+      "pre": {
+        "account": "0x5e8846462fb8bf08f5b12c5f7869ba333424a58a",
+        "userOpHash": "0x7d529981024c443341bbadfca3389aff0d0678a30ca1f5ca18531505dfbe2d6e",
+        "validUntil": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0xc28e8f2de6c8611ea92407440bcb4096d1278230611bffe6c5bf331bb02a63f1",
+        "value": "0x26d5c4eb66c2131747afaf6692103f62bdcba4d88ad5769106b7e4b51a9f4571"
+      }
+    },
+    {
+      "id": "digest-userop/case-0/mut/pre/user_op_hash",
+      "op": "digest.userOp",
+      "calldata": "0x",
+      "pre": {
+        "account": "0x5e8846462fb8bf08f5b12c5f7879ba333424a58a",
+        "userOpHash": "0x7d529981024c443341bbadfca3389aff8d0678a30ca1f5ca18531505dfbe2d6e",
+        "validUntil": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0x399a76f31d557c6c8b470703b2b5b09d0b46d712e94b040c70ded76488339fc9",
+        "value": "0x27584ef7fe6e4871e3d82bd4b87f87fe1b353bcc0f53aae15c39363ae7061413"
+      }
+    },
+    {
+      "id": "digest-userop/case-0/mut/pre/valid_until",
+      "op": "digest.userOp",
+      "calldata": "0x",
+      "pre": {
+        "account": "0x5e8846462fb8bf08f5b12c5f7879ba333424a58a",
+        "userOpHash": "0x7d529981024c443341bbadfca3389aff0d0678a30ca1f5ca18531505dfbe2d6e",
+        "validUntil": "0x1"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0x6aa04742ab28f456fd0a08fd686c987667b70de24f065566029615780487444b",
+        "value": "0xb19c66a5f0aa494c3668e7a7ae0bd5679c13e23d9ea06a2b6a2def71f86bbffd"
+      }
+    },
+    {
+      "id": "digest-userop/case-1",
+      "op": "digest.userOp",
+      "calldata": "0x",
+      "pre": {
+        "account": "0xf170c6487cec7ebf61b10e79cf980e0c0217c7c7",
+        "userOpHash": "0xfd8137ff513492e53c545b45c7ce83a07db048e8a5e1f80494147a860b0c28de",
+        "validUntil": "0x1"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0x2ca32b9679a740aae427f28963cb9e256125ac092e1eeb51c016be412440137e",
+        "value": "0xf41d6be106a1ff8a6b91aa6cacab61404eb07eca4656baea279669e553b33dce"
+      }
+    },
+    {
+      "id": "digest-userop/case-1/mut/pre/account",
+      "op": "digest.userOp",
+      "calldata": "0x",
+      "pre": {
+        "account": "0xf17046487cec7ebf61b10e79cf980e0c0217c7c7",
+        "userOpHash": "0xfd8137ff513492e53c545b45c7ce83a07db048e8a5e1f80494147a860b0c28de",
+        "validUntil": "0x1"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0x2ca32b9679a740aae427f28963cb9e256125ac092e1eeb51c016be412440137e",
+        "value": "0x74dea756a636ed477e784aae470f2413af3e58703ef99f79f5644607bb3eaead"
+      }
+    },
+    {
+      "id": "digest-userop/case-1/mut/pre/user_op_hash",
+      "op": "digest.userOp",
+      "calldata": "0x",
+      "pre": {
+        "account": "0xf170c6487cec7ebf61b10e79cf980e0c0217c7c7",
+        "userOpHash": "0x7d8137ff513492e53c545b45c7ce83a07db048e8a5e1f80494147a860b0c28de",
+        "validUntil": "0x1"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0x87bd384ea86e1d8dfc9a9c0110468241396571d87e0072084268557f7c5c5196",
+        "value": "0xa64431dc8cf40871d1030189c5ac0ba3ef946acf99e22abad3441b4c0fc87884"
+      }
+    },
+    {
+      "id": "digest-userop/case-1/mut/pre/valid_until",
+      "op": "digest.userOp",
+      "calldata": "0x",
+      "pre": {
+        "account": "0xf170c6487cec7ebf61b10e79cf980e0c0217c7c7",
+        "userOpHash": "0xfd8137ff513492e53c545b45c7ce83a07db048e8a5e1f80494147a860b0c28de",
+        "validUntil": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0x1059d68024344322ab991615183a72d169eeb17602feb1de9e9d4fc8f0579a5a",
+        "value": "0x1e4371c0d7c3c5bfe50b4db7d1fee39837f608c1fe4521b49203587d994b7918"
+      }
+    },
+    {
+      "id": "digest-userop/case-2",
+      "op": "digest.userOp",
+      "calldata": "0x",
+      "pre": {
+        "account": "0x9332692ce3cb0cb5ab5936fded6be98069e9fe18",
+        "userOpHash": "0xf293e2dfeb628c3f3a96ab5b1744f44a4442d99cd92520b612df0b5df2ef6144",
+        "validUntil": "0xffffffffff"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0x9b62b86b9e19c409780d8c695eb3049693d4f6fc3de7230579014cf80d4fc666",
+        "value": "0x0009344e0e891d14e4a79c74abebd730f6bb8197b45ac790ae25ea0bf1b186b0"
+      }
+    },
+    {
+      "id": "digest-userop/case-2/mut/pre/account",
+      "op": "digest.userOp",
+      "calldata": "0x",
+      "pre": {
+        "account": "0x9332692ce3c30cb5ab5936fded6be98069e9fe18",
+        "userOpHash": "0xf293e2dfeb628c3f3a96ab5b1744f44a4442d99cd92520b612df0b5df2ef6144",
+        "validUntil": "0xffffffffff"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0x9b62b86b9e19c409780d8c695eb3049693d4f6fc3de7230579014cf80d4fc666",
+        "value": "0xb0a8a08e4f8aa8bfea3261bb09a51132a58a4532e84c7b24dc6e17fc0c04d64f"
+      }
+    },
+    {
+      "id": "digest-userop/case-2/mut/pre/user_op_hash",
+      "op": "digest.userOp",
+      "calldata": "0x",
+      "pre": {
+        "account": "0x9332692ce3cb0cb5ab5936fded6be98069e9fe18",
+        "userOpHash": "0x7293e2dfeb628c3f3a96ab5b1744f44a4442d99cd92520b612df0b5df2ef6144",
+        "validUntil": "0xffffffffff"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0xad0b69b2980091e46e25d99f70229879f7cd9b71d33668a2d40fe26a6a3bc1dc",
+        "value": "0x0c8498558887e12d60fd4dcb7438fb23e87a2f7c4d666e3d7cc8776e8c1a151e"
+      }
+    },
+    {
+      "id": "digest-userop/case-2/mut/pre/valid_until",
+      "op": "digest.userOp",
+      "calldata": "0x",
+      "pre": {
+        "account": "0x9332692ce3cb0cb5ab5936fded6be98069e9fe18",
+        "userOpHash": "0xf293e2dfeb628c3f3a96ab5b1744f44a4442d99cd92520b612df0b5df2ef6144",
+        "validUntil": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0x2c5dc6b49a6e612152ab4e1d688620e9d96cec72a8cb3dbeae5c544c838200ff",
+        "value": "0x3a49a022f9d4ac12cacbe93783ba4f12fe322fb744d35e60012c32eee265972b"
+      }
+    },
+    {
+      "id": "digest-userop/case-3",
+      "op": "digest.userOp",
+      "calldata": "0x",
+      "pre": {
+        "account": "0xeedcd6e527495b352c35664f683aa78148f17c4e",
+        "userOpHash": "0x3556bd725e36f7b64d433164c222befdc5bd61aa688636d3af0a39bf8dca5d3e",
+        "validUntil": "0xe435989fd5"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0x60566600610db6739b0549db57fbdb0bbfb95cff5debb7403df660b3b55727ae",
+        "value": "0xf1b139813c3cd5cf61d54898f51db3a3ade5d5097a8beec2514a73d68995ba74"
+      }
+    },
+    {
+      "id": "digest-userop/case-3/mut/pre/account",
+      "op": "digest.userOp",
+      "calldata": "0x",
+      "pre": {
+        "account": "0xeedcd6e5274d5b352c35664f683aa78148f17c4e",
+        "userOpHash": "0x3556bd725e36f7b64d433164c222befdc5bd61aa688636d3af0a39bf8dca5d3e",
+        "validUntil": "0xe435989fd5"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0x60566600610db6739b0549db57fbdb0bbfb95cff5debb7403df660b3b55727ae",
+        "value": "0xe6ffb7c0be9542a0356e27633d03d9a29064d337862cc48f968b665adfb0dc90"
+      }
+    },
+    {
+      "id": "digest-userop/case-3/mut/pre/user_op_hash",
+      "op": "digest.userOp",
+      "calldata": "0x",
+      "pre": {
+        "account": "0xeedcd6e527495b352c35664f683aa78148f17c4e",
+        "userOpHash": "0x3556bd725e36f7b64d433164c222befdc5bd61aa688636d3af0a39be8dca5d3e",
+        "validUntil": "0xe435989fd5"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0x09694514213186a85c9105488d0c0f1a69cfd090ad0c41735dca4d5fa980b1b7",
+        "value": "0xb3fafa48195f225aef8debb5034633546da6e54c8ebe427cb680cf3f6c8697c0"
+      }
+    },
+    {
+      "id": "digest-userop/case-3/mut/pre/valid_until",
+      "op": "digest.userOp",
+      "calldata": "0x",
+      "pre": {
+        "account": "0xeedcd6e527495b352c35664f683aa78148f17c4e",
+        "userOpHash": "0x3556bd725e36f7b64d433164c222befdc5bd61aa688636d3af0a39bf8dca5d3e",
+        "validUntil": "0xe435989fd6"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0x4084781756f42ae1cf690ba37931f451a52d8732a5842bc33b9edff1ded62038",
+        "value": "0x47e75e7a798f7b2befee8db920c50efb7f68b6fd91da3518b10fd9789cb5529f"
+      }
+    },
+    {
+      "id": "digest-userop/case-4",
+      "op": "digest.userOp",
+      "calldata": "0x",
+      "pre": {
+        "account": "0x19df761f139d6ec4a19292496a646003ca6011ab",
+        "userOpHash": "0xc577a08be82c691a008f84f34f0c23894b710c903683b94098ee038899100403",
+        "validUntil": "0xc2e1123589"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0xd5c309e8cbc7ade51e144cdb2578b7f774d6e7b5d0f71e7b9d656f7b24e121f6",
+        "value": "0xaeadc720f834b5394aadc5a1dc623bbccf44f827947535caf24ed01a31026a1a"
+      }
+    },
+    {
+      "id": "digest-userop/case-4/mut/pre/account",
+      "op": "digest.userOp",
+      "calldata": "0x",
+      "pre": {
+        "account": "0x19df761f139d6ec4a19292496a646003ca6011af",
+        "userOpHash": "0xc577a08be82c691a008f84f34f0c23894b710c903683b94098ee038899100403",
+        "validUntil": "0xc2e1123589"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0xd5c309e8cbc7ade51e144cdb2578b7f774d6e7b5d0f71e7b9d656f7b24e121f6",
+        "value": "0xdb68bd29391b3e6ec9fbf938b41cbaa50ab0af591bcb8f65a6d32b5f6727a1f1"
+      }
+    },
+    {
+      "id": "digest-userop/case-4/mut/pre/user_op_hash",
+      "op": "digest.userOp",
+      "calldata": "0x",
+      "pre": {
+        "account": "0x19df761f139d6ec4a19292496a646003ca6011ab",
+        "userOpHash": "0xc577a08be82c691a008f84f34f0c23894b710c903683b94098ef038899100403",
+        "validUntil": "0xc2e1123589"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0x2525cefdaa84137e2ac56c192aade82e11caf9344b52ebdca6c722a94c41e4a3",
+        "value": "0x6469360b8f7d6789325e371ea60e48486b1a78f4fb0bd6e961e9ab36bea55ab6"
+      }
+    },
+    {
+      "id": "digest-userop/case-4/mut/pre/valid_until",
+      "op": "digest.userOp",
+      "calldata": "0x",
+      "pre": {
+        "account": "0x19df761f139d6ec4a19292496a646003ca6011ab",
+        "userOpHash": "0xc577a08be82c691a008f84f34f0c23894b710c903683b94098ee038899100403",
+        "validUntil": "0xc2e112358a"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0x845b9630f7edd6103f2c8de081769be748b56048398cea70e91d5ddda67850a9",
+        "value": "0x764db0b1b80d600cbe43953bcab1868b984231c51ab73e99ca3e1489cb8e52e9"
+      }
+    }
+  ]
+}

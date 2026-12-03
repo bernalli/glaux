@@ -1,0 +1,17 @@
+# Build and tool outputs at the repository root only. The leading slash matters:
+# vendored trees under lib/ carry directories with the same names (for example
+# lib/p256-verifier/broadcast/), and those must stay tracked.
+/out/
+/out-osaka/
+/cache/
+/broadcast/
+/.venv/
+# Solidity results of the parity gate: one directory per run, never tracked.
+/test/vectors/solidity_out/
+# Generated account vectors; their manifest is versioned.
+/test/vectors/pqb/vs-*.json
+/test/vectors/cases/
+
+__pycache__/
+*.pyc
+.DS_Store

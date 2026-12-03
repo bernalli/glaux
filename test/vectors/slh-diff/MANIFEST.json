@@ -1,0 +1,86 @@
+{
+  "format": "glaux.slh-diff-manifest/1",
+  "seed": "0x02311cc5f7f119651d05af0ea5f0a9cc6cca118ff98cd1e9fe17cae0acc62f24",
+  "files": [
+    {
+      "path": "boundary.json",
+      "sha256": "0xfe65e921cb3fcd6e5619f8780c12a20cb45c7c4d9d6357dd9c7af1abb64ff721",
+      "seed": "0x02311cc5f7f119651d05af0ea5f0a9cc6cca118ff98cd1e9fe17cae0acc62f24",
+      "group": "boundary",
+      "caseCount": "0x6",
+      "mutationCount": "0x2a"
+    },
+    {
+      "path": "context.json",
+      "sha256": "0x09346805ae44dfc2ba9d5427e656be2609a35d01e4932717661ed459a0a6831c",
+      "seed": "0x02311cc5f7f119651d05af0ea5f0a9cc6cca118ff98cd1e9fe17cae0acc62f24",
+      "group": "context",
+      "caseCount": "0x16",
+      "mutationCount": "0xa"
+    },
+    {
+      "path": "internal.json",
+      "sha256": "0xcdc2401df3f40d9ba9eedfb4fea6aaac6dfb5eff7085af2aaf24d478877c7b1a",
+      "seed": "0x02311cc5f7f119651d05af0ea5f0a9cc6cca118ff98cd1e9fe17cae0acc62f24",
+      "group": "internal",
+      "caseCount": "0x8",
+      "mutationCount": "0xb"
+    },
+    {
+      "path": "message.json",
+      "sha256": "0x1bd0d378711871b144e4da87af94570db6e974f48d38ce0970c3f0ff48ee60a1",
+      "seed": "0x02311cc5f7f119651d05af0ea5f0a9cc6cca118ff98cd1e9fe17cae0acc62f24",
+      "group": "message",
+      "caseCount": "0x1",
+      "mutationCount": "0x27"
+    },
+    {
+      "path": "mode.json",
+      "sha256": "0x5b2a6ae4aa777351542c106c533638386c08f2772ca7d13da5942408076e3d76",
+      "seed": "0x02311cc5f7f119651d05af0ea5f0a9cc6cca118ff98cd1e9fe17cae0acc62f24",
+      "group": "mode",
+      "caseCount": "0x20",
+      "mutationCount": "0x0"
+    },
+    {
+      "path": "pk.json",
+      "sha256": "0x6c8a33d202ae08bb586e16b1b27599769a0ced7d704383c1d8c1798389d88275",
+      "seed": "0x02311cc5f7f119651d05af0ea5f0a9cc6cca118ff98cd1e9fe17cae0acc62f24",
+      "group": "pk",
+      "caseCount": "0x1",
+      "mutationCount": "0x30"
+    },
+    {
+      "path": "positive.json",
+      "sha256": "0x04150f465eb49042bb6cd53d990dcf40212d82eeeb2f0b725d48e9b9331ee1ce",
+      "seed": "0x02311cc5f7f119651d05af0ea5f0a9cc6cca118ff98cd1e9fe17cae0acc62f24",
+      "group": "positive",
+      "caseCount": "0x21",
+      "mutationCount": "0x1d"
+    },
+    {
+      "path": "sig-fors.json",
+      "sha256": "0x21b7bbbd5b24f66efd98bf23cf6863f7ad6abeefdb02f1b2f624c62c50b2e43d",
+      "seed": "0x02311cc5f7f119651d05af0ea5f0a9cc6cca118ff98cd1e9fe17cae0acc62f24",
+      "group": "sig-fors",
+      "caseCount": "0x1",
+      "mutationCount": "0x17c"
+    },
+    {
+      "path": "sig-ht.json",
+      "sha256": "0xf8bad11fc6f6f50c4d445244834c0912a2b209f63d156e35591b07c40b25b5d6",
+      "seed": "0x02311cc5f7f119651d05af0ea5f0a9cc6cca118ff98cd1e9fe17cae0acc62f24",
+      "group": "sig-ht",
+      "caseCount": "0x1",
+      "mutationCount": "0x268"
+    },
+    {
+      "path": "sig-other.json",
+      "sha256": "0x7681eb43e06255763365f190feb273bca63f025f190f576346a34f861fea14aa",
+      "seed": "0x02311cc5f7f119651d05af0ea5f0a9cc6cca118ff98cd1e9fe17cae0acc62f24",
+      "group": "sig-other",
+      "caseCount": "0x3",
+      "mutationCount": "0x39"
+    }
+  ]
+}

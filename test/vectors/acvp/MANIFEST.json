@@ -1,0 +1,119 @@
+{
+  "format": "glaux.slh-acvp-manifest/1",
+  "source": {
+    "repository": "usnistgov/ACVP-Server",
+    "commit": "975de31eb83d87039ec88934fdc47d8c312b892d",
+    "vsId": "0x35",
+    "isSample": true,
+    "files": [
+      {
+        "path": "SLH-DSA-keyGen-FIPS205/expectedResults.json",
+        "sha256": "0xf35f74b6676d6b369c87e88c36698f28c14d5929d31e507d910288c69258afee"
+      },
+      {
+        "path": "SLH-DSA-keyGen-FIPS205/internalProjection.json",
+        "sha256": "0xd7c53a1b6450087047b57aae83a5a51a0ac89ecdb23ebe071e83fbb69ae9d920"
+      },
+      {
+        "path": "SLH-DSA-keyGen-FIPS205/prompt.json",
+        "sha256": "0xbce170976f257ee3dfc8c54ea46722ccb553539847daa6d8048f0216cc28b51c"
+      },
+      {
+        "path": "SLH-DSA-sigGen-FIPS205/expectedResults.json",
+        "sha256": "0x71e8e0f7e4b0cfd1747314299204d9d4d50968d200a4ae873921eaa7aabeaad1"
+      },
+      {
+        "path": "SLH-DSA-sigGen-FIPS205/internalProjection.json",
+        "sha256": "0x62b42e7c27fda5de8a94aba2943ae413b59b6ea08141f3bc035b1eceae235dba"
+      },
+      {
+        "path": "SLH-DSA-sigGen-FIPS205/prompt.json",
+        "sha256": "0xafa673eacdf0aec53512a159159b7632684adfcd0d88f8640a7f6f5796aacdc8"
+      },
+      {
+        "path": "SLH-DSA-sigVer-FIPS205/expectedResults.json",
+        "sha256": "0x259f5e2a0665de0adc0fefa45b5db3a2a6ed13c3c44d14bdaf64a80aee12c687"
+      },
+      {
+        "path": "SLH-DSA-sigVer-FIPS205/internalProjection.json",
+        "sha256": "0xa013fc2104f4ed4799d96d51141f65b965969b2cf10646626a021b6d456ce792"
+      },
+      {
+        "path": "SLH-DSA-sigVer-FIPS205/prompt.json",
+        "sha256": "0x4e7beb1233e47baa0acdd36417c66c45811aa40a4e32ffdb1a35d93b13b289fb"
+      }
+    ]
+  },
+  "files": [
+    {
+      "path": "keygen-tg01.json",
+      "sha256": "0x9acaf99e90dda17dc755c561112d4a17112f2ca68d48c8b58f0276161aa16a81",
+      "mode": "keyGen",
+      "tgId": "0x1",
+      "count": "0xa"
+    },
+    {
+      "path": "siggen-tg19.json",
+      "sha256": "0xf10dd62bea7ce72681413ccb314ea9f3532645c7fb8b65b90b354a441daaf50e",
+      "mode": "sigGen",
+      "tgId": "0x13",
+      "count": "0x7"
+    },
+    {
+      "path": "siggen-tg20.json",
+      "sha256": "0xd6bb7165f546dcbd670c7ddae1d20a848ad07d27c616c93e20c4ca9b904603d0",
+      "mode": "sigGen",
+      "tgId": "0x14",
+      "count": "0xc"
+    },
+    {
+      "path": "siggen-tg31.json",
+      "sha256": "0x3f8926bd2bfad09eae945baa45df74611d7400d2d53ad09b531fe14c43d846f3",
+      "mode": "sigGen",
+      "tgId": "0x1f",
+      "count": "0x7"
+    },
+    {
+      "path": "siggen-tg55.json",
+      "sha256": "0xcf798982f2264b78ad63ace7af4a03725fa7e14e223580d037dc3bbd6240fa68",
+      "mode": "sigGen",
+      "tgId": "0x37",
+      "count": "0x7"
+    },
+    {
+      "path": "siggen-tg56.json",
+      "sha256": "0x2765d255ad38f3184bc7f97ccb129ce26d8592ef1b5fc66c9776d285a07f006a",
+      "mode": "sigGen",
+      "tgId": "0x38",
+      "count": "0xc"
+    },
+    {
+      "path": "siggen-tg67.json",
+      "sha256": "0x6f7eff519ec6c1875d3588bae1cc7c06ab28041aadb794dd1df4ff9158f6b69b",
+      "mode": "sigGen",
+      "tgId": "0x43",
+      "count": "0x7"
+    },
+    {
+      "path": "sigver-tg19.json",
+      "sha256": "0x10372af33d7e48cf2946d3adc769a3922950ec6cbaf776ade17f983506a5e657",
+      "mode": "sigVer",
+      "tgId": "0x13",
+      "count": "0xe"
+    },
+    {
+      "path": "sigver-tg20.json",
+      "sha256": "0x4226f8eae5366d2c51da86ab629674b68ca26915ec57377b0ca16c88d653fdcd",
+      "mode": "sigVer",
+      "tgId": "0x14",
+      "count": "0xe"
+    },
+    {
+      "path": "sigver-tg31.json",
+      "sha256": "0xaa1072f8fdd772b3dd3c81baec19914ccf8d8dcba877406dcc2c5b0dbbc2080f",
+      "mode": "sigVer",
+      "tgId": "0x1f",
+      "count": "0xe"
+    }
+  ]
+}

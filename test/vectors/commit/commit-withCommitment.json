@@ -1,0 +1,592 @@
+{
+  "format": "glaux.vectors/1",
+  "op": "commit.withCommitment",
+  "seed": "0x8752c0a77bce2f63",
+  "vectors": [
+    {
+      "id": "commit-withcommitment/zero/c-zero",
+      "op": "commit.withCommitment",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x0",
+        "c": "0x0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x400000000000000"
+      }
+    },
+    {
+      "id": "commit-withcommitment/zero/c-zero/mut/pre/st",
+      "op": "commit.withCommitment",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x1",
+        "c": "0x0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x400000000000001"
+      }
+    },
+    {
+      "id": "commit-withcommitment/zero/c-zero/mut/pre/c",
+      "op": "commit.withCommitment",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x0",
+        "c": "0x0000000000000000000000000000000000000200000000000000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x200000000000400000000000000"
+      }
+    },
+    {
+      "id": "commit-withcommitment/zero/c-random",
+      "op": "commit.withCommitment",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x0",
+        "c": "0x0d970a0cc81b24d584d0cf9766d53a3c1187c7d442aaa2c8692ef9e387e5b679"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xd970a0cc81b24d584d0cf9766d53a3c1187c7d442aaa2c80400000000000000"
+      }
+    },
+    {
+      "id": "commit-withcommitment/zero/c-random/mut/pre/st",
+      "op": "commit.withCommitment",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x1",
+        "c": "0x0d970a0cc81b24d584d0cf9766d53a3c1187c7d442aaa2c8692ef9e387e5b679"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xd970a0cc81b24d584d0cf9766d53a3c1187c7d442aaa2c80400000000000001"
+      }
+    },
+    {
+      "id": "commit-withcommitment/zero/c-random/mut/pre/c",
+      "op": "commit.withCommitment",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x0",
+        "c": "0x0d970a0cc81b24d584d0cf9766d53a3c1187c7d442baa2c8692ef9e387e5b679"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xd970a0cc81b24d584d0cf9766d53a3c1187c7d442baa2c80400000000000000"
+      }
+    },
+    {
+      "id": "commit-withcommitment/max/c-zero",
+      "op": "commit.withCommitment",
+      "calldata": "0x",
+      "pre": {
+        "st": "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "c": "0x0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xffffffffffffffff"
+      }
+    },
+    {
+      "id": "commit-withcommitment/max/c-zero/mut/pre/st",
+      "op": "commit.withCommitment",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x0",
+        "c": "0x0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x400000000000000"
+      }
+    },
+    {
+      "id": "commit-withcommitment/max/c-zero/mut/pre/c",
+      "op": "commit.withCommitment",
+      "calldata": "0x",
+      "pre": {
+        "st": "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "c": "0x0000000000000000000000000000000000100000000000000000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x10000000000000ffffffffffffffff"
+      }
+    },
+    {
+      "id": "commit-withcommitment/max/c-random",
+      "op": "commit.withCommitment",
+      "calldata": "0x",
+      "pre": {
+        "st": "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "c": "0xfeba51c603b8bdfb9b1e06d4bc6c3ed1fb7bab470c3374ccca2d9e885aa17ceb"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xfeba51c603b8bdfb9b1e06d4bc6c3ed1fb7bab470c3374ccffffffffffffffff"
+      }
+    },
+    {
+      "id": "commit-withcommitment/max/c-random/mut/pre/st",
+      "op": "commit.withCommitment",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x0",
+        "c": "0xfeba51c603b8bdfb9b1e06d4bc6c3ed1fb7bab470c3374ccca2d9e885aa17ceb"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xfeba51c603b8bdfb9b1e06d4bc6c3ed1fb7bab470c3374cc0400000000000000"
+      }
+    },
+    {
+      "id": "commit-withcommitment/max/c-random/mut/pre/c",
+      "op": "commit.withCommitment",
+      "calldata": "0x",
+      "pre": {
+        "st": "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "c": "0xbeba51c603b8bdfb9b1e06d4bc6c3ed1fb7bab470c3374ccca2d9e885aa17ceb"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xbeba51c603b8bdfb9b1e06d4bc6c3ed1fb7bab470c3374ccffffffffffffffff"
+      }
+    },
+    {
+      "id": "commit-withcommitment/rotated/c-zero",
+      "op": "commit.withCommitment",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x400000000000000",
+        "c": "0x0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x400000000000000"
+      }
+    },
+    {
+      "id": "commit-withcommitment/rotated/c-zero/mut/pre/st",
+      "op": "commit.withCommitment",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x400000000000001",
+        "c": "0x0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x400000000000001"
+      }
+    },
+    {
+      "id": "commit-withcommitment/rotated/c-zero/mut/pre/c",
+      "op": "commit.withCommitment",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x400000000000000",
+        "c": "0x0000000000200000000000000000000000000000000000000000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x200000000000000000000000000000000000000400000000000000"
+      }
+    },
+    {
+      "id": "commit-withcommitment/rotated/c-random",
+      "op": "commit.withCommitment",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x400000000000000",
+        "c": "0xd9e76e9e39722e7424b40bc06db19d78013bfcac79afd43514b26382a0deb3e3"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xd9e76e9e39722e7424b40bc06db19d78013bfcac79afd4350400000000000000"
+      }
+    },
+    {
+      "id": "commit-withcommitment/rotated/c-random/mut/pre/st",
+      "op": "commit.withCommitment",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x400000000000001",
+        "c": "0xd9e76e9e39722e7424b40bc06db19d78013bfcac79afd43514b26382a0deb3e3"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xd9e76e9e39722e7424b40bc06db19d78013bfcac79afd4350400000000000001"
+      }
+    },
+    {
+      "id": "commit-withcommitment/rotated/c-random/mut/pre/c",
+      "op": "commit.withCommitment",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x400000000000000",
+        "c": "0xd9e74e9e39722e7424b40bc06db19d78013bfcac79afd43514b26382a0deb3e3"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xd9e74e9e39722e7424b40bc06db19d78013bfcac79afd4350400000000000000"
+      }
+    },
+    {
+      "id": "commit-withcommitment/low64/c-zero",
+      "op": "commit.withCommitment",
+      "calldata": "0x",
+      "pre": {
+        "st": "0xffffffffffffffff",
+        "c": "0x0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xffffffffffffffff"
+      }
+    },
+    {
+      "id": "commit-withcommitment/low64/c-zero/mut/pre/st",
+      "op": "commit.withCommitment",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x10000000000000000",
+        "c": "0x0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x400000000000000"
+      }
+    },
+    {
+      "id": "commit-withcommitment/low64/c-zero/mut/pre/c",
+      "op": "commit.withCommitment",
+      "calldata": "0x",
+      "pre": {
+        "st": "0xffffffffffffffff",
+        "c": "0x0000001000000000000000000000000000000000000000000000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x100000000000000000000000000000000000000000ffffffffffffffff"
+      }
+    },
+    {
+      "id": "commit-withcommitment/low64/c-random",
+      "op": "commit.withCommitment",
+      "calldata": "0x",
+      "pre": {
+        "st": "0xffffffffffffffff",
+        "c": "0x50965237ecf6c4f75f17eeab1c3bee0f40676ce984833e916a94928f90d67574"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x50965237ecf6c4f75f17eeab1c3bee0f40676ce984833e91ffffffffffffffff"
+      }
+    },
+    {
+      "id": "commit-withcommitment/low64/c-random/mut/pre/st",
+      "op": "commit.withCommitment",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x10000000000000000",
+        "c": "0x50965237ecf6c4f75f17eeab1c3bee0f40676ce984833e916a94928f90d67574"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x50965237ecf6c4f75f17eeab1c3bee0f40676ce984833e910400000000000000"
+      }
+    },
+    {
+      "id": "commit-withcommitment/low64/c-random/mut/pre/c",
+      "op": "commit.withCommitment",
+      "calldata": "0x",
+      "pre": {
+        "st": "0xffffffffffffffff",
+        "c": "0x50965237ecf6c4f75f17eeab1c3bee0f40676ce98483be916a94928f90d67574"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x50965237ecf6c4f75f17eeab1c3bee0f40676ce98483be91ffffffffffffffff"
+      }
+    },
+    {
+      "id": "commit-withcommitment/random-0/c-zero",
+      "op": "commit.withCommitment",
+      "calldata": "0x",
+      "pre": {
+        "st": "0xffc858b81d46cc55993bcebc42abd8e22a6510e022ada1e4e10b61d76993bf29",
+        "c": "0x0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xe50b61d76993bf29"
+      }
+    },
+    {
+      "id": "commit-withcommitment/random-0/c-zero/mut/pre/st",
+      "op": "commit.withCommitment",
+      "calldata": "0x",
+      "pre": {
+        "st": "0xffc858b81d46cc55993bcebc42abd8e22a6510e022ada1e4e10b61d76993bf2a",
+        "c": "0x0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xe50b61d76993bf2a"
+      }
+    },
+    {
+      "id": "commit-withcommitment/random-0/c-zero/mut/pre/c",
+      "op": "commit.withCommitment",
+      "calldata": "0x",
+      "pre": {
+        "st": "0xffc858b81d46cc55993bcebc42abd8e22a6510e022ada1e4e10b61d76993bf29",
+        "c": "0x0000000000000000000000000000000000000000080000000000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x8000000e50b61d76993bf29"
+      }
+    },
+    {
+      "id": "commit-withcommitment/random-0/c-random",
+      "op": "commit.withCommitment",
+      "calldata": "0x",
+      "pre": {
+        "st": "0xffc858b81d46cc55993bcebc42abd8e22a6510e022ada1e4e10b61d76993bf29",
+        "c": "0x47478b6c2837414d611188fac4dbe09a58da1dca82165ea10b91d3a5e7e622fa"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x47478b6c2837414d611188fac4dbe09a58da1dca82165ea1e50b61d76993bf29"
+      }
+    },
+    {
+      "id": "commit-withcommitment/random-0/c-random/mut/pre/st",
+      "op": "commit.withCommitment",
+      "calldata": "0x",
+      "pre": {
+        "st": "0xffc858b81d46cc55993bcebc42abd8e22a6510e022ada1e4e10b61d76993bf2a",
+        "c": "0x47478b6c2837414d611188fac4dbe09a58da1dca82165ea10b91d3a5e7e622fa"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x47478b6c2837414d611188fac4dbe09a58da1dca82165ea1e50b61d76993bf2a"
+      }
+    },
+    {
+      "id": "commit-withcommitment/random-0/c-random/mut/pre/c",
+      "op": "commit.withCommitment",
+      "calldata": "0x",
+      "pre": {
+        "st": "0xffc858b81d46cc55993bcebc42abd8e22a6510e022ada1e4e10b61d76993bf29",
+        "c": "0x47478b6c2837414d611188fac4dbe09a58da1dca82165ea10b9153a5e7e622fa"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x47478b6c2837414d611188fac4dbe09a58da1dca82165ea1e50b61d76993bf29"
+      }
+    },
+    {
+      "id": "commit-withcommitment/random-1/c-zero",
+      "op": "commit.withCommitment",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x9337a19bd93fcbd4d55c3efa0b98e69ab4f33900c5a2d1fd07ee48a48d9ad91d",
+        "c": "0x0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x7ee48a48d9ad91d"
+      }
+    },
+    {
+      "id": "commit-withcommitment/random-1/c-zero/mut/pre/st",
+      "op": "commit.withCommitment",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x9337a19bd93fcbd4d55c3efa0b98e69ab4f33900c5a2d1fd07ee48a48d9ad91e",
+        "c": "0x0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x7ee48a48d9ad91e"
+      }
+    },
+    {
+      "id": "commit-withcommitment/random-1/c-zero/mut/pre/c",
+      "op": "commit.withCommitment",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x9337a19bd93fcbd4d55c3efa0b98e69ab4f33900c5a2d1fd07ee48a48d9ad91d",
+        "c": "0x0000000000000000000000000000000000000000000000000000400000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x7ee48a48d9ad91d"
+      }
+    },
+    {
+      "id": "commit-withcommitment/random-1/c-random",
+      "op": "commit.withCommitment",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x9337a19bd93fcbd4d55c3efa0b98e69ab4f33900c5a2d1fd07ee48a48d9ad91d",
+        "c": "0xfe8474f980ac864e863b7ffce09ed3270e4e9b3e075472c32f00bb1de38aaa00"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xfe8474f980ac864e863b7ffce09ed3270e4e9b3e075472c307ee48a48d9ad91d"
+      }
+    },
+    {
+      "id": "commit-withcommitment/random-1/c-random/mut/pre/st",
+      "op": "commit.withCommitment",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x9337a19bd93fcbd4d55c3efa0b98e69ab4f33900c5a2d1fd07ee48a48d9ad91e",
+        "c": "0xfe8474f980ac864e863b7ffce09ed3270e4e9b3e075472c32f00bb1de38aaa00"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xfe8474f980ac864e863b7ffce09ed3270e4e9b3e075472c307ee48a48d9ad91e"
+      }
+    },
+    {
+      "id": "commit-withcommitment/random-1/c-random/mut/pre/c",
+      "op": "commit.withCommitment",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x9337a19bd93fcbd4d55c3efa0b98e69ab4f33900c5a2d1fd07ee48a48d9ad91d",
+        "c": "0xfe8474f980ac864e863b7ffce09ed3230e4e9b3e075472c32f00bb1de38aaa00"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xfe8474f980ac864e863b7ffce09ed3230e4e9b3e075472c307ee48a48d9ad91d"
+      }
+    },
+    {
+      "id": "commit-withcommitment/random-2/c-zero",
+      "op": "commit.withCommitment",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x37ea31d104ac766de5f824e243346f19b4c6af69b7f7f3202ba2d64432a7a104",
+        "c": "0x0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x2fa2d64432a7a104"
+      }
+    },
+    {
+      "id": "commit-withcommitment/random-2/c-zero/mut/pre/st",
+      "op": "commit.withCommitment",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x37ea31d104ac766de5f824e243346f19b4c6af69b7f7f3202ba2d64432a7a105",
+        "c": "0x0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x2fa2d64432a7a105"
+      }
+    },
+    {
+      "id": "commit-withcommitment/random-2/c-zero/mut/pre/c",
+      "op": "commit.withCommitment",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x37ea31d104ac766de5f824e243346f19b4c6af69b7f7f3202ba2d64432a7a104",
+        "c": "0x0000000000000000000000000000000000000000000000000000002000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x2fa2d64432a7a104"
+      }
+    },
+    {
+      "id": "commit-withcommitment/random-2/c-random",
+      "op": "commit.withCommitment",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x37ea31d104ac766de5f824e243346f19b4c6af69b7f7f3202ba2d64432a7a104",
+        "c": "0xef11b64ebea599c18872504e1e28ee0c76c62e98bcccd888ffdf86aa24cafa13"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xef11b64ebea599c18872504e1e28ee0c76c62e98bcccd8882fa2d64432a7a104"
+      }
+    },
+    {
+      "id": "commit-withcommitment/random-2/c-random/mut/pre/st",
+      "op": "commit.withCommitment",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x37ea31d104ac766de5f824e243346f19b4c6af69b7f7f3202ba2d64432a7a105",
+        "c": "0xef11b64ebea599c18872504e1e28ee0c76c62e98bcccd888ffdf86aa24cafa13"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xef11b64ebea599c18872504e1e28ee0c76c62e98bcccd8882fa2d64432a7a105"
+      }
+    },
+    {
+      "id": "commit-withcommitment/random-2/c-random/mut/pre/c",
+      "op": "commit.withCommitment",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x37ea31d104ac766de5f824e243346f19b4c6af69b7f7f3202ba2d64432a7a104",
+        "c": "0xef11b64ebea598c18872504e1e28ee0c76c62e98bcccd888ffdf86aa24cafa13"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xef11b64ebea598c18872504e1e28ee0c76c62e98bcccd8882fa2d64432a7a104"
+      }
+    },
+    {
+      "id": "commit-withcommitment/zero/c-ones",
+      "op": "commit.withCommitment",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x0",
+        "c": "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xffffffffffffffffffffffffffffffffffffffffffffffff0400000000000000"
+      }
+    },
+    {
+      "id": "commit-withcommitment/zero/c-ones/mut/pre/st",
+      "op": "commit.withCommitment",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x1",
+        "c": "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xffffffffffffffffffffffffffffffffffffffffffffffff0400000000000001"
+      }
+    },
+    {
+      "id": "commit-withcommitment/zero/c-ones/mut/pre/c",
+      "op": "commit.withCommitment",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x0",
+        "c": "0xffdfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xffdfffffffffffffffffffffffffffffffffffffffffffff0400000000000000"
+      }
+    }
+  ]
+}

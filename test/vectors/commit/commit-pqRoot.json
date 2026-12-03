@@ -1,0 +1,1141 @@
+{
+  "format": "glaux.vectors/1",
+  "op": "commit.pqRoot",
+  "seed": "0xb6882268c0a9ef68",
+  "vectors": [
+    {
+      "id": "commit-pqroot/mask0",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0x0",
+        "keyIds": [
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "id": "commit-pqroot/mask0/mut/pre/pq_epoch",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0x1",
+        "keyIds": [
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "id": "commit-pqroot/mask0/mut/pre/key_ids/1",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0x0",
+        "keyIds": [
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0100000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x86a5fc2ce2e13102ce4cc8e32762761665fbda78fe944c88c15dfd4aaea87610"
+      }
+    },
+    {
+      "id": "commit-pqroot/mask1",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0x2",
+        "keyIds": [
+          "0xa2fc3e0606f67c816ce4722500f789708c79b5795d29d9822e13cc56bb04fd5b",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xfa1c1c7bb92ea9d8afcc6eee0743219fefd63cd160c8a11858ac8aff0ae6da04"
+      }
+    },
+    {
+      "id": "commit-pqroot/mask1/mut/pre/pq_epoch",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0x3",
+        "keyIds": [
+          "0xa2fc3e0606f67c816ce4722500f789708c79b5795d29d9822e13cc56bb04fd5b",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xccfbbcb8cab409a8d6f91cb33c8961db909fe52afa36d95116e8362c51e7018d"
+      }
+    },
+    {
+      "id": "commit-pqroot/mask1/mut/pre/key_ids/1",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0x2",
+        "keyIds": [
+          "0xa2fc3e0606f67c816ce4722500f789708c79b5795d29d9822e13cc56bb04fd5b",
+          "0x0000000000000000000040000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x3d75c62f9c4e940d07571f08d2a8d5276321bd48304aec8277783853fcdec6ed"
+      }
+    },
+    {
+      "id": "commit-pqroot/mask2",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0xffffffff",
+        "keyIds": [
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x5527c753a0f88fc1ee289bd3d166c68df2608c469ee126544aa60acee5ce33ec",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x8428c657164720fb4af99b845f3919fc88121533b2023e1da2ce3fbf6cc69ba4"
+      }
+    },
+    {
+      "id": "commit-pqroot/mask2/mut/pre/pq_epoch",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0x0",
+        "keyIds": [
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x5527c753a0f88fc1ee289bd3d166c68df2608c469ee126544aa60acee5ce33ec",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x2528f286ab3da7435487cd4e87ad5801e72c2de456ebceada48e7237012877d7"
+      }
+    },
+    {
+      "id": "commit-pqroot/mask2/mut/pre/key_ids/1",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0xffffffff",
+        "keyIds": [
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x5527c753a0f88fc1ee2a9bd3d166c68df2608c469ee126544aa60acee5ce33ec",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x0670aacc29f4adcd95704088d47140fcf8d720a1f7d62582c1144b51fac3d395"
+      }
+    },
+    {
+      "id": "commit-pqroot/mask3",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0x4eaf88f4",
+        "keyIds": [
+          "0xf13d20f7c3f8545403aeefff39f6263fed13940c010d66a02ecc0d6aaa5c3db7",
+          "0xfc6137e0b039f8a681a0f8ff4cf0de885254d7055068c17b65e867e0974dfe97",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x9f42803add192a048be03a238926c7a2a5bbe14324cafb71e1e7497e7d72588d"
+      }
+    },
+    {
+      "id": "commit-pqroot/mask3/mut/pre/pq_epoch",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0x4eaf88f5",
+        "keyIds": [
+          "0xf13d20f7c3f8545403aeefff39f6263fed13940c010d66a02ecc0d6aaa5c3db7",
+          "0xfc6137e0b039f8a681a0f8ff4cf0de885254d7055068c17b65e867e0974dfe97",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x84bd90530f233e6d0b62ca0084ad4c0d6fab90c891a3a0b6ac5a54a10df8915a"
+      }
+    },
+    {
+      "id": "commit-pqroot/mask3/mut/pre/key_ids/2",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0x4eaf88f4",
+        "keyIds": [
+          "0xf13d20f7c3f8545403aeefff39f6263fed13940c010d66a02ecc0d6aaa5c3db7",
+          "0xfc6137e0b039f8a681a0f8ff4cf0de885254d7055068c17b65e867e0974dfe97",
+          "0x0000080000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xadc5332609d5f61bee3456b4edc43f50c694c071a0838b8bd8f473e0aaa06077"
+      }
+    },
+    {
+      "id": "commit-pqroot/mask4",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0x2",
+        "keyIds": [
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x6eca0edb35a8fe5c79684cc1dcab2a2cddc384c8822f6399410ab52e1cb099b1",
+          "0x0000000000000000000000000000000000000000000000000000000000000000"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x9cb2d4caa300a0d7137cb3924557e239155f246e467be59977c5fa234e2b3edd"
+      }
+    },
+    {
+      "id": "commit-pqroot/mask4/mut/pre/pq_epoch",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0x3",
+        "keyIds": [
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x6eca0edb35a8fe5c79684cc1dcab2a2cddc384c8822f6399410ab52e1cb099b1",
+          "0x0000000000000000000000000000000000000000000000000000000000000000"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x6f766dfef6361c7a282d209eab94558f4b1b29770b6ee20e2b07a17ed44761a6"
+      }
+    },
+    {
+      "id": "commit-pqroot/mask4/mut/pre/key_ids/2",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0x2",
+        "keyIds": [
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x6eca0edb35a8fe5c79684cc1dcab2a6cddc384c8822f6399410ab52e1cb099b1",
+          "0x0000000000000000000000000000000000000000000000000000000000000000"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x820074ef5bf7a6166755b9cce26cf975146b046cc897f59d760b028e3b9cd4e5"
+      }
+    },
+    {
+      "id": "commit-pqroot/mask5",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0xffffffff",
+        "keyIds": [
+          "0x389232b37186a8fb7ed1273c5830439be5ae94a2df35a0030893560a2a7660f5",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x4e42805f212eb089b00ea306ceadc82c4872f1eaee7745dab73f789f99484419",
+          "0x0000000000000000000000000000000000000000000000000000000000000000"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x1f5b93c53f1edd03810864763562c94597c547554303e786e6dd8080de036296"
+      }
+    },
+    {
+      "id": "commit-pqroot/mask5/mut/pre/pq_epoch",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0x0",
+        "keyIds": [
+          "0x389232b37186a8fb7ed1273c5830439be5ae94a2df35a0030893560a2a7660f5",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x4e42805f212eb089b00ea306ceadc82c4872f1eaee7745dab73f789f99484419",
+          "0x0000000000000000000000000000000000000000000000000000000000000000"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x72286e4966dce5541d8f32f99ad7511a1f9d1aa30432538a12b0d79bb6a4ed5c"
+      }
+    },
+    {
+      "id": "commit-pqroot/mask5/mut/pre/key_ids/1",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0xffffffff",
+        "keyIds": [
+          "0x389232b37186a8fb7ed1273c5830439be5ae94a2df35a0030893560a2a7660f5",
+          "0x0000000000000080000000000000000000000000000000000000000000000000",
+          "0x4e42805f212eb089b00ea306ceadc82c4872f1eaee7745dab73f789f99484419",
+          "0x0000000000000000000000000000000000000000000000000000000000000000"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x6752402587d60eecb18d53497733c7dcf260d47f52f40195a2ff471bf42493bb"
+      }
+    },
+    {
+      "id": "commit-pqroot/mask6",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0xffffffff",
+        "keyIds": [
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0xb8216f7fd68b0e0382d1b9147dda0c840b08e6e4e167357028b7ee5624fb0384",
+          "0x1b20fb36fcd978e4a08a8c33647443bfec288d1ada29556ec544c133cc40861e",
+          "0x0000000000000000000000000000000000000000000000000000000000000000"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x971f0d0ecac67f9b5c4b0e0fa963c9aa4077d834d32f1fff8638b52ab5fffa32"
+      }
+    },
+    {
+      "id": "commit-pqroot/mask6/mut/pre/pq_epoch",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0x0",
+        "keyIds": [
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0xb8216f7fd68b0e0382d1b9147dda0c840b08e6e4e167357028b7ee5624fb0384",
+          "0x1b20fb36fcd978e4a08a8c33647443bfec288d1ada29556ec544c133cc40861e",
+          "0x0000000000000000000000000000000000000000000000000000000000000000"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x1f0f59c195471d21257f2ee49685e876442e556ccf5cfd9046c1ffcd6206ef42"
+      }
+    },
+    {
+      "id": "commit-pqroot/mask6/mut/pre/key_ids/2",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0xffffffff",
+        "keyIds": [
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0xb8216f7fd68b0e0382d1b9147dda0c840b08e6e4e167357028b7ee5624fb0384",
+          "0x1b20fb36fcd978e4a08a8c33647443bfec288d1ada29556ec544c133cc40061e",
+          "0x0000000000000000000000000000000000000000000000000000000000000000"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xc95d677182da81093e721a399664f24c62b8519905167fa1c6e8fd2e0dc7433d"
+      }
+    },
+    {
+      "id": "commit-pqroot/mask7",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0x2",
+        "keyIds": [
+          "0x92ac5ce12f5499e1053bd7077d99137709cf9d6a0c2177af8d94b8d737379242",
+          "0x0f0563f20fce324158dc292f8fc28ac57f9744d3f6887030b27c15684f09bfc3",
+          "0x042732340b8ec5328c7bebdd747dd32cf0315a66fae5031961a740ef7792ae39",
+          "0x0000000000000000000000000000000000000000000000000000000000000000"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x1fdb340bc2486764b9d000578b216aa275531b50bca60e1962b45c5495b8942b"
+      }
+    },
+    {
+      "id": "commit-pqroot/mask7/mut/pre/pq_epoch",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0x3",
+        "keyIds": [
+          "0x92ac5ce12f5499e1053bd7077d99137709cf9d6a0c2177af8d94b8d737379242",
+          "0x0f0563f20fce324158dc292f8fc28ac57f9744d3f6887030b27c15684f09bfc3",
+          "0x042732340b8ec5328c7bebdd747dd32cf0315a66fae5031961a740ef7792ae39",
+          "0x0000000000000000000000000000000000000000000000000000000000000000"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xce999776f14dd327bd5cc9fd258f0f388edfdfaf4c3f3ac31396cbc2c64995c8"
+      }
+    },
+    {
+      "id": "commit-pqroot/mask7/mut/pre/key_ids/3",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0x2",
+        "keyIds": [
+          "0x92ac5ce12f5499e1053bd7077d99137709cf9d6a0c2177af8d94b8d737379242",
+          "0x0f0563f20fce324158dc292f8fc28ac57f9744d3f6887030b27c15684f09bfc3",
+          "0x042732340b8ec5328c7bebdd747dd32cf0315a66fae5031961a740ef7792ae39",
+          "0x0000000000000000000000000000000000000400000000000000000000000000"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x7aa05eb34762fc7aeb158d15ebd78e6ee4c3e523e6448eca6e76946357a48e50"
+      }
+    },
+    {
+      "id": "commit-pqroot/mask8",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0x1",
+        "keyIds": [
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x249732123342454e4ae1e89fe58787b92dd8962a696344ac6d7ad05df4c08a12"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xeaf0d81f7b1818c030677c20e6e923d3c0159c98a4ac292933ed6330bd0f3cff"
+      }
+    },
+    {
+      "id": "commit-pqroot/mask8/mut/pre/pq_epoch",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0x2",
+        "keyIds": [
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x249732123342454e4ae1e89fe58787b92dd8962a696344ac6d7ad05df4c08a12"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xc98e7932aef45710edd5927afd2444e369cb8e070a7cc9288d2ce20462f08f42"
+      }
+    },
+    {
+      "id": "commit-pqroot/mask8/mut/pre/key_ids/1",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0x1",
+        "keyIds": [
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000040000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x249732123342454e4ae1e89fe58787b92dd8962a696344ac6d7ad05df4c08a12"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x4daaaf78251a49f4ee0e32337bc66e84f25b67fad52561121731c895236b326c"
+      }
+    },
+    {
+      "id": "commit-pqroot/mask9",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0x1",
+        "keyIds": [
+          "0x4d9ef423ffadeeb9bd9f99e3dc2fc9975a2020c899e20bfa566bd6200db653ed",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x68759d6518dada316726c3c963d2e6ac5b3ea275b94e62ed6649ab89233b8682"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x24e23ce4ef515cb6bc77bd23632ce136065d458ad24907751140332e26a7711d"
+      }
+    },
+    {
+      "id": "commit-pqroot/mask9/mut/pre/pq_epoch",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0x2",
+        "keyIds": [
+          "0x4d9ef423ffadeeb9bd9f99e3dc2fc9975a2020c899e20bfa566bd6200db653ed",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x68759d6518dada316726c3c963d2e6ac5b3ea275b94e62ed6649ab89233b8682"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x0efca87cc7da7260d1247ab0de2b1f1a0080d894781a5c1fa52ca1c193023767"
+      }
+    },
+    {
+      "id": "commit-pqroot/mask9/mut/pre/key_ids/2",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0x1",
+        "keyIds": [
+          "0x4d9ef423ffadeeb9bd9f99e3dc2fc9975a2020c899e20bfa566bd6200db653ed",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000080000000000000000000000000000000000000000000000000",
+          "0x68759d6518dada316726c3c963d2e6ac5b3ea275b94e62ed6649ab89233b8682"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x7e356406f3340e385153db11e1016465da2f5ecd57efd80f2e1af7a3fad1e0dc"
+      }
+    },
+    {
+      "id": "commit-pqroot/maska",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0x1bbd589c",
+        "keyIds": [
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x51841b24c5e65860610c307a162a41dfe51d3acb2e3c189f57197680cd8110ed",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x067b2c4ddc8c4810495e220f7f66a054f6d7d7dfa902fe1d091d7fdaabbf9beb"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xbae3abc421d397bdb181997784718183252820feaf31eead75639e623d758bd4"
+      }
+    },
+    {
+      "id": "commit-pqroot/maska/mut/pre/pq_epoch",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0x1bbd589d",
+        "keyIds": [
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x51841b24c5e65860610c307a162a41dfe51d3acb2e3c189f57197680cd8110ed",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x067b2c4ddc8c4810495e220f7f66a054f6d7d7dfa902fe1d091d7fdaabbf9beb"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x240f4c524a767e5f5a8d27050fdbe0e83fe24076db58652f8e7d21d3705711c4"
+      }
+    },
+    {
+      "id": "commit-pqroot/maska/mut/pre/key_ids/3",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0x1bbd589c",
+        "keyIds": [
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x51841b24c5e65860610c307a162a41dfe51d3acb2e3c189f57197680cd8110ed",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x067b2c4ddc8c4810495e220f7f66a054f6d7d7dfa902fe1d091d7fdaabbf9bcb"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x438e7b877328fc380d31287a9bef70d0422c3aa89d54c5cb3370b16f074f347d"
+      }
+    },
+    {
+      "id": "commit-pqroot/maskb",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0x6a564575",
+        "keyIds": [
+          "0x48629ca209676636217146e96b3eb6199792f82fc04ded539b2c1174f9049b15",
+          "0x0aa25985f9ba9a6b6253396819992304b9c1aa522e9efaa259574bf6cdbc63ad",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x5c3c93d6f7af969dd529887c5c8da87e708f7a1a3322e4eb7eb21887299b37af"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xca8001adf33446e5c88e00601a2fdfe6cc9ece58408d53e7f60be3de7b8d137b"
+      }
+    },
+    {
+      "id": "commit-pqroot/maskb/mut/pre/pq_epoch",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0x6a564576",
+        "keyIds": [
+          "0x48629ca209676636217146e96b3eb6199792f82fc04ded539b2c1174f9049b15",
+          "0x0aa25985f9ba9a6b6253396819992304b9c1aa522e9efaa259574bf6cdbc63ad",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x5c3c93d6f7af969dd529887c5c8da87e708f7a1a3322e4eb7eb21887299b37af"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xa3197150b5db3b3edf3b596cd9844f0cbb70eb3db2c19e378be4d5633405922b"
+      }
+    },
+    {
+      "id": "commit-pqroot/maskb/mut/pre/key_ids/0",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0x6a564575",
+        "keyIds": [
+          "0x48629ca209676636217146e96b3eb6199792f82fc04dad539b2c1174f9049b15",
+          "0x0aa25985f9ba9a6b6253396819992304b9c1aa522e9efaa259574bf6cdbc63ad",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x5c3c93d6f7af969dd529887c5c8da87e708f7a1a3322e4eb7eb21887299b37af"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x195d26898e855b3d1f5894c6e3f8edbe3ae553a20aec5c36defb846cbe76e12b"
+      }
+    },
+    {
+      "id": "commit-pqroot/maskc",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0x1",
+        "keyIds": [
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0xc7c2f47904d555b2a0e9b739b795f7f5215b843261ae3577c6970d51ffe1e6f9",
+          "0xd4c0ba2ace37183e36f8951605530c1a99e93851eceb88d1a7b4e53d9334dbf7"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xcff38f410f307d6a7e4183f4ef8824cecd5b0ed0c8fce10b60405cca41026c15"
+      }
+    },
+    {
+      "id": "commit-pqroot/maskc/mut/pre/pq_epoch",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0x2",
+        "keyIds": [
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0xc7c2f47904d555b2a0e9b739b795f7f5215b843261ae3577c6970d51ffe1e6f9",
+          "0xd4c0ba2ace37183e36f8951605530c1a99e93851eceb88d1a7b4e53d9334dbf7"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x358f24332eae13babea79796cde3fb49df848546e7fa98b381ab6195c3fbacd8"
+      }
+    },
+    {
+      "id": "commit-pqroot/maskc/mut/pre/key_ids/0",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0x1",
+        "keyIds": [
+          "0x0000000000000000000000080000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0xc7c2f47904d555b2a0e9b739b795f7f5215b843261ae3577c6970d51ffe1e6f9",
+          "0xd4c0ba2ace37183e36f8951605530c1a99e93851eceb88d1a7b4e53d9334dbf7"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x2adabf983dc0dc17def2efd6b724067f25bf6ec9e6f3fe36351fdd1db76189ac"
+      }
+    },
+    {
+      "id": "commit-pqroot/maskd",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0xffffffff",
+        "keyIds": [
+          "0x9d0924d08f80436d9318faffdd0de87ab44c8ecc96c58b6e854a55944db516fa",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x031a221d3a5a76b21fbf65f041442519c3edba39c9a438fe0f66ba002ec0f2c5",
+          "0x6900447ff6ee80730d1a75e7ecf7fde7a0ab7861e91094d9bbdb823d51982bae"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x138bd2cb939c05fe26184066bb76ad2838960123458979b1285cb913e8760760"
+      }
+    },
+    {
+      "id": "commit-pqroot/maskd/mut/pre/pq_epoch",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0x0",
+        "keyIds": [
+          "0x9d0924d08f80436d9318faffdd0de87ab44c8ecc96c58b6e854a55944db516fa",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x031a221d3a5a76b21fbf65f041442519c3edba39c9a438fe0f66ba002ec0f2c5",
+          "0x6900447ff6ee80730d1a75e7ecf7fde7a0ab7861e91094d9bbdb823d51982bae"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x2f28c48307c8c55e046184a469ee4ce01ce6d8dd5c67c50dac026a179ad10c21"
+      }
+    },
+    {
+      "id": "commit-pqroot/maskd/mut/pre/key_ids/3",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0xffffffff",
+        "keyIds": [
+          "0x9d0924d08f80436d9318faffdd0de87ab44c8ecc96c58b6e854a55944db516fa",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x031a221d3a5a76b21fbf65f041442519c3edba39c9a438fe0f66ba002ec0f2c5",
+          "0x6900447ff6ee80730d1a75e7ecf7fde7a0ab7861e11094d9bbdb823d51982bae"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xbaba0afc0f563984c6ad14c99fb74482f2f8dfb3066aa9834b6b691f91b3269a"
+      }
+    },
+    {
+      "id": "commit-pqroot/maske",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0x2",
+        "keyIds": [
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x09f2d9ccb78b7d836e35c99c97e67651e358e9ee2fe26791ccccf1cd5a4e1084",
+          "0x5a8753c6303277bb79457fb324b332cb728841b34a57289b70c47e9c96ea4d18",
+          "0x31bf413cd875113d591b093323ba0975169d6275fb4ec84503db107b36d7a31d"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xedae605912060e8a9058e37774d9a17538e41331b1a080d753431c0c96519e8a"
+      }
+    },
+    {
+      "id": "commit-pqroot/maske/mut/pre/pq_epoch",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0x3",
+        "keyIds": [
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x09f2d9ccb78b7d836e35c99c97e67651e358e9ee2fe26791ccccf1cd5a4e1084",
+          "0x5a8753c6303277bb79457fb324b332cb728841b34a57289b70c47e9c96ea4d18",
+          "0x31bf413cd875113d591b093323ba0975169d6275fb4ec84503db107b36d7a31d"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x3608b8d406109cc209e9393028945c59dab424b42ee34d169e9cfd28122eb06f"
+      }
+    },
+    {
+      "id": "commit-pqroot/maske/mut/pre/key_ids/3",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0x2",
+        "keyIds": [
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x09f2d9ccb78b7d836e35c99c97e67651e358e9ee2fe26791ccccf1cd5a4e1084",
+          "0x5a8753c6303277bb79457fb324b332cb728841b34a57289b70c47e9c96ea4d18",
+          "0x31bf413cd875113d599b093323ba0975169d6275fb4ec84503db107b36d7a31d"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x20cbd706be6047d1ebe12b1f7e1da8d2bdb616065ab246fbd12c5bbcd6fee153"
+      }
+    },
+    {
+      "id": "commit-pqroot/maskf",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0x1",
+        "keyIds": [
+          "0xa0cdc9e19d3ae595b3cb677f58071aaaa7f3d4588a5a86db3a4b348d95a896a6",
+          "0x04a8fa5d2f4fa7d9f77680baac1d2cce8f1001c96325430aea0f794701e36965",
+          "0xb05460ea39dbdebb3c4695e3e4f328427800fa608c998b4621e18260bfdd00ac",
+          "0xb966e3d06e3c41c3ec17ef0bd62697f97ba6bbf2e985a848b45777975d9e0182"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x2635ea57b5f95901ea5f70441d2cbb53df2404d637cbf0ff2740830db884ee28"
+      }
+    },
+    {
+      "id": "commit-pqroot/maskf/mut/pre/pq_epoch",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0x2",
+        "keyIds": [
+          "0xa0cdc9e19d3ae595b3cb677f58071aaaa7f3d4588a5a86db3a4b348d95a896a6",
+          "0x04a8fa5d2f4fa7d9f77680baac1d2cce8f1001c96325430aea0f794701e36965",
+          "0xb05460ea39dbdebb3c4695e3e4f328427800fa608c998b4621e18260bfdd00ac",
+          "0xb966e3d06e3c41c3ec17ef0bd62697f97ba6bbf2e985a848b45777975d9e0182"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x7e6f62f063e1c80aa8c21c893054ba57aff6810448d51e18980a6692846aab8a"
+      }
+    },
+    {
+      "id": "commit-pqroot/maskf/mut/pre/key_ids/3",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0x1",
+        "keyIds": [
+          "0xa0cdc9e19d3ae595b3cb677f58071aaaa7f3d4588a5a86db3a4b348d95a896a6",
+          "0x04a8fa5d2f4fa7d9f77680baac1d2cce8f1001c96325430aea0f794701e36965",
+          "0xb05460ea39dbdebb3c4695e3e4f328427800fa608c998b4621e18260bfdd00ac",
+          "0xb966e3d06e3c41c3ec17ef0bd60697f97ba6bbf2e985a848b45777975d9e0182"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xbd48c3868290a1b98c5620acb4a0446984d72c0e34354ff5ba5a59ccb505a53e"
+      }
+    },
+    {
+      "id": "commit-pqroot/zero-ids/epoch-1",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0x1",
+        "keyIds": [
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "id": "commit-pqroot/zero-ids/epoch-1/mut/pre/pq_epoch",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0x2",
+        "keyIds": [
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "id": "commit-pqroot/zero-ids/epoch-1/mut/pre/key_ids/2",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0x1",
+        "keyIds": [
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000800",
+          "0x0000000000000000000000000000000000000000000000000000000000000000"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x121c97b493e4722352e85f6d0757b13f69f744348b3bbab8e6efe7b3f08288e7"
+      }
+    },
+    {
+      "id": "commit-pqroot/zero-ids/epoch-max",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0xffffffff",
+        "keyIds": [
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "id": "commit-pqroot/zero-ids/epoch-max/mut/pre/pq_epoch",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0x0",
+        "keyIds": [
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "id": "commit-pqroot/zero-ids/epoch-max/mut/pre/key_ids/3",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0xffffffff",
+        "keyIds": [
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000004000000000000000000000"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x731fdc07282d6d681bc921e11a4a1b8a484b7cb34e183c58df826c0882ed312c"
+      }
+    },
+    {
+      "id": "commit-pqroot/ids/epoch-0",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0x0",
+        "keyIds": [
+          "0x96ebaf83dd110d2b6f0cfd31da406f38f3223bfec3af42861405043d1e440008",
+          "0x47d4fa5f7f5c5e90a0365653d3627b08725ea90ee74f0eca51ffde89e0246f20",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x30e4c1e2f09b7695e201e1194c9c05d40cc6f813dfca53de5aa904d3273ca9ab"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x73c479f2ea750ea742e49f73c66fa8453ffdb4119b8f4dce8a6e6ca7582120de"
+      }
+    },
+    {
+      "id": "commit-pqroot/ids/epoch-0/mut/pre/pq_epoch",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0x1",
+        "keyIds": [
+          "0x96ebaf83dd110d2b6f0cfd31da406f38f3223bfec3af42861405043d1e440008",
+          "0x47d4fa5f7f5c5e90a0365653d3627b08725ea90ee74f0eca51ffde89e0246f20",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x30e4c1e2f09b7695e201e1194c9c05d40cc6f813dfca53de5aa904d3273ca9ab"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x739b227d497d611296f0cedb10194eaeb5a1812581226e8ed31f679299830cc7"
+      }
+    },
+    {
+      "id": "commit-pqroot/ids/epoch-0/mut/pre/key_ids/1",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0x0",
+        "keyIds": [
+          "0x96ebaf83dd110d2b6f0cfd31da406f38f3223bfec3af42861405043d1e440008",
+          "0x47d0fa5f7f5c5e90a0365653d3627b08725ea90ee74f0eca51ffde89e0246f20",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x30e4c1e2f09b7695e201e1194c9c05d40cc6f813dfca53de5aa904d3273ca9ab"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xb12dad84a9e256eb8152d611f0af8b4e554bfa049fc7adfa389cd0cc0267fa36"
+      }
+    },
+    {
+      "id": "commit-pqroot/ids/epoch-max",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0xffffffff",
+        "keyIds": [
+          "0x709ad01e859e9a42c5de5c63731f1211e3ab8cba4c7f85baae9b73fbf49d587f",
+          "0xf19a92bd1824921451387a4ab1d4afa8aafdf371eb5bf3f58884973174aa1cc0",
+          "0xa323dc9c8dd317215ffe2d81bf12c93a9b62f9fd070b8b76dcbe31f4d542e2a7",
+          "0x0843c0cee571ec6fc2065d1cd5273bb2c60c2ea61d5b2eccd2bf3d7d67b21159"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x7e36cd34835f9a5ac8211385ca6358b48ac7ee5301f9a8f74e05bd0bad8a97f0"
+      }
+    },
+    {
+      "id": "commit-pqroot/ids/epoch-max/mut/pre/pq_epoch",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0x0",
+        "keyIds": [
+          "0x709ad01e859e9a42c5de5c63731f1211e3ab8cba4c7f85baae9b73fbf49d587f",
+          "0xf19a92bd1824921451387a4ab1d4afa8aafdf371eb5bf3f58884973174aa1cc0",
+          "0xa323dc9c8dd317215ffe2d81bf12c93a9b62f9fd070b8b76dcbe31f4d542e2a7",
+          "0x0843c0cee571ec6fc2065d1cd5273bb2c60c2ea61d5b2eccd2bf3d7d67b21159"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x4a7bd01388233fc27c724841c58c6f4478b4e9c6e21fc18d1bd18681ad0407ef"
+      }
+    },
+    {
+      "id": "commit-pqroot/ids/epoch-max/mut/pre/key_ids/1",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0xffffffff",
+        "keyIds": [
+          "0x709ad01e859e9a42c5de5c63731f1211e3ab8cba4c7f85baae9b73fbf49d587f",
+          "0xf19a92bd1824921451387a4ab1d4afa8aafdfb71eb5bf3f58884973174aa1cc0",
+          "0xa323dc9c8dd317215ffe2d81bf12c93a9b62f9fd070b8b76dcbe31f4d542e2a7",
+          "0x0843c0cee571ec6fc2065d1cd5273bb2c60c2ea61d5b2eccd2bf3d7d67b21159"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x41168c2fc1b8a2040576e0a93761a2fcfd77030dbb6ae25ed17c6416e7af54b7"
+      }
+    },
+    {
+      "id": "commit-pqroot/duplicates",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0x7",
+        "keyIds": [
+          "0x7e5e0140b3c6985c4422278fe13c2de405a112f922fac676e0e7a00cdb0162ce",
+          "0x7e5e0140b3c6985c4422278fe13c2de405a112f922fac676e0e7a00cdb0162ce",
+          "0xadb9379718bce29bcc1bdb8ee4041c27d81356ac8c19cd95e8d621f20c66e902",
+          "0x0000000000000000000000000000000000000000000000000000000000000000"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xcac566a3f73aa7a6454b72ddc14d164ff693de767f9901f4bb3311241c66616c"
+      }
+    },
+    {
+      "id": "commit-pqroot/duplicates/mut/pre/pq_epoch",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0x8",
+        "keyIds": [
+          "0x7e5e0140b3c6985c4422278fe13c2de405a112f922fac676e0e7a00cdb0162ce",
+          "0x7e5e0140b3c6985c4422278fe13c2de405a112f922fac676e0e7a00cdb0162ce",
+          "0xadb9379718bce29bcc1bdb8ee4041c27d81356ac8c19cd95e8d621f20c66e902",
+          "0x0000000000000000000000000000000000000000000000000000000000000000"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xa89c6a2400daa7b3f86f5bd999abfb2c0f472a89e21069e27d372ad8b61db406"
+      }
+    },
+    {
+      "id": "commit-pqroot/duplicates/mut/pre/key_ids/0",
+      "op": "commit.pqRoot",
+      "calldata": "0x",
+      "pre": {
+        "pqEpoch": "0x7",
+        "keyIds": [
+          "0x7e5e0140b3c6985c4422278fe13c2de405a112f922fac676e0e7a00cdb01624e",
+          "0x7e5e0140b3c6985c4422278fe13c2de405a112f922fac676e0e7a00cdb0162ce",
+          "0xadb9379718bce29bcc1bdb8ee4041c27d81356ac8c19cd95e8d621f20c66e902",
+          "0x0000000000000000000000000000000000000000000000000000000000000000"
+        ]
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x3adf69116925cebd3969fe5656b986e1b82dbdcbc174e1ada46bd97a648a4895"
+      }
+    }
+  ]
+}

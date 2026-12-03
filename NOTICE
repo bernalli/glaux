@@ -1,0 +1,33 @@
+glaux
+Copyright (c) 2026 Samuele Martinalli
+
+The glaux contract source is licensed under the MIT License. See LICENSE
+for the permission notice and warranty disclaimer.
+
+Vendored software
+  daimo-eth/p256-verifier (MIT) is vendored in lib/.
+  foundry-rs/forge-std v1.16.2 (MIT or Apache-2.0) is used in tests and
+  deployment scripts.
+  OpenZeppelin Contracts v5.0.2 (MIT) is vendored in lib/.
+  lib/VENDORED.md states which components use each vendored library.
+  eth-infinitism/account-abstraction v0.7.0 supplies the test EntryPoint.
+  Its package licence is GPL-3.0. Files used by the tests carry GPL-3.0,
+  GPL-3.0-only, and LGPL-3.0-only identifiers. One file in the vendored
+  test dependency carries an Unlicense notice.
+
+Test data and specifications
+  NIST ACVP FIPS 205 sigVer vectors are used to test the SLH-DSA verifier.
+  The ERC-4337 specification is published under CC0.
+
+Python and compiler tooling
+  eth-account, web3, eth-abi, eth-utils, pytest, and ruff use MIT.
+  cryptography uses Apache-2.0 or BSD-3-Clause. Additional dependencies
+  include certifi (MPL-2.0), typing-extensions, bitarray, and
+  aiohappyeyeballs (PSF-2.0), regex (Apache-2.0 and CNRI-Python),
+  pycryptodome (BSD and Public Domain metadata), and cffi (MIT-0).
+  The external Solidity compilers, solc 0.8.28 and 0.8.21, use GPL-3.0.
+
+See the vendored files for their copyright and licence notices and
+docs/licences.md for the dependency inventory.
+
+Gemini, OpenCode, Claude, and Codex assisted with implementation and review.

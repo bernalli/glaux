@@ -1,0 +1,17 @@
+# Secret-scan configuration of this repository. It extends the default rules (none removed).
+# The path allowlist covers the generated test vectors: they are produced by scripts/oracle/gen_vectors.py and
+# scripts/oracle/gen_birthpq.py from fixed public seeds (`gen_vectors.py --check` rejects any edit of test/vectors;
+# scripts/oracle/tests/test_birthpq_vectors.py checks the SHA256SUMS inventory and verifies every birthpq signature),
+# and the generators themselves stay scanned.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Generated public test vectors"
+paths = ['''^test/vectors/.*\.json$''', '''^test/birthpq-vectors/.*\.json$''', '''^test/sequences/''']
+
+[[allowlists]]
+description = "Exact name of the Solidity secp256k1 key-kind constant"
+targetRules = ["generic-api-key"]
+regexTarget = "secret"
+regexes = ['^G\.KIND_SECP256K1_RAW$']

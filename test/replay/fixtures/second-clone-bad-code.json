@@ -1,0 +1,354 @@
+{
+  "id": "replay-fixture/second-clone-bad-code",
+  "op": "machine.tx",
+  "calldata": "0x3da5981f03474c7cca276d67e7b8889bee697bc835142c8c690d8365e7b7db2b2e2a76beb979eb066dec6480c9bb471add8b9efecba3bf62697cd7ecfbc49e6dc7a867d52d66132643e31d7a8abd215d69cdd7d6695751809d73520a5174e4addbe945ec250000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000016978838b29b20738eec68f26f9a0bd86fee48a6924b5527490f60460a25c6266ae48b713b37b113cca3bc0ac3f5ffb84c87efcdc842c24a1bc48f73db3b03b7b9de2fd771a1178789358f9f06961c959b233734eacbf9d60c23709728e9b34c249b9aff2da58865f78e38377c52ef426a77b49ddb8cf2e21ec59ce4215ce2c8d031eb80199ada69aa5f3dc0f10f427107b5fb659b032c4d9b4ceb759f02b083e1a96b68ccde2925c0a673979f5ffef7e057de840a1a05b7fbe46ae2a3e84c058f6aca52b3eb0ed92bec0af966526fcb07e36a8dfd90463ed943cf0ad49e10940ba14fd08dd181d892883562d201c290ad958517d92a1bb60d7c4bd53d4853cb9028f516208c0292374d3664d30653ba38fb4c5e66122103e80bf7ef04d958e90db278ccf88de3b0da9ea",
+  "pre": {
+    "world": {
+      "components": {
+        "impl": "0x000000000000000000000000000000000000a001",
+        "entry": "0x000000000000000000000000000000000000a002",
+        "p256Soft": "0x000000000000000000000000000000000000a003",
+        "slhVerifier": "0x000000000000000000000000000000000000a004"
+      },
+      "accounts": {
+        "0x000000000000000000000000000000000000a001": {
+          "kind": "glaux_impl",
+          "balance": "0x0",
+          "nonce": "0x1",
+          "codeSize": "0x1",
+          "codeHash": "0xcb0185566159c4d05894087f84ee6579bf1e32d3106a616bc3352c8fb79f2e8e",
+          "storage": {},
+          "fixture": {}
+        },
+        "0x000000000000000000000000000000000000a002": {
+          "kind": "glaux_entry",
+          "balance": "0x0",
+          "nonce": "0x1",
+          "codeSize": "0x1",
+          "codeHash": "0xc086a204afb55f4489cdf0114a6f8dc12972f1f0edd9f50923836e937391d914",
+          "storage": {},
+          "fixture": {}
+        },
+        "0x000000000000000000000000000000000000a003": {
+          "kind": "p256_soft",
+          "balance": "0x0",
+          "nonce": "0x1",
+          "codeSize": "0x1",
+          "codeHash": "0x1e13777e87014481b809f87e9a5db798264f28fcd3a1e03adafd12fbb43cef30",
+          "storage": {},
+          "fixture": {}
+        },
+        "0x000000000000000000000000000000000000a004": {
+          "kind": "slh_verifier",
+          "balance": "0x0",
+          "nonce": "0x1",
+          "codeSize": "0x1",
+          "codeHash": "0x6a8bf30412ff9e2a05c248fd6f69ae932fb9c6e437b14bdb2b78cf3556f8c464",
+          "storage": {},
+          "fixture": {}
+        },
+        "0x000000000000000000000000000000000000b001": {
+          "kind": "eoa",
+          "balance": "0xde0b6b3a7640000",
+          "nonce": "0x5",
+          "codeSize": "0x0",
+          "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+          "storage": {},
+          "fixture": {}
+        },
+        "0x000000000000000000000000000000000000b002": {
+          "kind": "eoa",
+          "balance": "0x0",
+          "nonce": "0x0",
+          "codeSize": "0x0",
+          "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+          "storage": {},
+          "fixture": {}
+        },
+        "0x000000000000000000000000000000000000b003": {
+          "kind": "eoa",
+          "balance": "0x0",
+          "nonce": "0x0",
+          "codeSize": "0x0",
+          "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+          "storage": {},
+          "fixture": {}
+        },
+        "0x0000000071727de22e5e9d8baf0edac6f37da032": {
+          "kind": "entrypoint",
+          "balance": "0x0",
+          "nonce": "0x1",
+          "codeSize": "0x1",
+          "codeHash": "0x6453f3877965df69f49915fd1b8047f451b86d03d3a3a41e2287a38b2884770f",
+          "storage": {},
+          "fixture": {
+            "deposits": {
+              "0x39e00c8a138e952680f3328ca5187272d25473d6": [
+                "0x0",
+                false,
+                "0x0",
+                "0x0",
+                "0x0"
+              ]
+            },
+            "nonces": {
+              "0x39e00c8a138e952680f3328ca5187272d25473d6": {
+                "0x0": "0x0"
+              }
+            }
+          }
+        },
+        "0x2222222222222222222222222222222222222222": {
+          "kind": "glaux_account",
+          "balance": "0x0",
+          "nonce": "0x1",
+          "codeSize": "0x34",
+          "codeHash": "0xfbd41258a675f93827f6d2fabacb55bc841e9df5c48e215b5847cc552e291a20",
+          "storage": {},
+          "fixture": {
+            "impl": "0x000000000000000000000000000000000000a001"
+          }
+        },
+        "0x39e00c8a138e952680f3328ca5187272d25473d6": {
+          "kind": "glaux_account",
+          "balance": "0x3b9aca00",
+          "nonce": "0x1",
+          "codeSize": "0x34",
+          "codeHash": "0xfbd41258a675f93827f6d2fabacb55bc841e9df5c48e215b5847cc552e291a2c",
+          "storage": {
+            "0x3550438b409726a1b544ab7c4b3cea9bb069be6d895c0315fa8c17f793549052": "0x0",
+            "0x70cb13fb081c2f8ead723c6713ba7dd56a57753859685f7bb98d194761218c8d": "0x0",
+            "0x7c440aa26a0e3adf8a3372bf19e0886e7a4850d569e2804c11eeda20b5d241e7": "0x0",
+            "0x990adddccb028b885bf2ceddbae5dccd5734778017110bafa2e908185cadb6fb": "0x0"
+          },
+          "fixture": {
+            "impl": "0x000000000000000000000000000000000000a001"
+          }
+        },
+        "0x4e59b44847b379578588920ca78fbf26c0b4956c": {
+          "kind": "nick",
+          "balance": "0x0",
+          "nonce": "0x1",
+          "codeSize": "0x1",
+          "codeHash": "0x5d5727cb0fb76e4944eafb88ec9a3cf0b3c9025a4b2f947729137c5d7f84f68f",
+          "storage": {},
+          "fixture": {}
+        },
+        "0xefc2c1444ebcc4db75e7613d20c6a62ff67a167c": {
+          "kind": "sender_creator",
+          "balance": "0x0",
+          "nonce": "0x1",
+          "codeSize": "0x1",
+          "codeHash": "0xb455fa9cebaf674e04957ebc8bebe20c81097c846d6f4e99f5c374b9bed66a1e",
+          "storage": {},
+          "fixture": {}
+        }
+      }
+    }
+  },
+  "ctx": {
+    "context": {
+      "chainId": "0x1",
+      "number": "0x64",
+      "timestamp": "0xf4240",
+      "basefee": "0x0",
+      "coinbase": "0x000000000000000000000000000000000000b002",
+      "prevrandao": "0x539602d7b90bcdb7612317b169cffe07672241325cd4fb388b7ab9d134e1669e",
+      "gasprice": "0x0"
+    },
+    "action": {
+      "sender": "0x000000000000000000000000000000000000b001",
+      "to": "0x39e00c8a138e952680f3328ca5187272d25473d6",
+      "value": "0x0",
+      "gas": "0x1c9c380"
+    }
+  },
+  "expected": {
+    "status": "success",
+    "returndata": "0x",
+    "error": null,
+    "post": {
+      "components": {
+        "impl": "0x000000000000000000000000000000000000a001",
+        "entry": "0x000000000000000000000000000000000000a002",
+        "p256Soft": "0x000000000000000000000000000000000000a003",
+        "slhVerifier": "0x000000000000000000000000000000000000a004"
+      },
+      "accounts": {
+        "0x000000000000000000000000000000000000a001": {
+          "kind": "glaux_impl",
+          "balance": "0x0",
+          "nonce": "0x1",
+          "codeSize": "0x1",
+          "codeHash": "0xcb0185566159c4d05894087f84ee6579bf1e32d3106a616bc3352c8fb79f2e8e",
+          "storage": {},
+          "fixture": {}
+        },
+        "0x000000000000000000000000000000000000a002": {
+          "kind": "glaux_entry",
+          "balance": "0x0",
+          "nonce": "0x1",
+          "codeSize": "0x1",
+          "codeHash": "0xc086a204afb55f4489cdf0114a6f8dc12972f1f0edd9f50923836e937391d914",
+          "storage": {},
+          "fixture": {}
+        },
+        "0x000000000000000000000000000000000000a003": {
+          "kind": "p256_soft",
+          "balance": "0x0",
+          "nonce": "0x1",
+          "codeSize": "0x1",
+          "codeHash": "0x1e13777e87014481b809f87e9a5db798264f28fcd3a1e03adafd12fbb43cef30",
+          "storage": {},
+          "fixture": {}
+        },
+        "0x000000000000000000000000000000000000a004": {
+          "kind": "slh_verifier",
+          "balance": "0x0",
+          "nonce": "0x1",
+          "codeSize": "0x1",
+          "codeHash": "0x6a8bf30412ff9e2a05c248fd6f69ae932fb9c6e437b14bdb2b78cf3556f8c464",
+          "storage": {},
+          "fixture": {}
+        },
+        "0x000000000000000000000000000000000000b001": {
+          "kind": "eoa",
+          "balance": "0xde0b6b3a7640000",
+          "nonce": "0x6",
+          "codeSize": "0x0",
+          "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+          "storage": {},
+          "fixture": {}
+        },
+        "0x000000000000000000000000000000000000b002": {
+          "kind": "eoa",
+          "balance": "0x0",
+          "nonce": "0x0",
+          "codeSize": "0x0",
+          "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+          "storage": {},
+          "fixture": {}
+        },
+        "0x000000000000000000000000000000000000b003": {
+          "kind": "eoa",
+          "balance": "0x0",
+          "nonce": "0x0",
+          "codeSize": "0x0",
+          "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+          "storage": {},
+          "fixture": {}
+        },
+        "0x0000000071727de22e5e9d8baf0edac6f37da032": {
+          "kind": "entrypoint",
+          "balance": "0x0",
+          "nonce": "0x1",
+          "codeSize": "0x1",
+          "codeHash": "0x6453f3877965df69f49915fd1b8047f451b86d03d3a3a41e2287a38b2884770f",
+          "storage": {},
+          "fixture": {
+            "deposits": {
+              "0x39e00c8a138e952680f3328ca5187272d25473d6": [
+                "0x0",
+                false,
+                "0x0",
+                "0x0",
+                "0x0"
+              ]
+            },
+            "nonces": {
+              "0x39e00c8a138e952680f3328ca5187272d25473d6": {
+                "0x0": "0x0"
+              }
+            }
+          }
+        },
+        "0x2222222222222222222222222222222222222222": {
+          "kind": "glaux_account",
+          "balance": "0x0",
+          "nonce": "0x1",
+          "codeSize": "0x34",
+          "codeHash": "0xfbd41258a675f93827f6d2fabacb55bc841e9df5c48e215b5847cc552e291a2c",
+          "storage": {},
+          "fixture": {
+            "impl": "0x000000000000000000000000000000000000a001"
+          }
+        },
+        "0x39e00c8a138e952680f3328ca5187272d25473d6": {
+          "kind": "glaux_account",
+          "balance": "0x3b9aca00",
+          "nonce": "0x1",
+          "codeSize": "0x34",
+          "codeHash": "0xfbd41258a675f93827f6d2fabacb55bc841e9df5c48e215b5847cc552e291a2c",
+          "storage": {
+            "0x3550438b409726a1b544ab7c4b3cea9bb069be6d895c0315fa8c17f793549052": "0x3d4ff46681680f5a79cc2405ad8cec021e25cfb3e4b660631400000000000000",
+            "0x70cb13fb081c2f8ead723c6713ba7dd56a57753859685f7bb98d194761218c8d": "0x0",
+            "0x7c440aa26a0e3adf8a3372bf19e0886e7a4850d569e2804c11eeda20b5d241e7": "0x0",
+            "0x990adddccb028b885bf2ceddbae5dccd5734778017110bafa2e908185cadb6fb": "0x0"
+          },
+          "fixture": {
+            "impl": "0x000000000000000000000000000000000000a001"
+          }
+        },
+        "0x4e59b44847b379578588920ca78fbf26c0b4956c": {
+          "kind": "nick",
+          "balance": "0x0",
+          "nonce": "0x1",
+          "codeSize": "0x1",
+          "codeHash": "0x5d5727cb0fb76e4944eafb88ec9a3cf0b3c9025a4b2f947729137c5d7f84f68f",
+          "storage": {},
+          "fixture": {}
+        },
+        "0xefc2c1444ebcc4db75e7613d20c6a62ff67a167c": {
+          "kind": "sender_creator",
+          "balance": "0x0",
+          "nonce": "0x1",
+          "codeSize": "0x1",
+          "codeHash": "0xb455fa9cebaf674e04957ebc8bebe20c81097c846d6f4e99f5c374b9bed66a1e",
+          "storage": {},
+          "fixture": {}
+        }
+      }
+    },
+    "events": [
+      {
+        "address": "0x39e00c8a138e952680f3328ca5187272d25473d6",
+        "topics": [
+          "0x0fff46dbe6c7ad70b3ef1ce9feef81f054fc477bbc1ce6001feeb21da59027ff"
+        ],
+        "data": "0x0000000000000000000000000000000000000000000000000000000000000003474c7cca276d67e7b8889bee697bc835142c8c690d8365e7b7db2b2e2a76beb979eb066dec6480c9bb471add8b9efecba3bf62697cd7ecfbc49e6dc7a867d52d66132643e31d7a8abd215d69cdd7d6695751809d73520a5174e4addbe945ec250000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "unmodelledWords": []
+      }
+    ],
+    "frames": [
+      {
+        "depth": "0x0",
+        "kind": "CALL",
+        "sender": "0x000000000000000000000000000000000000b001",
+        "to": "0x39e00c8a138e952680f3328ca5187272d25473d6",
+        "codeAddress": "0x39e00c8a138e952680f3328ca5187272d25473d6",
+        "value": "0x0",
+        "input": "0x3da5981f03474c7cca276d67e7b8889bee697bc835142c8c690d8365e7b7db2b2e2a76beb979eb066dec6480c9bb471add8b9efecba3bf62697cd7ecfbc49e6dc7a867d52d66132643e31d7a8abd215d69cdd7d6695751809d73520a5174e4addbe945ec250000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000016978838b29b20738eec68f26f9a0bd86fee48a6924b5527490f60460a25c6266ae48b713b37b113cca3bc0ac3f5ffb84c87efcdc842c24a1bc48f73db3b03b7b9de2fd771a1178789358f9f06961c959b233734eacbf9d60c23709728e9b34c249b9aff2da58865f78e38377c52ef426a77b49ddb8cf2e21ec59ce4215ce2c8d031eb80199ada69aa5f3dc0f10f427107b5fb659b032c4d9b4ceb759f02b083e1a96b68ccde2925c0a673979f5ffef7e057de840a1a05b7fbe46ae2a3e84c058f6aca52b3eb0ed92bec0af966526fcb07e36a8dfd90463ed943cf0ad49e10940ba14fd08dd181d892883562d201c290ad958517d92a1bb60d7c4bd53d4853cb9028f516208c0292374d3664d30653ba38fb4c5e66122103e80bf7ef04d958e90db278ccf88de3b0da9ea",
+        "status": "success",
+        "output": "0x",
+        "unmodelledInputWords": []
+      }
+    ],
+    "writes": [
+      {
+        "frameIndex": "0x0",
+        "address": "0x39e00c8a138e952680f3328ca5187272d25473d6",
+        "slot": "0x990adddccb028b885bf2ceddbae5dccd5734778017110bafa2e908185cadb6fb",
+        "value": "0x0",
+        "reverted": false
+      },
+      {
+        "frameIndex": "0x0",
+        "address": "0x39e00c8a138e952680f3328ca5187272d25473d6",
+        "slot": "0x3550438b409726a1b544ab7c4b3cea9bb069be6d895c0315fa8c17f793549052",
+        "value": "0x3d4ff46681680f5a79cc2405ad8cec021e25cfb3e4b660631400000000000000",
+        "reverted": false
+      }
+    ],
+    "userOps": []
+  }
+}

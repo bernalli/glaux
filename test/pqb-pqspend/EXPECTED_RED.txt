@@ -1,0 +1,5 @@
+# Tests of test/pqb-pqspend measured red on the tree that serves SEL_PQ_SPEND.
+# One line per test: file<TAB>test<TAB>technical cause. Count: 2 of 95.
+# Both write UPGRADED with a synthetic state (spec §8.1 point 3); today the account answers BadState() (0x8523b62a).
+PqSpendOrder.t.sol	test_PQSPEND_1_NoModule_upgradedOn_synthetic	routing of UPGRADED toward the upgraded copy absent: spec §8.1 point 3 expects NoModule() with A inadmissible
+PqSpendOrder.t.sol	test_PQSPEND_1_upgradedForwardsToAdmissibleA_synthetic	routing of UPGRADED toward the upgraded copy absent: spec §8.1 point 3 expects the bytes forwarded to an admissible A

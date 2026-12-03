@@ -1,0 +1,4069 @@
+{
+  "format": "glaux.vectors/1",
+  "op": "codec.hdr",
+  "seed": "0xf6ca22a6350918a4",
+  "vectors": [
+    {
+      "id": "codec-hdr/byte-00",
+      "op": "codec.hdr",
+      "calldata": "0x00",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-01",
+      "op": "codec.hdr",
+      "calldata": "0x01",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-02",
+      "op": "codec.hdr",
+      "calldata": "0x02",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-03",
+      "op": "codec.hdr",
+      "calldata": "0x03",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-04",
+      "op": "codec.hdr",
+      "calldata": "0x04",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x1",
+        "value": {
+          "i0": "0x0",
+          "i1": "0x1",
+          "n": "0x3"
+        }
+      }
+    },
+    {
+      "id": "codec-hdr/byte-05",
+      "op": "codec.hdr",
+      "calldata": "0x05",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-06",
+      "op": "codec.hdr",
+      "calldata": "0x06",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-07",
+      "op": "codec.hdr",
+      "calldata": "0x07",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-08",
+      "op": "codec.hdr",
+      "calldata": "0x08",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x1",
+        "value": {
+          "i0": "0x0",
+          "i1": "0x2",
+          "n": "0x3"
+        }
+      }
+    },
+    {
+      "id": "codec-hdr/byte-09",
+      "op": "codec.hdr",
+      "calldata": "0x09",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x1",
+        "value": {
+          "i0": "0x1",
+          "i1": "0x2",
+          "n": "0x3"
+        }
+      }
+    },
+    {
+      "id": "codec-hdr/byte-0a",
+      "op": "codec.hdr",
+      "calldata": "0x0a",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-0b",
+      "op": "codec.hdr",
+      "calldata": "0x0b",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-0c",
+      "op": "codec.hdr",
+      "calldata": "0x0c",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-0d",
+      "op": "codec.hdr",
+      "calldata": "0x0d",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-0e",
+      "op": "codec.hdr",
+      "calldata": "0x0e",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-0f",
+      "op": "codec.hdr",
+      "calldata": "0x0f",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-10",
+      "op": "codec.hdr",
+      "calldata": "0x10",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-11",
+      "op": "codec.hdr",
+      "calldata": "0x11",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-12",
+      "op": "codec.hdr",
+      "calldata": "0x12",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-13",
+      "op": "codec.hdr",
+      "calldata": "0x13",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-14",
+      "op": "codec.hdr",
+      "calldata": "0x14",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x1",
+        "value": {
+          "i0": "0x0",
+          "i1": "0x1",
+          "n": "0x4"
+        }
+      }
+    },
+    {
+      "id": "codec-hdr/byte-15",
+      "op": "codec.hdr",
+      "calldata": "0x15",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-16",
+      "op": "codec.hdr",
+      "calldata": "0x16",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-17",
+      "op": "codec.hdr",
+      "calldata": "0x17",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-18",
+      "op": "codec.hdr",
+      "calldata": "0x18",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x1",
+        "value": {
+          "i0": "0x0",
+          "i1": "0x2",
+          "n": "0x4"
+        }
+      }
+    },
+    {
+      "id": "codec-hdr/byte-19",
+      "op": "codec.hdr",
+      "calldata": "0x19",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x1",
+        "value": {
+          "i0": "0x1",
+          "i1": "0x2",
+          "n": "0x4"
+        }
+      }
+    },
+    {
+      "id": "codec-hdr/byte-1a",
+      "op": "codec.hdr",
+      "calldata": "0x1a",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-1b",
+      "op": "codec.hdr",
+      "calldata": "0x1b",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-1c",
+      "op": "codec.hdr",
+      "calldata": "0x1c",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x1",
+        "value": {
+          "i0": "0x0",
+          "i1": "0x3",
+          "n": "0x4"
+        }
+      }
+    },
+    {
+      "id": "codec-hdr/byte-1d",
+      "op": "codec.hdr",
+      "calldata": "0x1d",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x1",
+        "value": {
+          "i0": "0x1",
+          "i1": "0x3",
+          "n": "0x4"
+        }
+      }
+    },
+    {
+      "id": "codec-hdr/byte-1e",
+      "op": "codec.hdr",
+      "calldata": "0x1e",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x1",
+        "value": {
+          "i0": "0x2",
+          "i1": "0x3",
+          "n": "0x4"
+        }
+      }
+    },
+    {
+      "id": "codec-hdr/byte-1f",
+      "op": "codec.hdr",
+      "calldata": "0x1f",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-20",
+      "op": "codec.hdr",
+      "calldata": "0x20",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-21",
+      "op": "codec.hdr",
+      "calldata": "0x21",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-22",
+      "op": "codec.hdr",
+      "calldata": "0x22",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-23",
+      "op": "codec.hdr",
+      "calldata": "0x23",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-24",
+      "op": "codec.hdr",
+      "calldata": "0x24",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-25",
+      "op": "codec.hdr",
+      "calldata": "0x25",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-26",
+      "op": "codec.hdr",
+      "calldata": "0x26",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-27",
+      "op": "codec.hdr",
+      "calldata": "0x27",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-28",
+      "op": "codec.hdr",
+      "calldata": "0x28",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-29",
+      "op": "codec.hdr",
+      "calldata": "0x29",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-2a",
+      "op": "codec.hdr",
+      "calldata": "0x2a",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-2b",
+      "op": "codec.hdr",
+      "calldata": "0x2b",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-2c",
+      "op": "codec.hdr",
+      "calldata": "0x2c",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-2d",
+      "op": "codec.hdr",
+      "calldata": "0x2d",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-2e",
+      "op": "codec.hdr",
+      "calldata": "0x2e",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-2f",
+      "op": "codec.hdr",
+      "calldata": "0x2f",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-30",
+      "op": "codec.hdr",
+      "calldata": "0x30",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-31",
+      "op": "codec.hdr",
+      "calldata": "0x31",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-32",
+      "op": "codec.hdr",
+      "calldata": "0x32",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-33",
+      "op": "codec.hdr",
+      "calldata": "0x33",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-34",
+      "op": "codec.hdr",
+      "calldata": "0x34",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-35",
+      "op": "codec.hdr",
+      "calldata": "0x35",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-36",
+      "op": "codec.hdr",
+      "calldata": "0x36",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-37",
+      "op": "codec.hdr",
+      "calldata": "0x37",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-38",
+      "op": "codec.hdr",
+      "calldata": "0x38",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-39",
+      "op": "codec.hdr",
+      "calldata": "0x39",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-3a",
+      "op": "codec.hdr",
+      "calldata": "0x3a",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-3b",
+      "op": "codec.hdr",
+      "calldata": "0x3b",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-3c",
+      "op": "codec.hdr",
+      "calldata": "0x3c",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-3d",
+      "op": "codec.hdr",
+      "calldata": "0x3d",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-3e",
+      "op": "codec.hdr",
+      "calldata": "0x3e",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-3f",
+      "op": "codec.hdr",
+      "calldata": "0x3f",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-40",
+      "op": "codec.hdr",
+      "calldata": "0x40",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-41",
+      "op": "codec.hdr",
+      "calldata": "0x41",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-42",
+      "op": "codec.hdr",
+      "calldata": "0x42",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-43",
+      "op": "codec.hdr",
+      "calldata": "0x43",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-44",
+      "op": "codec.hdr",
+      "calldata": "0x44",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-45",
+      "op": "codec.hdr",
+      "calldata": "0x45",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-46",
+      "op": "codec.hdr",
+      "calldata": "0x46",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-47",
+      "op": "codec.hdr",
+      "calldata": "0x47",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-48",
+      "op": "codec.hdr",
+      "calldata": "0x48",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-49",
+      "op": "codec.hdr",
+      "calldata": "0x49",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-4a",
+      "op": "codec.hdr",
+      "calldata": "0x4a",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-4b",
+      "op": "codec.hdr",
+      "calldata": "0x4b",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-4c",
+      "op": "codec.hdr",
+      "calldata": "0x4c",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-4d",
+      "op": "codec.hdr",
+      "calldata": "0x4d",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-4e",
+      "op": "codec.hdr",
+      "calldata": "0x4e",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-4f",
+      "op": "codec.hdr",
+      "calldata": "0x4f",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-50",
+      "op": "codec.hdr",
+      "calldata": "0x50",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-51",
+      "op": "codec.hdr",
+      "calldata": "0x51",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-52",
+      "op": "codec.hdr",
+      "calldata": "0x52",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-53",
+      "op": "codec.hdr",
+      "calldata": "0x53",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-54",
+      "op": "codec.hdr",
+      "calldata": "0x54",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-55",
+      "op": "codec.hdr",
+      "calldata": "0x55",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-56",
+      "op": "codec.hdr",
+      "calldata": "0x56",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-57",
+      "op": "codec.hdr",
+      "calldata": "0x57",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-58",
+      "op": "codec.hdr",
+      "calldata": "0x58",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-59",
+      "op": "codec.hdr",
+      "calldata": "0x59",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-5a",
+      "op": "codec.hdr",
+      "calldata": "0x5a",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-5b",
+      "op": "codec.hdr",
+      "calldata": "0x5b",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-5c",
+      "op": "codec.hdr",
+      "calldata": "0x5c",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-5d",
+      "op": "codec.hdr",
+      "calldata": "0x5d",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-5e",
+      "op": "codec.hdr",
+      "calldata": "0x5e",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-5f",
+      "op": "codec.hdr",
+      "calldata": "0x5f",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-60",
+      "op": "codec.hdr",
+      "calldata": "0x60",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-61",
+      "op": "codec.hdr",
+      "calldata": "0x61",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-62",
+      "op": "codec.hdr",
+      "calldata": "0x62",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-63",
+      "op": "codec.hdr",
+      "calldata": "0x63",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-64",
+      "op": "codec.hdr",
+      "calldata": "0x64",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-65",
+      "op": "codec.hdr",
+      "calldata": "0x65",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-66",
+      "op": "codec.hdr",
+      "calldata": "0x66",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-67",
+      "op": "codec.hdr",
+      "calldata": "0x67",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-68",
+      "op": "codec.hdr",
+      "calldata": "0x68",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-69",
+      "op": "codec.hdr",
+      "calldata": "0x69",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-6a",
+      "op": "codec.hdr",
+      "calldata": "0x6a",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-6b",
+      "op": "codec.hdr",
+      "calldata": "0x6b",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-6c",
+      "op": "codec.hdr",
+      "calldata": "0x6c",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-6d",
+      "op": "codec.hdr",
+      "calldata": "0x6d",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-6e",
+      "op": "codec.hdr",
+      "calldata": "0x6e",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-6f",
+      "op": "codec.hdr",
+      "calldata": "0x6f",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-70",
+      "op": "codec.hdr",
+      "calldata": "0x70",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-71",
+      "op": "codec.hdr",
+      "calldata": "0x71",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-72",
+      "op": "codec.hdr",
+      "calldata": "0x72",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-73",
+      "op": "codec.hdr",
+      "calldata": "0x73",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-74",
+      "op": "codec.hdr",
+      "calldata": "0x74",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-75",
+      "op": "codec.hdr",
+      "calldata": "0x75",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-76",
+      "op": "codec.hdr",
+      "calldata": "0x76",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-77",
+      "op": "codec.hdr",
+      "calldata": "0x77",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-78",
+      "op": "codec.hdr",
+      "calldata": "0x78",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-79",
+      "op": "codec.hdr",
+      "calldata": "0x79",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-7a",
+      "op": "codec.hdr",
+      "calldata": "0x7a",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-7b",
+      "op": "codec.hdr",
+      "calldata": "0x7b",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-7c",
+      "op": "codec.hdr",
+      "calldata": "0x7c",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-7d",
+      "op": "codec.hdr",
+      "calldata": "0x7d",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-7e",
+      "op": "codec.hdr",
+      "calldata": "0x7e",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-7f",
+      "op": "codec.hdr",
+      "calldata": "0x7f",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-80",
+      "op": "codec.hdr",
+      "calldata": "0x80",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-81",
+      "op": "codec.hdr",
+      "calldata": "0x81",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-82",
+      "op": "codec.hdr",
+      "calldata": "0x82",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-83",
+      "op": "codec.hdr",
+      "calldata": "0x83",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-84",
+      "op": "codec.hdr",
+      "calldata": "0x84",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-85",
+      "op": "codec.hdr",
+      "calldata": "0x85",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-86",
+      "op": "codec.hdr",
+      "calldata": "0x86",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-87",
+      "op": "codec.hdr",
+      "calldata": "0x87",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-88",
+      "op": "codec.hdr",
+      "calldata": "0x88",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-89",
+      "op": "codec.hdr",
+      "calldata": "0x89",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-8a",
+      "op": "codec.hdr",
+      "calldata": "0x8a",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-8b",
+      "op": "codec.hdr",
+      "calldata": "0x8b",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-8c",
+      "op": "codec.hdr",
+      "calldata": "0x8c",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-8d",
+      "op": "codec.hdr",
+      "calldata": "0x8d",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-8e",
+      "op": "codec.hdr",
+      "calldata": "0x8e",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-8f",
+      "op": "codec.hdr",
+      "calldata": "0x8f",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-90",
+      "op": "codec.hdr",
+      "calldata": "0x90",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-91",
+      "op": "codec.hdr",
+      "calldata": "0x91",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-92",
+      "op": "codec.hdr",
+      "calldata": "0x92",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-93",
+      "op": "codec.hdr",
+      "calldata": "0x93",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-94",
+      "op": "codec.hdr",
+      "calldata": "0x94",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-95",
+      "op": "codec.hdr",
+      "calldata": "0x95",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-96",
+      "op": "codec.hdr",
+      "calldata": "0x96",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-97",
+      "op": "codec.hdr",
+      "calldata": "0x97",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-98",
+      "op": "codec.hdr",
+      "calldata": "0x98",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-99",
+      "op": "codec.hdr",
+      "calldata": "0x99",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-9a",
+      "op": "codec.hdr",
+      "calldata": "0x9a",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-9b",
+      "op": "codec.hdr",
+      "calldata": "0x9b",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-9c",
+      "op": "codec.hdr",
+      "calldata": "0x9c",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-9d",
+      "op": "codec.hdr",
+      "calldata": "0x9d",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-9e",
+      "op": "codec.hdr",
+      "calldata": "0x9e",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-9f",
+      "op": "codec.hdr",
+      "calldata": "0x9f",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-a0",
+      "op": "codec.hdr",
+      "calldata": "0xa0",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-a1",
+      "op": "codec.hdr",
+      "calldata": "0xa1",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-a2",
+      "op": "codec.hdr",
+      "calldata": "0xa2",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-a3",
+      "op": "codec.hdr",
+      "calldata": "0xa3",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-a4",
+      "op": "codec.hdr",
+      "calldata": "0xa4",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-a5",
+      "op": "codec.hdr",
+      "calldata": "0xa5",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-a6",
+      "op": "codec.hdr",
+      "calldata": "0xa6",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-a7",
+      "op": "codec.hdr",
+      "calldata": "0xa7",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-a8",
+      "op": "codec.hdr",
+      "calldata": "0xa8",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-a9",
+      "op": "codec.hdr",
+      "calldata": "0xa9",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-aa",
+      "op": "codec.hdr",
+      "calldata": "0xaa",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-ab",
+      "op": "codec.hdr",
+      "calldata": "0xab",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-ac",
+      "op": "codec.hdr",
+      "calldata": "0xac",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-ad",
+      "op": "codec.hdr",
+      "calldata": "0xad",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-ae",
+      "op": "codec.hdr",
+      "calldata": "0xae",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-af",
+      "op": "codec.hdr",
+      "calldata": "0xaf",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-b0",
+      "op": "codec.hdr",
+      "calldata": "0xb0",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-b1",
+      "op": "codec.hdr",
+      "calldata": "0xb1",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-b2",
+      "op": "codec.hdr",
+      "calldata": "0xb2",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-b3",
+      "op": "codec.hdr",
+      "calldata": "0xb3",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-b4",
+      "op": "codec.hdr",
+      "calldata": "0xb4",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-b5",
+      "op": "codec.hdr",
+      "calldata": "0xb5",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-b6",
+      "op": "codec.hdr",
+      "calldata": "0xb6",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-b7",
+      "op": "codec.hdr",
+      "calldata": "0xb7",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-b8",
+      "op": "codec.hdr",
+      "calldata": "0xb8",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-b9",
+      "op": "codec.hdr",
+      "calldata": "0xb9",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-ba",
+      "op": "codec.hdr",
+      "calldata": "0xba",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-bb",
+      "op": "codec.hdr",
+      "calldata": "0xbb",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-bc",
+      "op": "codec.hdr",
+      "calldata": "0xbc",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-bd",
+      "op": "codec.hdr",
+      "calldata": "0xbd",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-be",
+      "op": "codec.hdr",
+      "calldata": "0xbe",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-bf",
+      "op": "codec.hdr",
+      "calldata": "0xbf",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-c0",
+      "op": "codec.hdr",
+      "calldata": "0xc0",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-c1",
+      "op": "codec.hdr",
+      "calldata": "0xc1",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-c2",
+      "op": "codec.hdr",
+      "calldata": "0xc2",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-c3",
+      "op": "codec.hdr",
+      "calldata": "0xc3",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-c4",
+      "op": "codec.hdr",
+      "calldata": "0xc4",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-c5",
+      "op": "codec.hdr",
+      "calldata": "0xc5",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-c6",
+      "op": "codec.hdr",
+      "calldata": "0xc6",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-c7",
+      "op": "codec.hdr",
+      "calldata": "0xc7",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-c8",
+      "op": "codec.hdr",
+      "calldata": "0xc8",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-c9",
+      "op": "codec.hdr",
+      "calldata": "0xc9",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-ca",
+      "op": "codec.hdr",
+      "calldata": "0xca",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-cb",
+      "op": "codec.hdr",
+      "calldata": "0xcb",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-cc",
+      "op": "codec.hdr",
+      "calldata": "0xcc",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-cd",
+      "op": "codec.hdr",
+      "calldata": "0xcd",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-ce",
+      "op": "codec.hdr",
+      "calldata": "0xce",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-cf",
+      "op": "codec.hdr",
+      "calldata": "0xcf",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-d0",
+      "op": "codec.hdr",
+      "calldata": "0xd0",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-d1",
+      "op": "codec.hdr",
+      "calldata": "0xd1",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-d2",
+      "op": "codec.hdr",
+      "calldata": "0xd2",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-d3",
+      "op": "codec.hdr",
+      "calldata": "0xd3",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-d4",
+      "op": "codec.hdr",
+      "calldata": "0xd4",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-d5",
+      "op": "codec.hdr",
+      "calldata": "0xd5",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-d6",
+      "op": "codec.hdr",
+      "calldata": "0xd6",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-d7",
+      "op": "codec.hdr",
+      "calldata": "0xd7",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-d8",
+      "op": "codec.hdr",
+      "calldata": "0xd8",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-d9",
+      "op": "codec.hdr",
+      "calldata": "0xd9",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-da",
+      "op": "codec.hdr",
+      "calldata": "0xda",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-db",
+      "op": "codec.hdr",
+      "calldata": "0xdb",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-dc",
+      "op": "codec.hdr",
+      "calldata": "0xdc",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-dd",
+      "op": "codec.hdr",
+      "calldata": "0xdd",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-de",
+      "op": "codec.hdr",
+      "calldata": "0xde",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-df",
+      "op": "codec.hdr",
+      "calldata": "0xdf",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-e0",
+      "op": "codec.hdr",
+      "calldata": "0xe0",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-e1",
+      "op": "codec.hdr",
+      "calldata": "0xe1",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-e2",
+      "op": "codec.hdr",
+      "calldata": "0xe2",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-e3",
+      "op": "codec.hdr",
+      "calldata": "0xe3",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-e4",
+      "op": "codec.hdr",
+      "calldata": "0xe4",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-e5",
+      "op": "codec.hdr",
+      "calldata": "0xe5",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-e6",
+      "op": "codec.hdr",
+      "calldata": "0xe6",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-e7",
+      "op": "codec.hdr",
+      "calldata": "0xe7",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-e8",
+      "op": "codec.hdr",
+      "calldata": "0xe8",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-e9",
+      "op": "codec.hdr",
+      "calldata": "0xe9",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-ea",
+      "op": "codec.hdr",
+      "calldata": "0xea",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-eb",
+      "op": "codec.hdr",
+      "calldata": "0xeb",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-ec",
+      "op": "codec.hdr",
+      "calldata": "0xec",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-ed",
+      "op": "codec.hdr",
+      "calldata": "0xed",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-ee",
+      "op": "codec.hdr",
+      "calldata": "0xee",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-ef",
+      "op": "codec.hdr",
+      "calldata": "0xef",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-f0",
+      "op": "codec.hdr",
+      "calldata": "0xf0",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-f1",
+      "op": "codec.hdr",
+      "calldata": "0xf1",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-f2",
+      "op": "codec.hdr",
+      "calldata": "0xf2",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-f3",
+      "op": "codec.hdr",
+      "calldata": "0xf3",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-f4",
+      "op": "codec.hdr",
+      "calldata": "0xf4",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-f5",
+      "op": "codec.hdr",
+      "calldata": "0xf5",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-f6",
+      "op": "codec.hdr",
+      "calldata": "0xf6",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-f7",
+      "op": "codec.hdr",
+      "calldata": "0xf7",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-f8",
+      "op": "codec.hdr",
+      "calldata": "0xf8",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-f9",
+      "op": "codec.hdr",
+      "calldata": "0xf9",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-fa",
+      "op": "codec.hdr",
+      "calldata": "0xfa",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-fb",
+      "op": "codec.hdr",
+      "calldata": "0xfb",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-fc",
+      "op": "codec.hdr",
+      "calldata": "0xfc",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-fd",
+      "op": "codec.hdr",
+      "calldata": "0xfd",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-fe",
+      "op": "codec.hdr",
+      "calldata": "0xfe",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/byte-ff",
+      "op": "codec.hdr",
+      "calldata": "0xff",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-hdr/n3-0-1/offset",
+      "op": "codec.hdr",
+      "calldata": "0x9bc404ff",
+      "pre": {
+        "offset": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x3",
+        "value": {
+          "i0": "0x0",
+          "i1": "0x1",
+          "n": "0x3"
+        }
+      }
+    },
+    {
+      "id": "codec-hdr/n3-0-2/offset",
+      "op": "codec.hdr",
+      "calldata": "0x820b08ff",
+      "pre": {
+        "offset": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x3",
+        "value": {
+          "i0": "0x0",
+          "i1": "0x2",
+          "n": "0x3"
+        }
+      }
+    },
+    {
+      "id": "codec-hdr/n3-1-2/offset",
+      "op": "codec.hdr",
+      "calldata": "0xabc209ff",
+      "pre": {
+        "offset": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x3",
+        "value": {
+          "i0": "0x1",
+          "i1": "0x2",
+          "n": "0x3"
+        }
+      }
+    },
+    {
+      "id": "codec-hdr/n4-0-1/offset",
+      "op": "codec.hdr",
+      "calldata": "0x7f1514ff",
+      "pre": {
+        "offset": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x3",
+        "value": {
+          "i0": "0x0",
+          "i1": "0x1",
+          "n": "0x4"
+        }
+      }
+    },
+    {
+      "id": "codec-hdr/n4-0-2/offset",
+      "op": "codec.hdr",
+      "calldata": "0x589718ff",
+      "pre": {
+        "offset": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x3",
+        "value": {
+          "i0": "0x0",
+          "i1": "0x2",
+          "n": "0x4"
+        }
+      }
+    },
+    {
+      "id": "codec-hdr/n4-0-3/offset",
+      "op": "codec.hdr",
+      "calldata": "0x5ae91cff",
+      "pre": {
+        "offset": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x3",
+        "value": {
+          "i0": "0x0",
+          "i1": "0x3",
+          "n": "0x4"
+        }
+      }
+    },
+    {
+      "id": "codec-hdr/n4-1-2/offset",
+      "op": "codec.hdr",
+      "calldata": "0x8bc519ff",
+      "pre": {
+        "offset": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x3",
+        "value": {
+          "i0": "0x1",
+          "i1": "0x2",
+          "n": "0x4"
+        }
+      }
+    },
+    {
+      "id": "codec-hdr/n4-1-3/offset",
+      "op": "codec.hdr",
+      "calldata": "0x2b641dff",
+      "pre": {
+        "offset": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x3",
+        "value": {
+          "i0": "0x1",
+          "i1": "0x3",
+          "n": "0x4"
+        }
+      }
+    },
+    {
+      "id": "codec-hdr/n4-2-3/offset",
+      "op": "codec.hdr",
+      "calldata": "0x32f71eff",
+      "pre": {
+        "offset": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x3",
+        "value": {
+          "i0": "0x2",
+          "i1": "0x3",
+          "n": "0x4"
+        }
+      }
+    },
+    {
+      "id": "codec-hdr/empty",
+      "op": "codec.hdr",
+      "calldata": "0x",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    }
+  ]
+}

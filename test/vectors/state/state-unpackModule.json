@@ -1,0 +1,319 @@
+{
+  "format": "glaux.vectors/1",
+  "op": "state.unpackModule",
+  "seed": "0xf4d61ca4a7ac298d",
+  "vectors": [
+    {
+      "id": "state-unpackmodule/zero",
+      "op": "state.unpackModule",
+      "calldata": "0x",
+      "pre": {
+        "word": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "module": "0x0000000000000000000000000000000000000000",
+        "moduleEpoch": "0x0"
+      }
+    },
+    {
+      "id": "state-unpackmodule/zero/mut/pre/word",
+      "op": "state.unpackModule",
+      "calldata": "0x",
+      "pre": {
+        "word": "0x1"
+      },
+      "ctx": {},
+      "expected": {
+        "module": "0x0000000000000000000000000000000000000001",
+        "moduleEpoch": "0x0"
+      }
+    },
+    {
+      "id": "state-unpackmodule/max",
+      "op": "state.unpackModule",
+      "calldata": "0x",
+      "pre": {
+        "word": "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+      },
+      "ctx": {},
+      "expected": {
+        "module": "0xffffffffffffffffffffffffffffffffffffffff",
+        "moduleEpoch": "0xffffffff"
+      }
+    },
+    {
+      "id": "state-unpackmodule/max/mut/pre/word",
+      "op": "state.unpackModule",
+      "calldata": "0x",
+      "pre": {
+        "word": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "module": "0x0000000000000000000000000000000000000000",
+        "moduleEpoch": "0x0"
+      }
+    },
+    {
+      "id": "state-unpackmodule/bit160",
+      "op": "state.unpackModule",
+      "calldata": "0x",
+      "pre": {
+        "word": "0x10000000000000000000000000000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "module": "0x0000000000000000000000000000000000000000",
+        "moduleEpoch": "0x1"
+      }
+    },
+    {
+      "id": "state-unpackmodule/bit160/mut/pre/word",
+      "op": "state.unpackModule",
+      "calldata": "0x",
+      "pre": {
+        "word": "0x10000000000000000000000000000000000000001"
+      },
+      "ctx": {},
+      "expected": {
+        "module": "0x0000000000000000000000000000000000000001",
+        "moduleEpoch": "0x1"
+      }
+    },
+    {
+      "id": "state-unpackmodule/bit191",
+      "op": "state.unpackModule",
+      "calldata": "0x",
+      "pre": {
+        "word": "0x800000000000000000000000000000000000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "module": "0x0000000000000000000000000000000000000000",
+        "moduleEpoch": "0x80000000"
+      }
+    },
+    {
+      "id": "state-unpackmodule/bit191/mut/pre/word",
+      "op": "state.unpackModule",
+      "calldata": "0x",
+      "pre": {
+        "word": "0x800000000000000000000000000000000000000000000001"
+      },
+      "ctx": {},
+      "expected": {
+        "module": "0x0000000000000000000000000000000000000001",
+        "moduleEpoch": "0x80000000"
+      }
+    },
+    {
+      "id": "state-unpackmodule/bit192",
+      "op": "state.unpackModule",
+      "calldata": "0x",
+      "pre": {
+        "word": "0x1000000000000000000000000000000000000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "module": "0x0000000000000000000000000000000000000000",
+        "moduleEpoch": "0x0"
+      }
+    },
+    {
+      "id": "state-unpackmodule/bit192/mut/pre/word",
+      "op": "state.unpackModule",
+      "calldata": "0x",
+      "pre": {
+        "word": "0x1000000000000000000000000000000000000000000000001"
+      },
+      "ctx": {},
+      "expected": {
+        "module": "0x0000000000000000000000000000000000000001",
+        "moduleEpoch": "0x0"
+      }
+    },
+    {
+      "id": "state-unpackmodule/bit255",
+      "op": "state.unpackModule",
+      "calldata": "0x",
+      "pre": {
+        "word": "0x8000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "module": "0x0000000000000000000000000000000000000000",
+        "moduleEpoch": "0x0"
+      }
+    },
+    {
+      "id": "state-unpackmodule/bit255/mut/pre/word",
+      "op": "state.unpackModule",
+      "calldata": "0x",
+      "pre": {
+        "word": "0x8000000000000000000000000000000000000000000000000000000000000001"
+      },
+      "ctx": {},
+      "expected": {
+        "module": "0x0000000000000000000000000000000000000001",
+        "moduleEpoch": "0x0"
+      }
+    },
+    {
+      "id": "state-unpackmodule/address-max",
+      "op": "state.unpackModule",
+      "calldata": "0x",
+      "pre": {
+        "word": "0xffffffffffffffffffffffffffffffffffffffff"
+      },
+      "ctx": {},
+      "expected": {
+        "module": "0xffffffffffffffffffffffffffffffffffffffff",
+        "moduleEpoch": "0x0"
+      }
+    },
+    {
+      "id": "state-unpackmodule/address-max/mut/pre/word",
+      "op": "state.unpackModule",
+      "calldata": "0x",
+      "pre": {
+        "word": "0x10000000000000000000000000000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "module": "0x0000000000000000000000000000000000000000",
+        "moduleEpoch": "0x1"
+      }
+    },
+    {
+      "id": "state-unpackmodule/random-0",
+      "op": "state.unpackModule",
+      "calldata": "0x",
+      "pre": {
+        "word": "0x16b8247638f224ed5b8275106b2d0cbe30097ab679dc39bdd530a1e88d00a9b8"
+      },
+      "ctx": {},
+      "expected": {
+        "module": "0x6b2d0cbe30097ab679dc39bdd530a1e88d00a9b8",
+        "moduleEpoch": "0x5b827510"
+      }
+    },
+    {
+      "id": "state-unpackmodule/random-0/mut/pre/word",
+      "op": "state.unpackModule",
+      "calldata": "0x",
+      "pre": {
+        "word": "0x16b8247638f224ed5b8275106b2d0cbe30097ab679dc39bdd530a1e88d00a9b9"
+      },
+      "ctx": {},
+      "expected": {
+        "module": "0x6b2d0cbe30097ab679dc39bdd530a1e88d00a9b9",
+        "moduleEpoch": "0x5b827510"
+      }
+    },
+    {
+      "id": "state-unpackmodule/random-1",
+      "op": "state.unpackModule",
+      "calldata": "0x",
+      "pre": {
+        "word": "0x4c083d5bc9eb71b983b886633479c7ce6868d745f335c81122d7b3789479cd1c"
+      },
+      "ctx": {},
+      "expected": {
+        "module": "0x3479c7ce6868d745f335c81122d7b3789479cd1c",
+        "moduleEpoch": "0x83b88663"
+      }
+    },
+    {
+      "id": "state-unpackmodule/random-1/mut/pre/word",
+      "op": "state.unpackModule",
+      "calldata": "0x",
+      "pre": {
+        "word": "0x4c083d5bc9eb71b983b886633479c7ce6868d745f335c81122d7b3789479cd1d"
+      },
+      "ctx": {},
+      "expected": {
+        "module": "0x3479c7ce6868d745f335c81122d7b3789479cd1d",
+        "moduleEpoch": "0x83b88663"
+      }
+    },
+    {
+      "id": "state-unpackmodule/random-2",
+      "op": "state.unpackModule",
+      "calldata": "0x",
+      "pre": {
+        "word": "0x2fc5f0f03f71fcaa771432b87462ce86c97cdec186a1e7194375de6f91160741"
+      },
+      "ctx": {},
+      "expected": {
+        "module": "0x7462ce86c97cdec186a1e7194375de6f91160741",
+        "moduleEpoch": "0x771432b8"
+      }
+    },
+    {
+      "id": "state-unpackmodule/random-2/mut/pre/word",
+      "op": "state.unpackModule",
+      "calldata": "0x",
+      "pre": {
+        "word": "0x2fc5f0f03f71fcaa771432b87462ce86c97cdec186a1e7194375de6f91160742"
+      },
+      "ctx": {},
+      "expected": {
+        "module": "0x7462ce86c97cdec186a1e7194375de6f91160742",
+        "moduleEpoch": "0x771432b8"
+      }
+    },
+    {
+      "id": "state-unpackmodule/random-low-0",
+      "op": "state.unpackModule",
+      "calldata": "0x",
+      "pre": {
+        "word": "0xb6dd1040f8a3e3c1b464be8949f7fdbd24889b272ec7e25a"
+      },
+      "ctx": {},
+      "expected": {
+        "module": "0xf8a3e3c1b464be8949f7fdbd24889b272ec7e25a",
+        "moduleEpoch": "0xb6dd1040"
+      }
+    },
+    {
+      "id": "state-unpackmodule/random-low-0/mut/pre/word",
+      "op": "state.unpackModule",
+      "calldata": "0x",
+      "pre": {
+        "word": "0xb6dd1040f8a3e3c1b464be8949f7fdbd24889b272ec7e25b"
+      },
+      "ctx": {},
+      "expected": {
+        "module": "0xf8a3e3c1b464be8949f7fdbd24889b272ec7e25b",
+        "moduleEpoch": "0xb6dd1040"
+      }
+    },
+    {
+      "id": "state-unpackmodule/random-low-1",
+      "op": "state.unpackModule",
+      "calldata": "0x",
+      "pre": {
+        "word": "0xe8ebc5c6e5b697c0557d2cc6d6a8f28377360e5ccb798f2b"
+      },
+      "ctx": {},
+      "expected": {
+        "module": "0xe5b697c0557d2cc6d6a8f28377360e5ccb798f2b",
+        "moduleEpoch": "0xe8ebc5c6"
+      }
+    },
+    {
+      "id": "state-unpackmodule/random-low-1/mut/pre/word",
+      "op": "state.unpackModule",
+      "calldata": "0x",
+      "pre": {
+        "word": "0xe8ebc5c6e5b697c0557d2cc6d6a8f28377360e5ccb798f2c"
+      },
+      "ctx": {},
+      "expected": {
+        "module": "0xe5b697c0557d2cc6d6a8f28377360e5ccb798f2c",
+        "moduleEpoch": "0xe8ebc5c6"
+      }
+    }
+  ]
+}

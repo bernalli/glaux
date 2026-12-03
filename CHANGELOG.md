@@ -1,0 +1,37 @@
+# Changelog
+
+All notable changes to glaux are documented in this file.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Planned (public roadmap)
+
+- See the [cost comparison](docs/comparison.md#cost-comparison) for comparable-operation measurements (pending publication) and the [public roadmap](docs/milestones.md#open-items-after-v010) for planned work.
+
+## [0.1.0] - 2026-12-03
+
+First pre-release of the glaux reference implementation. **Unaudited; targets test networks only; do not use with real funds.** Release `v0.1.0` includes account creation with post-quantum fingerprints, MIGRA, post-quantum spending, and integrated verification; see [docs/milestones.md](docs/milestones.md) for what remains open.
+
+### Added
+
+- **Immutable core contracts:** `GlauxAccount` (account implementation), `GlauxCold` (cold-path core runtime), `GlauxChecks` (pure verification core contract), `GlauxEntry` (entry contract for creation inside the first operation, ERC-4337 factory, and ERC-6492 factory design), and 52-byte EIP-1167 minimal proxy clones deployed deterministically with CREATE2 (Specification §5.1, §5.8).
+- **2-of-3 and 2-of-4 threshold model:** Equal classical keys with no seed phrase, no key roles, no waiting periods, and no administrator or owner functions; optional fourth key activation and removal requiring two current signatures and a possession proof from the incoming key (Specification §1.2, §5.2, §7.4–§7.6).
+- **Four classical key types:** Raw P-256, WebAuthn P-256 (requiring user presence and user verification), raw secp256k1 (EIP-2098 compact), and secp256k1 with a chain-agnostic EIP-712 envelope (`Glaux` / `1`), combinable in any mix (Specification §5.2).
+- **P-256 verification:** Network P-256 precompile at `0x100` (EIP-7951 / RIP-7212) with deterministic fallback to the vendored MIT-licensed software P-256 verifier (`P256SoftVerifier`) (Specification §5.1, §5.2).
+- **Multi-network addressing and lazy delivery:** Network-independent constructors (no constructor reads the chain ID), deterministic zero-salt creation commitment, compact canonical calldata grammar with 12 public ABI functions, chain-agnostic configuration changes ordered by change counter, combined key change and spend in one transaction, and permissionless on-chain configuration publication (`publishConfig`) for server-free recovery (Specification §5.1, §5.3, §5.6, §5.10, §7.4, §7.9).
+- **Spending, receiving, and standard interfaces:** Signed call batches (plain `CALL` only, atomic revert, re-entrancy lock, signed per-call minimum call gas), receive-all handling (2,300-gas native transfers, ERC-721 and ERC-1155 hooks, ERC-777 `tokensReceived` without ERC-1820 registration), ERC-4337 support through EntryPoint v0.7 (`0x0000000071727De22E5E9d8BAf0edAc6f37da032`), ERC-1271 off-chain message signatures, and ERC-6492 simulation design (Specification §5.9, §7.1–§7.3).
+- **Post-quantum reserve and MIGRA:** Pure SLH-DSA-SHA2-128s (FIPS 205, empty context) verifier (`GlauxSlhVerifier`), up to four fingerprints committed at creation into the address and a separate 256-bit post-quantum root, conservative reserve additions below quorum, chain-agnostic post-quantum certificates, user-authorized MIGRA migration to post-quantum-only authorization at the same address, built-in post-quantum spending, and an optional post-quantum module slot (Specification §5.3, §6.1–§6.7, §7.7–§7.8).
+- **Offline verification baseline and public documentation:** Vendored dependencies, pinned toolchain (Foundry `1.7.1`, `solc 0.8.28` / `0.8.21`, Python `3.12`), reproducible bytecode code-hash lock, independent Python oracle and parity test vectors, CI workflow (`.github/workflows/ci.yml`), English specification (`docs/spec/`), technical guides, threat model (`docs/threat-model.md`), licences overview (`docs/licences.md`), and public roadmap (`docs/milestones.md`).
+
+### Notes and declared limits
+
+- Unaudited reference implementation; test networks only; no canonical deployments and no qualified networks yet.
+- The code-update channel is specified but remains inactive in `v0.1.0`.
+- The public client kit is outside the first release and remains planned on the public roadmap.
+- Specific device compatibility, runtime ERC-4337 bundler acceptance of P-256 validation, and end-to-end ERC-6492 checks are not yet verified.
+- Formal post-quantum proofs and quorum-independence proof obligations for correlated or third-party keys remain declared work in [docs/milestones.md](docs/milestones.md).
+
+[Unreleased]: https://github.com/bernalli/glaux/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/bernalli/glaux/releases/tag/v0.1.0

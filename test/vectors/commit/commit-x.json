@@ -1,0 +1,280 @@
+{
+  "format": "glaux.vectors/1",
+  "op": "commit.x",
+  "seed": "0x7061e511c2c8bbea",
+  "vectors": [
+    {
+      "id": "commit-x/zero-zero",
+      "op": "commit.x",
+      "calldata": "0x",
+      "pre": {
+        "pqRoot": "0x0000000000000000000000000000000000000000000000000000000000000000",
+        "salt": "0x0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x33a051fff235d7f24db7309d397672e50d50c8c8f3939d1fb5679feffdb1b688"
+      }
+    },
+    {
+      "id": "commit-x/zero-zero/mut/pre/pq_root",
+      "op": "commit.x",
+      "calldata": "0x",
+      "pre": {
+        "pqRoot": "0x0000000000000000000000000000000000000000080000000000000000000000",
+        "salt": "0x0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x4f8c7ac53ffe61d910974d1f383825a88421bbf365551f86615f0df81b9f34ce"
+      }
+    },
+    {
+      "id": "commit-x/zero-zero/mut/pre/salt",
+      "op": "commit.x",
+      "calldata": "0x",
+      "pre": {
+        "pqRoot": "0x0000000000000000000000000000000000000000000000000000000000000000",
+        "salt": "0x0000000000000020000000000000000000000000000000000000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xe091565cb7b951e9f43e89a9d5fd8ac2fdd846546622c46e0f781a7fc2b45bee"
+      }
+    },
+    {
+      "id": "commit-x/zero-root",
+      "op": "commit.x",
+      "calldata": "0x",
+      "pre": {
+        "pqRoot": "0x0000000000000000000000000000000000000000000000000000000000000000",
+        "salt": "0xc37b8a056abbcf7733ce6e1dc220bf868159f8ee99baa3424762cd5341e8122f"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x6b8a46de21ba16e1b1babe6e9c255821b2764245bad2375f604c85ba72bc9411"
+      }
+    },
+    {
+      "id": "commit-x/zero-root/mut/pre/pq_root",
+      "op": "commit.x",
+      "calldata": "0x",
+      "pre": {
+        "pqRoot": "0x0000000000000000000002000000000000000000000000000000000000000000",
+        "salt": "0xc37b8a056abbcf7733ce6e1dc220bf868159f8ee99baa3424762cd5341e8122f"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xf544251e66421c39048a2fe41f3e6ed6e1cb35f34fcc66b4065748398fa2a181"
+      }
+    },
+    {
+      "id": "commit-x/zero-root/mut/pre/salt",
+      "op": "commit.x",
+      "calldata": "0x",
+      "pre": {
+        "pqRoot": "0x0000000000000000000000000000000000000000000000000000000000000000",
+        "salt": "0xc37b8a056abb4f7733ce6e1dc220bf868159f8ee99baa3424762cd5341e8122f"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xbba06ba8137ad20a46841d79a45b8e0f30460ae1f585a79eae12ee86ece2e11d"
+      }
+    },
+    {
+      "id": "commit-x/zero-salt",
+      "op": "commit.x",
+      "calldata": "0x",
+      "pre": {
+        "pqRoot": "0x5a8db4bc649e854b87ef78d8f9f68f57652dcb309602c37f74fa776f25e05c66",
+        "salt": "0x0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x0947b4db93cc38f7457db5caff88b93671e9197d0543229ac0ac90a47c56c642"
+      }
+    },
+    {
+      "id": "commit-x/zero-salt/mut/pre/pq_root",
+      "op": "commit.x",
+      "calldata": "0x",
+      "pre": {
+        "pqRoot": "0x5a8db4bc649e854b87ef78d8f9f68f57652dcbb09602c37f74fa776f25e05c66",
+        "salt": "0x0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x14cd8771f0fe2cbd9c3ec62f157dd9ce0be758c5ebc2d19dfec8ad8181beaa85"
+      }
+    },
+    {
+      "id": "commit-x/zero-salt/mut/pre/salt",
+      "op": "commit.x",
+      "calldata": "0x",
+      "pre": {
+        "pqRoot": "0x5a8db4bc649e854b87ef78d8f9f68f57652dcb309602c37f74fa776f25e05c66",
+        "salt": "0x0000000000000000000000000000000000000000080000000000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xb3df79184d0515f0b6ea99a5d71320a2d10fd257c8ea2e2b0162bbad757c1cf4"
+      }
+    },
+    {
+      "id": "commit-x/real-root",
+      "op": "commit.x",
+      "calldata": "0x",
+      "pre": {
+        "pqRoot": "0xd2eb759ff92748ac513e43d6cda79d7a98e951538db42b334cd62ff4d347e3ae",
+        "salt": "0x35b97a9d4963b0df8749a16e75e62b93b47dd9df99da78fbfeab6c1247407327"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xe19f6765ee650868dfa80b7fc3ac9d2d72e9c6277b1bf197cef97cc630097841"
+      }
+    },
+    {
+      "id": "commit-x/real-root/mut/pre/pq_root",
+      "op": "commit.x",
+      "calldata": "0x",
+      "pre": {
+        "pqRoot": "0xd2eb759ff92748ac513e43d6cda79d7a98e941538db42b334cd62ff4d347e3ae",
+        "salt": "0x35b97a9d4963b0df8749a16e75e62b93b47dd9df99da78fbfeab6c1247407327"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x9364b2222c3e1b378f14d4970b820e926c465e72449be31aa76cae5a0a180c5f"
+      }
+    },
+    {
+      "id": "commit-x/real-root/mut/pre/salt",
+      "op": "commit.x",
+      "calldata": "0x",
+      "pre": {
+        "pqRoot": "0xd2eb759ff92748ac513e43d6cda79d7a98e951538db42b334cd62ff4d347e3ae",
+        "salt": "0x35b97a9d4963b0df8749a16e75e62b93b47dd9df99da78fbfebb6c1247407327"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x9957df42f27196477e3e4a4228275537d020ee7c261d571551d2931416e75435"
+      }
+    },
+    {
+      "id": "commit-x/random-0",
+      "op": "commit.x",
+      "calldata": "0x",
+      "pre": {
+        "pqRoot": "0x9f2b17b1e6f74bd3ef5c699e6edf8ef651d37872d0704d1ddb1c403c61f432ca",
+        "salt": "0xeb5449824b395cf4b9f5d52e418c54334c817600bbd88b389e4c28b5d4a69c04"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x589b61eb3c10f49c4f846d62319d0b77e62f528a98061a4f9d250949ad91dd22"
+      }
+    },
+    {
+      "id": "commit-x/random-0/mut/pre/pq_root",
+      "op": "commit.x",
+      "calldata": "0x",
+      "pre": {
+        "pqRoot": "0x9f2b17b1e6f74bd3ef5c699e6edf8ef651d378f2d0704d1ddb1c403c61f432ca",
+        "salt": "0xeb5449824b395cf4b9f5d52e418c54334c817600bbd88b389e4c28b5d4a69c04"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xad4808031ae276e0961f2d8982ea118791850bf754430c6b9938ef949b7f56ad"
+      }
+    },
+    {
+      "id": "commit-x/random-0/mut/pre/salt",
+      "op": "commit.x",
+      "calldata": "0x",
+      "pre": {
+        "pqRoot": "0x9f2b17b1e6f74bd3ef5c699e6edf8ef651d37872d0704d1ddb1c403c61f432ca",
+        "salt": "0xeb5449824b795cf4b9f5d52e418c54334c817600bbd88b389e4c28b5d4a69c04"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xc2965d3311d3e3676f373ba3e533306d186e3aa7e4b03cc074ae30bd3923a1fd"
+      }
+    },
+    {
+      "id": "commit-x/random-1",
+      "op": "commit.x",
+      "calldata": "0x",
+      "pre": {
+        "pqRoot": "0xeee8f8afe47f1d56ad38ac6c764d3419771ee5df8b8e264f84c3fda3e25ac28b",
+        "salt": "0xfc3eee3cb6001d756b095e746bd1e7178f15b5dde707dae17bc604b6a74d7512"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xcd55a01ea6fabc900b42ead11328dc4d650b51f7e2fb7f09751188612ca55ea3"
+      }
+    },
+    {
+      "id": "commit-x/random-1/mut/pre/pq_root",
+      "op": "commit.x",
+      "calldata": "0x",
+      "pre": {
+        "pqRoot": "0xeee8f8afe47f1d56ad3aac6c764d3419771ee5df8b8e264f84c3fda3e25ac28b",
+        "salt": "0xfc3eee3cb6001d756b095e746bd1e7178f15b5dde707dae17bc604b6a74d7512"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x97e66b3e27049cf7a5485f3d98d9794ecc01f34bde6c460a5ebd959bee05278f"
+      }
+    },
+    {
+      "id": "commit-x/random-1/mut/pre/salt",
+      "op": "commit.x",
+      "calldata": "0x",
+      "pre": {
+        "pqRoot": "0xeee8f8afe47f1d56ad38ac6c764d3419771ee5df8b8e264f84c3fda3e25ac28b",
+        "salt": "0xec3eee3cb6001d756b095e746bd1e7178f15b5dde707dae17bc604b6a74d7512"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xcb94b2ec2bc49eca7ba42889f4afc37fb86cde037b6d53cc409f18feda1d3613"
+      }
+    },
+    {
+      "id": "commit-x/random-2",
+      "op": "commit.x",
+      "calldata": "0x",
+      "pre": {
+        "pqRoot": "0x0c01edcbc044bd963f52df0c56a0f604993f2e3eff30e57932c34b775810853d",
+        "salt": "0x7d32362f76802f8822eaebcf77d5966e898c443bbc2b5824c817609bbf565a8a"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x2ba42b79d6bb73a7734f9e6cee95179bddb70ed16ebd732a7a255d5c304a36e1"
+      }
+    },
+    {
+      "id": "commit-x/random-2/mut/pre/pq_root",
+      "op": "commit.x",
+      "calldata": "0x",
+      "pre": {
+        "pqRoot": "0x0c01edc9c044bd963f52df0c56a0f604993f2e3eff30e57932c34b775810853d",
+        "salt": "0x7d32362f76802f8822eaebcf77d5966e898c443bbc2b5824c817609bbf565a8a"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x9403e6506f28ad5ca63188f8e7002e9f129de6bb2140c56da77425190a47807b"
+      }
+    },
+    {
+      "id": "commit-x/random-2/mut/pre/salt",
+      "op": "commit.x",
+      "calldata": "0x",
+      "pre": {
+        "pqRoot": "0x0c01edcbc044bd963f52df0c56a0f604993f2e3eff30e57932c34b775810853d",
+        "salt": "0x7d32362f76802f88226aebcf77d5966e898c443bbc2b5824c817609bbf565a8a"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x42a8a1eb9e77700f9eebd001455928634114c37f1579dd4437ce845fb9816d30"
+      }
+    }
+  ]
+}

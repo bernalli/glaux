@@ -1,0 +1,4 @@
+# Paths exempt from the ORIGIN_NAME rule of scripts/tools/tree_scan.py: one
+# repository-relative path per line. Blank lines and lines that start with "#"
+# are ignored. No other rule has an exemption, and an entry that is not a
+# scanned file is a finding, so the list cannot go stale.

@@ -1,0 +1,407 @@
+{
+  "format": "glaux.vectors/1",
+  "op": "digest.birth",
+  "seed": "0x565041cc24642577",
+  "vectors": [
+    {
+      "id": "digest-birth/index0",
+      "op": "digest.birth",
+      "calldata": "0x",
+      "pre": {
+        "account": "0xc46d1c5df1a65120cf71eb7c7fcd4eeaf9c2e6f3",
+        "c": "0xc9effcbeed16ed275b0ce2f659037b431290af5ec68d6286e1af1ad50c635980",
+        "index": "0x0",
+        "subject": "0x8b80692e867e2c1a9f24f24f37172cd39451a29f888dc15f3a87ca329d3fa57a"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0x3a8011bd445d24495067b810cf65ce405e55f9732494ec1435c89c09faf83a65",
+        "value": "0x901f3da8564f4a0172f85130f05e29be64c81705471b9cbfcbc5c26503464cc7"
+      }
+    },
+    {
+      "id": "digest-birth/index0/mut/pre/account",
+      "op": "digest.birth",
+      "calldata": "0x",
+      "pre": {
+        "account": "0xc46d1c5df1a65120cf71eb7c7bcd4eeaf9c2e6f3",
+        "c": "0xc9effcbeed16ed275b0ce2f659037b431290af5ec68d6286e1af1ad50c635980",
+        "index": "0x0",
+        "subject": "0x8b80692e867e2c1a9f24f24f37172cd39451a29f888dc15f3a87ca329d3fa57a"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0x3a8011bd445d24495067b810cf65ce405e55f9732494ec1435c89c09faf83a65",
+        "value": "0x243f0f18909d390f5bb153d6597ac22150a2d39cc0f0fcc4982b07ae9aa999f1"
+      }
+    },
+    {
+      "id": "digest-birth/index0/mut/pre/c",
+      "op": "digest.birth",
+      "calldata": "0x",
+      "pre": {
+        "account": "0xc46d1c5df1a65120cf71eb7c7fcd4eeaf9c2e6f3",
+        "c": "0xc9effcbeed16ed275b0ce2f659237b431290af5ec68d6286e1af1ad50c635980",
+        "index": "0x0",
+        "subject": "0x8b80692e867e2c1a9f24f24f37172cd39451a29f888dc15f3a87ca329d3fa57a"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0x3c424f22c6a26aaa1eb13bd1b8f260d7b8b36cae0425f481d9abdac3a6f9a160",
+        "value": "0x90a533e37516326548d8b034373ad32fa0a9f4de2f6cf29911a0b977f4602a87"
+      }
+    },
+    {
+      "id": "digest-birth/index0/mut/pre/index",
+      "op": "digest.birth",
+      "calldata": "0x",
+      "pre": {
+        "account": "0xc46d1c5df1a65120cf71eb7c7fcd4eeaf9c2e6f3",
+        "c": "0xc9effcbeed16ed275b0ce2f659037b431290af5ec68d6286e1af1ad50c635980",
+        "index": "0x1",
+        "subject": "0x8b80692e867e2c1a9f24f24f37172cd39451a29f888dc15f3a87ca329d3fa57a"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0x51b9399c8c184c685fb4b8bcd97807cbfdc93ec20a3f21f5279b84750977025c",
+        "value": "0x2947164f54a1d53c6cf7a5fcf647173e896d2514a3b82140738f0bbd359c98f0"
+      }
+    },
+    {
+      "id": "digest-birth/index0/mut/pre/subject",
+      "op": "digest.birth",
+      "calldata": "0x",
+      "pre": {
+        "account": "0xc46d1c5df1a65120cf71eb7c7fcd4eeaf9c2e6f3",
+        "c": "0xc9effcbeed16ed275b0ce2f659037b431290af5ec68d6286e1af1ad50c635980",
+        "index": "0x0",
+        "subject": "0x8b80692e867e2c1a9f24f24f37072cd39451a29f888dc15f3a87ca329d3fa57a"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0x4aec170054ca070ab5ee015a5674a2eca7fafd079310331c33cc34122ff056b6",
+        "value": "0x839b97a40c398b5c3ec5253ca28c99abbdb9880d675118db4a96f8a2a37d0339"
+      }
+    },
+    {
+      "id": "digest-birth/index1",
+      "op": "digest.birth",
+      "calldata": "0x",
+      "pre": {
+        "account": "0x30dedf3685d988f965a978aa5df8a5d94d977316",
+        "c": "0xda21b92673b2ef6d0077e17978b79a74d71e84c8822d60d412396b28c11b6f19",
+        "index": "0x1",
+        "subject": "0x10bb7265a9e2a542bddf45f328fc7a2c7d286ae66b75adaff268db29a368491a"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0x8bb35b4f74d8f8515e0deeff42a282868df2526d72aa971572edc221cfbea7dc",
+        "value": "0x7d7e53cae89690835b254e7a6fa9f2f52c18568d69d2e011e7a4881bb3eeac89"
+      }
+    },
+    {
+      "id": "digest-birth/index1/mut/pre/account",
+      "op": "digest.birth",
+      "calldata": "0x",
+      "pre": {
+        "account": "0x30dedf2685d988f965a978aa5df8a5d94d977316",
+        "c": "0xda21b92673b2ef6d0077e17978b79a74d71e84c8822d60d412396b28c11b6f19",
+        "index": "0x1",
+        "subject": "0x10bb7265a9e2a542bddf45f328fc7a2c7d286ae66b75adaff268db29a368491a"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0x8bb35b4f74d8f8515e0deeff42a282868df2526d72aa971572edc221cfbea7dc",
+        "value": "0xc764f3cd9781cb60c797cd613f8de58923b529a4a9a8259d1a3b3af7b43b0a76"
+      }
+    },
+    {
+      "id": "digest-birth/index1/mut/pre/c",
+      "op": "digest.birth",
+      "calldata": "0x",
+      "pre": {
+        "account": "0x30dedf3685d988f965a978aa5df8a5d94d977316",
+        "c": "0xda21b92673b2ef6d0077e17978b79a74d71e84c8822d60d012396b28c11b6f19",
+        "index": "0x1",
+        "subject": "0x10bb7265a9e2a542bddf45f328fc7a2c7d286ae66b75adaff268db29a368491a"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0x8441edd68a6b578e1d946a6b5e7f857404e91dfbfb5614a400518f9bce2f4b0d",
+        "value": "0xbd6a72e6454a47f3d43ddaa27027ad4ff7f3b375a756b5af627dc3a96860ffa8"
+      }
+    },
+    {
+      "id": "digest-birth/index1/mut/pre/index",
+      "op": "digest.birth",
+      "calldata": "0x",
+      "pre": {
+        "account": "0x30dedf3685d988f965a978aa5df8a5d94d977316",
+        "c": "0xda21b92673b2ef6d0077e17978b79a74d71e84c8822d60d412396b28c11b6f19",
+        "index": "0x2",
+        "subject": "0x10bb7265a9e2a542bddf45f328fc7a2c7d286ae66b75adaff268db29a368491a"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0xd556af2fbde07226615c0f08156e20ff6614f837c585a9e17ed2ce5d7bebb9c7",
+        "value": "0x53194a925cbc758caa745f81bb7f93ac852497bf21c62ff7251de75f1e5d6353"
+      }
+    },
+    {
+      "id": "digest-birth/index1/mut/pre/subject",
+      "op": "digest.birth",
+      "calldata": "0x",
+      "pre": {
+        "account": "0x30dedf3685d988f965a978aa5df8a5d94d977316",
+        "c": "0xda21b92673b2ef6d0077e17978b79a74d71e84c8822d60d412396b28c11b6f19",
+        "index": "0x1",
+        "subject": "0x10ab7265a9e2a542bddf45f328fc7a2c7d286ae66b75adaff268db29a368491a"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0x145354c59711a763f88210983f0e8006d8f47ca0abf19ae49585360f5abd108a",
+        "value": "0xb4b5a2e0e67851b188fef0f6148fb88e46fa10e7420b5eecd85deb7370b4083c"
+      }
+    },
+    {
+      "id": "digest-birth/index2",
+      "op": "digest.birth",
+      "calldata": "0x",
+      "pre": {
+        "account": "0x077ad09a124f431a28d263d807dc49a67983e817",
+        "c": "0xf468e9eaed2084a5136a09f2b48002192326fb8626e4926581726427ca626d01",
+        "index": "0x2",
+        "subject": "0xc5402eeb6c33dca53eb2f0ceb4f1e564ba550b3a63ac76a26827c7d9fdc04472"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0x73d5d385c33c4793003111e87a94d7e8e3b56c9b492a5e4fdb7199a71204ff6c",
+        "value": "0xdd582c0b12979f39c01fec060881867898f8b24c1030c59d8034b7b7bc86d531"
+      }
+    },
+    {
+      "id": "digest-birth/index2/mut/pre/account",
+      "op": "digest.birth",
+      "calldata": "0x",
+      "pre": {
+        "account": "0x077ad09a124f431a28d263d807dc49a65983e817",
+        "c": "0xf468e9eaed2084a5136a09f2b48002192326fb8626e4926581726427ca626d01",
+        "index": "0x2",
+        "subject": "0xc5402eeb6c33dca53eb2f0ceb4f1e564ba550b3a63ac76a26827c7d9fdc04472"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0x73d5d385c33c4793003111e87a94d7e8e3b56c9b492a5e4fdb7199a71204ff6c",
+        "value": "0x072e5d9a493588689bc387d995948ca9f6d4667ab191f4485fabb951509d2326"
+      }
+    },
+    {
+      "id": "digest-birth/index2/mut/pre/c",
+      "op": "digest.birth",
+      "calldata": "0x",
+      "pre": {
+        "account": "0x077ad09a124f431a28d263d807dc49a67983e817",
+        "c": "0xf468e9eaed2084a5136a09f2b48002192326fb86a6e4926581726427ca626d01",
+        "index": "0x2",
+        "subject": "0xc5402eeb6c33dca53eb2f0ceb4f1e564ba550b3a63ac76a26827c7d9fdc04472"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0x021b10291dbf2b93d3c2ad4708d662360c909924fa764374a41dc591d512013d",
+        "value": "0x4bfa15376a0205fb8429e7d33d47cd548f12cf3037da8ca87018889cf03e8d25"
+      }
+    },
+    {
+      "id": "digest-birth/index2/mut/pre/index",
+      "op": "digest.birth",
+      "calldata": "0x",
+      "pre": {
+        "account": "0x077ad09a124f431a28d263d807dc49a67983e817",
+        "c": "0xf468e9eaed2084a5136a09f2b48002192326fb8626e4926581726427ca626d01",
+        "index": "0x3",
+        "subject": "0xc5402eeb6c33dca53eb2f0ceb4f1e564ba550b3a63ac76a26827c7d9fdc04472"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0x62dc6f99d6dfa987650d6182092472809c982e0736784cf1b60fadd4ce61c470",
+        "value": "0xa7ce8dbe526bef772231540641e49c4490e93c073d5e3900a7864a6cafc6fb4d"
+      }
+    },
+    {
+      "id": "digest-birth/index2/mut/pre/subject",
+      "op": "digest.birth",
+      "calldata": "0x",
+      "pre": {
+        "account": "0x077ad09a124f431a28d263d807dc49a67983e817",
+        "c": "0xf468e9eaed2084a5136a09f2b48002192326fb8626e4926581726427ca626d01",
+        "index": "0x2",
+        "subject": "0xc5402e6b6c33dca53eb2f0ceb4f1e564ba550b3a63ac76a26827c7d9fdc04472"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0xcfdf0e06e5341787388c155045ac048bde5b109f22115fb8c3f8629ec39de7e6",
+        "value": "0x8bb434876643d929799fe0fa8b3b7ab475e088aae684d9a37b6fc30b4ae78117"
+      }
+    },
+    {
+      "id": "digest-birth/index3",
+      "op": "digest.birth",
+      "calldata": "0x",
+      "pre": {
+        "account": "0xb4178512145b0c90639e9af2b950710289e1404f",
+        "c": "0xafa813d120c182ae9815b2200154c0907d8a6278cfe438e34eebb039797b662e",
+        "index": "0x3",
+        "subject": "0x0fbfa8e9ed4fb7a74da8141937c2c5bd409dc6c5b6564dd31eb6bb5d7d7472da"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0x53b4fb91b9fe73c1f02375f4c37fd1f8e853f0e1c5c0dd09ba192d426ffe4a3a",
+        "value": "0xedc8c2021e9ebe50802fb1fd1919c42e291495a9a109d2a565c325877394c790"
+      }
+    },
+    {
+      "id": "digest-birth/index3/mut/pre/account",
+      "op": "digest.birth",
+      "calldata": "0x",
+      "pre": {
+        "account": "0xb4178516145b0c90639e9af2b950710289e1404f",
+        "c": "0xafa813d120c182ae9815b2200154c0907d8a6278cfe438e34eebb039797b662e",
+        "index": "0x3",
+        "subject": "0x0fbfa8e9ed4fb7a74da8141937c2c5bd409dc6c5b6564dd31eb6bb5d7d7472da"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0x53b4fb91b9fe73c1f02375f4c37fd1f8e853f0e1c5c0dd09ba192d426ffe4a3a",
+        "value": "0xefbd076887fae579d7010e5597b78e4119a0b2d9019bc24319141cb318863275"
+      }
+    },
+    {
+      "id": "digest-birth/index3/mut/pre/c",
+      "op": "digest.birth",
+      "calldata": "0x",
+      "pre": {
+        "account": "0xb4178512145b0c90639e9af2b950710289e1404f",
+        "c": "0xafa813d120c182ae9815b2200154c0907d8a6678cfe438e34eebb039797b662e",
+        "index": "0x3",
+        "subject": "0x0fbfa8e9ed4fb7a74da8141937c2c5bd409dc6c5b6564dd31eb6bb5d7d7472da"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0xb4f56f8d21cc19560704084ba092c768fe8f4f9c52dc4c9da585dc1cd464346c",
+        "value": "0xbb96ad1aeb50fec700d9027b4fb95152435adeff7b1c28da3c2ac8752476106e"
+      }
+    },
+    {
+      "id": "digest-birth/index3/mut/pre/index",
+      "op": "digest.birth",
+      "calldata": "0x",
+      "pre": {
+        "account": "0xb4178512145b0c90639e9af2b950710289e1404f",
+        "c": "0xafa813d120c182ae9815b2200154c0907d8a6278cfe438e34eebb039797b662e",
+        "index": "0x4",
+        "subject": "0x0fbfa8e9ed4fb7a74da8141937c2c5bd409dc6c5b6564dd31eb6bb5d7d7472da"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0xf4f5a31dc895fc2a298d61e46c12f9260d2f7949ffe146a43719fc463ab47913",
+        "value": "0xaefbc77b50168c2173ff5c9fe8de3f72680dc22455bc9174ac81a8fea8ea43f1"
+      }
+    },
+    {
+      "id": "digest-birth/index3/mut/pre/subject",
+      "op": "digest.birth",
+      "calldata": "0x",
+      "pre": {
+        "account": "0xb4178512145b0c90639e9af2b950710289e1404f",
+        "c": "0xafa813d120c182ae9815b2200154c0907d8a6278cfe438e34eebb039797b662e",
+        "index": "0x3",
+        "subject": "0x0fbfa8e9ed4fb7a74da8141937c2c5bd409dc6c5b6564dd31eb63b5d7d7472da"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0x9e26d85b30610840d4ff9d3af2b8bf7878c9329af4782d28d976ebe16e0b77a5",
+        "value": "0xe917e8486278b5d0f4a2dc6d20a2d0c391a934e19e4df8542b9fe9becd1d1f24"
+      }
+    },
+    {
+      "id": "digest-birth/index255",
+      "op": "digest.birth",
+      "calldata": "0x",
+      "pre": {
+        "account": "0x11e8d2207fe2dabbfbf9e7f21c81e514a60d1798",
+        "c": "0x955a70e5137fe8cb8bdc3dbe88dc75ffc96813c10ea74e8aa121db5623d5784d",
+        "index": "0xff",
+        "subject": "0x9c740a7214952061a0ff28d1ff0c211837c6f3cc59b41855940c3427af2fea1e"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0xfa7ab78c40327a54db9c363ee69691237c8a7615a44315c1f63e7ce8248e23bd",
+        "value": "0x2590171ed21b1881955de07a89f43452b6013263a8bcc5acc319c94644ec434a"
+      }
+    },
+    {
+      "id": "digest-birth/index255/mut/pre/account",
+      "op": "digest.birth",
+      "calldata": "0x",
+      "pre": {
+        "account": "0x11e8d2207fe2dabbfbf9e7f21c81e514ae0d1798",
+        "c": "0x955a70e5137fe8cb8bdc3dbe88dc75ffc96813c10ea74e8aa121db5623d5784d",
+        "index": "0xff",
+        "subject": "0x9c740a7214952061a0ff28d1ff0c211837c6f3cc59b41855940c3427af2fea1e"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0xfa7ab78c40327a54db9c363ee69691237c8a7615a44315c1f63e7ce8248e23bd",
+        "value": "0x9c8fdd4d01c64de82512058ef2ab8c6c7521e53a8bb1e7d2005bae33b3e5c284"
+      }
+    },
+    {
+      "id": "digest-birth/index255/mut/pre/c",
+      "op": "digest.birth",
+      "calldata": "0x",
+      "pre": {
+        "account": "0x11e8d2207fe2dabbfbf9e7f21c81e514a60d1798",
+        "c": "0x955a70e5127fe8cb8bdc3dbe88dc75ffc96813c10ea74e8aa121db5623d5784d",
+        "index": "0xff",
+        "subject": "0x9c740a7214952061a0ff28d1ff0c211837c6f3cc59b41855940c3427af2fea1e"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0x4b053d78defd605bc1d02a3a958a0cd9e21256d2735cb24f53a268ae59e56a76",
+        "value": "0xc1df9b67fd588ca7bb5bc85d8595722be6ef1bc99cf39daab777d5a1b7634b18"
+      }
+    },
+    {
+      "id": "digest-birth/index255/mut/pre/index",
+      "op": "digest.birth",
+      "calldata": "0x",
+      "pre": {
+        "account": "0x11e8d2207fe2dabbfbf9e7f21c81e514a60d1798",
+        "c": "0x955a70e5137fe8cb8bdc3dbe88dc75ffc96813c10ea74e8aa121db5623d5784d",
+        "index": "0x0",
+        "subject": "0x9c740a7214952061a0ff28d1ff0c211837c6f3cc59b41855940c3427af2fea1e"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0xdacb590e2b4faa6413d04ea5d4a98f45e4dff0a8d8627de2b217c5aabe6aa447",
+        "value": "0x39793703c9a53aa45ac8e2798a8dc3754e0a5094156cc02d6799cd919d7c06cd"
+      }
+    },
+    {
+      "id": "digest-birth/index255/mut/pre/subject",
+      "op": "digest.birth",
+      "calldata": "0x",
+      "pre": {
+        "account": "0x11e8d2207fe2dabbfbf9e7f21c81e514a60d1798",
+        "c": "0x955a70e5137fe8cb8bdc3dbe88dc75ffc96813c10ea74e8aa121db5623d5784d",
+        "index": "0xff",
+        "subject": "0x9c740a7214952061a0ff28d1ff0c211837c6f3cc49b41855940c3427af2fea1e"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0xee85bd6f6bc2353e1cc56c061ddefcc178877fb6e5d1f1fca9b66e7a9b06a722",
+        "value": "0xfc75d96e9700ad024f2882c1f362e3f28c5c1189b748cc94a1b5b67c3d9b32fb"
+      }
+    }
+  ]
+}

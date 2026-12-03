@@ -1,0 +1,163 @@
+{
+  "format": "glaux.vectors/1",
+  "op": "commit.initHash",
+  "seed": "0xf603ef26e04b939",
+  "vectors": [
+    {
+      "id": "commit-inithash/zero",
+      "op": "commit.initHash",
+      "calldata": "0x",
+      "pre": {
+        "impl": "0x0000000000000000000000000000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x58ec0fd402b18699e6b36778b3fd2cb7cc7f02a7c9afcd1fd0d844efa5ae25f4",
+        "initCode": "0x3d603480600a3d3981f33615603257363d3d373d3d3d363d7300000000000000000000000000000000000000005af43d82803e903d91603057fd5bf35b00"
+      }
+    },
+    {
+      "id": "commit-inithash/zero/mut/pre/impl",
+      "op": "commit.initHash",
+      "calldata": "0x",
+      "pre": {
+        "impl": "0x0000000000000004000000000000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x4f5d77dc216a4da05c3b643d7dd2c993c6636ba3e1a6269e3527fa1c0764508f",
+        "initCode": "0x3d603480600a3d3981f33615603257363d3d373d3d3d363d7300000000000000040000000000000000000000005af43d82803e903d91603057fd5bf35b00"
+      }
+    },
+    {
+      "id": "commit-inithash/ones",
+      "op": "commit.initHash",
+      "calldata": "0x",
+      "pre": {
+        "impl": "0xffffffffffffffffffffffffffffffffffffffff"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x7b5f4287bf5e7f35c2b567307ee3a87bdbdcec9ab795db5def063e2efc3a7bb8",
+        "initCode": "0x3d603480600a3d3981f33615603257363d3d373d3d3d363d73ffffffffffffffffffffffffffffffffffffffff5af43d82803e903d91603057fd5bf35b00"
+      }
+    },
+    {
+      "id": "commit-inithash/ones/mut/pre/impl",
+      "op": "commit.initHash",
+      "calldata": "0x",
+      "pre": {
+        "impl": "0xffffffffbfffffffffffffffffffffffffffffff"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x7b7c641bea84baef25bcf38f445e1bca9533a630f3681ba8a4c12106fb1bc0e6",
+        "initCode": "0x3d603480600a3d3981f33615603257363d3d373d3d3d363d73ffffffffbfffffffffffffffffffffffffffffff5af43d82803e903d91603057fd5bf35b00"
+      }
+    },
+    {
+      "id": "commit-inithash/entrypoint",
+      "op": "commit.initHash",
+      "calldata": "0x",
+      "pre": {
+        "impl": "0x0000000071727de22e5e9d8baf0edac6f37da032"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x4b471b0213f549aa9043763e88ac7f08759d54b6cbb707b4c43a7357129154e3",
+        "initCode": "0x3d603480600a3d3981f33615603257363d3d373d3d3d363d730000000071727de22e5e9d8baf0edac6f37da0325af43d82803e903d91603057fd5bf35b00"
+      }
+    },
+    {
+      "id": "commit-inithash/entrypoint/mut/pre/impl",
+      "op": "commit.initHash",
+      "calldata": "0x",
+      "pre": {
+        "impl": "0x0000000071727df22e5e9d8baf0edac6f37da032"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x7e98019b58615e0ffc4ee5308834a49ac109850f77c77fda8fd1efe4a344b753",
+        "initCode": "0x3d603480600a3d3981f33615603257363d3d373d3d3d363d730000000071727df22e5e9d8baf0edac6f37da0325af43d82803e903d91603057fd5bf35b00"
+      }
+    },
+    {
+      "id": "commit-inithash/random-0",
+      "op": "commit.initHash",
+      "calldata": "0x",
+      "pre": {
+        "impl": "0x9f3aa86b98d5e13ca8ee624157e85454f0f9970a"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x93ef859be878674923e046541d28c28138e2977781561bad4446982f9665f440",
+        "initCode": "0x3d603480600a3d3981f33615603257363d3d373d3d3d363d739f3aa86b98d5e13ca8ee624157e85454f0f9970a5af43d82803e903d91603057fd5bf35b00"
+      }
+    },
+    {
+      "id": "commit-inithash/random-0/mut/pre/impl",
+      "op": "commit.initHash",
+      "calldata": "0x",
+      "pre": {
+        "impl": "0x9f3aa86b98d5e13ca8ee624153e85454f0f9970a"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x1ed33c11d4dbb636cb57da498b5df954c0d45e3430560991e23c38ed8ff1a012",
+        "initCode": "0x3d603480600a3d3981f33615603257363d3d373d3d3d363d739f3aa86b98d5e13ca8ee624153e85454f0f9970a5af43d82803e903d91603057fd5bf35b00"
+      }
+    },
+    {
+      "id": "commit-inithash/random-1",
+      "op": "commit.initHash",
+      "calldata": "0x",
+      "pre": {
+        "impl": "0xf344e208c8cf8d4618eb3ab443fda2fb69e554ce"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x8e92ba6f5ffd517fda5f48d3eba11fb509bc028780ef463f8967cea9d754388d",
+        "initCode": "0x3d603480600a3d3981f33615603257363d3d373d3d3d363d73f344e208c8cf8d4618eb3ab443fda2fb69e554ce5af43d82803e903d91603057fd5bf35b00"
+      }
+    },
+    {
+      "id": "commit-inithash/random-1/mut/pre/impl",
+      "op": "commit.initHash",
+      "calldata": "0x",
+      "pre": {
+        "impl": "0xf344e308c8cf8d4618eb3ab443fda2fb69e554ce"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x226ebea7b9507b33136e3b32fe655a87c5feb38d81bb95b990dea9e90cd8fdde",
+        "initCode": "0x3d603480600a3d3981f33615603257363d3d373d3d3d363d73f344e308c8cf8d4618eb3ab443fda2fb69e554ce5af43d82803e903d91603057fd5bf35b00"
+      }
+    },
+    {
+      "id": "commit-inithash/random-2",
+      "op": "commit.initHash",
+      "calldata": "0x",
+      "pre": {
+        "impl": "0x2a08a1397d3b0c48192d06458e5b875d0bc87291"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x2f65df5ee359ba31fb3c8dcbe72f3d170a0b56883285e815bac365c4fd96ac42",
+        "initCode": "0x3d603480600a3d3981f33615603257363d3d373d3d3d363d732a08a1397d3b0c48192d06458e5b875d0bc872915af43d82803e903d91603057fd5bf35b00"
+      }
+    },
+    {
+      "id": "commit-inithash/random-2/mut/pre/impl",
+      "op": "commit.initHash",
+      "calldata": "0x",
+      "pre": {
+        "impl": "0x2a08a1397d3f0c48192d06458e5b875d0bc87291"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x70f069b9bfa4bc214b98e8d0b582390d5ff6a95b441c0b41ef6df87ea87f4e40",
+        "initCode": "0x3d603480600a3d3981f33615603257363d3d373d3d3d363d732a08a1397d3f0c48192d06458e5b875d0bc872915af43d82803e903d91603057fd5bf35b00"
+      }
+    }
+  ]
+}

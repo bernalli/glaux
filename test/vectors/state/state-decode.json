@@ -1,0 +1,887 @@
+{
+  "format": "glaux.vectors/1",
+  "op": "state.decode",
+  "seed": "0xa073961665ec6088",
+  "vectors": [
+    {
+      "id": "state-decode/zero",
+      "op": "state.decode",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "nonce": "0x0",
+        "updateNonce": "0x0",
+        "modePq": false,
+        "lock": false,
+        "rotated": false,
+        "upgraded": false,
+        "anchored": false,
+        "reserved": "0x0",
+        "commitmentHigh": "0x0"
+      }
+    },
+    {
+      "id": "state-decode/zero/mut/pre/st",
+      "op": "state.decode",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x1"
+      },
+      "ctx": {},
+      "expected": {
+        "nonce": "0x1",
+        "updateNonce": "0x0",
+        "modePq": false,
+        "lock": false,
+        "rotated": false,
+        "upgraded": false,
+        "anchored": false,
+        "reserved": "0x0",
+        "commitmentHigh": "0x0"
+      }
+    },
+    {
+      "id": "state-decode/max",
+      "op": "state.decode",
+      "calldata": "0x",
+      "pre": {
+        "st": "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+      },
+      "ctx": {},
+      "expected": {
+        "nonce": "0xffffffffff",
+        "updateNonce": "0xffff",
+        "modePq": true,
+        "lock": true,
+        "rotated": true,
+        "upgraded": true,
+        "anchored": true,
+        "reserved": "0x7",
+        "commitmentHigh": "0xffffffffffffffffffffffffffffffffffffffffffffffff"
+      }
+    },
+    {
+      "id": "state-decode/max/mut/pre/st",
+      "op": "state.decode",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "nonce": "0x0",
+        "updateNonce": "0x0",
+        "modePq": false,
+        "lock": false,
+        "rotated": false,
+        "upgraded": false,
+        "anchored": false,
+        "reserved": "0x0",
+        "commitmentHigh": "0x0"
+      }
+    },
+    {
+      "id": "state-decode/nonce-max",
+      "op": "state.decode",
+      "calldata": "0x",
+      "pre": {
+        "st": "0xffffffffff"
+      },
+      "ctx": {},
+      "expected": {
+        "nonce": "0xffffffffff",
+        "updateNonce": "0x0",
+        "modePq": false,
+        "lock": false,
+        "rotated": false,
+        "upgraded": false,
+        "anchored": false,
+        "reserved": "0x0",
+        "commitmentHigh": "0x0"
+      }
+    },
+    {
+      "id": "state-decode/nonce-max/mut/pre/st",
+      "op": "state.decode",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x10000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "nonce": "0x0",
+        "updateNonce": "0x1",
+        "modePq": false,
+        "lock": false,
+        "rotated": false,
+        "upgraded": false,
+        "anchored": false,
+        "reserved": "0x0",
+        "commitmentHigh": "0x0"
+      }
+    },
+    {
+      "id": "state-decode/update-nonce-max",
+      "op": "state.decode",
+      "calldata": "0x",
+      "pre": {
+        "st": "0xffff0000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "nonce": "0x0",
+        "updateNonce": "0xffff",
+        "modePq": false,
+        "lock": false,
+        "rotated": false,
+        "upgraded": false,
+        "anchored": false,
+        "reserved": "0x0",
+        "commitmentHigh": "0x0"
+      }
+    },
+    {
+      "id": "state-decode/update-nonce-max/mut/pre/st",
+      "op": "state.decode",
+      "calldata": "0x",
+      "pre": {
+        "st": "0xffff0000000001"
+      },
+      "ctx": {},
+      "expected": {
+        "nonce": "0x1",
+        "updateNonce": "0xffff",
+        "modePq": false,
+        "lock": false,
+        "rotated": false,
+        "upgraded": false,
+        "anchored": false,
+        "reserved": "0x0",
+        "commitmentHigh": "0x0"
+      }
+    },
+    {
+      "id": "state-decode/bit0",
+      "op": "state.decode",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x1"
+      },
+      "ctx": {},
+      "expected": {
+        "nonce": "0x1",
+        "updateNonce": "0x0",
+        "modePq": false,
+        "lock": false,
+        "rotated": false,
+        "upgraded": false,
+        "anchored": false,
+        "reserved": "0x0",
+        "commitmentHigh": "0x0"
+      }
+    },
+    {
+      "id": "state-decode/bit0/mut/pre/st",
+      "op": "state.decode",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "nonce": "0x2",
+        "updateNonce": "0x0",
+        "modePq": false,
+        "lock": false,
+        "rotated": false,
+        "upgraded": false,
+        "anchored": false,
+        "reserved": "0x0",
+        "commitmentHigh": "0x0"
+      }
+    },
+    {
+      "id": "state-decode/bit39",
+      "op": "state.decode",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x8000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "nonce": "0x8000000000",
+        "updateNonce": "0x0",
+        "modePq": false,
+        "lock": false,
+        "rotated": false,
+        "upgraded": false,
+        "anchored": false,
+        "reserved": "0x0",
+        "commitmentHigh": "0x0"
+      }
+    },
+    {
+      "id": "state-decode/bit39/mut/pre/st",
+      "op": "state.decode",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x8000000001"
+      },
+      "ctx": {},
+      "expected": {
+        "nonce": "0x8000000001",
+        "updateNonce": "0x0",
+        "modePq": false,
+        "lock": false,
+        "rotated": false,
+        "upgraded": false,
+        "anchored": false,
+        "reserved": "0x0",
+        "commitmentHigh": "0x0"
+      }
+    },
+    {
+      "id": "state-decode/bit40",
+      "op": "state.decode",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x10000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "nonce": "0x0",
+        "updateNonce": "0x1",
+        "modePq": false,
+        "lock": false,
+        "rotated": false,
+        "upgraded": false,
+        "anchored": false,
+        "reserved": "0x0",
+        "commitmentHigh": "0x0"
+      }
+    },
+    {
+      "id": "state-decode/bit40/mut/pre/st",
+      "op": "state.decode",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x10000000001"
+      },
+      "ctx": {},
+      "expected": {
+        "nonce": "0x1",
+        "updateNonce": "0x1",
+        "modePq": false,
+        "lock": false,
+        "rotated": false,
+        "upgraded": false,
+        "anchored": false,
+        "reserved": "0x0",
+        "commitmentHigh": "0x0"
+      }
+    },
+    {
+      "id": "state-decode/bit55",
+      "op": "state.decode",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x80000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "nonce": "0x0",
+        "updateNonce": "0x8000",
+        "modePq": false,
+        "lock": false,
+        "rotated": false,
+        "upgraded": false,
+        "anchored": false,
+        "reserved": "0x0",
+        "commitmentHigh": "0x0"
+      }
+    },
+    {
+      "id": "state-decode/bit55/mut/pre/st",
+      "op": "state.decode",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x80000000000001"
+      },
+      "ctx": {},
+      "expected": {
+        "nonce": "0x1",
+        "updateNonce": "0x8000",
+        "modePq": false,
+        "lock": false,
+        "rotated": false,
+        "upgraded": false,
+        "anchored": false,
+        "reserved": "0x0",
+        "commitmentHigh": "0x0"
+      }
+    },
+    {
+      "id": "state-decode/bit56",
+      "op": "state.decode",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x100000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "nonce": "0x0",
+        "updateNonce": "0x0",
+        "modePq": true,
+        "lock": false,
+        "rotated": false,
+        "upgraded": false,
+        "anchored": false,
+        "reserved": "0x0",
+        "commitmentHigh": "0x0"
+      }
+    },
+    {
+      "id": "state-decode/bit56/mut/pre/st",
+      "op": "state.decode",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x100000000000001"
+      },
+      "ctx": {},
+      "expected": {
+        "nonce": "0x1",
+        "updateNonce": "0x0",
+        "modePq": true,
+        "lock": false,
+        "rotated": false,
+        "upgraded": false,
+        "anchored": false,
+        "reserved": "0x0",
+        "commitmentHigh": "0x0"
+      }
+    },
+    {
+      "id": "state-decode/bit57",
+      "op": "state.decode",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x200000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "nonce": "0x0",
+        "updateNonce": "0x0",
+        "modePq": false,
+        "lock": true,
+        "rotated": false,
+        "upgraded": false,
+        "anchored": false,
+        "reserved": "0x0",
+        "commitmentHigh": "0x0"
+      }
+    },
+    {
+      "id": "state-decode/bit57/mut/pre/st",
+      "op": "state.decode",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x200000000000001"
+      },
+      "ctx": {},
+      "expected": {
+        "nonce": "0x1",
+        "updateNonce": "0x0",
+        "modePq": false,
+        "lock": true,
+        "rotated": false,
+        "upgraded": false,
+        "anchored": false,
+        "reserved": "0x0",
+        "commitmentHigh": "0x0"
+      }
+    },
+    {
+      "id": "state-decode/bit58",
+      "op": "state.decode",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x400000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "nonce": "0x0",
+        "updateNonce": "0x0",
+        "modePq": false,
+        "lock": false,
+        "rotated": true,
+        "upgraded": false,
+        "anchored": false,
+        "reserved": "0x0",
+        "commitmentHigh": "0x0"
+      }
+    },
+    {
+      "id": "state-decode/bit58/mut/pre/st",
+      "op": "state.decode",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x400000000000001"
+      },
+      "ctx": {},
+      "expected": {
+        "nonce": "0x1",
+        "updateNonce": "0x0",
+        "modePq": false,
+        "lock": false,
+        "rotated": true,
+        "upgraded": false,
+        "anchored": false,
+        "reserved": "0x0",
+        "commitmentHigh": "0x0"
+      }
+    },
+    {
+      "id": "state-decode/bit59",
+      "op": "state.decode",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x800000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "nonce": "0x0",
+        "updateNonce": "0x0",
+        "modePq": false,
+        "lock": false,
+        "rotated": false,
+        "upgraded": true,
+        "anchored": false,
+        "reserved": "0x0",
+        "commitmentHigh": "0x0"
+      }
+    },
+    {
+      "id": "state-decode/bit59/mut/pre/st",
+      "op": "state.decode",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x800000000000001"
+      },
+      "ctx": {},
+      "expected": {
+        "nonce": "0x1",
+        "updateNonce": "0x0",
+        "modePq": false,
+        "lock": false,
+        "rotated": false,
+        "upgraded": true,
+        "anchored": false,
+        "reserved": "0x0",
+        "commitmentHigh": "0x0"
+      }
+    },
+    {
+      "id": "state-decode/bit60",
+      "op": "state.decode",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x1000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "nonce": "0x0",
+        "updateNonce": "0x0",
+        "modePq": false,
+        "lock": false,
+        "rotated": false,
+        "upgraded": false,
+        "anchored": true,
+        "reserved": "0x0",
+        "commitmentHigh": "0x0"
+      }
+    },
+    {
+      "id": "state-decode/bit60/mut/pre/st",
+      "op": "state.decode",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x1000000000000001"
+      },
+      "ctx": {},
+      "expected": {
+        "nonce": "0x1",
+        "updateNonce": "0x0",
+        "modePq": false,
+        "lock": false,
+        "rotated": false,
+        "upgraded": false,
+        "anchored": true,
+        "reserved": "0x0",
+        "commitmentHigh": "0x0"
+      }
+    },
+    {
+      "id": "state-decode/bit61",
+      "op": "state.decode",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x2000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "nonce": "0x0",
+        "updateNonce": "0x0",
+        "modePq": false,
+        "lock": false,
+        "rotated": false,
+        "upgraded": false,
+        "anchored": false,
+        "reserved": "0x1",
+        "commitmentHigh": "0x0"
+      }
+    },
+    {
+      "id": "state-decode/bit61/mut/pre/st",
+      "op": "state.decode",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x2000000000000001"
+      },
+      "ctx": {},
+      "expected": {
+        "nonce": "0x1",
+        "updateNonce": "0x0",
+        "modePq": false,
+        "lock": false,
+        "rotated": false,
+        "upgraded": false,
+        "anchored": false,
+        "reserved": "0x1",
+        "commitmentHigh": "0x0"
+      }
+    },
+    {
+      "id": "state-decode/bit62",
+      "op": "state.decode",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x4000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "nonce": "0x0",
+        "updateNonce": "0x0",
+        "modePq": false,
+        "lock": false,
+        "rotated": false,
+        "upgraded": false,
+        "anchored": false,
+        "reserved": "0x2",
+        "commitmentHigh": "0x0"
+      }
+    },
+    {
+      "id": "state-decode/bit62/mut/pre/st",
+      "op": "state.decode",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x4000000000000001"
+      },
+      "ctx": {},
+      "expected": {
+        "nonce": "0x1",
+        "updateNonce": "0x0",
+        "modePq": false,
+        "lock": false,
+        "rotated": false,
+        "upgraded": false,
+        "anchored": false,
+        "reserved": "0x2",
+        "commitmentHigh": "0x0"
+      }
+    },
+    {
+      "id": "state-decode/bit63",
+      "op": "state.decode",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x8000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "nonce": "0x0",
+        "updateNonce": "0x0",
+        "modePq": false,
+        "lock": false,
+        "rotated": false,
+        "upgraded": false,
+        "anchored": false,
+        "reserved": "0x4",
+        "commitmentHigh": "0x0"
+      }
+    },
+    {
+      "id": "state-decode/bit63/mut/pre/st",
+      "op": "state.decode",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x8000000000000001"
+      },
+      "ctx": {},
+      "expected": {
+        "nonce": "0x1",
+        "updateNonce": "0x0",
+        "modePq": false,
+        "lock": false,
+        "rotated": false,
+        "upgraded": false,
+        "anchored": false,
+        "reserved": "0x4",
+        "commitmentHigh": "0x0"
+      }
+    },
+    {
+      "id": "state-decode/bit64",
+      "op": "state.decode",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x10000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "nonce": "0x0",
+        "updateNonce": "0x0",
+        "modePq": false,
+        "lock": false,
+        "rotated": false,
+        "upgraded": false,
+        "anchored": false,
+        "reserved": "0x0",
+        "commitmentHigh": "0x1"
+      }
+    },
+    {
+      "id": "state-decode/bit64/mut/pre/st",
+      "op": "state.decode",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x10000000000000001"
+      },
+      "ctx": {},
+      "expected": {
+        "nonce": "0x1",
+        "updateNonce": "0x0",
+        "modePq": false,
+        "lock": false,
+        "rotated": false,
+        "upgraded": false,
+        "anchored": false,
+        "reserved": "0x0",
+        "commitmentHigh": "0x1"
+      }
+    },
+    {
+      "id": "state-decode/bit255",
+      "op": "state.decode",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x8000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "nonce": "0x0",
+        "updateNonce": "0x0",
+        "modePq": false,
+        "lock": false,
+        "rotated": false,
+        "upgraded": false,
+        "anchored": false,
+        "reserved": "0x0",
+        "commitmentHigh": "0x800000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "id": "state-decode/bit255/mut/pre/st",
+      "op": "state.decode",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x8000000000000000000000000000000000000000000000000000000000000001"
+      },
+      "ctx": {},
+      "expected": {
+        "nonce": "0x1",
+        "updateNonce": "0x0",
+        "modePq": false,
+        "lock": false,
+        "rotated": false,
+        "upgraded": false,
+        "anchored": false,
+        "reserved": "0x0",
+        "commitmentHigh": "0x800000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "id": "state-decode/random-0",
+      "op": "state.decode",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x58f65edfde463fa57d292692e6fe5388a22ac16eb133bfac6e81336a35cc41fc"
+      },
+      "ctx": {},
+      "expected": {
+        "nonce": "0x6a35cc41fc",
+        "updateNonce": "0x8133",
+        "modePq": false,
+        "lock": true,
+        "rotated": true,
+        "upgraded": true,
+        "anchored": false,
+        "reserved": "0x3",
+        "commitmentHigh": "0x58f65edfde463fa57d292692e6fe5388a22ac16eb133bfac"
+      }
+    },
+    {
+      "id": "state-decode/random-0/mut/pre/st",
+      "op": "state.decode",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x58f65edfde463fa57d292692e6fe5388a22ac16eb133bfac6e81336a35cc41fd"
+      },
+      "ctx": {},
+      "expected": {
+        "nonce": "0x6a35cc41fd",
+        "updateNonce": "0x8133",
+        "modePq": false,
+        "lock": true,
+        "rotated": true,
+        "upgraded": true,
+        "anchored": false,
+        "reserved": "0x3",
+        "commitmentHigh": "0x58f65edfde463fa57d292692e6fe5388a22ac16eb133bfac"
+      }
+    },
+    {
+      "id": "state-decode/random-1",
+      "op": "state.decode",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x1a80cb41e747be2cc71bcb067c2ccc5a1d592948db0dce46a1a5c660cab91fbb"
+      },
+      "ctx": {},
+      "expected": {
+        "nonce": "0x60cab91fbb",
+        "updateNonce": "0xa5c6",
+        "modePq": true,
+        "lock": false,
+        "rotated": false,
+        "upgraded": false,
+        "anchored": false,
+        "reserved": "0x5",
+        "commitmentHigh": "0x1a80cb41e747be2cc71bcb067c2ccc5a1d592948db0dce46"
+      }
+    },
+    {
+      "id": "state-decode/random-1/mut/pre/st",
+      "op": "state.decode",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x1a80cb41e747be2cc71bcb067c2ccc5a1d592948db0dce46a1a5c660cab91fbc"
+      },
+      "ctx": {},
+      "expected": {
+        "nonce": "0x60cab91fbc",
+        "updateNonce": "0xa5c6",
+        "modePq": true,
+        "lock": false,
+        "rotated": false,
+        "upgraded": false,
+        "anchored": false,
+        "reserved": "0x5",
+        "commitmentHigh": "0x1a80cb41e747be2cc71bcb067c2ccc5a1d592948db0dce46"
+      }
+    },
+    {
+      "id": "state-decode/random-2",
+      "op": "state.decode",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x6d5db1f2926b217504720d1e6910db6cce7c128baef57aa3fdeaa9bf63a54eb"
+      },
+      "ctx": {},
+      "expected": {
+        "nonce": "0x9bf63a54eb",
+        "updateNonce": "0xdeaa",
+        "modePq": true,
+        "lock": true,
+        "rotated": true,
+        "upgraded": true,
+        "anchored": true,
+        "reserved": "0x1",
+        "commitmentHigh": "0x6d5db1f2926b217504720d1e6910db6cce7c128baef57aa"
+      }
+    },
+    {
+      "id": "state-decode/random-2/mut/pre/st",
+      "op": "state.decode",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x6d5db1f2926b217504720d1e6910db6cce7c128baef57aa3fdeaa9bf63a54ec"
+      },
+      "ctx": {},
+      "expected": {
+        "nonce": "0x9bf63a54ec",
+        "updateNonce": "0xdeaa",
+        "modePq": true,
+        "lock": true,
+        "rotated": true,
+        "upgraded": true,
+        "anchored": true,
+        "reserved": "0x1",
+        "commitmentHigh": "0x6d5db1f2926b217504720d1e6910db6cce7c128baef57aa"
+      }
+    },
+    {
+      "id": "state-decode/random-3",
+      "op": "state.decode",
+      "calldata": "0x",
+      "pre": {
+        "st": "0xdd1850d9834fdb34b27f918c0c570d3c3b0fad1b6142cb4d284c2ada96297d0d"
+      },
+      "ctx": {},
+      "expected": {
+        "nonce": "0xda96297d0d",
+        "updateNonce": "0x4c2a",
+        "modePq": false,
+        "lock": false,
+        "rotated": false,
+        "upgraded": true,
+        "anchored": false,
+        "reserved": "0x1",
+        "commitmentHigh": "0xdd1850d9834fdb34b27f918c0c570d3c3b0fad1b6142cb4d"
+      }
+    },
+    {
+      "id": "state-decode/random-3/mut/pre/st",
+      "op": "state.decode",
+      "calldata": "0x",
+      "pre": {
+        "st": "0xdd1850d9834fdb34b27f918c0c570d3c3b0fad1b6142cb4d284c2ada96297d0e"
+      },
+      "ctx": {},
+      "expected": {
+        "nonce": "0xda96297d0e",
+        "updateNonce": "0x4c2a",
+        "modePq": false,
+        "lock": false,
+        "rotated": false,
+        "upgraded": true,
+        "anchored": false,
+        "reserved": "0x1",
+        "commitmentHigh": "0xdd1850d9834fdb34b27f918c0c570d3c3b0fad1b6142cb4d"
+      }
+    }
+  ]
+}

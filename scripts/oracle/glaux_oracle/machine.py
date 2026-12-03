@@ -1,0 +1,1267 @@
+"""The account state machine: one check function per row, in the normative order of checks.
+
+Rows INIT, ENTRY, CONFIG, UPDSPEND, EXEC4337, DECODE, VALIDATE and EIP-1271
+follow the ordered rows of the spec (§5.8, §7.2-§7.4); SPEND keeps the order of the
+earlier rows; PUBLISH follows the five ordered steps of spec §7.9; the four PQ rows
+(PQCERT, MIGRA, PQSPEND, PQMOD) follow
+interface §9, with the new-key proof step 3g of the certificates. Every `check_<row>(world,
+ctx, account, calldata, value, sender)` reads the world, raises the `GlauxError` of the
+first failing step and otherwise returns a `Plan`: the ordered effects (storage writes,
+logs, calls, delegation) and the returndata, without applying them. Parsing is interleaved
+with the checks exactly as the rows order them: a field is read (R1, R2) at the step that
+names it, never by a whole-operation parser at entry.
+
+Birth, reserve and certificate-key proofs verify a Pure SLH-DSA signature, with an empty context, on the 32
+bytes of the wrapped digest. The verifier is a fixed component of every world: its absence or failure, which
+the account answers with BadState, is not modelled.
+
+`account_call` and `entry_call` are the frame handlers of the call engine (`world`):
+they dispatch by calldata (interface §4.2), apply the value rule of spec §5.10 and run
+the plan in the frame of the account. The wrappers `validateUserOp` and
+`isValidSignature` call the account itself (`decodeValidation`, `SEL_INIT`): those
+self-calls are frames of their own (account to account, depth + 1), so their rows run
+in `validate_call` and `erc1271_call` with the call engine.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from eth_abi import decode as abi_decode
+from eth_abi import encode as abi_encode
+from eth_utils import keccak
+
+from . import consts, digest, pq_proofs, slh
+from .commitment import check_commitment, commitment, create2_address, pq_root, slot_hash, with_commitment, x_value
+from .encoding import (
+    BirthSegment,
+    Calls,
+    CurveOpening,
+    CurveSig,
+    Execute4337,
+    HashOpening,
+    PqOpening,
+    PqSig,
+    WrapperSignature,
+    _read_birth_segment,
+    _read_calls,
+    _read_curve_opening,
+    _read_curve_sig,
+    _read_entry_prefix,
+    _read_execute4337,
+    _read_hash_opening,
+    _read_kind,
+    _read_pq_opening,
+    _read_pq_pair,
+    _read_pq_proof,
+    _read_pq_proof_list,
+    _read_pq_set_module,
+    _read_pq_spend,
+    _read_valid_until,
+    _read_words,
+    _read_wrapper_prefix,
+    _Reader,
+    _require_end,
+    mask_positions,
+    new_key_mask,
+    parse_upgrade_envelope,
+    reserve_mask,
+)
+from .errors import ERC1271_FAIL, ERC1271_MAGIC, VALIDATION_FAILED, ErrorCode, GlauxError, OracleModelError
+from .external import abi_args, address_word, word
+from .signatures import verify
+from .slh import pq_pair_verify
+from .state import nonce, pack_module, unpack_module, update_nonce
+from .world import AccountEntry, CallContext, Execution, Revert, WorldContext, WorldState, account_storage_word
+
+# ---------------------------------------------------------------------------
+# Plans.
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Store:
+    """SSTORE `value` at `slot` of the account."""
+
+    slot: int
+    value: int
+
+
+@dataclass(frozen=True)
+class Emit:
+    """A log of the account."""
+
+    topics: tuple[bytes, ...]
+    data: bytes
+
+
+@dataclass(frozen=True)
+class RunCalls:
+    """The signed calls, each a CALL frame; a failed call reverts the account frame with its returndata."""
+
+    calls: Calls
+
+
+@dataclass(frozen=True)
+class Delegate:
+    """Run module code in the account frame and check the state word on return (spec §5.10)."""
+
+    module: bytes
+    calldata: bytes | None = None
+
+
+Effect = Store | Emit | RunCalls | Delegate
+
+
+@dataclass(frozen=True)
+class Plan:
+    """The effects of an accepted operation, in execution order, and its returndata."""
+
+    effects: tuple[Effect, ...] = ()
+    returndata: bytes = b""
+
+
+@dataclass(frozen=True)
+class EntryPlan:
+    """ENTRY steps 1-2: the Entry prefix, the raw birth segment and the account calldata."""
+
+    c: bytes
+    birth_len: int
+    segment: bytes
+    account_data: bytes
+
+
+@dataclass(frozen=True)
+class ValidatePlan:
+    """VALIDATE steps 1-2: `result` is the early validation data, or None when steps 3-8 run."""
+
+    result: int | None
+    signature: bytes
+    call_data: bytes
+    op_hash: bytes
+    missing: int
+    st: int
+
+
+@dataclass(frozen=True)
+class MessagePlan:
+    """EIP-1271 inputs: the message hash and the signature passed to `decodeValidation` mode 2."""
+
+    hash_value: bytes
+    signature: bytes
+
+
+# ---------------------------------------------------------------------------
+# Small helpers.
+# ---------------------------------------------------------------------------
+
+_GUARD_FLAGS = consts.LOCK | consts.MODE_PQ | consts.UPGRADED
+_PQ_GUARD_FLAGS = consts.LOCK | consts.UPGRADED
+_DECODE_GUARD_FLAGS = consts.MODE_PQ | consts.UPGRADED
+_MODULE_RETURN_MASK = 0xFE00_0000_0000_0000  # Bits 57–63, including reserved bits (spec §5.10).
+_MIN_UPDATE_BLOCKS, _MIN_PQ_CERT, _MIN_MIGRA_CERT, _MAX_CERTIFICATES = 1, 1, 0, 4
+_UPDATE_NONCE_STEP = 1 << consts.UPDATE_NONCE_SHIFT
+_MIN_NONZERO_KEY_IDS = 2
+#: INIT step 3 and CONFIG step 8d: a reserve below this many non-zero positions has no PQ quorum.
+_QUORUM = 2
+_SECP_KINDS = (consts.KIND_SECP256K1_RAW, consts.KIND_SECP256K1_EIP712)
+_SUPPORTED_INTERFACES = (consts.IFACE_165, consts.IFACE_721R, consts.IFACE_1155R)
+#: The decodeValidation modes: 0 split, 1 verify ERC-4337, 2 verify ERC-1271.
+MODE_SPLIT, MODE_USER_OP, MODE_MESSAGE = 0, 1, 2
+_DECODE_TYPES = ("uint8", "bytes", "bytes", "bytes32")
+_DECODE_RESULT = ("uint256", "uint256", "uint256")
+_DEADLINE_SHIFT = 160
+#: The closed list of view and pure entries (spec §5.10): a CALL with value reverts with empty data.
+VIEW_SELECTORS: tuple[bytes, ...] = (
+    consts.ABI_IS_VALID_SIGNATURE,
+    consts.ABI_SUPPORTS_INTERFACE,
+    consts.ABI_STATE,
+    consts.ABI_MODULE,
+    consts.ABI_INIT_HASH,
+    consts.ABI_PQ_ROOT,
+    consts.ABI_DECODE_VALIDATION,
+    consts.ABI_TOKENS_RECEIVED,
+)
+_HOOKS = {
+    consts.ABI_ON_721: (("address", "address", "uint256", "bytes"), consts.HOOK_721),
+    consts.ABI_ON_1155: (("address", "address", "uint256", "uint256", "bytes"), consts.HOOK_1155),
+    consts.ABI_ON_1155_BATCH: (("address", "address", "uint256[]", "uint256[]", "bytes"), consts.HOOK_1155_BATCH),
+}
+_TOKENS_RECEIVED_TYPES = ("address", "address", "address", "uint256", "bytes", "bytes")
+
+
+def fail(code: ErrorCode, detail: str = "") -> GlauxError:
+    """The custom error of a failed step."""
+    return GlauxError(code, detail)
+
+
+def _sload(world: WorldState, account: bytes, slot: int) -> int:
+    entry = world.accounts.get(account)
+    if entry is None or entry.kind != "glaux_account":
+        raise OracleModelError(f"0x{account.hex()} is not a declared account")
+    return account_storage_word(entry, account, slot)
+
+
+def _root(world: WorldState, account: bytes) -> bytes:
+    return _sload(world, account, consts.PQ_ROOT_SLOT).to_bytes(consts.WORD_LENGTH, "big")
+
+
+def _init_hash(world: WorldState, account: bytes) -> bytes:
+    return consts.init_hash(world.accounts[account].fixture["impl"])
+
+
+def _commitment_holds(world: WorldState, account: bytes, st: int, c: bytes) -> bool:
+    return check_commitment(st, c, account, _init_hash(world, account))
+
+
+def _distinct(opening: CurveOpening) -> bool:
+    """PD-03: kinds 1-2 compare the 64-byte point, 3-4 the address; a point and an address always differ."""
+    return opening.key0 != opening.key1
+
+
+def _curve_pair(account: bytes, opening: CurveOpening, d: bytes, sig0: CurveSig, sig1: CurveSig) -> bool:
+    i0, i1 = opening.i0, opening.i1
+    vote0 = digest.vote_digest(account, d, i0, opening.slot_hashes[i0])
+    vote1 = digest.vote_digest(account, d, i1, opening.slot_hashes[i1])
+    return verify(opening.kind0, opening.key0, vote0, sig0, account) and verify(
+        opening.kind1, opening.key1, vote1, sig1, account
+    )
+
+
+def _nonzero(ids: tuple[bytes, ...]) -> list[bytes]:
+    return [value for value in ids if value != consts.ZERO_WORD]
+
+
+def _distinct_nonzero(ids: tuple[bytes, ...]) -> bool:
+    """No non-zero value appears at two positions."""
+    nonzero = _nonzero(ids)
+    return len(set(nonzero)) == len(nonzero)
+
+
+def _two_distinct_nonzero(ids: tuple[bytes, ...]) -> bool:
+    """At least two non-zero key ids and no duplicate non-zero entry."""
+    return len(_nonzero(ids)) >= _MIN_NONZERO_KEY_IDS and _distinct_nonzero(ids)
+
+
+def valid_module_pair(module: bytes, module_code_hash: bytes) -> bool:
+    """Spec §6.5: zero module with zero hash, or a non-zero module with a hash other than zero and keccak("")."""
+    if module == consts.ZERO_ADDRESS:
+        return module_code_hash == consts.ZERO_WORD
+    return module_code_hash not in (consts.ZERO_WORD, consts.EMPTY_CODE_HASH)
+
+
+def _executed(d: bytes) -> Emit:
+    """`Executed(bytes32 indexed digest) anonymous`: LOG1 with the digest as its only topic."""
+    return Emit((d,), b"")
+
+
+def _configured(opening: HashOpening) -> Emit:
+    padded = list(opening.slot_hashes) + [consts.ZERO_WORD] * (consts.PQ_SLOTS - opening.n)
+    data = abi_encode(
+        ["uint8", "bytes32[4]", "uint32", "bytes32[4]", "bytes32"],
+        [opening.n, padded, opening.pq_epoch, list(opening.key_ids), opening.salt],
+    )
+    return Emit((consts.TOPIC_CONFIGURED,), data)
+
+
+def _pq_changed(epoch: int, key_ids: tuple[bytes, ...]) -> Emit:
+    return Emit((consts.TOPIC_PQ_CHANGED,), abi_encode(["uint32", "bytes32[4]"], [epoch, list(key_ids)]))
+
+
+def _spend_effects(st: int, calls: Calls, d: bytes) -> tuple[Effect, ...]:
+    """Spend step 10: `(st + 1) | LOCK`, the calls, `st + 1`, `Executed(d)`."""
+    return (
+        Store(consts.STATE_SLOT, (st + 1) | consts.LOCK),
+        RunCalls(calls),
+        Store(consts.STATE_SLOT, st + 1),
+        _executed(d),
+    )
+
+
+def _reader(calldata: bytes) -> _Reader:
+    return _Reader(calldata, consts.SELECTOR_LENGTH)
+
+
+def _check_slh_proof(pk: bytes, d: bytes, sig: bytes, step: str) -> None:
+    """Verify possession over the 32-byte family digest with the empty context."""
+    if not slh.verify(pk, d, sig):
+        raise fail(ErrorCode.BAD_AUTH, f"{step}: proof")
+
+
+# ---------------------------------------------------------------------------
+# INIT, SPEND, CONFIG, UPDSPEND, PUBLISH, EXEC4337.
+# ---------------------------------------------------------------------------
+
+
+def _birth_semantics(world: WorldState, account: bytes, segment: BirthSegment) -> None:
+    """INIT steps 3-7 on a parsed BirthSegment (spec §5.8)."""
+    opening = segment.opening
+    nonzero = _nonzero(opening.key_ids)
+    if opening.salt != consts.ZERO_WORD or opening.pq_epoch != (1 if nonzero else 0):
+        raise fail(ErrorCode.BAD_CONFIG, "INIT 3: salt and epoch")
+    if len(set(nonzero)) != len(nonzero):
+        raise fail(ErrorCode.BAD_CONFIG, "INIT 3: duplicate key ids")
+    if create2_address(opening.c, _init_hash(world, account)) != account:
+        raise fail(ErrorCode.BAD_CONFIG, "INIT 4: the birth commitment is not this address")
+    proofs = segment.curve_proofs
+    for position, proof in enumerate(proofs):
+        if proof.kind in _SECP_KINDS and proof.key == consts.ZERO_ADDRESS:
+            raise fail(ErrorCode.BAD_CONFIG, f"INIT 5: zero address at slot {position}")
+        if proof.slot_hash != opening.slot_hashes[position]:
+            raise fail(ErrorCode.BAD_CONFIG, f"INIT 5: slot hash of slot {position}")
+    for first in range(len(proofs)):
+        for second in range(first + 1, len(proofs)):
+            if proofs[first].key == proofs[second].key:
+                raise fail(ErrorCode.DUPLICATE, f"INIT 5: slots {first} and {second} hold the same key")
+    for position, proof in enumerate(proofs):
+        _struct, d = digest.birth_digest(account, opening.c, position, opening.slot_hashes[position])
+        if not verify(proof.kind, proof.key, d, proof.sig, account):
+            raise fail(ErrorCode.BAD_AUTH, f"INIT 6: birth signature of slot {position}")
+    for proof in segment.pq_proofs:
+        key_id = opening.key_ids[proof.index]
+        if keccak(proof.pk) != key_id:
+            raise fail(ErrorCode.BAD_AUTH, f"INIT 7: key id of position {proof.index}")
+        d = pq_proofs.birthpq_digest(account, opening.c, proof.index, key_id)
+        _check_slh_proof(proof.pk, d, proof.sig, f"INIT 7: position {proof.index}")
+
+
+def check_init(
+    world: WorldState, ctx: WorldContext, account: bytes, calldata: bytes, value: int, sender: bytes
+) -> Plan:
+    """INIT (`SEL_INIT ‖ BirthSegment`)."""
+    if _sload(world, account, consts.STATE_SLOT) != 0:
+        raise fail(ErrorCode.BAD_STATE, "INIT 1: already initialised")
+    reader = _reader(calldata)
+    segment = _read_birth_segment(reader)
+    _require_end(reader)
+    _birth_semantics(world, account, segment)
+    opening = segment.opening
+    return Plan(
+        (
+            Store(consts.PQ_ROOT_SLOT, int.from_bytes(opening.pq_root, "big")),
+            Store(consts.STATE_SLOT, with_commitment(consts.ANCHORED, opening.c)),
+            _configured(opening),
+        )
+    )
+
+
+def _spend_steps(world: WorldState, ctx: WorldContext, account: bytes, reader: _Reader, st: int) -> tuple[Calls, bytes]:
+    """SPEND steps 3-9 on `st`; returns the calls and the digest."""
+    valid_until = _read_valid_until(reader).valid_until
+    if valid_until == 0 or ctx.timestamp > valid_until:
+        raise fail(ErrorCode.EXPIRED, "SPEND 3")
+    opening = _read_curve_opening(reader)
+    if not _commitment_holds(world, account, st, opening.c):
+        raise fail(ErrorCode.BAD_CONFIG, "SPEND 4: commitment")
+    sig0 = _read_curve_sig(reader, opening.kind0)
+    sig1 = _read_curve_sig(reader, opening.kind1)
+    calls = _read_calls(reader)
+    _require_end(reader)
+    current = nonce(st)
+    if current >= consts.MAX_NONCE:
+        raise fail(ErrorCode.OVERFLOW, "SPEND 7: nonce")
+    if not _distinct(opening):
+        raise fail(ErrorCode.BAD_AUTH, "SPEND 8: revealed keys are equal")
+    d = digest.spend_digest(account, ctx.chain_id, current, valid_until, digest.calls_hash(calls))
+    if not _curve_pair(account, opening, d, sig0, sig1):
+        raise fail(ErrorCode.BAD_AUTH, "SPEND 9: signatures")
+    return calls, d
+
+
+def check_spend(
+    world: WorldState, ctx: WorldContext, account: bytes, calldata: bytes, value: int, sender: bytes
+) -> Plan:
+    """SPEND (`SEL_SPEND`)."""
+    st = _sload(world, account, consts.STATE_SLOT)
+    if not st & consts.ANCHORED:
+        raise fail(ErrorCode.BAD_STATE, "SPEND 1")
+    if st & _GUARD_FLAGS:
+        raise fail(ErrorCode.BAD_STATE, "SPEND 2")
+    calls, d = _spend_steps(world, ctx, account, _reader(calldata), st)
+    return Plan(_spend_effects(st, calls, d))
+
+
+def _config_guard(st: int) -> None:
+    """CONFIG steps 1-2."""
+    if st & _GUARD_FLAGS:
+        raise fail(ErrorCode.BAD_STATE, "CONFIG 1")
+    if not st & consts.ANCHORED:
+        raise fail(ErrorCode.BAD_STATE, "CONFIG 2")
+
+
+@dataclass(frozen=True)
+class _Reserve:
+    """INIT_RESERVE after CONFIG step 8: the new epoch, W, the additions A and the new root."""
+
+    epoch: int
+    key_ids: tuple[bytes, ...]
+    additions: int
+    root: bytes
+
+
+def _reserve_step(reader: _Reader, block_root: bytes) -> _Reserve:
+    """CONFIG step 8 (R1-c): the old opening V, the new vector W and their relation (8a-8g)."""
+    old = _read_pq_opening(reader)
+    new_key_ids = _read_words(reader, consts.PQ_SLOTS, "newKeyId")
+    if old.pq_root != block_root:
+        raise fail(ErrorCode.BAD_CONFIG, "CONFIG 8c: old opening")
+    if not _distinct_nonzero(old.key_ids) or len(_nonzero(old.key_ids)) >= _QUORUM:
+        raise fail(ErrorCode.BAD_CONFIG, "CONFIG 8d: old vector")
+    for position, (old_id, new_id) in enumerate(zip(old.key_ids, new_key_ids, strict=True)):
+        if old_id != consts.ZERO_WORD and new_id != old_id:
+            raise fail(ErrorCode.BAD_CONFIG, f"CONFIG 8e: position {position} changed")
+    additions = reserve_mask(old.key_ids, new_key_ids)
+    if not additions or not _distinct_nonzero(new_key_ids):
+        raise fail(ErrorCode.BAD_CONFIG, "CONFIG 8f: additions")
+    if old.pq_epoch >= consts.MAX_PQ_EPOCH:
+        raise fail(ErrorCode.OVERFLOW, "CONFIG 8g: epoch")
+    epoch = old.pq_epoch + 1
+    return _Reserve(epoch, new_key_ids, additions, pq_root(epoch, new_key_ids))
+
+
+def _reserve_proofs(account: bytes, d: bytes, block_root: bytes, reserve: _Reserve, proofs: tuple[PqSig, ...]) -> None:
+    """CONFIG step 12b: for each addition in increasing order, the key id, then the proof."""
+    for position, proof in zip(mask_positions(reserve.additions), proofs, strict=True):
+        key_id = reserve.key_ids[position]
+        if keccak(proof.pk) != key_id:
+            raise fail(ErrorCode.BAD_AUTH, f"CONFIG 12b: key id of position {position}")
+        dk = pq_proofs.pqreservekey_digest(account, d, block_root, reserve.root, position, key_id)
+        _check_slh_proof(proof.pk, dk, proof.sig, f"CONFIG 12b: position {position}")
+
+
+@dataclass(frozen=True)
+class _Update:
+    st: int
+    root: bytes
+    events: tuple[Emit, ...]
+
+
+def _apply_update(world: WorldState, account: bytes, reader: _Reader, st: int, current_root: bytes) -> _Update:
+    """CONFIG steps 3-12b on the staged state and root (`applyUpdate`, spec §7.4)."""
+    opening = _read_curve_opening(reader)
+    if not _commitment_holds(world, account, st, opening.c):
+        raise fail(ErrorCode.BAD_CONFIG, "CONFIG 3: commitment")
+    sig0 = _read_curve_sig(reader, opening.kind0)
+    sig1 = _read_curve_sig(reader, opening.kind1)
+    op = reader.uint(1, "op")
+    if op not in consts.OPS:
+        raise fail(ErrorCode.BAD_ENCODING, "CONFIG 4: op")
+    index = reader.uint(1, "index")
+    root_field = reader.take(consts.WORD_LENGTH, "pqRoot")
+    old_salt = reader.take(consts.WORD_LENGTH, "oldSalt")
+    new_salt = reader.take(consts.WORD_LENGTH, "newSalt")
+    if x_value(root_field, old_salt) != opening.x:
+        raise fail(ErrorCode.BAD_CONFIG, "CONFIG 5: X")
+    if root_field != current_root:
+        raise fail(ErrorCode.BAD_CONFIG, "CONFIG 6: root")
+    n = opening.n
+    if op == consts.OP_REPLACE:
+        valid_index, new_n = index < n, n
+    elif op == consts.OP_ADD:
+        valid_index, new_n = n == 3 and index == 3, 4
+    elif op == consts.OP_REMOVE:
+        valid_index, new_n = n == 4 and index == 3, 3
+    else:
+        valid_index, new_n = index == 0, n
+    if not valid_index:
+        raise fail(ErrorCode.BAD_ENCODING, "CONFIG 7: index")
+    hashes = list(opening.slot_hashes) + [consts.ZERO_WORD] * (consts.PQ_SLOTS - n)
+    new_root = root_field
+    new_kind, new_key, possession = 0, b"", None
+    reserve: _Reserve | None = None
+    if op == consts.OP_INIT_RESERVE:
+        reserve = _reserve_step(reader, root_field)
+        new_root = reserve.root
+        subject = new_root
+    elif op in (consts.OP_REPLACE, consts.OP_ADD):
+        new_kind = _read_kind(reader, "newKind")
+        new_key = reader.take(consts.key_length(new_kind), "newKey")
+        possession = _read_curve_sig(reader, new_kind)
+        if new_kind in _SECP_KINDS and new_key == consts.ZERO_ADDRESS:
+            raise fail(ErrorCode.BAD_CONFIG, "CONFIG 9: zero address key")
+        new_hash = slot_hash(new_kind, new_key)
+        twin_kind = {1: 2, 2: 1, 3: 4, 4: 3}[new_kind]
+        twin_hash = slot_hash(twin_kind, new_key)
+        if any(hashes[k] in (new_hash, twin_hash) for k in range(new_n) if k != index):
+            raise fail(ErrorCode.DUPLICATE, "CONFIG 9")
+        hashes[index] = new_hash
+        subject = new_hash
+    else:
+        hashes[3] = consts.ZERO_WORD
+        subject = consts.ZERO_WORD
+    current_update = update_nonce(st)
+    if current_update >= consts.MAX_UPDATE_NONCE:
+        raise fail(ErrorCode.OVERFLOW, "CONFIG 10: update nonce")
+    next_update = current_update + 1
+    proofs: tuple[PqSig, ...] = ()
+    if reserve is not None:
+        proofs = _read_pq_proof_list(reader, reserve.additions)
+    if not _distinct(opening):
+        raise fail(ErrorCode.BAD_AUTH, "CONFIG 11: revealed keys are equal")
+    d = digest.config_digest(account, next_update, op, index, subject, new_salt)
+    if not _curve_pair(account, opening, d, sig0, sig1):
+        raise fail(ErrorCode.BAD_AUTH, "CONFIG 11: signatures")
+    if possession is not None and not verify(new_kind, new_key, d, possession, account):
+        raise fail(ErrorCode.BAD_AUTH, "CONFIG 12: possession")
+    if reserve is not None:
+        _reserve_proofs(account, d, root_field, reserve, proofs)
+    new_c = commitment(new_n, hashes[:new_n], x_value(new_root, new_salt))
+    key_changed = abi_encode(
+        ["uint16", "uint8", "uint8", "bytes32", "bytes32"], [next_update, op, index, subject, new_salt]
+    )
+    events: tuple[Emit, ...] = () if reserve is None else (_pq_changed(reserve.epoch, reserve.key_ids),)
+    events += (Emit((consts.TOPIC_KEY_CHANGED,), key_changed),)
+    return _Update(with_commitment(st + _UPDATE_NONCE_STEP, new_c), new_root, events)
+
+
+def check_config(
+    world: WorldState, ctx: WorldContext, account: bytes, calldata: bytes, value: int, sender: bytes
+) -> Plan:
+    """CONFIG (`SEL_CONFIG`, body UpdateBlock from offset 4)."""
+    st = _sload(world, account, consts.STATE_SLOT)
+    _config_guard(st)
+    current_root = _root(world, account)
+    reader = _reader(calldata)
+    update = _apply_update(world, account, reader, st, current_root)
+    _require_end(reader)
+    writes: tuple[Effect, ...] = (Store(consts.STATE_SLOT, update.st),)
+    if update.root != current_root:
+        writes += (Store(consts.PQ_ROOT_SLOT, int.from_bytes(update.root, "big")),)
+    return Plan((*writes, *update.events))
+
+
+def check_update_spend(
+    world: WorldState, ctx: WorldContext, account: bytes, calldata: bytes, value: int, sender: bytes
+) -> Plan:
+    """UPDSPEND (`SEL_UPDATE_SPEND`): each block on the root and state left by the previous one."""
+    st = _sload(world, account, consts.STATE_SLOT)
+    _config_guard(st)
+    reader = _reader(calldata)
+    k = reader.uint(1, "k")
+    if not _MIN_UPDATE_BLOCKS <= k <= consts.MAX_UPDATE_BLOCKS:
+        raise fail(ErrorCode.BAD_ENCODING, "UPDSPEND 2: k")
+    saved_root = _root(world, account)
+    root = saved_root
+    events: tuple[Effect, ...] = ()
+    for _ in range(k):
+        update = _apply_update(world, account, reader, st, root)
+        st, root = update.st, update.root
+        events += update.events
+    calls, d = _spend_steps(world, ctx, account, reader, st)
+    writes: tuple[Effect, ...] = ()
+    if root != saved_root:
+        writes = (Store(consts.PQ_ROOT_SLOT, int.from_bytes(root, "big")),)
+    return Plan((*events, *writes, *_spend_effects(st, calls, d)))
+
+
+def check_publish(
+    world: WorldState, ctx: WorldContext, account: bytes, calldata: bytes, value: int, sender: bytes
+) -> Plan:
+    """PUBLISH (`SEL_PUBLISH`): LOCK admitted, writes only PUBLISHED_SLOT."""
+    st = _sload(world, account, consts.STATE_SLOT)
+    if not st & consts.ANCHORED:
+        raise fail(ErrorCode.BAD_STATE, "PUBLISH 1")
+    reader = _reader(calldata)
+    opening = _read_hash_opening(reader)
+    _require_end(reader)
+    if not _commitment_holds(world, account, st, opening.c):
+        raise fail(ErrorCode.BAD_CONFIG, "PUBLISH 3: commitment")
+    if opening.pq_root != _root(world, account):
+        raise fail(ErrorCode.BAD_CONFIG, "PUBLISH 3: root")
+    key = (1 << 48) | (update_nonce(st) << 32) | opening.pq_epoch
+    if _sload(world, account, consts.PUBLISHED_SLOT) == key:
+        raise fail(ErrorCode.DUPLICATE, "PUBLISH 4")
+    return Plan((Store(consts.PUBLISHED_SLOT, key), _configured(opening)))
+
+
+def check_exec4337(
+    world: WorldState, ctx: WorldContext, account: bytes, calldata: bytes, value: int, sender: bytes
+) -> Plan:
+    """EXEC4337 (`SEL_EXEC4337`): calls without LOCK, the state is never rewritten after them."""
+    if sender != consts.ENTRYPOINT:
+        raise fail(ErrorCode.BAD_STATE, "EXEC4337 1: sender")
+    st = _sload(world, account, consts.STATE_SLOT)
+    if not st & consts.ANCHORED or st & _GUARD_FLAGS:
+        raise fail(ErrorCode.BAD_STATE, "EXEC4337 2")
+    reader = _reader(calldata)
+    body = _read_execute4337(reader)
+    _require_end(reader)
+    if body.expected_update_nonce != update_nonce(st):
+        raise fail(ErrorCode.BAD_CONFIG, "EXEC4337 4: update nonce")
+    if not _commitment_holds(world, account, st, body.expected_config):
+        raise fail(ErrorCode.BAD_CONFIG, "EXEC4337 5: commitment")
+    return Plan((RunCalls(body.calls),))
+
+
+# ---------------------------------------------------------------------------
+# DECODE, VALIDATE, EIP-1271, hooks, views.
+# ---------------------------------------------------------------------------
+
+
+def _decode_result(a: int, b: int = 0, c: int = 0) -> Plan:
+    """The three static words of a successful `decodeValidation`; no write, event or transfer."""
+    return Plan((), abi_encode(list(_DECODE_RESULT), [a, b, c]))
+
+
+def _user_op_call_data(call_data: bytes) -> Execute4337:
+    """DECODE step 4c: the whole callData is one `SEL_EXEC4337` operation (L-4)."""
+    if call_data[: consts.SELECTOR_LENGTH] != consts.SEL_EXEC4337:
+        raise fail(ErrorCode.BAD_ENCODING, "DECODE 4c: callData selector")
+    reader = _reader(call_data)
+    body = _read_execute4337(reader)
+    _require_end(reader)
+    return body
+
+
+def _decode_user_op(
+    world: WorldState, account: bytes, st: int, call_data: bytes, signature: bytes, user_op_hash: bytes
+) -> Plan:
+    """DECODE step 4 (mode 1, ERC-4337): no TIMESTAMP, no birth signature, no write."""
+    if st & consts.LOCK:
+        raise fail(ErrorCode.BAD_STATE, "DECODE 4a: LOCK")
+    reader = _Reader(signature, 0)
+    prefix = _read_wrapper_prefix(reader)
+    body = _user_op_call_data(call_data)
+    if reader.pos != len(signature):
+        segment = _read_birth_segment(reader)
+        _require_end(reader)
+        if create2_address(segment.opening.c, _init_hash(world, account)) != account:
+            raise fail(ErrorCode.BAD_CONFIG, "DECODE 4d: the birth suffix is not this address")
+    if prefix.valid_until == 0:
+        raise fail(ErrorCode.EXPIRED, "DECODE 4e")
+    opening = prefix.opening
+    if body.expected_config != opening.c or body.expected_update_nonce != update_nonce(st):
+        raise fail(ErrorCode.BAD_CONFIG, "DECODE 4f: expected configuration")
+    if not _commitment_holds(world, account, st, opening.c):
+        raise fail(ErrorCode.BAD_CONFIG, "DECODE 4g: commitment")
+    if not _distinct(opening):
+        raise fail(ErrorCode.BAD_AUTH, "DECODE 4h: revealed keys are equal")
+    d = digest.userop_digest(account, user_op_hash, prefix.valid_until)
+    if not _curve_pair(account, opening, d, prefix.sig0, prefix.sig1):
+        raise fail(ErrorCode.BAD_AUTH, "DECODE 4h: signatures")
+    return _decode_result(prefix.valid_until << _DEADLINE_SHIFT)
+
+
+def _decode_message(
+    world: WorldState, ctx: WorldContext, account: bytes, st: int, call_data: bytes, signature: bytes, hash_value: bytes
+) -> Plan:
+    """DECODE step 5 (mode 2, ERC-1271): the exact prefix, with TIMESTAMP; LOCK admitted."""
+    if call_data:
+        raise fail(ErrorCode.BAD_ENCODING, "DECODE 5a: callData must be empty")
+    reader = _Reader(signature, 0)
+    prefix: WrapperSignature = _read_wrapper_prefix(reader)
+    _require_end(reader)
+    if prefix.valid_until == 0 or ctx.timestamp > prefix.valid_until:
+        raise fail(ErrorCode.EXPIRED, "DECODE 5c")
+    opening = prefix.opening
+    if not _commitment_holds(world, account, st, opening.c):
+        raise fail(ErrorCode.BAD_CONFIG, "DECODE 5d: commitment")
+    if not _distinct(opening):
+        raise fail(ErrorCode.BAD_AUTH, "DECODE 5e: revealed keys are equal")
+    d = digest.message_digest(account, ctx.chain_id, hash_value, prefix.valid_until)
+    if not _curve_pair(account, opening, d, prefix.sig0, prefix.sig1):
+        raise fail(ErrorCode.BAD_AUTH, "DECODE 5e: signatures")
+    return _decode_result(1)
+
+
+def check_decode(
+    world: WorldState, ctx: WorldContext, account: bytes, calldata: bytes, value: int, sender: bytes
+) -> Plan:
+    """DECODE (`decodeValidation(uint8,bytes,bytes,bytes32)`, view): three words or a custom error."""
+    mode, call_data, signature, message = abi_args(calldata, _DECODE_TYPES)
+    if mode not in (MODE_SPLIT, MODE_USER_OP, MODE_MESSAGE):
+        raise fail(ErrorCode.BAD_ENCODING, "DECODE 1: mode")
+    if mode == MODE_SPLIT:
+        reader = _Reader(signature, 0)
+        _read_wrapper_prefix(reader)
+        return _decode_result(reader.pos, len(signature) - reader.pos)
+    st = _sload(world, account, consts.STATE_SLOT)
+    if not st & consts.ANCHORED or st & _DECODE_GUARD_FLAGS:
+        raise fail(ErrorCode.BAD_STATE, "DECODE 3")
+    if mode == MODE_USER_OP:
+        return _decode_user_op(world, account, st, call_data, signature, message)
+    return _decode_message(world, ctx, account, st, call_data, signature, message)
+
+
+def decode_input(mode: int, call_data: bytes, signature: bytes, message: bytes) -> bytes:
+    """The ABI calldata of `decodeValidation(mode, callData, signature, digest)`."""
+    return consts.ABI_DECODE_VALIDATION + abi_encode(list(_DECODE_TYPES), [mode, call_data, signature, message])
+
+
+def _decoded_words(output: bytes) -> tuple[int, int, int]:
+    """The three words returned by a successful decodeValidation self-call."""
+    if len(output) != len(_DECODE_RESULT) * consts.WORD_LENGTH:
+        raise OracleModelError("decodeValidation returned other than three words")
+    a, b, c = abi_decode(list(_DECODE_RESULT), output)
+    return a, b, c
+
+
+def check_validate(
+    world: WorldState, ctx: WorldContext, account: bytes, calldata: bytes, value: int, sender: bytes
+) -> ValidatePlan:
+    """VALIDATE steps 1-2 (`validateUserOp`): the early result 1 for a foreign caller or a forbidden state."""
+    raw_op, op_hash, missing = abi_args(calldata, (consts.PACKED_USER_OPERATION, "bytes32", "uint256"))
+    call_data, signature = raw_op[3], raw_op[8]
+    st = _sload(world, account, consts.STATE_SLOT)
+    early = None
+    if sender != consts.ENTRYPOINT or st & _GUARD_FLAGS:
+        early = VALIDATION_FAILED
+    return ValidatePlan(early, signature, call_data, op_hash, missing, st)
+
+
+def validate_call(ex: Execution, ctx: CallContext) -> bytes:
+    """VALIDATE steps 3-8: split, optional birth, verification, prefund outside the self-calls."""
+    plan = check_validate(ex.state, ex.ctx, ctx.address, ctx.data, ctx.value, ctx.sender)
+    if plan.result is not None:
+        return word(plan.result)
+    account, signature = ctx.address, plan.signature
+    split = ex.call("STATICCALL", account, account, 0, decode_input(MODE_SPLIT, b"", signature, consts.ZERO_WORD))
+    if not split.success:
+        return word(VALIDATION_FAILED)
+    prefix_end, birth_length, _unused = _decoded_words(split.output)
+    if prefix_end > len(signature) or birth_length != len(signature) - prefix_end:
+        return word(VALIDATION_FAILED)
+    birth_ok = True
+    if birth_length != 0 and plan.st == 0:
+        birth = ex.call("CALL", account, account, 0, consts.SEL_INIT + signature[prefix_end:])
+        birth_ok = birth.success
+    validation_data = VALIDATION_FAILED
+    if birth_ok:
+        verdict = ex.call(
+            "STATICCALL", account, account, 0, decode_input(MODE_USER_OP, plan.call_data, signature, plan.op_hash)
+        )
+        if verdict.success:
+            validation_data = _decoded_words(verdict.output)[0]
+    if ex.sload(account, consts.STATE_SLOT) & consts.ANCHORED and plan.missing:
+        ex.call("CALL", account, consts.ENTRYPOINT, plan.missing, b"")
+    return word(validation_data)
+
+
+def check_1271(
+    world: WorldState, ctx: WorldContext, account: bytes, calldata: bytes, value: int, sender: bytes
+) -> MessagePlan:
+    """EIP-1271 inputs (`isValidSignature`); the verdict is `decodeValidation` mode 2 in a self-STATICCALL."""
+    hash_value, signature = abi_args(calldata, ("bytes32", "bytes"))
+    return MessagePlan(hash_value, signature)
+
+
+def erc1271_call(ex: Execution, ctx: CallContext) -> bytes:
+    """EIP-1271: the magic value when the self-call succeeds with `a == 1`, otherwise 0xffffffff; never a revert."""
+    plan = check_1271(ex.state, ex.ctx, ctx.address, ctx.data, ctx.value, ctx.sender)
+    data = decode_input(MODE_MESSAGE, b"", plan.signature, plan.hash_value)
+    outcome = ex.call("STATICCALL", ctx.address, ctx.address, 0, data)
+    magic = outcome.success and _decoded_words(outcome.output)[0] == 1
+    return abi_encode(["bytes4"], [ERC1271_MAGIC if magic else ERC1271_FAIL])
+
+
+#: The ABI entries whose rows need the call engine (they call the account itself).
+FRAME_ENTRIES = {consts.ABI_VALIDATE_USER_OP: validate_call, consts.ABI_IS_VALID_SIGNATURE: erc1271_call}
+
+
+def _abi_entry(
+    world: WorldState, ctx: WorldContext, account: bytes, calldata: bytes, value: int, sender: bytes
+) -> Plan:
+    """The ABI functions of interface §4.2 item 2 that need no self-call."""
+    head = calldata[: consts.SELECTOR_LENGTH]
+    if head in FRAME_ENTRIES:
+        raise OracleModelError(f"ABI selector 0x{head.hex()} runs in its frame handler")
+    if head == consts.ABI_DECODE_VALIDATION:
+        return check_decode(world, ctx, account, calldata, value, sender)
+    if head in _HOOKS:
+        types, magic = _HOOKS[head]
+        abi_args(calldata, types)
+        return Plan((), abi_encode(["bytes4"], [magic]))
+    if head == consts.ABI_SUPPORTS_INTERFACE:
+        (identifier,) = abi_args(calldata, ("bytes4",))
+        return Plan((), word(int(identifier in _SUPPORTED_INTERFACES)))
+    if head == consts.ABI_TOKENS_RECEIVED:
+        abi_args(calldata, _TOKENS_RECEIVED_TYPES)
+        return Plan()
+    abi_args(calldata, ())
+    if head == consts.ABI_STATE:
+        return Plan((), word(_sload(world, account, consts.STATE_SLOT)))
+    if head == consts.ABI_MODULE:
+        module, epoch = unpack_module(_sload(world, account, consts.MODULE_SLOT))
+        module_hash = _sload(world, account, consts.MODULE_HASH_SLOT).to_bytes(consts.WORD_LENGTH, "big")
+        return Plan((), abi_encode(["address", "uint32", "bytes32"], [module, epoch, module_hash]))
+    if head == consts.ABI_INIT_HASH:
+        return Plan((), _init_hash(world, account))
+    if head == consts.ABI_PQ_ROOT:
+        return Plan((), _root(world, account))
+    raise OracleModelError(f"unhandled ABI selector 0x{head.hex()}")
+
+
+# ---------------------------------------------------------------------------
+# UNKNOWN.
+# ---------------------------------------------------------------------------
+
+
+def check_unknown(
+    world: WorldState, ctx: WorldContext, account: bytes, calldata: bytes, value: int, sender: bytes
+) -> Plan:
+    """Accept value first, then check the account state and installed module in order (spec §5.10)."""
+    if value > 0:
+        return Plan()
+    st = _sload(world, account, consts.STATE_SLOT)
+    if (st & (consts.ANCHORED | consts.LOCK)) != consts.ANCHORED or not (st & (consts.MODE_PQ | consts.UPGRADED)):
+        raise fail(ErrorCode.NO_MODULE)
+    return Plan((_module_delegate(world, account),))
+
+
+def _code_entry(world: WorldState, module: bytes) -> AccountEntry:
+    if module == consts.ZERO_ADDRESS:
+        raise fail(ErrorCode.NO_MODULE)
+    entry = world.accounts.get(module)
+    if entry is None:
+        raise OracleModelError(f"UNDECLARED: module 0x{module.hex()}")
+    if entry.code_size <= 0:
+        raise fail(ErrorCode.NO_MODULE)
+    return entry
+
+
+def _module_delegate(
+    world: WorldState, account: bytes, calldata: bytes | None = None, *, scheme: bool = False
+) -> Delegate:
+    word_slot, hash_slot = (
+        (consts.PQ_SCHEME_SLOT, consts.PQ_SCHEME_HASH_SLOT) if scheme else (consts.MODULE_SLOT, consts.MODULE_HASH_SLOT)
+    )
+    module, _epoch = unpack_module(_sload(world, account, word_slot))
+    entry = _code_entry(world, module)
+    expected_hash = _sload(world, account, hash_slot).to_bytes(consts.WORD_LENGTH, "big")
+    if entry.code_hash != expected_hash:
+        raise fail(ErrorCode.NO_MODULE)
+    return Delegate(module, calldata)
+
+
+def _upgrade_authority(world: WorldState, account: bytes, st: int, body: bytes) -> tuple[bytes, bytes]:
+    """The modeled checkUpgrade predicate, over the complete tag-zero body."""
+    reader = _Reader(body, 0)
+    n = reader.uint(4, "n")
+    target = reader.take(consts.ADDRESS_LENGTH, "destination")
+    code_hash = reader.take(consts.WORD_LENGTH, "codeHash")
+    pq = _read_pq_opening(reader)
+    root = pq.pq_root
+    if len(_nonzero(pq.key_ids)) >= _QUORUM:
+        pair = _read_pq_pair(reader)
+        _require_end(reader)
+        if root != _root(world, account):
+            raise fail(ErrorCode.BAD_CONFIG)
+        d = digest.upgrade_digest(account, target, code_hash, n, root, consts.ZERO_WORD)
+
+        def verify_signature(pk: bytes, msg: bytes, sig: bytes) -> bool:
+            return _upgrade_slh(world, pk, msg, sig)
+
+        if not pq_pair_verify(d, pq.key_ids, pair, verify_signature=verify_signature):
+            raise fail(ErrorCode.BAD_AUTH)
+    else:
+        opening = _read_curve_opening(reader)
+        sig0 = _read_curve_sig(reader, opening.kind0)
+        sig1 = _read_curve_sig(reader, opening.kind1)
+        _require_end(reader)
+        if root != _root(world, account) or st & consts.MODE_PQ or not _commitment_holds(world, account, st, opening.c):
+            raise fail(ErrorCode.BAD_CONFIG)
+        d = digest.upgrade_digest(account, target, code_hash, n, root, opening.c)
+        v0 = digest.vote_digest(account, d, opening.i0, opening.slot_hashes[opening.i0])
+        v1 = digest.vote_digest(account, d, opening.i1, opening.slot_hashes[opening.i1])
+        if not (
+            _distinct(opening)
+            and verify(opening.kind0, opening.key0, v0, sig0, account)
+            and verify(opening.kind1, opening.key1, v1, sig1, account)
+        ):
+            raise fail(ErrorCode.BAD_AUTH)
+    return target, code_hash
+
+
+def _upgrade_slh(world: WorldState, public_key: bytes, message: bytes, signature: bytes) -> bool:
+    """Verify an SLH-DSA upgrade signature in Python; catching Revert is defensive for future parity."""
+    backend = world.accounts.get(world.components.get("slh_verifier", consts.ZERO_ADDRESS))
+    if backend is None or backend.kind != "slh_verifier" or backend.code_size <= 0:
+        raise fail(ErrorCode.BAD_STATE)
+    try:
+        valid = slh.verify(public_key, message, signature)
+    except Revert as exc:
+        raise fail(ErrorCode.BAD_STATE) from exc
+    if type(valid) is not bool:
+        raise fail(ErrorCode.BAD_STATE)
+    return valid
+
+
+def check_upgrade(world: WorldState, account: bytes, calldata: bytes, value: int) -> Plan:
+    tag, body = parse_upgrade_envelope(calldata)
+    if tag == 1:
+        if value > 0:
+            return Plan()
+        st = _sload(world, account, consts.STATE_SLOT)
+        required = consts.ANCHORED | consts.MODE_PQ | consts.UPGRADED
+        if st & (required | consts.LOCK) != required:
+            raise fail(ErrorCode.NO_MODULE)
+        return Plan((_module_delegate(world, account, body, scheme=True),))
+
+    st = _sload(world, account, consts.STATE_SLOT)
+    if st & (consts.ANCHORED | consts.LOCK) != consts.ANCHORED:
+        raise fail(ErrorCode.BAD_STATE)
+    if len(body) < 4:
+        raise fail(ErrorCode.BAD_ENCODING)
+    n = int.from_bytes(body[:4], "big")
+    upgraded = bool(st & consts.UPGRADED)
+    u = unpack_module(_sload(world, account, consts.MODULE_SLOT))[1] if upgraded else 0
+    if u == consts.MAX_MODULE_EPOCH:
+        raise fail(ErrorCode.OVERFLOW)
+    if n <= u:
+        raise fail(ErrorCode.BAD_STATE)
+    checked = _upgrade_authority(world, account, st, body)
+    target, code_hash = body[4:24], body[24:56]
+    if checked != (target, code_hash):
+        raise fail(ErrorCode.BAD_STATE)
+    if _code_entry(world, target).code_hash != code_hash:
+        raise fail(ErrorCode.NO_MODULE)
+
+    effects: tuple[Effect, ...] = ()
+    if not upgraded and st & consts.MODE_PQ:
+        effects = (
+            Store(consts.PQ_SCHEME_SLOT, _sload(world, account, consts.MODULE_SLOT)),
+            Store(consts.PQ_SCHEME_HASH_SLOT, _sload(world, account, consts.MODULE_HASH_SLOT)),
+        )
+    return Plan(
+        effects
+        + (
+            Store(consts.MODULE_SLOT, pack_module(target, n)),
+            Store(consts.MODULE_HASH_SLOT, int.from_bytes(code_hash, "big")),
+            Store(consts.STATE_SLOT, st | consts.UPGRADED),
+        )
+    )
+
+
+# ---------------------------------------------------------------------------
+# PQ rows (interface §9, step 3g of spec §7.7).
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Certified:
+    st: int
+    root: bytes
+    event: Emit
+
+
+def _new_key_proofs(
+    account: bytes, reader: _Reader, opening: HashOpening | PqOpening, new_key_ids: tuple[bytes, ...], new_root: bytes
+) -> None:
+    """PQCERT step 3g: one proof per new fingerprint, in increasing position order (no count)."""
+    for position in mask_positions(new_key_mask(opening.key_ids, new_key_ids)):
+        proof = _read_pq_proof(reader, position)
+        key_id = new_key_ids[position]
+        if keccak(proof.pk) != key_id:
+            raise fail(ErrorCode.BAD_AUTH, f"3g: key id of position {position}")
+        dk = pq_proofs.pqcertkey_digest(account, opening.pq_root, new_root, position, key_id)
+        _check_slh_proof(proof.pk, dk, proof.sig, f"3g: position {position}")
+
+
+def _certificate(world: WorldState, account: bytes, reader: _Reader, st: int, root: bytes, pq: bool) -> _Certified:
+    """PQCERT step 3 (a, b, c, d, e, g, f) for one certificate on the staged state and root."""
+    opening: HashOpening | PqOpening
+    if pq:
+        opening = _read_pq_opening(reader)
+    else:
+        opening = _read_hash_opening(reader)
+        if not _commitment_holds(world, account, st, opening.c):
+            raise fail(ErrorCode.BAD_CONFIG, "3a: commitment")
+    if opening.pq_root != root or opening.pq_root == consts.ZERO_WORD:
+        raise fail(ErrorCode.BAD_CONFIG, "3b: root")
+    new_key_ids = _read_words(reader, consts.PQ_SLOTS, "newKeyId")
+    if not _two_distinct_nonzero(new_key_ids):
+        raise fail(ErrorCode.BAD_CONFIG, "3c: key ids")
+    if opening.pq_epoch >= consts.MAX_PQ_EPOCH:
+        raise fail(ErrorCode.OVERFLOW, "3d: epoch")
+    new_root = pq_root(opening.pq_epoch + 1, new_key_ids)
+    pair = _read_pq_pair(reader)
+    if not pq_pair_verify(digest.pqcert_digest(account, opening.pq_root, new_root), opening.key_ids, pair):
+        raise fail(ErrorCode.BAD_AUTH, "3e: PQ pair")
+    _new_key_proofs(account, reader, opening, new_key_ids, new_root)
+    if isinstance(opening, HashOpening):
+        st = with_commitment(st, commitment(opening.n, opening.slot_hashes, x_value(new_root, opening.salt)))
+    return _Certified(st, new_root, _pq_changed(opening.pq_epoch + 1, new_key_ids))
+
+
+def check_pq_cert(
+    world: WorldState, ctx: WorldContext, account: bytes, calldata: bytes, value: int, sender: bytes
+) -> Plan:
+    """PQCERT (`SEL_PQ_CERT` standalone)."""
+    st = _sload(world, account, consts.STATE_SLOT)
+    if not st & consts.ANCHORED or st & _PQ_GUARD_FLAGS:
+        raise fail(ErrorCode.BAD_STATE, "PQCERT 1")
+    pq = bool(st & consts.MODE_PQ)
+    reader = _reader(calldata)
+    k = reader.uint(1, "k")
+    if not _MIN_PQ_CERT <= k <= _MAX_CERTIFICATES:
+        raise fail(ErrorCode.BAD_ENCODING, "PQCERT 2: k")
+    root = _root(world, account)
+    staged, events = st, ()
+    for _ in range(k):
+        certified = _certificate(world, account, reader, staged, root, pq)
+        staged, root = certified.st, certified.root
+        events += (certified.event,)
+    _require_end(reader)
+    writes: tuple[Effect, ...] = (Store(consts.PQ_ROOT_SLOT, int.from_bytes(root, "big")),)
+    if not pq:
+        writes += (Store(consts.STATE_SLOT, staged),)
+    return Plan((*events, *writes))
+
+
+def check_migra(
+    world: WorldState, ctx: WorldContext, account: bytes, calldata: bytes, value: int, sender: bytes
+) -> Plan:
+    """MIGRA (`SEL_MIGRA`)."""
+    st = _sload(world, account, consts.STATE_SLOT)
+    if not st & consts.ANCHORED or st & _GUARD_FLAGS:
+        raise fail(ErrorCode.BAD_STATE, "MIGRA 1")
+    reader = _reader(calldata)
+    k = reader.uint(1, "k")
+    if not _MIN_MIGRA_CERT <= k <= _MAX_CERTIFICATES:
+        raise fail(ErrorCode.BAD_ENCODING, "MIGRA 2: k")
+    root = _root(world, account)
+    events: tuple[Emit, ...] = ()
+    for _ in range(k):
+        certified = _certificate(world, account, reader, st, root, True)
+        root = certified.root
+        events += (certified.event,)
+    opening = _read_pq_opening(reader)
+    if opening.pq_root != root or root == consts.ZERO_WORD:
+        raise fail(ErrorCode.BAD_CONFIG, "MIGRA 4: root")
+    module = reader.take(consts.ADDRESS_LENGTH, "module")
+    module_code_hash = reader.take(consts.WORD_LENGTH, "moduleCodeHash")
+    pair = _read_pq_pair(reader)
+    _require_end(reader)
+    if not valid_module_pair(module, module_code_hash):
+        raise fail(ErrorCode.BAD_CONFIG, "MIGRA 6: module pair")
+    if not pq_pair_verify(digest.migra_digest(account, root, module, module_code_hash), opening.key_ids, pair):
+        raise fail(ErrorCode.BAD_AUTH, "MIGRA 7: PQ pair")
+    installed = module != consts.ZERO_ADDRESS
+    writes: tuple[Effect, ...] = (Store(consts.STATE_SLOT, st | consts.MODE_PQ),)
+    if k:
+        writes += (Store(consts.PQ_ROOT_SLOT, int.from_bytes(root, "big")),)
+    writes += (
+        Store(consts.MODULE_SLOT, pack_module(module, 1) if installed else 0),
+        Store(consts.MODULE_HASH_SLOT, int.from_bytes(module_code_hash, "big") if installed else 0),
+    )
+    migrated = Emit((consts.TOPIC_MIGRATED,), abi_encode(["address", "bytes32"], [module, module_code_hash]))
+    return Plan((*events, *writes, migrated))
+
+
+def _pq_guard(st: int, row: str) -> None:
+    """PQSPEND step 1 (also PQMOD step 1)."""
+    if not st & consts.ANCHORED or not st & consts.MODE_PQ or st & _PQ_GUARD_FLAGS:
+        raise fail(ErrorCode.BAD_STATE, f"{row} 1")
+
+
+def _pq_root_matches(world: WorldState, account: bytes, opening: PqOpening, row: str, step: int) -> bytes:
+    root = _root(world, account)
+    if opening.pq_root != root or root == consts.ZERO_WORD:
+        raise fail(ErrorCode.BAD_CONFIG, f"{row} {step}: root")
+    return root
+
+
+def check_pq_spend(
+    world: WorldState, ctx: WorldContext, account: bytes, calldata: bytes, value: int, sender: bytes
+) -> Plan:
+    """PQSPEND (`SEL_PQ_SPEND`)."""
+    st = _sload(world, account, consts.STATE_SLOT)
+    _pq_guard(st, "PQSPEND")
+    reader = _reader(calldata)
+    body = _read_pq_spend(reader)
+    _require_end(reader)
+    if body.valid_until == 0 or ctx.timestamp > body.valid_until:
+        raise fail(ErrorCode.EXPIRED, "PQSPEND 3")
+    root = _pq_root_matches(world, account, body.opening, "PQSPEND", 4)
+    current = nonce(st)
+    if current >= consts.MAX_NONCE:
+        raise fail(ErrorCode.OVERFLOW, "PQSPEND 5: nonce")
+    d = digest.pqspend_digest(account, root, ctx.chain_id, current, body.valid_until, digest.calls_hash(body.calls))
+    if not pq_pair_verify(d, body.opening.key_ids, body.pair):
+        raise fail(ErrorCode.BAD_AUTH, "PQSPEND 6: PQ pair")
+    return Plan(_spend_effects(st, body.calls, d))
+
+
+def check_pq_module(
+    world: WorldState, ctx: WorldContext, account: bytes, calldata: bytes, value: int, sender: bytes
+) -> Plan:
+    """PQMOD (`SEL_PQ_MODULE`): writes only MODULE_SLOT and MODULE_HASH_SLOT (R-PQMOD-1)."""
+    st = _sload(world, account, consts.STATE_SLOT)
+    _pq_guard(st, "PQMOD")
+    reader = _reader(calldata)
+    body = _read_pq_set_module(reader)
+    _require_end(reader)
+    root = _pq_root_matches(world, account, body.opening, "PQMOD", 3)
+    if not valid_module_pair(body.module, body.module_code_hash):
+        raise fail(ErrorCode.BAD_CONFIG, "PQMOD 4: module pair")
+    _module, epoch = unpack_module(_sload(world, account, consts.MODULE_SLOT))
+    if epoch >= consts.MAX_MODULE_EPOCH:
+        raise fail(ErrorCode.OVERFLOW, "PQMOD 5: module epoch")
+    next_epoch = epoch + 1
+    d = digest.pqmodule_digest(account, root, next_epoch, body.module, body.module_code_hash)
+    if not pq_pair_verify(d, body.opening.key_ids, body.pair):
+        raise fail(ErrorCode.BAD_AUTH, "PQMOD 6: PQ pair")
+    changed = abi_encode(["uint32", "address", "bytes32"], [next_epoch, body.module, body.module_code_hash])
+    return Plan(
+        (
+            Store(consts.MODULE_SLOT, pack_module(body.module, next_epoch)),
+            Store(consts.MODULE_HASH_SLOT, int.from_bytes(body.module_code_hash, "big")),
+            Emit((consts.TOPIC_MODULE_CHANGED,), changed),
+        )
+    )
+
+
+# ---------------------------------------------------------------------------
+# ENTRY.
+# ---------------------------------------------------------------------------
+
+
+def check_entry(
+    world: WorldState, ctx: WorldContext, account: bytes, calldata: bytes, value: int, sender: bytes
+) -> EntryPlan:
+    """ENTRY steps 1-2: `c ‖ birthLen ‖ BirthSegment(birthLen) ‖ accountCallData`; H.c == c before signatures."""
+    reader = _Reader(calldata, 0)
+    prefix = _read_entry_prefix(reader)
+    if prefix.birth is not None and prefix.birth.opening.c != prefix.c:
+        raise fail(ErrorCode.BAD_CONFIG, "ENTRY 2: birth commitment")
+    segment = calldata[consts.ENTRY_HEAD_LEN : prefix.account_data_offset]
+    return EntryPlan(prefix.c, prefix.birth_len, segment, calldata[prefix.account_data_offset :])
+
+
+def _bubble(outcome_success: bool, output: bytes) -> None:
+    if not outcome_success:
+        raise Revert(output)
+
+
+def entry_call(ex: Execution, ctx: CallContext) -> bytes:
+    """GlauxEntry frame (ENTRY steps 3-7, DS-35, R-ENTRY-1): every revert bubbles unchanged."""
+    plan = check_entry(ex.state, ex.ctx, ctx.address, ctx.data, ctx.value, ctx.sender)
+    impl = ex.state.components["impl"]
+    account = create2_address(plan.c, consts.init_hash(impl))
+    if ex.code_size(account) == 0:
+        if not plan.birth_len:
+            raise fail(ErrorCode.BAD_ENCODING, "ENTRY 3: a birth segment is required to create the account")
+        outcome = ex.call("CALL", ctx.address, consts.NICK, 0, plan.c + consts.clone_init_code(impl))
+        _bubble(outcome.success, outcome.output)
+        if ex.code_size(account) == 0:
+            raise fail(ErrorCode.BAD_STATE, "ENTRY 3: no code at the account")
+    state = ex.call("STATICCALL", ctx.address, account, 0, consts.ABI_STATE)
+    if not state.success or len(state.output) != consts.WORD_LENGTH:
+        raise OracleModelError("state() of the account did not return one word")
+    if not int.from_bytes(state.output, "big") & consts.ANCHORED:
+        if not plan.birth_len:
+            raise fail(ErrorCode.BAD_ENCODING, "ENTRY 4: birth segment required")
+        outcome = ex.call("CALL", ctx.address, account, 0, consts.SEL_INIT + plan.segment)
+        _bubble(outcome.success, outcome.output)
+    if not plan.account_data:
+        if ctx.value:
+            outcome = ex.call("CALL", ctx.address, account, ctx.value, b"")
+            _bubble(outcome.success, outcome.output)
+        return address_word(account)
+    outcome = ex.call("CALL", ctx.address, account, ctx.value, plan.account_data)
+    _bubble(outcome.success, outcome.output)
+    return outcome.output
+
+
+# ---------------------------------------------------------------------------
+# The account frame.
+# ---------------------------------------------------------------------------
+
+#: Compact rows by selector name, in the order of interface §4.2 item 3.
+COMPACT_CHECKS = {
+    "SEL_INIT": check_init,
+    "SEL_SPEND": check_spend,
+    "SEL_CONFIG": check_config,
+    "SEL_UPDATE_SPEND": check_update_spend,
+    "SEL_PUBLISH": check_publish,
+    "SEL_EXEC4337": check_exec4337,
+    "SEL_PQ_CERT": check_pq_cert,
+    "SEL_MIGRA": check_migra,
+    "SEL_PQ_SPEND": check_pq_spend,
+    "SEL_PQ_MODULE": check_pq_module,
+}
+
+
+def plan_call(world: WorldState, ctx: WorldContext, account: bytes, calldata: bytes, value: int, sender: bytes) -> Plan:
+    """Dispatch of interface §4.2 for a non-empty calldata (after the value rule of the views)."""
+    head = calldata[: consts.SELECTOR_LENGTH]
+    if head == consts.SEL_UPGRADE:
+        return check_upgrade(world, account, calldata, value)
+    if head in consts.SELECTOR_NAMES or head in FRAME_ENTRIES:
+        if _sload(world, account, consts.STATE_SLOT) & consts.UPGRADED:
+            return _forward_known(world, account, head)
+    if len(calldata) >= consts.SELECTOR_LENGTH and head in consts.ABI_SELECTOR_NAMES:
+        return _abi_entry(world, ctx, account, calldata, value, sender)
+    if len(calldata) >= consts.SELECTOR_LENGTH and head in consts.SELECTOR_NAMES:
+        return COMPACT_CHECKS[consts.SELECTOR_NAMES[head]](world, ctx, account, calldata, value, sender)
+    return check_unknown(world, ctx, account, calldata, value, sender)
+
+
+def _forward_known(world: WorldState, account: bytes, head: bytes) -> Plan:
+    try:
+        return Plan((_module_delegate(world, account),))
+    except GlauxError as exc:
+        if exc.code != ErrorCode.NO_MODULE:
+            raise
+        if head == consts.ABI_VALIDATE_USER_OP:
+            return Plan(returndata=word(VALIDATION_FAILED))
+        if head == consts.ABI_IS_VALID_SIGNATURE:
+            return Plan(returndata=abi_encode(["bytes4"], [ERC1271_FAIL]))
+        raise
+
+
+def execute_plan(ex: Execution, ctx: CallContext, plan: Plan) -> bytes:
+    """Apply the effects of a plan in the frame of the account; returns the frame output."""
+    for effect in plan.effects:
+        if isinstance(effect, Store):
+            ex.sstore(ctx, effect.slot, effect.value)
+        elif isinstance(effect, Emit):
+            ex.emit(ctx, effect.topics, effect.data)
+        elif isinstance(effect, RunCalls):
+            # The parser and spend digest bind each positive budget. This semantic world has no
+            # frame gas counter. Admission at the EIP-150 boundary is checked against the EVM.
+            for call in effect.calls.calls:
+                outcome = ex.call("CALL", ctx.address, call.to, call.value, call.data)
+                _bubble(outcome.success, outcome.output)
+        else:
+            before = ex.sload(ctx.address, consts.STATE_SLOT)
+            data = ctx.data if effect.calldata is None else effect.calldata
+            outcome = ex.call("DELEGATECALL", ctx.sender, ctx.address, ctx.value, data, code_address=effect.module)
+            after = ex.sload(ctx.address, consts.STATE_SLOT)
+            if (before ^ after) & (_MODULE_RETURN_MASK | (before & consts.MODE_PQ)):
+                raise fail(ErrorCode.BAD_STATE)
+            _bubble(outcome.success, outcome.output)
+            return outcome.output
+    return plan.returndata
+
+
+def account_call(ex: Execution, ctx: CallContext) -> bytes:
+    """A frame whose code is a clone: the value rule, then the dispatch of interface §4.2."""
+    if ctx.kind != "CALL" and ctx.kind != "STATICCALL":
+        raise OracleModelError(f"{ctx.kind} into an account")
+    if not ctx.data:
+        return b""
+    head = ctx.data[: consts.SELECTOR_LENGTH]
+    long_enough = len(ctx.data) >= consts.SELECTOR_LENGTH
+    if long_enough and head in VIEW_SELECTORS and ctx.value > 0:
+        raise Revert(b"")
+    if head in FRAME_ENTRIES:
+        if not _sload(ex.state, ctx.address, consts.STATE_SLOT) & consts.UPGRADED:
+            return FRAME_ENTRIES[head](ex, ctx)
+        types = (
+            (consts.PACKED_USER_OPERATION, "bytes32", "uint256")
+            if head == consts.ABI_VALIDATE_USER_OP
+            else ("bytes32", "bytes")
+        )
+        abi_args(ctx.data, types)
+        return execute_plan(ex, ctx, _forward_known(ex.state, ctx.address, head))
+    plan = plan_call(ex.state, ex.ctx, ctx.address, ctx.data, ctx.value, ctx.sender)
+    if ctx.static and head == consts.SEL_UPGRADE and any(isinstance(effect, Store) for effect in plan.effects):
+        raise Revert(b"")
+    return execute_plan(ex, ctx, plan)
+
+
+#: The keccak of the clone runtime, for callers that derive the code hash of a created account.
+def clone_code_hash(impl: bytes) -> bytes:
+    """keccak256 of `clone_runtime(impl)`."""
+    return keccak(consts.clone_runtime(impl))

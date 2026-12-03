@@ -1,0 +1,76 @@
+{
+ "format": "glaux.pqa.typehashes/1",
+ "count": 14,
+ "typehashes": [
+  {
+   "name": "SPEND",
+   "string": "GlauxSpend(uint256 chainId,uint64 nonce,uint40 validUntil,bytes32 callsHash)",
+   "typehash": "0x903f72833ba180ce668ae361fd944c7112b29889f7d5e691f8856a7064a3b1d5"
+  },
+  {
+   "name": "CALL",
+   "string": "GlauxCall(address to,uint256 value,uint32 minCallGas,bytes32 dataHash)",
+   "typehash": "0x8b073f5e6f1b22320b27ce07e7382c8551132c77e35417afd5d2a82a17d91ed8"
+  },
+  {
+   "name": "USEROP",
+   "string": "GlauxUserOp(bytes32 userOpHash,uint40 validUntil)",
+   "typehash": "0x625174557498fa2348563db4f7f3c1d5c236529fe6a88de7a5200be2012b843c"
+  },
+  {
+   "name": "MESSAGE",
+   "string": "GlauxMessage(uint256 chainId,bytes32 hash,uint40 validUntil)",
+   "typehash": "0x04541812a10320e839448a50ceafc965a1c919eb52b50d753ad2d41c08fc9877"
+  },
+  {
+   "name": "CONFIG",
+   "string": "GlauxConfig(uint16 updateNonce,uint8 op,uint8 index,bytes32 subject,bytes32 newSalt)",
+   "typehash": "0x6aec1f705c0677f7c30e6d4e8540c1c730390ca7bbe84ed35c983406da2e15b6"
+  },
+  {
+   "name": "PQCERT",
+   "string": "GlauxPqCert(bytes32 oldPqRoot,bytes32 newPqRoot)",
+   "typehash": "0x90d9ca7e5dd9feabba86ca92ec45e3c3aa54d87eda8d5d144d34cffe8ec2325d"
+  },
+  {
+   "name": "MIGRA",
+   "string": "GlauxMigra(bytes32 pqRoot,address module,bytes32 moduleCodeHash)",
+   "typehash": "0xd49158a393d79d17a2db487eb54fcd389ae2cb6ec5af7c64a72bde068cc3458a"
+  },
+  {
+   "name": "PQSPEND",
+   "string": "GlauxPqSpend(bytes32 pqRoot,uint256 chainId,uint64 nonce,uint40 validUntil,bytes32 callsHash)",
+   "typehash": "0x4bdbe0ab7b1810c703d02cbc26a1d042c874a0b092dee3908d2d5e975d7ed1b6"
+  },
+  {
+   "name": "PQMODULE",
+   "string": "GlauxPqModule(bytes32 pqRoot,uint32 moduleEpoch,address module,bytes32 moduleCodeHash)",
+   "typehash": "0xdf8a64349e1702f364cf72dc6082e1dc50a515bdd9cec3fb770035584a8200bc"
+  },
+  {
+   "name": "AUTHORIZE",
+   "string": "GlauxAuthorize(bytes32 digest)",
+   "typehash": "0xfc88fd8f213faa0b22aceb654503206d9d044ca669f3825c874a4d694e1aeaf5"
+  },
+  {
+   "name": "BIRTH",
+   "string": "GlauxBirth(bytes32 config,uint8 index,bytes32 subject)",
+   "typehash": "0xb8a949ea4a34424e3fa6b3f798781f439a466e864bdc8755899c842bc6aa9b9e"
+  },
+  {
+   "name": "BIRTHPQ",
+   "string": "GlauxBirthPq(bytes32 config,uint8 index,bytes32 subject)",
+   "typehash": "0xb006f795100cf5bd93cb9fb2a8c478f11c8a1f6e87cf9da3de0e5a6ac9bae1d2"
+  },
+  {
+   "name": "PQCERTKEY",
+   "string": "GlauxPqCertKey(bytes32 oldPqRoot,bytes32 newPqRoot,uint8 index,bytes32 subject)",
+   "typehash": "0x5cfc72332329a9fe717a7f46231393c2ac1e21fce84d8e237a43db90befdeebe"
+  },
+  {
+   "name": "PQRESERVEKEY",
+   "string": "GlauxPqReserveKey(bytes32 configDigest,bytes32 oldPqRoot,bytes32 newPqRoot,uint8 index,bytes32 keyId)",
+   "typehash": "0xeb0bf4e8c5f17accc57f9204dcbed327c24f1fe156aa079a01b1c238041f6f06"
+  }
+ ]
+}

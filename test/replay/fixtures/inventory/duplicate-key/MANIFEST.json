@@ -1,0 +1,19 @@
+{
+  "format": "glaux.manifest/1",
+  "files": [
+    {
+      "path": "machine/machine-tx-1.json",
+      "sha256": "0x4270c7c867432cffa65ab9eb6ea2b981b85294b45166c393fe6a61da0611d27a",
+      "seed": "0x00000000000000aa",
+      "op": "machine.tx",
+      "count": "0x2"
+    },
+    {
+      "path": "machine/machine-tx-2.json",
+      "sha256": "0xfb9703ef16fb11e2fb581a9498b7dd5254218fb96c170dc637935011d1ad5537",
+      "seed": "0x00000000000000aa",
+      "op": "machine.tx",
+      "count": "0x1"
+    }
+  ]
+}

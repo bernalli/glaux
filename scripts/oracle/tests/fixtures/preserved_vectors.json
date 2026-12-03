@@ -1,0 +1,289 @@
+{
+  "format": "glaux.preserved-vectors/1",
+  "files": [
+    {
+      "path": "codec/codec-calls.json",
+      "sha256": "0x73fef187232f5961a62ac9a9f4a7d3879a6141fd2c666dc06f70556e27b24511",
+      "seed": "0x19d2385484e58161",
+      "op": "codec.calls",
+      "count": "0x10b"
+    },
+    {
+      "path": "codec/codec-curveOpening.json",
+      "sha256": "0x20aa897eace225f53ba473fb7bc8718d1409da3d16d107983ca38c917635c3bb",
+      "seed": "0x2a3ed5734e074771",
+      "op": "codec.curveOpening",
+      "count": "0x1d4"
+    },
+    {
+      "path": "codec/codec-curveSig.json",
+      "sha256": "0x57f8644e1814b0ad081031196d860fe98f18f900f63344676e4c9e15eaaf637e",
+      "seed": "0xa899e67a2fb81f42",
+      "op": "codec.curveSig",
+      "count": "0x47"
+    },
+    {
+      "path": "codec/codec-hashOpening.json",
+      "sha256": "0x691a332909cf6f8951ae05d725f708bf54479084f72402be40b19a830cb55231",
+      "seed": "0xaeee147e51571231",
+      "op": "codec.hashOpening",
+      "count": "0x8a"
+    },
+    {
+      "path": "codec/codec-hdr.json",
+      "sha256": "0xf506f5ccbfc180dc8a689cca1950b767f7373ed6e44812294322272d7a7b6753",
+      "seed": "0xf6ca22a6350918a4",
+      "op": "codec.hdr",
+      "count": "0x10a"
+    },
+    {
+      "path": "codec/codec-pqOpening.json",
+      "sha256": "0x5f35b5abaf1e7d20539e9d3d9f176bdba1f99e665bc025ee0b6e14a82aadc49b",
+      "seed": "0x5d268420b39db704",
+      "op": "codec.pqOpening",
+      "count": "0x51"
+    },
+    {
+      "path": "codec/codec-pqPair.json",
+      "sha256": "0x3fa08f815ed6b23e1a7c2d0d9ea251a73bdf7c2230b4a73ba27e52b15b552ea7",
+      "seed": "0xe91da7aa470ffbf0",
+      "op": "codec.pqPair",
+      "count": "0x1e"
+    },
+    {
+      "path": "codec/codec-pqSig.json",
+      "sha256": "0xa9e3db0df7fb80450309ede81db85361dc1dff0edfb3e4f1a10a51a7d5fcdd5d",
+      "seed": "0xfa6d6c0a6b0d1c02",
+      "op": "codec.pqSig",
+      "count": "0x17"
+    },
+    {
+      "path": "codec/codec-validUntil.json",
+      "sha256": "0x2c21521cf0af9503be2b58ac9e83ef34ba204939bc4f0d34c4bba1732603ee21",
+      "seed": "0x99a09f662881a024",
+      "op": "codec.validUntil",
+      "count": "0x17"
+    },
+    {
+      "path": "commit/commit-c.json",
+      "sha256": "0xd3def5bf1e385613316f8a562899c48c692e6bdd79e16baeee6a5804f2978688",
+      "seed": "0xa5408c61dc775ff2",
+      "op": "commit.c",
+      "count": "0x1e"
+    },
+    {
+      "path": "commit/commit-checkCommitment.json",
+      "sha256": "0xfddd124b46f705030a27873974dda58466fcc359dc8f4718342c238154e0676a",
+      "seed": "0xfa37f80e8bd7f71c",
+      "op": "commit.checkCommitment",
+      "count": "0x2d"
+    },
+    {
+      "path": "commit/commit-create2Address.json",
+      "sha256": "0x4e6c6246c02ceb6ef3f4edc8afb876a73593abfbc52c54a2171b0eeda0a6a7cd",
+      "seed": "0x94c232841ebe390a",
+      "op": "commit.create2Address",
+      "count": "0x15"
+    },
+    {
+      "path": "commit/commit-initHash.json",
+      "sha256": "0xaf00503c274be4b1b00882fed0ee0ae501d67047e81ae51b5c52c4d4f68dc984",
+      "seed": "0xf603ef26e04b939",
+      "op": "commit.initHash",
+      "count": "0xc"
+    },
+    {
+      "path": "commit/commit-keyId.json",
+      "sha256": "0xc8b2e38aca468dddb482fda13f82a9ed0f9197340c0e1c34f81e946edda8cbea",
+      "seed": "0x42d3199f0f6896b5",
+      "op": "commit.keyId",
+      "count": "0xe"
+    },
+    {
+      "path": "commit/commit-pqRoot.json",
+      "sha256": "0xfaa9c6d9abd803e96add2941611bb8423dbe16fb2f1d51ff6d0268f57b00bba1",
+      "seed": "0xb6882268c0a9ef68",
+      "op": "commit.pqRoot",
+      "count": "0x3f"
+    },
+    {
+      "path": "commit/commit-slotHash.json",
+      "sha256": "0x243913041e3f9fcfca8a8edb14df9ebdbc62e77a66f5a980bc5f12df3c5a1d60",
+      "seed": "0x80af63cbb0c0aaff",
+      "op": "commit.slotHash",
+      "count": "0x3c"
+    },
+    {
+      "path": "commit/commit-withCommitment.json",
+      "sha256": "0x3fbf9e166a4c14012bfca594d32893ce2a96b2695ded7e37cafdc394567d3da9",
+      "seed": "0x8752c0a77bce2f63",
+      "op": "commit.withCommitment",
+      "count": "0x2d"
+    },
+    {
+      "path": "commit/commit-x.json",
+      "sha256": "0xf457f8dee2fb053caa4875ea78ce57c42e62ff7cee611183de405f7616603d2a",
+      "seed": "0x7061e511c2c8bbea",
+      "op": "commit.x",
+      "count": "0x15"
+    },
+    {
+      "path": "digest/digest-authorize.json",
+      "sha256": "0x2f7def5e79c565b74db135101e43d051c92f681ac09ca1b1ea867b527ccacb28",
+      "seed": "0xa932c9b2a27b6434",
+      "op": "digest.authorize",
+      "count": "0x12"
+    },
+    {
+      "path": "digest/digest-call.json",
+      "sha256": "0xd2ebaf3d9635891fd0b03fffd7894691c00491c7e70e033251078feab09f54b2",
+      "seed": "0x3bde44f2e021eaf0",
+      "op": "digest.call",
+      "count": "0x3c"
+    },
+    {
+      "path": "digest/digest-calls.json",
+      "sha256": "0x270e54f8944fb9bed56cee2b7a6b8fbf1a33b853ef02134245fde78c007edfd9",
+      "seed": "0x7f7f3370f9d4f1a",
+      "op": "digest.calls",
+      "count": "0x9"
+    },
+    {
+      "path": "digest/digest-clientDataJson.json",
+      "sha256": "0xb6b5c8565700dda483ff03c4809f469a1e64c821fb390cddd9b311eee5a9691a",
+      "seed": "0x623953267d688b78",
+      "op": "digest.clientDataJson",
+      "count": "0x15"
+    },
+    {
+      "path": "digest/digest-config.json",
+      "sha256": "0x1d599f1c69568c848f091922a7a8bf2fbc8dae42c85e7e7b59e3f25e7018126b",
+      "seed": "0x734fb723d3ffb070",
+      "op": "digest.config",
+      "count": "0x54"
+    },
+    {
+      "path": "digest/digest-message.json",
+      "sha256": "0xfc654fdee87dfef0e46944bcbf7ce287ff770a97093d1c661a2395a13f94e2d0",
+      "seed": "0x1bfcd21f38b85ef3",
+      "op": "digest.message",
+      "count": "0x19"
+    },
+    {
+      "path": "digest/digest-migra.json",
+      "sha256": "0xf7c0946ed7ed1465e82ae91b067484f64832b07698acd64d81444dec26aed01f",
+      "seed": "0xb962cec731ae4818",
+      "op": "digest.migra",
+      "count": "0x19"
+    },
+    {
+      "path": "digest/digest-pqCert.json",
+      "sha256": "0x7194bd5c29ca96fe06a66bcb4d36fc4855140c106792f5d623e9a27fd1168787",
+      "seed": "0x856fac4e693123cc",
+      "op": "digest.pqCert",
+      "count": "0x14"
+    },
+    {
+      "path": "digest/digest-pqModule.json",
+      "sha256": "0xc52fe203eab9b44542da064c3f2e0e7a1e0f91f3706e38acabfa50d9b7c09ee8",
+      "seed": "0x43b1613135bb7f0",
+      "op": "digest.pqModule",
+      "count": "0x18"
+    },
+    {
+      "path": "digest/digest-pqSpend.json",
+      "sha256": "0xead8266fdc8e2414d27731b76c94876d84342b2d19c1845be94b5d079810b6dc",
+      "seed": "0x12f044a13825475e",
+      "op": "digest.pqSpend",
+      "count": "0x1c"
+    },
+    {
+      "path": "digest/digest-spend.json",
+      "sha256": "0xfbadd57d26fe839bd076fb31d4790ac371db6b4d31d742ea90376a0074792dab",
+      "seed": "0xf9a0feb16df8345b",
+      "op": "digest.spend",
+      "count": "0x24"
+    },
+    {
+      "path": "digest/digest-userOp.json",
+      "sha256": "0x4de9cfa77eb467b745cd63a5db11ee9d54e3dd3e9a4615e8bbb017f963195e90",
+      "seed": "0xa255a12784a9ad5b",
+      "op": "digest.userOp",
+      "count": "0x14"
+    },
+    {
+      "path": "digest/digest-userOpHash.json",
+      "sha256": "0xd8ef5fd035b1af2bb054cc872d56e1bd80313fd812c0fc9f4e6d899223b4b613",
+      "seed": "0x40eef5af1dc598b9",
+      "op": "digest.userOpHash",
+      "count": "0x2c"
+    },
+    {
+      "path": "digest/digest-webauthnMessage.json",
+      "sha256": "0xfaeb4e48579e7f225fbf90152bef39d6ea78abff8dc70d86e204684ba469254b",
+      "seed": "0x81da719bf5d55803",
+      "op": "digest.webauthnMessage",
+      "count": "0xc"
+    },
+    {
+      "path": "sig/sig-verify.json",
+      "sha256": "0xc58c555a6d3eabf8bfb33294ec6223565548a77367c1e1750189233510cec7ba",
+      "seed": "0xfc74fc1d8c42c5ab",
+      "op": "sig.verify",
+      "count": "0x7d"
+    },
+    {
+      "path": "state/state-decode.json",
+      "sha256": "0xac6913389639e4433365262599a4945e3a57825444b2d59bcaeee7e44b8477a1",
+      "seed": "0xa073961665ec6088",
+      "op": "state.decode",
+      "count": "0x2c"
+    },
+    {
+      "path": "state/state-packModule.json",
+      "sha256": "0x4a3b3cb3b1925013ad8e30ddb988e31061a1ca93040b74a775558d6c17a06c03",
+      "seed": "0xfd53948511467639",
+      "op": "state.packModule",
+      "count": "0x15"
+    },
+    {
+      "path": "state/state-unpackModule.json",
+      "sha256": "0x1e803d4bc028bad3e0b823173df262462b1b9f1badff2cc642d9c34969d15ba5",
+      "seed": "0xf4d61ca4a7ac298d",
+      "op": "state.unpackModule",
+      "count": "0x18"
+    }
+  ],
+  "signatureAppend": {
+    "path": "sig/sig-verify.json",
+    "historicalCount": 119,
+    "prefixBytes": 105732,
+    "historicalSha256": "0x4f6fab6ff02aaa200ade13448e3590d53f15bb98136a0d0eb0ba787f0a8fa84f",
+    "appended": [
+      {
+        "id": "sig-verify/kind1/forged-digest-zero",
+        "sha256": "0xb45e25a8a0d125499fa1d15216a450dcaef6b8dceaac6c9addf4d12499c6ec22"
+      },
+      {
+        "id": "sig-verify/kind1/forged-digest-order",
+        "sha256": "0x4d62d73349278dbf55d7cacbc617c2892923aa6bda7003e3c445eb45b1356d54"
+      },
+      {
+        "id": "sig-verify/kind2/zero-account-digest",
+        "sha256": "0xe4cf72e11936b1a88a1ac6202ce85322cb8398fa9f7228485bb201ff5cf1751f"
+      },
+      {
+        "id": "sig-verify/kind3/forged-digest-zero",
+        "sha256": "0x4f84fe2529b8ef284adb3b708cf6f9d5b9497000448be705c5cdaf2f725d83df"
+      },
+      {
+        "id": "sig-verify/kind3/forged-digest-order",
+        "sha256": "0xc12bf06e9d5871452def083d172026dfe4568a143728c9021412eb459b502534"
+      },
+      {
+        "id": "sig-verify/kind4/zero-account-digest",
+        "sha256": "0x4ff345a1962316df08e3fe3140256619a52b8bbd9403a3e59f7e883442400e5c"
+      }
+    ]
+  }
+}

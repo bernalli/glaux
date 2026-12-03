@@ -1,0 +1,790 @@
+{
+  "format": "glaux.sequence/1",
+  "id": "sequence/s-29-bundle-replace",
+  "worlds": {
+    "A": {
+      "pre": {
+        "components": {
+          "impl": "0x000000000000000000000000000000000000a001",
+          "entry": "0x000000000000000000000000000000000000a002",
+          "p256Soft": "0x000000000000000000000000000000000000a003",
+          "slhVerifier": "0x000000000000000000000000000000000000a004"
+        },
+        "accounts": {
+          "0x000000000000000000000000000000000000a001": {
+            "kind": "glaux_impl",
+            "balance": "0x0",
+            "nonce": "0x1",
+            "codeSize": "0x1",
+            "codeHash": "0xcb0185566159c4d05894087f84ee6579bf1e32d3106a616bc3352c8fb79f2e8e",
+            "storage": {},
+            "fixture": {}
+          },
+          "0x000000000000000000000000000000000000a002": {
+            "kind": "glaux_entry",
+            "balance": "0x0",
+            "nonce": "0x1",
+            "codeSize": "0x1",
+            "codeHash": "0xc086a204afb55f4489cdf0114a6f8dc12972f1f0edd9f50923836e937391d914",
+            "storage": {},
+            "fixture": {}
+          },
+          "0x000000000000000000000000000000000000a003": {
+            "kind": "p256_soft",
+            "balance": "0x0",
+            "nonce": "0x1",
+            "codeSize": "0x1",
+            "codeHash": "0x1e13777e87014481b809f87e9a5db798264f28fcd3a1e03adafd12fbb43cef30",
+            "storage": {},
+            "fixture": {}
+          },
+          "0x000000000000000000000000000000000000a004": {
+            "kind": "slh_verifier",
+            "balance": "0x0",
+            "nonce": "0x1",
+            "codeSize": "0x1",
+            "codeHash": "0x6a8bf30412ff9e2a05c248fd6f69ae932fb9c6e437b14bdb2b78cf3556f8c464",
+            "storage": {},
+            "fixture": {}
+          },
+          "0x000000000000000000000000000000000000b001": {
+            "kind": "eoa",
+            "balance": "0xde0b6b3a7640000",
+            "nonce": "0x5",
+            "codeSize": "0x0",
+            "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+            "storage": {},
+            "fixture": {}
+          },
+          "0x000000000000000000000000000000000000b002": {
+            "kind": "eoa",
+            "balance": "0x0",
+            "nonce": "0x0",
+            "codeSize": "0x0",
+            "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+            "storage": {},
+            "fixture": {}
+          },
+          "0x000000000000000000000000000000000000b003": {
+            "kind": "eoa",
+            "balance": "0xde0b6b3a7640000",
+            "nonce": "0x0",
+            "codeSize": "0x0",
+            "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+            "storage": {},
+            "fixture": {}
+          },
+          "0x000000000000000000000000000000000000c002": {
+            "kind": "reverter",
+            "balance": "0x0",
+            "nonce": "0x1",
+            "codeSize": "0x1",
+            "codeHash": "0xc611863846039ce468d1531f55563a9e704f96824c72e7629fec78aa6b4b3846",
+            "storage": {},
+            "fixture": {
+              "revertData": "0x6669787475726520726576657274"
+            }
+          },
+          "0x0000000071727de22e5e9d8baf0edac6f37da032": {
+            "kind": "entrypoint",
+            "balance": "0x0",
+            "nonce": "0x1",
+            "codeSize": "0x1",
+            "codeHash": "0x6453f3877965df69f49915fd1b8047f451b86d03d3a3a41e2287a38b2884770f",
+            "storage": {},
+            "fixture": {
+              "deposits": {
+                "0x8f27a568631e1abcb09e8ddf2c5ebccee1c5f222": [
+                  "0x0",
+                  false,
+                  "0x0",
+                  "0x0",
+                  "0x0"
+                ]
+              },
+              "nonces": {
+                "0x8f27a568631e1abcb09e8ddf2c5ebccee1c5f222": {
+                  "0x0": "0x0"
+                }
+              }
+            }
+          },
+          "0x4e59b44847b379578588920ca78fbf26c0b4956c": {
+            "kind": "nick",
+            "balance": "0x0",
+            "nonce": "0x1",
+            "codeSize": "0x1",
+            "codeHash": "0x5d5727cb0fb76e4944eafb88ec9a3cf0b3c9025a4b2f947729137c5d7f84f68f",
+            "storage": {},
+            "fixture": {}
+          },
+          "0x8f27a568631e1abcb09e8ddf2c5ebccee1c5f222": {
+            "kind": "glaux_account",
+            "balance": "0x3b9aca00",
+            "nonce": "0x1",
+            "codeSize": "0x34",
+            "codeHash": "0xfbd41258a675f93827f6d2fabacb55bc841e9df5c48e215b5847cc552e291a2c",
+            "storage": {
+              "0x3550438b409726a1b544ab7c4b3cea9bb069be6d895c0315fa8c17f793549052": "0x0",
+              "0x70cb13fb081c2f8ead723c6713ba7dd56a57753859685f7bb98d194761218c8d": "0x0",
+              "0x7c440aa26a0e3adf8a3372bf19e0886e7a4850d569e2804c11eeda20b5d241e7": "0x0",
+              "0x950e3542763b5b6397dce247df4262e41d629b8ac6f68d02015a578f47699b6f": "0x0",
+              "0x990adddccb028b885bf2ceddbae5dccd5734778017110bafa2e908185cadb6fb": "0x0"
+            },
+            "fixture": {
+              "impl": "0x000000000000000000000000000000000000a001"
+            }
+          },
+          "0xefc2c1444ebcc4db75e7613d20c6a62ff67a167c": {
+            "kind": "sender_creator",
+            "balance": "0x0",
+            "nonce": "0x1",
+            "codeSize": "0x1",
+            "codeHash": "0xb455fa9cebaf674e04957ebc8bebe20c81097c846d6f4e99f5c374b9bed66a1e",
+            "storage": {},
+            "fixture": {}
+          }
+        }
+      },
+      "context": {
+        "chainId": "0x1",
+        "number": "0x64",
+        "timestamp": "0xf4240",
+        "basefee": "0x0",
+        "coinbase": "0x000000000000000000000000000000000000b002",
+        "prevrandao": "0x539602d7b90bcdb7612317b169cffe07672241325cd4fb388b7ab9d134e1669e",
+        "gasprice": "0x0"
+      }
+    }
+  },
+  "steps": [
+    {
+      "world": "A",
+      "action": {
+        "sender": "0x000000000000000000000000000000000000b001",
+        "to": "0x8f27a568631e1abcb09e8ddf2c5ebccee1c5f222",
+        "value": "0x0",
+        "data": "0x3da5981f0303f60a336b47d820c95019802bf288b616f223f708bc2a7a44857227cd083e114c3d8c771d5432962eb3ea6e3e997cf70dfc4a2908c505d95c9312189a120200fd1b9c94c7bae65452b2673c76892264d750bff45dd9210a64450f6ccbf7569e000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001d90cbba8b532b0f804181b897f3ef80b301eb2ce8199043def15b12e7f97421a0d605afbcc69303e4e08404665c35aaf3badcaed6346072c2e25beef056e46cbb6a20cd8b68e2411c49f7908f98a96b68f29b6e5f0d4b72cc2a9d5ffca5b7620f0255a264168b89ee06794f5cf09ffe1298a75abf545f76ed1c0f3a013f060df039af57343823d96af12a2fcb290dd8d82552bb535a1d49705c0c5252c6b78f295861e050c98bd4ab54bfad8fb4d3761edb1924bcf5fd56afc00ce604c4c6114cfc4fc3f8c27a30c9ae30fdaa62bc74ee8739ed3a604ea7a1048fa992f19b15a9b2476e024af9a25c826270d8f1843eb9979b2f9544fb39ac0f4c32948b7712b40931a3f5ace1e24d7ea47fc07362e1a54ab35466c19e5fc5d773dcc5afb66f8997912e2d3aa646cd03b",
+        "gas": "0x1c9c380"
+      },
+      "expected": {
+        "status": "success",
+        "returndata": "0x",
+        "error": null,
+        "post": {
+          "components": {
+            "impl": "0x000000000000000000000000000000000000a001",
+            "entry": "0x000000000000000000000000000000000000a002",
+            "p256Soft": "0x000000000000000000000000000000000000a003",
+            "slhVerifier": "0x000000000000000000000000000000000000a004"
+          },
+          "accounts": {
+            "0x000000000000000000000000000000000000a001": {
+              "kind": "glaux_impl",
+              "balance": "0x0",
+              "nonce": "0x1",
+              "codeSize": "0x1",
+              "codeHash": "0xcb0185566159c4d05894087f84ee6579bf1e32d3106a616bc3352c8fb79f2e8e",
+              "storage": {},
+              "fixture": {}
+            },
+            "0x000000000000000000000000000000000000a002": {
+              "kind": "glaux_entry",
+              "balance": "0x0",
+              "nonce": "0x1",
+              "codeSize": "0x1",
+              "codeHash": "0xc086a204afb55f4489cdf0114a6f8dc12972f1f0edd9f50923836e937391d914",
+              "storage": {},
+              "fixture": {}
+            },
+            "0x000000000000000000000000000000000000a003": {
+              "kind": "p256_soft",
+              "balance": "0x0",
+              "nonce": "0x1",
+              "codeSize": "0x1",
+              "codeHash": "0x1e13777e87014481b809f87e9a5db798264f28fcd3a1e03adafd12fbb43cef30",
+              "storage": {},
+              "fixture": {}
+            },
+            "0x000000000000000000000000000000000000a004": {
+              "kind": "slh_verifier",
+              "balance": "0x0",
+              "nonce": "0x1",
+              "codeSize": "0x1",
+              "codeHash": "0x6a8bf30412ff9e2a05c248fd6f69ae932fb9c6e437b14bdb2b78cf3556f8c464",
+              "storage": {},
+              "fixture": {}
+            },
+            "0x000000000000000000000000000000000000b001": {
+              "kind": "eoa",
+              "balance": "0xde0b6b3a7640000",
+              "nonce": "0x6",
+              "codeSize": "0x0",
+              "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+              "storage": {},
+              "fixture": {}
+            },
+            "0x000000000000000000000000000000000000b002": {
+              "kind": "eoa",
+              "balance": "0x0",
+              "nonce": "0x0",
+              "codeSize": "0x0",
+              "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+              "storage": {},
+              "fixture": {}
+            },
+            "0x000000000000000000000000000000000000b003": {
+              "kind": "eoa",
+              "balance": "0xde0b6b3a7640000",
+              "nonce": "0x0",
+              "codeSize": "0x0",
+              "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+              "storage": {},
+              "fixture": {}
+            },
+            "0x000000000000000000000000000000000000c002": {
+              "kind": "reverter",
+              "balance": "0x0",
+              "nonce": "0x1",
+              "codeSize": "0x1",
+              "codeHash": "0xc611863846039ce468d1531f55563a9e704f96824c72e7629fec78aa6b4b3846",
+              "storage": {},
+              "fixture": {
+                "revertData": "0x6669787475726520726576657274"
+              }
+            },
+            "0x0000000071727de22e5e9d8baf0edac6f37da032": {
+              "kind": "entrypoint",
+              "balance": "0x0",
+              "nonce": "0x1",
+              "codeSize": "0x1",
+              "codeHash": "0x6453f3877965df69f49915fd1b8047f451b86d03d3a3a41e2287a38b2884770f",
+              "storage": {},
+              "fixture": {
+                "deposits": {
+                  "0x8f27a568631e1abcb09e8ddf2c5ebccee1c5f222": [
+                    "0x0",
+                    false,
+                    "0x0",
+                    "0x0",
+                    "0x0"
+                  ]
+                },
+                "nonces": {
+                  "0x8f27a568631e1abcb09e8ddf2c5ebccee1c5f222": {
+                    "0x0": "0x0"
+                  }
+                }
+              }
+            },
+            "0x4e59b44847b379578588920ca78fbf26c0b4956c": {
+              "kind": "nick",
+              "balance": "0x0",
+              "nonce": "0x1",
+              "codeSize": "0x1",
+              "codeHash": "0x5d5727cb0fb76e4944eafb88ec9a3cf0b3c9025a4b2f947729137c5d7f84f68f",
+              "storage": {},
+              "fixture": {}
+            },
+            "0x8f27a568631e1abcb09e8ddf2c5ebccee1c5f222": {
+              "kind": "glaux_account",
+              "balance": "0x3b9aca00",
+              "nonce": "0x1",
+              "codeSize": "0x34",
+              "codeHash": "0xfbd41258a675f93827f6d2fabacb55bc841e9df5c48e215b5847cc552e291a2c",
+              "storage": {
+                "0x3550438b409726a1b544ab7c4b3cea9bb069be6d895c0315fa8c17f793549052": "0x2297c3018d316b699a12ca063350a01edaee91d9a3bb22f91400000000000000",
+                "0x70cb13fb081c2f8ead723c6713ba7dd56a57753859685f7bb98d194761218c8d": "0x0",
+                "0x7c440aa26a0e3adf8a3372bf19e0886e7a4850d569e2804c11eeda20b5d241e7": "0x0",
+                "0x950e3542763b5b6397dce247df4262e41d629b8ac6f68d02015a578f47699b6f": "0x0",
+                "0x990adddccb028b885bf2ceddbae5dccd5734778017110bafa2e908185cadb6fb": "0x0"
+              },
+              "fixture": {
+                "impl": "0x000000000000000000000000000000000000a001"
+              }
+            },
+            "0xefc2c1444ebcc4db75e7613d20c6a62ff67a167c": {
+              "kind": "sender_creator",
+              "balance": "0x0",
+              "nonce": "0x1",
+              "codeSize": "0x1",
+              "codeHash": "0xb455fa9cebaf674e04957ebc8bebe20c81097c846d6f4e99f5c374b9bed66a1e",
+              "storage": {},
+              "fixture": {}
+            }
+          }
+        },
+        "events": [
+          {
+            "address": "0x8f27a568631e1abcb09e8ddf2c5ebccee1c5f222",
+            "topics": [
+              "0x0fff46dbe6c7ad70b3ef1ce9feef81f054fc477bbc1ce6001feeb21da59027ff"
+            ],
+            "data": "0x000000000000000000000000000000000000000000000000000000000000000303f60a336b47d820c95019802bf288b616f223f708bc2a7a44857227cd083e114c3d8c771d5432962eb3ea6e3e997cf70dfc4a2908c505d95c9312189a120200fd1b9c94c7bae65452b2673c76892264d750bff45dd9210a64450f6ccbf7569e0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+            "unmodelledWords": []
+          }
+        ],
+        "frames": [
+          {
+            "depth": "0x0",
+            "kind": "CALL",
+            "sender": "0x000000000000000000000000000000000000b001",
+            "to": "0x8f27a568631e1abcb09e8ddf2c5ebccee1c5f222",
+            "codeAddress": "0x8f27a568631e1abcb09e8ddf2c5ebccee1c5f222",
+            "value": "0x0",
+            "input": "0x3da5981f0303f60a336b47d820c95019802bf288b616f223f708bc2a7a44857227cd083e114c3d8c771d5432962eb3ea6e3e997cf70dfc4a2908c505d95c9312189a120200fd1b9c94c7bae65452b2673c76892264d750bff45dd9210a64450f6ccbf7569e000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001d90cbba8b532b0f804181b897f3ef80b301eb2ce8199043def15b12e7f97421a0d605afbcc69303e4e08404665c35aaf3badcaed6346072c2e25beef056e46cbb6a20cd8b68e2411c49f7908f98a96b68f29b6e5f0d4b72cc2a9d5ffca5b7620f0255a264168b89ee06794f5cf09ffe1298a75abf545f76ed1c0f3a013f060df039af57343823d96af12a2fcb290dd8d82552bb535a1d49705c0c5252c6b78f295861e050c98bd4ab54bfad8fb4d3761edb1924bcf5fd56afc00ce604c4c6114cfc4fc3f8c27a30c9ae30fdaa62bc74ee8739ed3a604ea7a1048fa992f19b15a9b2476e024af9a25c826270d8f1843eb9979b2f9544fb39ac0f4c32948b7712b40931a3f5ace1e24d7ea47fc07362e1a54ab35466c19e5fc5d773dcc5afb66f8997912e2d3aa646cd03b",
+            "status": "success",
+            "output": "0x",
+            "unmodelledInputWords": []
+          }
+        ],
+        "writes": [
+          {
+            "frameIndex": "0x0",
+            "address": "0x8f27a568631e1abcb09e8ddf2c5ebccee1c5f222",
+            "slot": "0x990adddccb028b885bf2ceddbae5dccd5734778017110bafa2e908185cadb6fb",
+            "value": "0x0",
+            "reverted": false
+          },
+          {
+            "frameIndex": "0x0",
+            "address": "0x8f27a568631e1abcb09e8ddf2c5ebccee1c5f222",
+            "slot": "0x3550438b409726a1b544ab7c4b3cea9bb069be6d895c0315fa8c17f793549052",
+            "value": "0x2297c3018d316b699a12ca063350a01edaee91d9a3bb22f91400000000000000",
+            "reverted": false
+          }
+        ],
+        "userOps": []
+      }
+    },
+    {
+      "world": "A",
+      "action": {
+        "sender": "0x000000000000000000000000000000000000b001",
+        "to": "0x8f27a568631e1abcb09e8ddf2c5ebccee1c5f222",
+        "value": "0x0",
+        "data": "0xd1f6a4a3010401d90cbba8b532b0f804181b897f3ef80b301eb2ce8199043def15b12e7f97421a0d605afbcc69303e4e08404665c35aaf3badcaed6346072c2e25beef056e46cb039af57343823d96af12a2fcb290dd8d82552bb535fd1b9c94c7bae65452b2673c76892264d750bff45dd9210a64450f6ccbf7569e33a051fff235d7f24db7309d397672e50d50c8c8f3939d1fb5679feffdb1b688246304b7d63a5cf2e5e9c8e90c8a675e326274ffe3ae51515bec0dca8e9d836049d6fc07202573c2079a52667115eeb707f106001261520fa314e69891f5a93e2d278918f47a912b15ea060778876f1afea9a8b7c9ed27beb042e0e5650d283db21ae4a489e423f2995a184d9e24051e1c59d25a2b0bde443662a6502503783b010200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000f2e40b00910484ded7fce4c5caf5e8c48e1c3b5607b42b567c648f431276f4c60331e217c8d8c10093026ea31e88ddb3d2d875cd0d88232b6024ff0f14aa70d2bb26971c60e804f58dd76f4207024c2147ec49131fac7f6a56029aaebae68fea13b153bbad06ca344dfdff6dfd5e077712769c75e100001e84800401d90cbba8b532b0f804181b897f3ef80b301eb2ce8199043def15b12e7f97421a0d605afbcc69303e4e08404665c35aaf3badcaed6346072c2e25beef056e46cb039af57343823d96af12a2fcb290dd8d82552bb535b97e95b762a714d647ddfe28b64c210fad78ed87f5f719ff5a31935b9fd2aff144eeea81a232504fb69456b8bb9418fc7608af6391b1334dbc88d061cd3d0539f7342bc0d78adf3240418ae74c12ade517493be43062b623f4cb91f898fdea29614cb1c34619537e8db4eb3f6333a080fcadc6e50ce52ff138a9ca31df3ff3ac9acbc372d59c34384a6bef05c3bfeab11152b0348b04479ace8435bc383018256b5f2a580f26d305bfe9e6f3a4d6984a1dc3cfd1ca5333f38f6af0a5793b56c3018f27a568631e1abcb09e8ddf2c5ebccee1c5f222000001d4c0000109e8fc13980303f60a336b47d820c95019802bf288b616f223f708bc2a7a44857227cd083e114c3d8c771d5432962eb3ea6e3e997cf70dfc4a2908c505d95c9312189a120200fd1b9c94c7bae65452b2673c76892264d750bff45dd9210a64450f6ccbf7569e0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "gas": "0x1c9c380"
+      },
+      "expected": {
+        "status": "revert",
+        "returndata": "0x07cc321c",
+        "error": "BadConfig",
+        "post": {
+          "components": {
+            "impl": "0x000000000000000000000000000000000000a001",
+            "entry": "0x000000000000000000000000000000000000a002",
+            "p256Soft": "0x000000000000000000000000000000000000a003",
+            "slhVerifier": "0x000000000000000000000000000000000000a004"
+          },
+          "accounts": {
+            "0x000000000000000000000000000000000000a001": {
+              "kind": "glaux_impl",
+              "balance": "0x0",
+              "nonce": "0x1",
+              "codeSize": "0x1",
+              "codeHash": "0xcb0185566159c4d05894087f84ee6579bf1e32d3106a616bc3352c8fb79f2e8e",
+              "storage": {},
+              "fixture": {}
+            },
+            "0x000000000000000000000000000000000000a002": {
+              "kind": "glaux_entry",
+              "balance": "0x0",
+              "nonce": "0x1",
+              "codeSize": "0x1",
+              "codeHash": "0xc086a204afb55f4489cdf0114a6f8dc12972f1f0edd9f50923836e937391d914",
+              "storage": {},
+              "fixture": {}
+            },
+            "0x000000000000000000000000000000000000a003": {
+              "kind": "p256_soft",
+              "balance": "0x0",
+              "nonce": "0x1",
+              "codeSize": "0x1",
+              "codeHash": "0x1e13777e87014481b809f87e9a5db798264f28fcd3a1e03adafd12fbb43cef30",
+              "storage": {},
+              "fixture": {}
+            },
+            "0x000000000000000000000000000000000000a004": {
+              "kind": "slh_verifier",
+              "balance": "0x0",
+              "nonce": "0x1",
+              "codeSize": "0x1",
+              "codeHash": "0x6a8bf30412ff9e2a05c248fd6f69ae932fb9c6e437b14bdb2b78cf3556f8c464",
+              "storage": {},
+              "fixture": {}
+            },
+            "0x000000000000000000000000000000000000b001": {
+              "kind": "eoa",
+              "balance": "0xde0b6b3a7640000",
+              "nonce": "0x7",
+              "codeSize": "0x0",
+              "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+              "storage": {},
+              "fixture": {}
+            },
+            "0x000000000000000000000000000000000000b002": {
+              "kind": "eoa",
+              "balance": "0x0",
+              "nonce": "0x0",
+              "codeSize": "0x0",
+              "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+              "storage": {},
+              "fixture": {}
+            },
+            "0x000000000000000000000000000000000000b003": {
+              "kind": "eoa",
+              "balance": "0xde0b6b3a7640000",
+              "nonce": "0x0",
+              "codeSize": "0x0",
+              "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+              "storage": {},
+              "fixture": {}
+            },
+            "0x000000000000000000000000000000000000c002": {
+              "kind": "reverter",
+              "balance": "0x0",
+              "nonce": "0x1",
+              "codeSize": "0x1",
+              "codeHash": "0xc611863846039ce468d1531f55563a9e704f96824c72e7629fec78aa6b4b3846",
+              "storage": {},
+              "fixture": {
+                "revertData": "0x6669787475726520726576657274"
+              }
+            },
+            "0x0000000071727de22e5e9d8baf0edac6f37da032": {
+              "kind": "entrypoint",
+              "balance": "0x0",
+              "nonce": "0x1",
+              "codeSize": "0x1",
+              "codeHash": "0x6453f3877965df69f49915fd1b8047f451b86d03d3a3a41e2287a38b2884770f",
+              "storage": {},
+              "fixture": {
+                "deposits": {
+                  "0x8f27a568631e1abcb09e8ddf2c5ebccee1c5f222": [
+                    "0x0",
+                    false,
+                    "0x0",
+                    "0x0",
+                    "0x0"
+                  ]
+                },
+                "nonces": {
+                  "0x8f27a568631e1abcb09e8ddf2c5ebccee1c5f222": {
+                    "0x0": "0x0"
+                  }
+                }
+              }
+            },
+            "0x4e59b44847b379578588920ca78fbf26c0b4956c": {
+              "kind": "nick",
+              "balance": "0x0",
+              "nonce": "0x1",
+              "codeSize": "0x1",
+              "codeHash": "0x5d5727cb0fb76e4944eafb88ec9a3cf0b3c9025a4b2f947729137c5d7f84f68f",
+              "storage": {},
+              "fixture": {}
+            },
+            "0x8f27a568631e1abcb09e8ddf2c5ebccee1c5f222": {
+              "kind": "glaux_account",
+              "balance": "0x3b9aca00",
+              "nonce": "0x1",
+              "codeSize": "0x34",
+              "codeHash": "0xfbd41258a675f93827f6d2fabacb55bc841e9df5c48e215b5847cc552e291a2c",
+              "storage": {
+                "0x3550438b409726a1b544ab7c4b3cea9bb069be6d895c0315fa8c17f793549052": "0x2297c3018d316b699a12ca063350a01edaee91d9a3bb22f91400000000000000",
+                "0x70cb13fb081c2f8ead723c6713ba7dd56a57753859685f7bb98d194761218c8d": "0x0",
+                "0x7c440aa26a0e3adf8a3372bf19e0886e7a4850d569e2804c11eeda20b5d241e7": "0x0",
+                "0x950e3542763b5b6397dce247df4262e41d629b8ac6f68d02015a578f47699b6f": "0x0",
+                "0x990adddccb028b885bf2ceddbae5dccd5734778017110bafa2e908185cadb6fb": "0x0"
+              },
+              "fixture": {
+                "impl": "0x000000000000000000000000000000000000a001"
+              }
+            },
+            "0xefc2c1444ebcc4db75e7613d20c6a62ff67a167c": {
+              "kind": "sender_creator",
+              "balance": "0x0",
+              "nonce": "0x1",
+              "codeSize": "0x1",
+              "codeHash": "0xb455fa9cebaf674e04957ebc8bebe20c81097c846d6f4e99f5c374b9bed66a1e",
+              "storage": {},
+              "fixture": {}
+            }
+          }
+        },
+        "events": [],
+        "frames": [
+          {
+            "depth": "0x0",
+            "kind": "CALL",
+            "sender": "0x000000000000000000000000000000000000b001",
+            "to": "0x8f27a568631e1abcb09e8ddf2c5ebccee1c5f222",
+            "codeAddress": "0x8f27a568631e1abcb09e8ddf2c5ebccee1c5f222",
+            "value": "0x0",
+            "input": "0xd1f6a4a3010401d90cbba8b532b0f804181b897f3ef80b301eb2ce8199043def15b12e7f97421a0d605afbcc69303e4e08404665c35aaf3badcaed6346072c2e25beef056e46cb039af57343823d96af12a2fcb290dd8d82552bb535fd1b9c94c7bae65452b2673c76892264d750bff45dd9210a64450f6ccbf7569e33a051fff235d7f24db7309d397672e50d50c8c8f3939d1fb5679feffdb1b688246304b7d63a5cf2e5e9c8e90c8a675e326274ffe3ae51515bec0dca8e9d836049d6fc07202573c2079a52667115eeb707f106001261520fa314e69891f5a93e2d278918f47a912b15ea060778876f1afea9a8b7c9ed27beb042e0e5650d283db21ae4a489e423f2995a184d9e24051e1c59d25a2b0bde443662a6502503783b010200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000f2e40b00910484ded7fce4c5caf5e8c48e1c3b5607b42b567c648f431276f4c60331e217c8d8c10093026ea31e88ddb3d2d875cd0d88232b6024ff0f14aa70d2bb26971c60e804f58dd76f4207024c2147ec49131fac7f6a56029aaebae68fea13b153bbad06ca344dfdff6dfd5e077712769c75e100001e84800401d90cbba8b532b0f804181b897f3ef80b301eb2ce8199043def15b12e7f97421a0d605afbcc69303e4e08404665c35aaf3badcaed6346072c2e25beef056e46cb039af57343823d96af12a2fcb290dd8d82552bb535b97e95b762a714d647ddfe28b64c210fad78ed87f5f719ff5a31935b9fd2aff144eeea81a232504fb69456b8bb9418fc7608af6391b1334dbc88d061cd3d0539f7342bc0d78adf3240418ae74c12ade517493be43062b623f4cb91f898fdea29614cb1c34619537e8db4eb3f6333a080fcadc6e50ce52ff138a9ca31df3ff3ac9acbc372d59c34384a6bef05c3bfeab11152b0348b04479ace8435bc383018256b5f2a580f26d305bfe9e6f3a4d6984a1dc3cfd1ca5333f38f6af0a5793b56c3018f27a568631e1abcb09e8ddf2c5ebccee1c5f222000001d4c0000109e8fc13980303f60a336b47d820c95019802bf288b616f223f708bc2a7a44857227cd083e114c3d8c771d5432962eb3ea6e3e997cf70dfc4a2908c505d95c9312189a120200fd1b9c94c7bae65452b2673c76892264d750bff45dd9210a64450f6ccbf7569e0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+            "status": "revert",
+            "output": "0x07cc321c",
+            "unmodelledInputWords": []
+          },
+          {
+            "depth": "0x1",
+            "kind": "CALL",
+            "sender": "0x8f27a568631e1abcb09e8ddf2c5ebccee1c5f222",
+            "to": "0x8f27a568631e1abcb09e8ddf2c5ebccee1c5f222",
+            "codeAddress": "0x8f27a568631e1abcb09e8ddf2c5ebccee1c5f222",
+            "value": "0x0",
+            "input": "0xe8fc13980303f60a336b47d820c95019802bf288b616f223f708bc2a7a44857227cd083e114c3d8c771d5432962eb3ea6e3e997cf70dfc4a2908c505d95c9312189a120200fd1b9c94c7bae65452b2673c76892264d750bff45dd9210a64450f6ccbf7569e0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+            "status": "revert",
+            "output": "0x07cc321c",
+            "unmodelledInputWords": []
+          }
+        ],
+        "writes": [
+          {
+            "frameIndex": "0x0",
+            "address": "0x8f27a568631e1abcb09e8ddf2c5ebccee1c5f222",
+            "slot": "0x3550438b409726a1b544ab7c4b3cea9bb069be6d895c0315fa8c17f793549052",
+            "value": "0x3fea7d4ff0003941f09900c3e3c211bf96084cac336543b21600010000000001",
+            "reverted": true
+          }
+        ],
+        "userOps": []
+      }
+    },
+    {
+      "world": "A",
+      "action": {
+        "sender": "0x000000000000000000000000000000000000b001",
+        "to": "0x8f27a568631e1abcb09e8ddf2c5ebccee1c5f222",
+        "value": "0x0",
+        "data": "0xd1f6a4a3010401d90cbba8b532b0f804181b897f3ef80b301eb2ce8199043def15b12e7f97421a0d605afbcc69303e4e08404665c35aaf3badcaed6346072c2e25beef056e46cb039af57343823d96af12a2fcb290dd8d82552bb535fd1b9c94c7bae65452b2673c76892264d750bff45dd9210a64450f6ccbf7569e33a051fff235d7f24db7309d397672e50d50c8c8f3939d1fb5679feffdb1b688246304b7d63a5cf2e5e9c8e90c8a675e326274ffe3ae51515bec0dca8e9d836049d6fc07202573c2079a52667115eeb707f106001261520fa314e69891f5a93e2d278918f47a912b15ea060778876f1afea9a8b7c9ed27beb042e0e5650d283db21ae4a489e423f2995a184d9e24051e1c59d25a2b0bde443662a6502503783b010200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000f2e40b00910484ded7fce4c5caf5e8c48e1c3b5607b42b567c648f431276f4c60331e217c8d8c10093026ea31e88ddb3d2d875cd0d88232b6024ff0f14aa70d2bb26971c60e804f58dd76f4207024c2147ec49131fac7f6a56029aaebae68fea13b153bbad06ca344dfdff6dfd5e077712769c75e100001e84800401d90cbba8b532b0f804181b897f3ef80b301eb2ce8199043def15b12e7f97421a0d605afbcc69303e4e08404665c35aaf3badcaed6346072c2e25beef056e46cb039af57343823d96af12a2fcb290dd8d82552bb535b97e95b762a714d647ddfe28b64c210fad78ed87f5f719ff5a31935b9fd2aff144eeea81a232504fb69456b8bb9418fc7608af6391b1334dbc88d061cd3d05399fb1579676c4d163f5943316a7791f66dcdc5934fb82995ec2d7632821757c02d8a99e8fd1e49e29d934e47269adb19351ba8ec4ef52f75e79aa3502fe1e46356c033e6f130880fef69ce1558430f182803b159768285aab17d01915ca26492ed790967cb408f499a7bdaa5161b2480263d9765ead2ea498857a357ac6298001018f27a568631e1abcb09e8ddf2c5ebccee1c5f222000001d4c0000109e8fc13980303f60a336b47d820c95019802bf288b616f223f708bc2a7a44857227cd083e114c3d8c771d5432962eb3ea6e3e997cf70dfc4a2908c505d95c9312189a120200b97e95b762a714d647ddfe28b64c210fad78ed87f5f719ff5a31935b9fd2aff1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000f2e40b00910484ded7fce4c5caf5e8c48e1c3b5607b42b567c648f431276f4c6",
+        "gas": "0x1c9c380"
+      },
+      "expected": {
+        "status": "success",
+        "returndata": "0x",
+        "error": null,
+        "post": {
+          "components": {
+            "impl": "0x000000000000000000000000000000000000a001",
+            "entry": "0x000000000000000000000000000000000000a002",
+            "p256Soft": "0x000000000000000000000000000000000000a003",
+            "slhVerifier": "0x000000000000000000000000000000000000a004"
+          },
+          "accounts": {
+            "0x000000000000000000000000000000000000a001": {
+              "kind": "glaux_impl",
+              "balance": "0x0",
+              "nonce": "0x1",
+              "codeSize": "0x1",
+              "codeHash": "0xcb0185566159c4d05894087f84ee6579bf1e32d3106a616bc3352c8fb79f2e8e",
+              "storage": {},
+              "fixture": {}
+            },
+            "0x000000000000000000000000000000000000a002": {
+              "kind": "glaux_entry",
+              "balance": "0x0",
+              "nonce": "0x1",
+              "codeSize": "0x1",
+              "codeHash": "0xc086a204afb55f4489cdf0114a6f8dc12972f1f0edd9f50923836e937391d914",
+              "storage": {},
+              "fixture": {}
+            },
+            "0x000000000000000000000000000000000000a003": {
+              "kind": "p256_soft",
+              "balance": "0x0",
+              "nonce": "0x1",
+              "codeSize": "0x1",
+              "codeHash": "0x1e13777e87014481b809f87e9a5db798264f28fcd3a1e03adafd12fbb43cef30",
+              "storage": {},
+              "fixture": {}
+            },
+            "0x000000000000000000000000000000000000a004": {
+              "kind": "slh_verifier",
+              "balance": "0x0",
+              "nonce": "0x1",
+              "codeSize": "0x1",
+              "codeHash": "0x6a8bf30412ff9e2a05c248fd6f69ae932fb9c6e437b14bdb2b78cf3556f8c464",
+              "storage": {},
+              "fixture": {}
+            },
+            "0x000000000000000000000000000000000000b001": {
+              "kind": "eoa",
+              "balance": "0xde0b6b3a7640000",
+              "nonce": "0x8",
+              "codeSize": "0x0",
+              "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+              "storage": {},
+              "fixture": {}
+            },
+            "0x000000000000000000000000000000000000b002": {
+              "kind": "eoa",
+              "balance": "0x0",
+              "nonce": "0x0",
+              "codeSize": "0x0",
+              "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+              "storage": {},
+              "fixture": {}
+            },
+            "0x000000000000000000000000000000000000b003": {
+              "kind": "eoa",
+              "balance": "0xde0b6b3a7640000",
+              "nonce": "0x0",
+              "codeSize": "0x0",
+              "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+              "storage": {},
+              "fixture": {}
+            },
+            "0x000000000000000000000000000000000000c002": {
+              "kind": "reverter",
+              "balance": "0x0",
+              "nonce": "0x1",
+              "codeSize": "0x1",
+              "codeHash": "0xc611863846039ce468d1531f55563a9e704f96824c72e7629fec78aa6b4b3846",
+              "storage": {},
+              "fixture": {
+                "revertData": "0x6669787475726520726576657274"
+              }
+            },
+            "0x0000000071727de22e5e9d8baf0edac6f37da032": {
+              "kind": "entrypoint",
+              "balance": "0x0",
+              "nonce": "0x1",
+              "codeSize": "0x1",
+              "codeHash": "0x6453f3877965df69f49915fd1b8047f451b86d03d3a3a41e2287a38b2884770f",
+              "storage": {},
+              "fixture": {
+                "deposits": {
+                  "0x8f27a568631e1abcb09e8ddf2c5ebccee1c5f222": [
+                    "0x0",
+                    false,
+                    "0x0",
+                    "0x0",
+                    "0x0"
+                  ]
+                },
+                "nonces": {
+                  "0x8f27a568631e1abcb09e8ddf2c5ebccee1c5f222": {
+                    "0x0": "0x0"
+                  }
+                }
+              }
+            },
+            "0x4e59b44847b379578588920ca78fbf26c0b4956c": {
+              "kind": "nick",
+              "balance": "0x0",
+              "nonce": "0x1",
+              "codeSize": "0x1",
+              "codeHash": "0x5d5727cb0fb76e4944eafb88ec9a3cf0b3c9025a4b2f947729137c5d7f84f68f",
+              "storage": {},
+              "fixture": {}
+            },
+            "0x8f27a568631e1abcb09e8ddf2c5ebccee1c5f222": {
+              "kind": "glaux_account",
+              "balance": "0x3b9aca00",
+              "nonce": "0x1",
+              "codeSize": "0x34",
+              "codeHash": "0xfbd41258a675f93827f6d2fabacb55bc841e9df5c48e215b5847cc552e291a2c",
+              "storage": {
+                "0x3550438b409726a1b544ab7c4b3cea9bb069be6d895c0315fa8c17f793549052": "0x3fea7d4ff0003941f09900c3e3c211bf96084cac336543b21400010000000001",
+                "0x70cb13fb081c2f8ead723c6713ba7dd56a57753859685f7bb98d194761218c8d": "0x0",
+                "0x7c440aa26a0e3adf8a3372bf19e0886e7a4850d569e2804c11eeda20b5d241e7": "0x0",
+                "0x950e3542763b5b6397dce247df4262e41d629b8ac6f68d02015a578f47699b6f": "0x1000100000000",
+                "0x990adddccb028b885bf2ceddbae5dccd5734778017110bafa2e908185cadb6fb": "0x0"
+              },
+              "fixture": {
+                "impl": "0x000000000000000000000000000000000000a001"
+              }
+            },
+            "0xefc2c1444ebcc4db75e7613d20c6a62ff67a167c": {
+              "kind": "sender_creator",
+              "balance": "0x0",
+              "nonce": "0x1",
+              "codeSize": "0x1",
+              "codeHash": "0xb455fa9cebaf674e04957ebc8bebe20c81097c846d6f4e99f5c374b9bed66a1e",
+              "storage": {},
+              "fixture": {}
+            }
+          }
+        },
+        "events": [
+          {
+            "address": "0x8f27a568631e1abcb09e8ddf2c5ebccee1c5f222",
+            "topics": [
+              "0xb0beba35ec5d161b44bf88332855fb35f96d195c4d384f00180e9f34f8785662"
+            ],
+            "data": "0x000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000002b97e95b762a714d647ddfe28b64c210fad78ed87f5f719ff5a31935b9fd2aff1f2e40b00910484ded7fce4c5caf5e8c48e1c3b5607b42b567c648f431276f4c6",
+            "unmodelledWords": []
+          },
+          {
+            "address": "0x8f27a568631e1abcb09e8ddf2c5ebccee1c5f222",
+            "topics": [
+              "0x0fff46dbe6c7ad70b3ef1ce9feef81f054fc477bbc1ce6001feeb21da59027ff"
+            ],
+            "data": "0x000000000000000000000000000000000000000000000000000000000000000303f60a336b47d820c95019802bf288b616f223f708bc2a7a44857227cd083e114c3d8c771d5432962eb3ea6e3e997cf70dfc4a2908c505d95c9312189a120200b97e95b762a714d647ddfe28b64c210fad78ed87f5f719ff5a31935b9fd2aff1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000f2e40b00910484ded7fce4c5caf5e8c48e1c3b5607b42b567c648f431276f4c6",
+            "unmodelledWords": []
+          },
+          {
+            "address": "0x8f27a568631e1abcb09e8ddf2c5ebccee1c5f222",
+            "topics": [
+              "0xcbb74a99b05fc498384f20fbb21ffa82535506c38c577f90b8a5593942d88fba"
+            ],
+            "data": "0x",
+            "unmodelledWords": []
+          }
+        ],
+        "frames": [
+          {
+            "depth": "0x0",
+            "kind": "CALL",
+            "sender": "0x000000000000000000000000000000000000b001",
+            "to": "0x8f27a568631e1abcb09e8ddf2c5ebccee1c5f222",
+            "codeAddress": "0x8f27a568631e1abcb09e8ddf2c5ebccee1c5f222",
+            "value": "0x0",
+            "input": "0xd1f6a4a3010401d90cbba8b532b0f804181b897f3ef80b301eb2ce8199043def15b12e7f97421a0d605afbcc69303e4e08404665c35aaf3badcaed6346072c2e25beef056e46cb039af57343823d96af12a2fcb290dd8d82552bb535fd1b9c94c7bae65452b2673c76892264d750bff45dd9210a64450f6ccbf7569e33a051fff235d7f24db7309d397672e50d50c8c8f3939d1fb5679feffdb1b688246304b7d63a5cf2e5e9c8e90c8a675e326274ffe3ae51515bec0dca8e9d836049d6fc07202573c2079a52667115eeb707f106001261520fa314e69891f5a93e2d278918f47a912b15ea060778876f1afea9a8b7c9ed27beb042e0e5650d283db21ae4a489e423f2995a184d9e24051e1c59d25a2b0bde443662a6502503783b010200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000f2e40b00910484ded7fce4c5caf5e8c48e1c3b5607b42b567c648f431276f4c60331e217c8d8c10093026ea31e88ddb3d2d875cd0d88232b6024ff0f14aa70d2bb26971c60e804f58dd76f4207024c2147ec49131fac7f6a56029aaebae68fea13b153bbad06ca344dfdff6dfd5e077712769c75e100001e84800401d90cbba8b532b0f804181b897f3ef80b301eb2ce8199043def15b12e7f97421a0d605afbcc69303e4e08404665c35aaf3badcaed6346072c2e25beef056e46cb039af57343823d96af12a2fcb290dd8d82552bb535b97e95b762a714d647ddfe28b64c210fad78ed87f5f719ff5a31935b9fd2aff144eeea81a232504fb69456b8bb9418fc7608af6391b1334dbc88d061cd3d05399fb1579676c4d163f5943316a7791f66dcdc5934fb82995ec2d7632821757c02d8a99e8fd1e49e29d934e47269adb19351ba8ec4ef52f75e79aa3502fe1e46356c033e6f130880fef69ce1558430f182803b159768285aab17d01915ca26492ed790967cb408f499a7bdaa5161b2480263d9765ead2ea498857a357ac6298001018f27a568631e1abcb09e8ddf2c5ebccee1c5f222000001d4c0000109e8fc13980303f60a336b47d820c95019802bf288b616f223f708bc2a7a44857227cd083e114c3d8c771d5432962eb3ea6e3e997cf70dfc4a2908c505d95c9312189a120200b97e95b762a714d647ddfe28b64c210fad78ed87f5f719ff5a31935b9fd2aff1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000f2e40b00910484ded7fce4c5caf5e8c48e1c3b5607b42b567c648f431276f4c6",
+            "status": "success",
+            "output": "0x",
+            "unmodelledInputWords": []
+          },
+          {
+            "depth": "0x1",
+            "kind": "CALL",
+            "sender": "0x8f27a568631e1abcb09e8ddf2c5ebccee1c5f222",
+            "to": "0x8f27a568631e1abcb09e8ddf2c5ebccee1c5f222",
+            "codeAddress": "0x8f27a568631e1abcb09e8ddf2c5ebccee1c5f222",
+            "value": "0x0",
+            "input": "0xe8fc13980303f60a336b47d820c95019802bf288b616f223f708bc2a7a44857227cd083e114c3d8c771d5432962eb3ea6e3e997cf70dfc4a2908c505d95c9312189a120200b97e95b762a714d647ddfe28b64c210fad78ed87f5f719ff5a31935b9fd2aff1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000f2e40b00910484ded7fce4c5caf5e8c48e1c3b5607b42b567c648f431276f4c6",
+            "status": "success",
+            "output": "0x",
+            "unmodelledInputWords": []
+          }
+        ],
+        "writes": [
+          {
+            "frameIndex": "0x0",
+            "address": "0x8f27a568631e1abcb09e8ddf2c5ebccee1c5f222",
+            "slot": "0x3550438b409726a1b544ab7c4b3cea9bb069be6d895c0315fa8c17f793549052",
+            "value": "0x3fea7d4ff0003941f09900c3e3c211bf96084cac336543b21600010000000001",
+            "reverted": false
+          },
+          {
+            "frameIndex": "0x1",
+            "address": "0x8f27a568631e1abcb09e8ddf2c5ebccee1c5f222",
+            "slot": "0x950e3542763b5b6397dce247df4262e41d629b8ac6f68d02015a578f47699b6f",
+            "value": "0x1000100000000",
+            "reverted": false
+          },
+          {
+            "frameIndex": "0x0",
+            "address": "0x8f27a568631e1abcb09e8ddf2c5ebccee1c5f222",
+            "slot": "0x3550438b409726a1b544ab7c4b3cea9bb069be6d895c0315fa8c17f793549052",
+            "value": "0x3fea7d4ff0003941f09900c3e3c211bf96084cac336543b21400010000000001",
+            "reverted": false
+          }
+        ],
+        "userOps": []
+      }
+    }
+  ]
+}

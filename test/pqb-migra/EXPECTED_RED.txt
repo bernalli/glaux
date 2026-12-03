@@ -1,0 +1,7 @@
+# Red today on the current tree, with the technical cause. Every other test of this directory passes on code that
+# serves the base body of SEL_MIGRA, and is expected to pass on conforming code.
+# Column 2: how the cause shows.
+# unrouted = with UPGRADED written by the test and the upgraded copy A not admissible, SEL_MIGRA reaches the base
+# body and returns BadState (0x8523b62a) where spec §8.1 point 3 gives NoModule (0xf9505712): the routing of
+# UPGRADED towards the upgraded copy is absent.
+MigraOrderTest.test_MIGRA_1_NoModule_synthetic_upgradedOn unrouted

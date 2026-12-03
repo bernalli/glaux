@@ -1,0 +1,1019 @@
+{
+  "format": "glaux.vectors/1",
+  "op": "digest.userOpHash",
+  "seed": "0x40eef5af1dc598b9",
+  "vectors": [
+    {
+      "id": "digest-userophash/case-0",
+      "op": "digest.userOpHash",
+      "calldata": "0x",
+      "pre": {
+        "userOp": {
+          "sender": "0xffcb06e87ffaaf2558866a8e191a97922d74186f",
+          "nonce": "0x0",
+          "initCode": "0x",
+          "callData": "0x",
+          "accountGasLimits": "0x1515a5d75a0e4280e06d3dbf68db420053bb5d34b90e163433dceb553e786d50",
+          "preVerificationGas": "0x53ffec88367ecfe0",
+          "gasFees": "0xf31956e88ed8da5fb1a1f0318fcf17f49ba091f4322a497bca40af683b38e8e7",
+          "paymasterAndData": "0x",
+          "signature": "0x"
+        },
+        "chainId": "0x1"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x630d5ab949eebf821080609751e3eaddfe38c51968caee366c60dc7256fa4f91"
+      }
+    },
+    {
+      "id": "digest-userophash/case-0/mut/pre/user_op/sender",
+      "op": "digest.userOpHash",
+      "calldata": "0x",
+      "pre": {
+        "userOp": {
+          "sender": "0xffcb06e87ffaaf2559866a8e191a97922d74186f",
+          "nonce": "0x0",
+          "initCode": "0x",
+          "callData": "0x",
+          "accountGasLimits": "0x1515a5d75a0e4280e06d3dbf68db420053bb5d34b90e163433dceb553e786d50",
+          "preVerificationGas": "0x53ffec88367ecfe0",
+          "gasFees": "0xf31956e88ed8da5fb1a1f0318fcf17f49ba091f4322a497bca40af683b38e8e7",
+          "paymasterAndData": "0x",
+          "signature": "0x"
+        },
+        "chainId": "0x1"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xa0aa2c4ccebf63b55b365b8c14b600233ff0f083b9e323ee9f7b5c78fc12b190"
+      }
+    },
+    {
+      "id": "digest-userophash/case-0/mut/pre/user_op/nonce",
+      "op": "digest.userOpHash",
+      "calldata": "0x",
+      "pre": {
+        "userOp": {
+          "sender": "0xffcb06e87ffaaf2558866a8e191a97922d74186f",
+          "nonce": "0x1",
+          "initCode": "0x",
+          "callData": "0x",
+          "accountGasLimits": "0x1515a5d75a0e4280e06d3dbf68db420053bb5d34b90e163433dceb553e786d50",
+          "preVerificationGas": "0x53ffec88367ecfe0",
+          "gasFees": "0xf31956e88ed8da5fb1a1f0318fcf17f49ba091f4322a497bca40af683b38e8e7",
+          "paymasterAndData": "0x",
+          "signature": "0x"
+        },
+        "chainId": "0x1"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x224c74a302f35abdec976bb111a8100039be0342f808bed70c30e2bf2a2ca291"
+      }
+    },
+    {
+      "id": "digest-userophash/case-0/mut/pre/user_op/init_code",
+      "op": "digest.userOpHash",
+      "calldata": "0x",
+      "pre": {
+        "userOp": {
+          "sender": "0xffcb06e87ffaaf2558866a8e191a97922d74186f",
+          "nonce": "0x0",
+          "initCode": "0x00",
+          "callData": "0x",
+          "accountGasLimits": "0x1515a5d75a0e4280e06d3dbf68db420053bb5d34b90e163433dceb553e786d50",
+          "preVerificationGas": "0x53ffec88367ecfe0",
+          "gasFees": "0xf31956e88ed8da5fb1a1f0318fcf17f49ba091f4322a497bca40af683b38e8e7",
+          "paymasterAndData": "0x",
+          "signature": "0x"
+        },
+        "chainId": "0x1"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x2392c4e29356c2bb50e501a13462cb7754c966d26209e3f60b7d352bf0ef9e1e"
+      }
+    },
+    {
+      "id": "digest-userophash/case-0/mut/pre/user_op/call_data",
+      "op": "digest.userOpHash",
+      "calldata": "0x",
+      "pre": {
+        "userOp": {
+          "sender": "0xffcb06e87ffaaf2558866a8e191a97922d74186f",
+          "nonce": "0x0",
+          "initCode": "0x",
+          "callData": "0x00",
+          "accountGasLimits": "0x1515a5d75a0e4280e06d3dbf68db420053bb5d34b90e163433dceb553e786d50",
+          "preVerificationGas": "0x53ffec88367ecfe0",
+          "gasFees": "0xf31956e88ed8da5fb1a1f0318fcf17f49ba091f4322a497bca40af683b38e8e7",
+          "paymasterAndData": "0x",
+          "signature": "0x"
+        },
+        "chainId": "0x1"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x83576d43c703b63684fe8690cd6f97867f7844afd20eb9dbec020c66d7670f2e"
+      }
+    },
+    {
+      "id": "digest-userophash/case-0/mut/pre/user_op/account_gas_limits",
+      "op": "digest.userOpHash",
+      "calldata": "0x",
+      "pre": {
+        "userOp": {
+          "sender": "0xffcb06e87ffaaf2558866a8e191a97922d74186f",
+          "nonce": "0x0",
+          "initCode": "0x",
+          "callData": "0x",
+          "accountGasLimits": "0x1515a5d75a0e4280e06d3dbf68db420052bb5d34b90e163433dceb553e786d50",
+          "preVerificationGas": "0x53ffec88367ecfe0",
+          "gasFees": "0xf31956e88ed8da5fb1a1f0318fcf17f49ba091f4322a497bca40af683b38e8e7",
+          "paymasterAndData": "0x",
+          "signature": "0x"
+        },
+        "chainId": "0x1"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xc01633b1e96832a0b6b652644105626cbaab3a6d0252ab39739e679b294f58f1"
+      }
+    },
+    {
+      "id": "digest-userophash/case-0/mut/pre/user_op/pre_verification_gas",
+      "op": "digest.userOpHash",
+      "calldata": "0x",
+      "pre": {
+        "userOp": {
+          "sender": "0xffcb06e87ffaaf2558866a8e191a97922d74186f",
+          "nonce": "0x0",
+          "initCode": "0x",
+          "callData": "0x",
+          "accountGasLimits": "0x1515a5d75a0e4280e06d3dbf68db420053bb5d34b90e163433dceb553e786d50",
+          "preVerificationGas": "0x53ffec88367ecfe1",
+          "gasFees": "0xf31956e88ed8da5fb1a1f0318fcf17f49ba091f4322a497bca40af683b38e8e7",
+          "paymasterAndData": "0x",
+          "signature": "0x"
+        },
+        "chainId": "0x1"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x2317317ad0ca1192444f5e92c28704faa00e33f1a2c1820ec18fcb484b1a0b54"
+      }
+    },
+    {
+      "id": "digest-userophash/case-0/mut/pre/user_op/gas_fees",
+      "op": "digest.userOpHash",
+      "calldata": "0x",
+      "pre": {
+        "userOp": {
+          "sender": "0xffcb06e87ffaaf2558866a8e191a97922d74186f",
+          "nonce": "0x0",
+          "initCode": "0x",
+          "callData": "0x",
+          "accountGasLimits": "0x1515a5d75a0e4280e06d3dbf68db420053bb5d34b90e163433dceb553e786d50",
+          "preVerificationGas": "0x53ffec88367ecfe0",
+          "gasFees": "0xf31956e89ed8da5fb1a1f0318fcf17f49ba091f4322a497bca40af683b38e8e7",
+          "paymasterAndData": "0x",
+          "signature": "0x"
+        },
+        "chainId": "0x1"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x058c58ceeef20d89511c2a290aa3dd7bb02f07e5b8eb43ef92ede2e304929bf1"
+      }
+    },
+    {
+      "id": "digest-userophash/case-0/mut/pre/user_op/paymaster_and_data",
+      "op": "digest.userOpHash",
+      "calldata": "0x",
+      "pre": {
+        "userOp": {
+          "sender": "0xffcb06e87ffaaf2558866a8e191a97922d74186f",
+          "nonce": "0x0",
+          "initCode": "0x",
+          "callData": "0x",
+          "accountGasLimits": "0x1515a5d75a0e4280e06d3dbf68db420053bb5d34b90e163433dceb553e786d50",
+          "preVerificationGas": "0x53ffec88367ecfe0",
+          "gasFees": "0xf31956e88ed8da5fb1a1f0318fcf17f49ba091f4322a497bca40af683b38e8e7",
+          "paymasterAndData": "0x00",
+          "signature": "0x"
+        },
+        "chainId": "0x1"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x6b922f6124c2b2859175071159c8740a699f8a328a1234ccae4732766c3b0ce3"
+      }
+    },
+    {
+      "id": "digest-userophash/case-0/mut/pre/user_op/signature",
+      "op": "digest.userOpHash",
+      "calldata": "0x",
+      "pre": {
+        "userOp": {
+          "sender": "0xffcb06e87ffaaf2558866a8e191a97922d74186f",
+          "nonce": "0x0",
+          "initCode": "0x",
+          "callData": "0x",
+          "accountGasLimits": "0x1515a5d75a0e4280e06d3dbf68db420053bb5d34b90e163433dceb553e786d50",
+          "preVerificationGas": "0x53ffec88367ecfe0",
+          "gasFees": "0xf31956e88ed8da5fb1a1f0318fcf17f49ba091f4322a497bca40af683b38e8e7",
+          "paymasterAndData": "0x",
+          "signature": "0x00"
+        },
+        "chainId": "0x1"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x630d5ab949eebf821080609751e3eaddfe38c51968caee366c60dc7256fa4f91"
+      }
+    },
+    {
+      "id": "digest-userophash/case-0/mut/pre/chain_id",
+      "op": "digest.userOpHash",
+      "calldata": "0x",
+      "pre": {
+        "userOp": {
+          "sender": "0xffcb06e87ffaaf2558866a8e191a97922d74186f",
+          "nonce": "0x0",
+          "initCode": "0x",
+          "callData": "0x",
+          "accountGasLimits": "0x1515a5d75a0e4280e06d3dbf68db420053bb5d34b90e163433dceb553e786d50",
+          "preVerificationGas": "0x53ffec88367ecfe0",
+          "gasFees": "0xf31956e88ed8da5fb1a1f0318fcf17f49ba091f4322a497bca40af683b38e8e7",
+          "paymasterAndData": "0x",
+          "signature": "0x"
+        },
+        "chainId": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x6d1430dd8c2a459d4754ec3e46a8523d431e21db432f0e08e9ac7f7722e40db7"
+      }
+    },
+    {
+      "id": "digest-userophash/case-1",
+      "op": "digest.userOpHash",
+      "calldata": "0x",
+      "pre": {
+        "userOp": {
+          "sender": "0x16f729015b20786680a60d3ffb22f276bcf84e0d",
+          "nonce": "0x3e11e1a615dd59c6a618d37d92205bf4213fee1546d13c7ffeab4884554c3115",
+          "initCode": "0x0f9daeeb3410890cc6ec42efcf41a9782f03037f",
+          "callData": "0xa648c211",
+          "accountGasLimits": "0xb80290f49b8600a77446fbeb320e7055ac047b43ad8a75ecbf97f443969e4618",
+          "preVerificationGas": "0xffe939f4a929cf25",
+          "gasFees": "0xd110079c207d5c12cbdffe86f2824683cc0a46b29601ec4c78e8268cd89b45ed",
+          "paymasterAndData": "0x",
+          "signature": "0x0d78fa825fcf6969c4ff7594d92887af6372b3346acda374e2613fc60e8f2e9af0392d1ad4c523cf4d40eea39aa0cc474927820dabe3576cd31882fc0bb40cb205"
+        },
+        "chainId": "0x2105"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x4b9bf03474ab382dd87a040ff9f9da46b546757124315000c1c7db47f08836b3"
+      }
+    },
+    {
+      "id": "digest-userophash/case-1/mut/pre/user_op/sender",
+      "op": "digest.userOpHash",
+      "calldata": "0x",
+      "pre": {
+        "userOp": {
+          "sender": "0x16f729015b20786680a60d3ffb22f276bcf84a0d",
+          "nonce": "0x3e11e1a615dd59c6a618d37d92205bf4213fee1546d13c7ffeab4884554c3115",
+          "initCode": "0x0f9daeeb3410890cc6ec42efcf41a9782f03037f",
+          "callData": "0xa648c211",
+          "accountGasLimits": "0xb80290f49b8600a77446fbeb320e7055ac047b43ad8a75ecbf97f443969e4618",
+          "preVerificationGas": "0xffe939f4a929cf25",
+          "gasFees": "0xd110079c207d5c12cbdffe86f2824683cc0a46b29601ec4c78e8268cd89b45ed",
+          "paymasterAndData": "0x",
+          "signature": "0x0d78fa825fcf6969c4ff7594d92887af6372b3346acda374e2613fc60e8f2e9af0392d1ad4c523cf4d40eea39aa0cc474927820dabe3576cd31882fc0bb40cb205"
+        },
+        "chainId": "0x2105"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xe017715aed01776fa754f72bd9074b25f778f91b64586acbd7cfc471caee43e0"
+      }
+    },
+    {
+      "id": "digest-userophash/case-1/mut/pre/user_op/nonce",
+      "op": "digest.userOpHash",
+      "calldata": "0x",
+      "pre": {
+        "userOp": {
+          "sender": "0x16f729015b20786680a60d3ffb22f276bcf84e0d",
+          "nonce": "0xfeab4884554c3116",
+          "initCode": "0x0f9daeeb3410890cc6ec42efcf41a9782f03037f",
+          "callData": "0xa648c211",
+          "accountGasLimits": "0xb80290f49b8600a77446fbeb320e7055ac047b43ad8a75ecbf97f443969e4618",
+          "preVerificationGas": "0xffe939f4a929cf25",
+          "gasFees": "0xd110079c207d5c12cbdffe86f2824683cc0a46b29601ec4c78e8268cd89b45ed",
+          "paymasterAndData": "0x",
+          "signature": "0x0d78fa825fcf6969c4ff7594d92887af6372b3346acda374e2613fc60e8f2e9af0392d1ad4c523cf4d40eea39aa0cc474927820dabe3576cd31882fc0bb40cb205"
+        },
+        "chainId": "0x2105"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xe98cb2e1f3a8f2f9c7b5d89095ee06b74b5b0f1a0476c98e03ef821626a5099a"
+      }
+    },
+    {
+      "id": "digest-userophash/case-1/mut/pre/user_op/init_code",
+      "op": "digest.userOpHash",
+      "calldata": "0x",
+      "pre": {
+        "userOp": {
+          "sender": "0x16f729015b20786680a60d3ffb22f276bcf84e0d",
+          "nonce": "0x3e11e1a615dd59c6a618d37d92205bf4213fee1546d13c7ffeab4884554c3115",
+          "initCode": "0x0f9daeeb3410890c46ec42efcf41a9782f03037f",
+          "callData": "0xa648c211",
+          "accountGasLimits": "0xb80290f49b8600a77446fbeb320e7055ac047b43ad8a75ecbf97f443969e4618",
+          "preVerificationGas": "0xffe939f4a929cf25",
+          "gasFees": "0xd110079c207d5c12cbdffe86f2824683cc0a46b29601ec4c78e8268cd89b45ed",
+          "paymasterAndData": "0x",
+          "signature": "0x0d78fa825fcf6969c4ff7594d92887af6372b3346acda374e2613fc60e8f2e9af0392d1ad4c523cf4d40eea39aa0cc474927820dabe3576cd31882fc0bb40cb205"
+        },
+        "chainId": "0x2105"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x4504ef5f043ff69bee4a44bbdd0b1903319c29ce87f3ad451553bcbbc78d90a7"
+      }
+    },
+    {
+      "id": "digest-userophash/case-1/mut/pre/user_op/call_data",
+      "op": "digest.userOpHash",
+      "calldata": "0x",
+      "pre": {
+        "userOp": {
+          "sender": "0x16f729015b20786680a60d3ffb22f276bcf84e0d",
+          "nonce": "0x3e11e1a615dd59c6a618d37d92205bf4213fee1546d13c7ffeab4884554c3115",
+          "initCode": "0x0f9daeeb3410890cc6ec42efcf41a9782f03037f",
+          "callData": "0xa6488211",
+          "accountGasLimits": "0xb80290f49b8600a77446fbeb320e7055ac047b43ad8a75ecbf97f443969e4618",
+          "preVerificationGas": "0xffe939f4a929cf25",
+          "gasFees": "0xd110079c207d5c12cbdffe86f2824683cc0a46b29601ec4c78e8268cd89b45ed",
+          "paymasterAndData": "0x",
+          "signature": "0x0d78fa825fcf6969c4ff7594d92887af6372b3346acda374e2613fc60e8f2e9af0392d1ad4c523cf4d40eea39aa0cc474927820dabe3576cd31882fc0bb40cb205"
+        },
+        "chainId": "0x2105"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x8a1d8136f592772b8df71fe7d021133365f1652c849916e228db72bfa3a04afa"
+      }
+    },
+    {
+      "id": "digest-userophash/case-1/mut/pre/user_op/account_gas_limits",
+      "op": "digest.userOpHash",
+      "calldata": "0x",
+      "pre": {
+        "userOp": {
+          "sender": "0x16f729015b20786680a60d3ffb22f276bcf84e0d",
+          "nonce": "0x3e11e1a615dd59c6a618d37d92205bf4213fee1546d13c7ffeab4884554c3115",
+          "initCode": "0x0f9daeeb3410890cc6ec42efcf41a9782f03037f",
+          "callData": "0xa648c211",
+          "accountGasLimits": "0xb80290f49b8600a77446fbeb320e7055ac047b43ad8a75ecbb97f443969e4618",
+          "preVerificationGas": "0xffe939f4a929cf25",
+          "gasFees": "0xd110079c207d5c12cbdffe86f2824683cc0a46b29601ec4c78e8268cd89b45ed",
+          "paymasterAndData": "0x",
+          "signature": "0x0d78fa825fcf6969c4ff7594d92887af6372b3346acda374e2613fc60e8f2e9af0392d1ad4c523cf4d40eea39aa0cc474927820dabe3576cd31882fc0bb40cb205"
+        },
+        "chainId": "0x2105"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xd1ded1d3b12c8663adace84e0d1d1df5e6c65524b47dd5b809447858eae411c1"
+      }
+    },
+    {
+      "id": "digest-userophash/case-1/mut/pre/user_op/pre_verification_gas",
+      "op": "digest.userOpHash",
+      "calldata": "0x",
+      "pre": {
+        "userOp": {
+          "sender": "0x16f729015b20786680a60d3ffb22f276bcf84e0d",
+          "nonce": "0x3e11e1a615dd59c6a618d37d92205bf4213fee1546d13c7ffeab4884554c3115",
+          "initCode": "0x0f9daeeb3410890cc6ec42efcf41a9782f03037f",
+          "callData": "0xa648c211",
+          "accountGasLimits": "0xb80290f49b8600a77446fbeb320e7055ac047b43ad8a75ecbf97f443969e4618",
+          "preVerificationGas": "0xffe939f4a929cf26",
+          "gasFees": "0xd110079c207d5c12cbdffe86f2824683cc0a46b29601ec4c78e8268cd89b45ed",
+          "paymasterAndData": "0x",
+          "signature": "0x0d78fa825fcf6969c4ff7594d92887af6372b3346acda374e2613fc60e8f2e9af0392d1ad4c523cf4d40eea39aa0cc474927820dabe3576cd31882fc0bb40cb205"
+        },
+        "chainId": "0x2105"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x14ee38b0a91295e8113aa3ce17f496ae61bc1db42e60e9dcd2da3ac0e76953f8"
+      }
+    },
+    {
+      "id": "digest-userophash/case-1/mut/pre/user_op/gas_fees",
+      "op": "digest.userOpHash",
+      "calldata": "0x",
+      "pre": {
+        "userOp": {
+          "sender": "0x16f729015b20786680a60d3ffb22f276bcf84e0d",
+          "nonce": "0x3e11e1a615dd59c6a618d37d92205bf4213fee1546d13c7ffeab4884554c3115",
+          "initCode": "0x0f9daeeb3410890cc6ec42efcf41a9782f03037f",
+          "callData": "0xa648c211",
+          "accountGasLimits": "0xb80290f49b8600a77446fbeb320e7055ac047b43ad8a75ecbf97f443969e4618",
+          "preVerificationGas": "0xffe939f4a929cf25",
+          "gasFees": "0xd110079c207d5c12ebdffe86f2824683cc0a46b29601ec4c78e8268cd89b45ed",
+          "paymasterAndData": "0x",
+          "signature": "0x0d78fa825fcf6969c4ff7594d92887af6372b3346acda374e2613fc60e8f2e9af0392d1ad4c523cf4d40eea39aa0cc474927820dabe3576cd31882fc0bb40cb205"
+        },
+        "chainId": "0x2105"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xd12f2a3c61fbc3b15c3d0ac99678ccc1d37286bc91b9fab15e4d208769e8a57b"
+      }
+    },
+    {
+      "id": "digest-userophash/case-1/mut/pre/user_op/paymaster_and_data",
+      "op": "digest.userOpHash",
+      "calldata": "0x",
+      "pre": {
+        "userOp": {
+          "sender": "0x16f729015b20786680a60d3ffb22f276bcf84e0d",
+          "nonce": "0x3e11e1a615dd59c6a618d37d92205bf4213fee1546d13c7ffeab4884554c3115",
+          "initCode": "0x0f9daeeb3410890cc6ec42efcf41a9782f03037f",
+          "callData": "0xa648c211",
+          "accountGasLimits": "0xb80290f49b8600a77446fbeb320e7055ac047b43ad8a75ecbf97f443969e4618",
+          "preVerificationGas": "0xffe939f4a929cf25",
+          "gasFees": "0xd110079c207d5c12cbdffe86f2824683cc0a46b29601ec4c78e8268cd89b45ed",
+          "paymasterAndData": "0x00",
+          "signature": "0x0d78fa825fcf6969c4ff7594d92887af6372b3346acda374e2613fc60e8f2e9af0392d1ad4c523cf4d40eea39aa0cc474927820dabe3576cd31882fc0bb40cb205"
+        },
+        "chainId": "0x2105"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x5756e2fb20d54b309c6e92c8d7ce13d95605f69c64033ce116e400a15b73d9b9"
+      }
+    },
+    {
+      "id": "digest-userophash/case-1/mut/pre/user_op/signature",
+      "op": "digest.userOpHash",
+      "calldata": "0x",
+      "pre": {
+        "userOp": {
+          "sender": "0x16f729015b20786680a60d3ffb22f276bcf84e0d",
+          "nonce": "0x3e11e1a615dd59c6a618d37d92205bf4213fee1546d13c7ffeab4884554c3115",
+          "initCode": "0x0f9daeeb3410890cc6ec42efcf41a9782f03037f",
+          "callData": "0xa648c211",
+          "accountGasLimits": "0xb80290f49b8600a77446fbeb320e7055ac047b43ad8a75ecbf97f443969e4618",
+          "preVerificationGas": "0xffe939f4a929cf25",
+          "gasFees": "0xd110079c207d5c12cbdffe86f2824683cc0a46b29601ec4c78e8268cd89b45ed",
+          "paymasterAndData": "0x",
+          "signature": "0x0d78fa825fcf6969c4ff7594d92887af6372b3346acda374e2613bc60e8f2e9af0392d1ad4c523cf4d40eea39aa0cc474927820dabe3576cd31882fc0bb40cb205"
+        },
+        "chainId": "0x2105"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x4b9bf03474ab382dd87a040ff9f9da46b546757124315000c1c7db47f08836b3"
+      }
+    },
+    {
+      "id": "digest-userophash/case-1/mut/pre/chain_id",
+      "op": "digest.userOpHash",
+      "calldata": "0x",
+      "pre": {
+        "userOp": {
+          "sender": "0x16f729015b20786680a60d3ffb22f276bcf84e0d",
+          "nonce": "0x3e11e1a615dd59c6a618d37d92205bf4213fee1546d13c7ffeab4884554c3115",
+          "initCode": "0x0f9daeeb3410890cc6ec42efcf41a9782f03037f",
+          "callData": "0xa648c211",
+          "accountGasLimits": "0xb80290f49b8600a77446fbeb320e7055ac047b43ad8a75ecbf97f443969e4618",
+          "preVerificationGas": "0xffe939f4a929cf25",
+          "gasFees": "0xd110079c207d5c12cbdffe86f2824683cc0a46b29601ec4c78e8268cd89b45ed",
+          "paymasterAndData": "0x",
+          "signature": "0x0d78fa825fcf6969c4ff7594d92887af6372b3346acda374e2613fc60e8f2e9af0392d1ad4c523cf4d40eea39aa0cc474927820dabe3576cd31882fc0bb40cb205"
+        },
+        "chainId": "0x2106"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xcb57d444a2f3cc5f71db37ae45bda8e66bde2b11d113a147c1125544f403b2e0"
+      }
+    },
+    {
+      "id": "digest-userophash/case-2",
+      "op": "digest.userOpHash",
+      "calldata": "0x",
+      "pre": {
+        "userOp": {
+          "sender": "0xccc9a6dab9dfb21c6eb7ed76e718fadcb4e2b7fe",
+          "nonce": "0x187203ee5cbddf8da48f162620c25e35b37b951898242b1bc980e9a262b7fb3f",
+          "initCode": "0x8b1bbdc315a1290eb69d1bb199d16676e381aa0b345dac13034923a72eb1b343c198e6866c9458ae1187536b257b4b857104010178e0e71c0713904e0a0aaafba6747267346e5ab81c00a463ab9756603e5836b95276ae8b87bb774c6137a55271eeff14",
+          "callData": "0x587902ec7b411bc98a6c6098bf579dbff594ee07478b98004426182f5a6e19ce7e972748dfa6570d32685dec96d30d542ea6e76c97c06388e37c8a28788c0fb61c5d713100124f786978c9acf92f2300ac7d35bf1211d74a328f80b23af826bf5bf511fdca487a4db277d64c2aded5bc4364e60cb883b7d36a5e979d06df7bb661a9380cbe574575f4dc50061d8d4dd65ff8809ee843bede07e91128617da20f01fefc8f063f51c68308eeab2579ae2d9b62e28f000443f741a7dc6a49867a5292b3edcddc041b903bc81380a0d566ffcc3fa49037ee7ae46a0dbcc9176a5f86a550bd559c0507e941da7d6eb21367085a6a328b70c06c59dc689865f396b4e56d336ee84ed49aff80d645672f2733cf5bfb30527761f73aa2cab220a6b2b10a9af44532455fea8890f02e0e",
+          "accountGasLimits": "0xc6899123621ca1db608661c46a58f523aa58b3cbf846fb2602f76d11d23d1297",
+          "preVerificationGas": "0xf586b6d41cf215d7",
+          "gasFees": "0x1a40db799834c3fdde6b06d75db4a6642f1aaf22071b9defa10441f729ee72e1",
+          "paymasterAndData": "0x5eec7b0822f478b613a428e349da643d83c898ad1d54754ce6a8f102760527697ee9cb7b0cfeb034db965b42414d6b35a58035b4",
+          "signature": "0x5beda2a8b0b301cd7c490495a0053107015c4d5ed2544a857b7e161acc4da89c649b9d589b79e60dacd0b591938f4076ab6ce9fbe37f9ec567957cfb991dc39587f1cf088ac7f193aa9ac5695ce47d5e06e6961e9202eea13e857575933b82fa5cd46ed2d1f267d488efa6af26a78d7117387fb3f22cc8a257845a7666d6b6950b466dd5b8d34fdee278bcd02df5d378368fc4e126067a7b90db661eac579afb838c639cdb539630b98e01d3c852c5b55eae5460455b9d309cd2ca7ece4fe665d16f98308a549a34"
+        },
+        "chainId": "0xffffffffffffffff"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x9669dfe7e423313448b6f523aac6060ba7016a45eb3565236610248e099d3676"
+      }
+    },
+    {
+      "id": "digest-userophash/case-2/mut/pre/user_op/sender",
+      "op": "digest.userOpHash",
+      "calldata": "0x",
+      "pre": {
+        "userOp": {
+          "sender": "0xccc9a69ab9dfb21c6eb7ed76e718fadcb4e2b7fe",
+          "nonce": "0x187203ee5cbddf8da48f162620c25e35b37b951898242b1bc980e9a262b7fb3f",
+          "initCode": "0x8b1bbdc315a1290eb69d1bb199d16676e381aa0b345dac13034923a72eb1b343c198e6866c9458ae1187536b257b4b857104010178e0e71c0713904e0a0aaafba6747267346e5ab81c00a463ab9756603e5836b95276ae8b87bb774c6137a55271eeff14",
+          "callData": "0x587902ec7b411bc98a6c6098bf579dbff594ee07478b98004426182f5a6e19ce7e972748dfa6570d32685dec96d30d542ea6e76c97c06388e37c8a28788c0fb61c5d713100124f786978c9acf92f2300ac7d35bf1211d74a328f80b23af826bf5bf511fdca487a4db277d64c2aded5bc4364e60cb883b7d36a5e979d06df7bb661a9380cbe574575f4dc50061d8d4dd65ff8809ee843bede07e91128617da20f01fefc8f063f51c68308eeab2579ae2d9b62e28f000443f741a7dc6a49867a5292b3edcddc041b903bc81380a0d566ffcc3fa49037ee7ae46a0dbcc9176a5f86a550bd559c0507e941da7d6eb21367085a6a328b70c06c59dc689865f396b4e56d336ee84ed49aff80d645672f2733cf5bfb30527761f73aa2cab220a6b2b10a9af44532455fea8890f02e0e",
+          "accountGasLimits": "0xc6899123621ca1db608661c46a58f523aa58b3cbf846fb2602f76d11d23d1297",
+          "preVerificationGas": "0xf586b6d41cf215d7",
+          "gasFees": "0x1a40db799834c3fdde6b06d75db4a6642f1aaf22071b9defa10441f729ee72e1",
+          "paymasterAndData": "0x5eec7b0822f478b613a428e349da643d83c898ad1d54754ce6a8f102760527697ee9cb7b0cfeb034db965b42414d6b35a58035b4",
+          "signature": "0x5beda2a8b0b301cd7c490495a0053107015c4d5ed2544a857b7e161acc4da89c649b9d589b79e60dacd0b591938f4076ab6ce9fbe37f9ec567957cfb991dc39587f1cf088ac7f193aa9ac5695ce47d5e06e6961e9202eea13e857575933b82fa5cd46ed2d1f267d488efa6af26a78d7117387fb3f22cc8a257845a7666d6b6950b466dd5b8d34fdee278bcd02df5d378368fc4e126067a7b90db661eac579afb838c639cdb539630b98e01d3c852c5b55eae5460455b9d309cd2ca7ece4fe665d16f98308a549a34"
+        },
+        "chainId": "0xffffffffffffffff"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x3281faac480b4bc44d0b0450f7d8e43ebdc5a7e1101c624b9e524e7c31756af3"
+      }
+    },
+    {
+      "id": "digest-userophash/case-2/mut/pre/user_op/nonce",
+      "op": "digest.userOpHash",
+      "calldata": "0x",
+      "pre": {
+        "userOp": {
+          "sender": "0xccc9a6dab9dfb21c6eb7ed76e718fadcb4e2b7fe",
+          "nonce": "0xc980e9a262b7fb40",
+          "initCode": "0x8b1bbdc315a1290eb69d1bb199d16676e381aa0b345dac13034923a72eb1b343c198e6866c9458ae1187536b257b4b857104010178e0e71c0713904e0a0aaafba6747267346e5ab81c00a463ab9756603e5836b95276ae8b87bb774c6137a55271eeff14",
+          "callData": "0x587902ec7b411bc98a6c6098bf579dbff594ee07478b98004426182f5a6e19ce7e972748dfa6570d32685dec96d30d542ea6e76c97c06388e37c8a28788c0fb61c5d713100124f786978c9acf92f2300ac7d35bf1211d74a328f80b23af826bf5bf511fdca487a4db277d64c2aded5bc4364e60cb883b7d36a5e979d06df7bb661a9380cbe574575f4dc50061d8d4dd65ff8809ee843bede07e91128617da20f01fefc8f063f51c68308eeab2579ae2d9b62e28f000443f741a7dc6a49867a5292b3edcddc041b903bc81380a0d566ffcc3fa49037ee7ae46a0dbcc9176a5f86a550bd559c0507e941da7d6eb21367085a6a328b70c06c59dc689865f396b4e56d336ee84ed49aff80d645672f2733cf5bfb30527761f73aa2cab220a6b2b10a9af44532455fea8890f02e0e",
+          "accountGasLimits": "0xc6899123621ca1db608661c46a58f523aa58b3cbf846fb2602f76d11d23d1297",
+          "preVerificationGas": "0xf586b6d41cf215d7",
+          "gasFees": "0x1a40db799834c3fdde6b06d75db4a6642f1aaf22071b9defa10441f729ee72e1",
+          "paymasterAndData": "0x5eec7b0822f478b613a428e349da643d83c898ad1d54754ce6a8f102760527697ee9cb7b0cfeb034db965b42414d6b35a58035b4",
+          "signature": "0x5beda2a8b0b301cd7c490495a0053107015c4d5ed2544a857b7e161acc4da89c649b9d589b79e60dacd0b591938f4076ab6ce9fbe37f9ec567957cfb991dc39587f1cf088ac7f193aa9ac5695ce47d5e06e6961e9202eea13e857575933b82fa5cd46ed2d1f267d488efa6af26a78d7117387fb3f22cc8a257845a7666d6b6950b466dd5b8d34fdee278bcd02df5d378368fc4e126067a7b90db661eac579afb838c639cdb539630b98e01d3c852c5b55eae5460455b9d309cd2ca7ece4fe665d16f98308a549a34"
+        },
+        "chainId": "0xffffffffffffffff"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x3e329efc158b46928ac3a71e95eae5cb389ee48a057af9c7969e73ba88390ee2"
+      }
+    },
+    {
+      "id": "digest-userophash/case-2/mut/pre/user_op/init_code",
+      "op": "digest.userOpHash",
+      "calldata": "0x",
+      "pre": {
+        "userOp": {
+          "sender": "0xccc9a6dab9dfb21c6eb7ed76e718fadcb4e2b7fe",
+          "nonce": "0x187203ee5cbddf8da48f162620c25e35b37b951898242b1bc980e9a262b7fb3f",
+          "initCode": "0x8b1bbdc315a1290eb69d1bb599d16676e381aa0b345dac13034923a72eb1b343c198e6866c9458ae1187536b257b4b857104010178e0e71c0713904e0a0aaafba6747267346e5ab81c00a463ab9756603e5836b95276ae8b87bb774c6137a55271eeff14",
+          "callData": "0x587902ec7b411bc98a6c6098bf579dbff594ee07478b98004426182f5a6e19ce7e972748dfa6570d32685dec96d30d542ea6e76c97c06388e37c8a28788c0fb61c5d713100124f786978c9acf92f2300ac7d35bf1211d74a328f80b23af826bf5bf511fdca487a4db277d64c2aded5bc4364e60cb883b7d36a5e979d06df7bb661a9380cbe574575f4dc50061d8d4dd65ff8809ee843bede07e91128617da20f01fefc8f063f51c68308eeab2579ae2d9b62e28f000443f741a7dc6a49867a5292b3edcddc041b903bc81380a0d566ffcc3fa49037ee7ae46a0dbcc9176a5f86a550bd559c0507e941da7d6eb21367085a6a328b70c06c59dc689865f396b4e56d336ee84ed49aff80d645672f2733cf5bfb30527761f73aa2cab220a6b2b10a9af44532455fea8890f02e0e",
+          "accountGasLimits": "0xc6899123621ca1db608661c46a58f523aa58b3cbf846fb2602f76d11d23d1297",
+          "preVerificationGas": "0xf586b6d41cf215d7",
+          "gasFees": "0x1a40db799834c3fdde6b06d75db4a6642f1aaf22071b9defa10441f729ee72e1",
+          "paymasterAndData": "0x5eec7b0822f478b613a428e349da643d83c898ad1d54754ce6a8f102760527697ee9cb7b0cfeb034db965b42414d6b35a58035b4",
+          "signature": "0x5beda2a8b0b301cd7c490495a0053107015c4d5ed2544a857b7e161acc4da89c649b9d589b79e60dacd0b591938f4076ab6ce9fbe37f9ec567957cfb991dc39587f1cf088ac7f193aa9ac5695ce47d5e06e6961e9202eea13e857575933b82fa5cd46ed2d1f267d488efa6af26a78d7117387fb3f22cc8a257845a7666d6b6950b466dd5b8d34fdee278bcd02df5d378368fc4e126067a7b90db661eac579afb838c639cdb539630b98e01d3c852c5b55eae5460455b9d309cd2ca7ece4fe665d16f98308a549a34"
+        },
+        "chainId": "0xffffffffffffffff"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x150ca0837462fa3e36dea7512447420bfc6ed03f65478a83969556400924ebd4"
+      }
+    },
+    {
+      "id": "digest-userophash/case-2/mut/pre/user_op/call_data",
+      "op": "digest.userOpHash",
+      "calldata": "0x",
+      "pre": {
+        "userOp": {
+          "sender": "0xccc9a6dab9dfb21c6eb7ed76e718fadcb4e2b7fe",
+          "nonce": "0x187203ee5cbddf8da48f162620c25e35b37b951898242b1bc980e9a262b7fb3f",
+          "initCode": "0x8b1bbdc315a1290eb69d1bb199d16676e381aa0b345dac13034923a72eb1b343c198e6866c9458ae1187536b257b4b857104010178e0e71c0713904e0a0aaafba6747267346e5ab81c00a463ab9756603e5836b95276ae8b87bb774c6137a55271eeff14",
+          "callData": "0x587902ec7b411bc98a6c6098bf579dbff594ee07478b98004426182f5a6e19ce7e972748dfa6570d32685dec96d30d542ea6e76c97c06388e37c8a28788c0fb61c5d713100324f786978c9acf92f2300ac7d35bf1211d74a328f80b23af826bf5bf511fdca487a4db277d64c2aded5bc4364e60cb883b7d36a5e979d06df7bb661a9380cbe574575f4dc50061d8d4dd65ff8809ee843bede07e91128617da20f01fefc8f063f51c68308eeab2579ae2d9b62e28f000443f741a7dc6a49867a5292b3edcddc041b903bc81380a0d566ffcc3fa49037ee7ae46a0dbcc9176a5f86a550bd559c0507e941da7d6eb21367085a6a328b70c06c59dc689865f396b4e56d336ee84ed49aff80d645672f2733cf5bfb30527761f73aa2cab220a6b2b10a9af44532455fea8890f02e0e",
+          "accountGasLimits": "0xc6899123621ca1db608661c46a58f523aa58b3cbf846fb2602f76d11d23d1297",
+          "preVerificationGas": "0xf586b6d41cf215d7",
+          "gasFees": "0x1a40db799834c3fdde6b06d75db4a6642f1aaf22071b9defa10441f729ee72e1",
+          "paymasterAndData": "0x5eec7b0822f478b613a428e349da643d83c898ad1d54754ce6a8f102760527697ee9cb7b0cfeb034db965b42414d6b35a58035b4",
+          "signature": "0x5beda2a8b0b301cd7c490495a0053107015c4d5ed2544a857b7e161acc4da89c649b9d589b79e60dacd0b591938f4076ab6ce9fbe37f9ec567957cfb991dc39587f1cf088ac7f193aa9ac5695ce47d5e06e6961e9202eea13e857575933b82fa5cd46ed2d1f267d488efa6af26a78d7117387fb3f22cc8a257845a7666d6b6950b466dd5b8d34fdee278bcd02df5d378368fc4e126067a7b90db661eac579afb838c639cdb539630b98e01d3c852c5b55eae5460455b9d309cd2ca7ece4fe665d16f98308a549a34"
+        },
+        "chainId": "0xffffffffffffffff"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xdb1f87dd3eb47ba4d23ab90d05d24835e9008d82b5c07c7ab8290c3f212a9a96"
+      }
+    },
+    {
+      "id": "digest-userophash/case-2/mut/pre/user_op/account_gas_limits",
+      "op": "digest.userOpHash",
+      "calldata": "0x",
+      "pre": {
+        "userOp": {
+          "sender": "0xccc9a6dab9dfb21c6eb7ed76e718fadcb4e2b7fe",
+          "nonce": "0x187203ee5cbddf8da48f162620c25e35b37b951898242b1bc980e9a262b7fb3f",
+          "initCode": "0x8b1bbdc315a1290eb69d1bb199d16676e381aa0b345dac13034923a72eb1b343c198e6866c9458ae1187536b257b4b857104010178e0e71c0713904e0a0aaafba6747267346e5ab81c00a463ab9756603e5836b95276ae8b87bb774c6137a55271eeff14",
+          "callData": "0x587902ec7b411bc98a6c6098bf579dbff594ee07478b98004426182f5a6e19ce7e972748dfa6570d32685dec96d30d542ea6e76c97c06388e37c8a28788c0fb61c5d713100124f786978c9acf92f2300ac7d35bf1211d74a328f80b23af826bf5bf511fdca487a4db277d64c2aded5bc4364e60cb883b7d36a5e979d06df7bb661a9380cbe574575f4dc50061d8d4dd65ff8809ee843bede07e91128617da20f01fefc8f063f51c68308eeab2579ae2d9b62e28f000443f741a7dc6a49867a5292b3edcddc041b903bc81380a0d566ffcc3fa49037ee7ae46a0dbcc9176a5f86a550bd559c0507e941da7d6eb21367085a6a328b70c06c59dc689865f396b4e56d336ee84ed49aff80d645672f2733cf5bfb30527761f73aa2cab220a6b2b10a9af44532455fea8890f02e0e",
+          "accountGasLimits": "0xc6899123621ca1db608661c46a58f523aa5cb3cbf846fb2602f76d11d23d1297",
+          "preVerificationGas": "0xf586b6d41cf215d7",
+          "gasFees": "0x1a40db799834c3fdde6b06d75db4a6642f1aaf22071b9defa10441f729ee72e1",
+          "paymasterAndData": "0x5eec7b0822f478b613a428e349da643d83c898ad1d54754ce6a8f102760527697ee9cb7b0cfeb034db965b42414d6b35a58035b4",
+          "signature": "0x5beda2a8b0b301cd7c490495a0053107015c4d5ed2544a857b7e161acc4da89c649b9d589b79e60dacd0b591938f4076ab6ce9fbe37f9ec567957cfb991dc39587f1cf088ac7f193aa9ac5695ce47d5e06e6961e9202eea13e857575933b82fa5cd46ed2d1f267d488efa6af26a78d7117387fb3f22cc8a257845a7666d6b6950b466dd5b8d34fdee278bcd02df5d378368fc4e126067a7b90db661eac579afb838c639cdb539630b98e01d3c852c5b55eae5460455b9d309cd2ca7ece4fe665d16f98308a549a34"
+        },
+        "chainId": "0xffffffffffffffff"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x4363c97ded88b1f5207549ce14a43e90a6d32610aef98bc8e48c87af9a7f8b8a"
+      }
+    },
+    {
+      "id": "digest-userophash/case-2/mut/pre/user_op/pre_verification_gas",
+      "op": "digest.userOpHash",
+      "calldata": "0x",
+      "pre": {
+        "userOp": {
+          "sender": "0xccc9a6dab9dfb21c6eb7ed76e718fadcb4e2b7fe",
+          "nonce": "0x187203ee5cbddf8da48f162620c25e35b37b951898242b1bc980e9a262b7fb3f",
+          "initCode": "0x8b1bbdc315a1290eb69d1bb199d16676e381aa0b345dac13034923a72eb1b343c198e6866c9458ae1187536b257b4b857104010178e0e71c0713904e0a0aaafba6747267346e5ab81c00a463ab9756603e5836b95276ae8b87bb774c6137a55271eeff14",
+          "callData": "0x587902ec7b411bc98a6c6098bf579dbff594ee07478b98004426182f5a6e19ce7e972748dfa6570d32685dec96d30d542ea6e76c97c06388e37c8a28788c0fb61c5d713100124f786978c9acf92f2300ac7d35bf1211d74a328f80b23af826bf5bf511fdca487a4db277d64c2aded5bc4364e60cb883b7d36a5e979d06df7bb661a9380cbe574575f4dc50061d8d4dd65ff8809ee843bede07e91128617da20f01fefc8f063f51c68308eeab2579ae2d9b62e28f000443f741a7dc6a49867a5292b3edcddc041b903bc81380a0d566ffcc3fa49037ee7ae46a0dbcc9176a5f86a550bd559c0507e941da7d6eb21367085a6a328b70c06c59dc689865f396b4e56d336ee84ed49aff80d645672f2733cf5bfb30527761f73aa2cab220a6b2b10a9af44532455fea8890f02e0e",
+          "accountGasLimits": "0xc6899123621ca1db608661c46a58f523aa58b3cbf846fb2602f76d11d23d1297",
+          "preVerificationGas": "0xf586b6d41cf215d8",
+          "gasFees": "0x1a40db799834c3fdde6b06d75db4a6642f1aaf22071b9defa10441f729ee72e1",
+          "paymasterAndData": "0x5eec7b0822f478b613a428e349da643d83c898ad1d54754ce6a8f102760527697ee9cb7b0cfeb034db965b42414d6b35a58035b4",
+          "signature": "0x5beda2a8b0b301cd7c490495a0053107015c4d5ed2544a857b7e161acc4da89c649b9d589b79e60dacd0b591938f4076ab6ce9fbe37f9ec567957cfb991dc39587f1cf088ac7f193aa9ac5695ce47d5e06e6961e9202eea13e857575933b82fa5cd46ed2d1f267d488efa6af26a78d7117387fb3f22cc8a257845a7666d6b6950b466dd5b8d34fdee278bcd02df5d378368fc4e126067a7b90db661eac579afb838c639cdb539630b98e01d3c852c5b55eae5460455b9d309cd2ca7ece4fe665d16f98308a549a34"
+        },
+        "chainId": "0xffffffffffffffff"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x49d4f846ef5080252636ec041f0111ea9dfed19477cf5110c197945141bd62d8"
+      }
+    },
+    {
+      "id": "digest-userophash/case-2/mut/pre/user_op/gas_fees",
+      "op": "digest.userOpHash",
+      "calldata": "0x",
+      "pre": {
+        "userOp": {
+          "sender": "0xccc9a6dab9dfb21c6eb7ed76e718fadcb4e2b7fe",
+          "nonce": "0x187203ee5cbddf8da48f162620c25e35b37b951898242b1bc980e9a262b7fb3f",
+          "initCode": "0x8b1bbdc315a1290eb69d1bb199d16676e381aa0b345dac13034923a72eb1b343c198e6866c9458ae1187536b257b4b857104010178e0e71c0713904e0a0aaafba6747267346e5ab81c00a463ab9756603e5836b95276ae8b87bb774c6137a55271eeff14",
+          "callData": "0x587902ec7b411bc98a6c6098bf579dbff594ee07478b98004426182f5a6e19ce7e972748dfa6570d32685dec96d30d542ea6e76c97c06388e37c8a28788c0fb61c5d713100124f786978c9acf92f2300ac7d35bf1211d74a328f80b23af826bf5bf511fdca487a4db277d64c2aded5bc4364e60cb883b7d36a5e979d06df7bb661a9380cbe574575f4dc50061d8d4dd65ff8809ee843bede07e91128617da20f01fefc8f063f51c68308eeab2579ae2d9b62e28f000443f741a7dc6a49867a5292b3edcddc041b903bc81380a0d566ffcc3fa49037ee7ae46a0dbcc9176a5f86a550bd559c0507e941da7d6eb21367085a6a328b70c06c59dc689865f396b4e56d336ee84ed49aff80d645672f2733cf5bfb30527761f73aa2cab220a6b2b10a9af44532455fea8890f02e0e",
+          "accountGasLimits": "0xc6899123621ca1db608661c46a58f523aa58b3cbf846fb2602f76d11d23d1297",
+          "preVerificationGas": "0xf586b6d41cf215d7",
+          "gasFees": "0x1a40db799834c3fdde6b06d75db4a6642f1aab22071b9defa10441f729ee72e1",
+          "paymasterAndData": "0x5eec7b0822f478b613a428e349da643d83c898ad1d54754ce6a8f102760527697ee9cb7b0cfeb034db965b42414d6b35a58035b4",
+          "signature": "0x5beda2a8b0b301cd7c490495a0053107015c4d5ed2544a857b7e161acc4da89c649b9d589b79e60dacd0b591938f4076ab6ce9fbe37f9ec567957cfb991dc39587f1cf088ac7f193aa9ac5695ce47d5e06e6961e9202eea13e857575933b82fa5cd46ed2d1f267d488efa6af26a78d7117387fb3f22cc8a257845a7666d6b6950b466dd5b8d34fdee278bcd02df5d378368fc4e126067a7b90db661eac579afb838c639cdb539630b98e01d3c852c5b55eae5460455b9d309cd2ca7ece4fe665d16f98308a549a34"
+        },
+        "chainId": "0xffffffffffffffff"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xf8125de6d441b7fa404f970d621b77536e280da875e5c10033b4d73518f787e3"
+      }
+    },
+    {
+      "id": "digest-userophash/case-2/mut/pre/user_op/paymaster_and_data",
+      "op": "digest.userOpHash",
+      "calldata": "0x",
+      "pre": {
+        "userOp": {
+          "sender": "0xccc9a6dab9dfb21c6eb7ed76e718fadcb4e2b7fe",
+          "nonce": "0x187203ee5cbddf8da48f162620c25e35b37b951898242b1bc980e9a262b7fb3f",
+          "initCode": "0x8b1bbdc315a1290eb69d1bb199d16676e381aa0b345dac13034923a72eb1b343c198e6866c9458ae1187536b257b4b857104010178e0e71c0713904e0a0aaafba6747267346e5ab81c00a463ab9756603e5836b95276ae8b87bb774c6137a55271eeff14",
+          "callData": "0x587902ec7b411bc98a6c6098bf579dbff594ee07478b98004426182f5a6e19ce7e972748dfa6570d32685dec96d30d542ea6e76c97c06388e37c8a28788c0fb61c5d713100124f786978c9acf92f2300ac7d35bf1211d74a328f80b23af826bf5bf511fdca487a4db277d64c2aded5bc4364e60cb883b7d36a5e979d06df7bb661a9380cbe574575f4dc50061d8d4dd65ff8809ee843bede07e91128617da20f01fefc8f063f51c68308eeab2579ae2d9b62e28f000443f741a7dc6a49867a5292b3edcddc041b903bc81380a0d566ffcc3fa49037ee7ae46a0dbcc9176a5f86a550bd559c0507e941da7d6eb21367085a6a328b70c06c59dc689865f396b4e56d336ee84ed49aff80d645672f2733cf5bfb30527761f73aa2cab220a6b2b10a9af44532455fea8890f02e0e",
+          "accountGasLimits": "0xc6899123621ca1db608661c46a58f523aa58b3cbf846fb2602f76d11d23d1297",
+          "preVerificationGas": "0xf586b6d41cf215d7",
+          "gasFees": "0x1a40db799834c3fdde6b06d75db4a6642f1aaf22071b9defa10441f729ee72e1",
+          "paymasterAndData": "0x5eec7b0822f478b613a428e349da643d83c898ad1d54754ce6a8f102760527697ee9cb7b0cfeb034db965b4241456b35a58035b4",
+          "signature": "0x5beda2a8b0b301cd7c490495a0053107015c4d5ed2544a857b7e161acc4da89c649b9d589b79e60dacd0b591938f4076ab6ce9fbe37f9ec567957cfb991dc39587f1cf088ac7f193aa9ac5695ce47d5e06e6961e9202eea13e857575933b82fa5cd46ed2d1f267d488efa6af26a78d7117387fb3f22cc8a257845a7666d6b6950b466dd5b8d34fdee278bcd02df5d378368fc4e126067a7b90db661eac579afb838c639cdb539630b98e01d3c852c5b55eae5460455b9d309cd2ca7ece4fe665d16f98308a549a34"
+        },
+        "chainId": "0xffffffffffffffff"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x95736b82f101b2d27ca52d24c15012954f79d7ba61755909a86cfade4849283a"
+      }
+    },
+    {
+      "id": "digest-userophash/case-2/mut/pre/user_op/signature",
+      "op": "digest.userOpHash",
+      "calldata": "0x",
+      "pre": {
+        "userOp": {
+          "sender": "0xccc9a6dab9dfb21c6eb7ed76e718fadcb4e2b7fe",
+          "nonce": "0x187203ee5cbddf8da48f162620c25e35b37b951898242b1bc980e9a262b7fb3f",
+          "initCode": "0x8b1bbdc315a1290eb69d1bb199d16676e381aa0b345dac13034923a72eb1b343c198e6866c9458ae1187536b257b4b857104010178e0e71c0713904e0a0aaafba6747267346e5ab81c00a463ab9756603e5836b95276ae8b87bb774c6137a55271eeff14",
+          "callData": "0x587902ec7b411bc98a6c6098bf579dbff594ee07478b98004426182f5a6e19ce7e972748dfa6570d32685dec96d30d542ea6e76c97c06388e37c8a28788c0fb61c5d713100124f786978c9acf92f2300ac7d35bf1211d74a328f80b23af826bf5bf511fdca487a4db277d64c2aded5bc4364e60cb883b7d36a5e979d06df7bb661a9380cbe574575f4dc50061d8d4dd65ff8809ee843bede07e91128617da20f01fefc8f063f51c68308eeab2579ae2d9b62e28f000443f741a7dc6a49867a5292b3edcddc041b903bc81380a0d566ffcc3fa49037ee7ae46a0dbcc9176a5f86a550bd559c0507e941da7d6eb21367085a6a328b70c06c59dc689865f396b4e56d336ee84ed49aff80d645672f2733cf5bfb30527761f73aa2cab220a6b2b10a9af44532455fea8890f02e0e",
+          "accountGasLimits": "0xc6899123621ca1db608661c46a58f523aa58b3cbf846fb2602f76d11d23d1297",
+          "preVerificationGas": "0xf586b6d41cf215d7",
+          "gasFees": "0x1a40db799834c3fdde6b06d75db4a6642f1aaf22071b9defa10441f729ee72e1",
+          "paymasterAndData": "0x5eec7b0822f478b613a428e349da643d83c898ad1d54754ce6a8f102760527697ee9cb7b0cfeb034db965b42414d6b35a58035b4",
+          "signature": "0x5beda2a8b0b301cd7c490495a0053107015c4d5ed2544a857b7e161acc4da89c649b9d589b79e60dacd0b591938f4076ab6ce9fbe37f9ec567957cfb991dc39587f1cf088ac7f193aa9ac5695ce47d5e06e6961e9202eea13e857575933b82fa5cd46ed2d1f267d488efa6af2ea78d7117387fb3f22cc8a257845a7666d6b6950b466dd5b8d34fdee278bcd02df5d378368fc4e126067a7b90db661eac579afb838c639cdb539630b98e01d3c852c5b55eae5460455b9d309cd2ca7ece4fe665d16f98308a549a34"
+        },
+        "chainId": "0xffffffffffffffff"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x9669dfe7e423313448b6f523aac6060ba7016a45eb3565236610248e099d3676"
+      }
+    },
+    {
+      "id": "digest-userophash/case-2/mut/pre/chain_id",
+      "op": "digest.userOpHash",
+      "calldata": "0x",
+      "pre": {
+        "userOp": {
+          "sender": "0xccc9a6dab9dfb21c6eb7ed76e718fadcb4e2b7fe",
+          "nonce": "0x187203ee5cbddf8da48f162620c25e35b37b951898242b1bc980e9a262b7fb3f",
+          "initCode": "0x8b1bbdc315a1290eb69d1bb199d16676e381aa0b345dac13034923a72eb1b343c198e6866c9458ae1187536b257b4b857104010178e0e71c0713904e0a0aaafba6747267346e5ab81c00a463ab9756603e5836b95276ae8b87bb774c6137a55271eeff14",
+          "callData": "0x587902ec7b411bc98a6c6098bf579dbff594ee07478b98004426182f5a6e19ce7e972748dfa6570d32685dec96d30d542ea6e76c97c06388e37c8a28788c0fb61c5d713100124f786978c9acf92f2300ac7d35bf1211d74a328f80b23af826bf5bf511fdca487a4db277d64c2aded5bc4364e60cb883b7d36a5e979d06df7bb661a9380cbe574575f4dc50061d8d4dd65ff8809ee843bede07e91128617da20f01fefc8f063f51c68308eeab2579ae2d9b62e28f000443f741a7dc6a49867a5292b3edcddc041b903bc81380a0d566ffcc3fa49037ee7ae46a0dbcc9176a5f86a550bd559c0507e941da7d6eb21367085a6a328b70c06c59dc689865f396b4e56d336ee84ed49aff80d645672f2733cf5bfb30527761f73aa2cab220a6b2b10a9af44532455fea8890f02e0e",
+          "accountGasLimits": "0xc6899123621ca1db608661c46a58f523aa58b3cbf846fb2602f76d11d23d1297",
+          "preVerificationGas": "0xf586b6d41cf215d7",
+          "gasFees": "0x1a40db799834c3fdde6b06d75db4a6642f1aaf22071b9defa10441f729ee72e1",
+          "paymasterAndData": "0x5eec7b0822f478b613a428e349da643d83c898ad1d54754ce6a8f102760527697ee9cb7b0cfeb034db965b42414d6b35a58035b4",
+          "signature": "0x5beda2a8b0b301cd7c490495a0053107015c4d5ed2544a857b7e161acc4da89c649b9d589b79e60dacd0b591938f4076ab6ce9fbe37f9ec567957cfb991dc39587f1cf088ac7f193aa9ac5695ce47d5e06e6961e9202eea13e857575933b82fa5cd46ed2d1f267d488efa6af26a78d7117387fb3f22cc8a257845a7666d6b6950b466dd5b8d34fdee278bcd02df5d378368fc4e126067a7b90db661eac579afb838c639cdb539630b98e01d3c852c5b55eae5460455b9d309cd2ca7ece4fe665d16f98308a549a34"
+        },
+        "chainId": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xf7f8a5cc85aa1d7d9fb6badeae34474f1d6851bc10bc8a50a72d890672c8c4e5"
+      }
+    },
+    {
+      "id": "digest-userophash/case-3",
+      "op": "digest.userOpHash",
+      "calldata": "0x",
+      "pre": {
+        "userOp": {
+          "sender": "0x57bd5bcdc488cf7fca87903174813bdbbca95802",
+          "nonce": "0x1f5d300494ed5f2699d02e8ec7b6ad21ac8b4c27a5f62c3e1bd7fdd418ece19b",
+          "initCode": "0x",
+          "callData": "0xa640200dacd4bc855c69e5aba54864d9b2d1ba73d7f95a96ab747d4ac47b863730b136471f9bca640209bfd6906253d1debc5b4781804dce22ba1f72a64f8711de19246b",
+          "accountGasLimits": "0xe88a3c630465e11d77698b9124aebcabbb83cba644d6489c092e84516cf626af",
+          "preVerificationGas": "0x454050b42c54aa0c",
+          "gasFees": "0x40c38afb773c8cd93a03de13c7f4e27c85ce014ee81d80546092ecbf32ddbb25",
+          "paymasterAndData": "0xc4f5ee02af89eb6384c3b219f2cb88185da91555",
+          "signature": "0x"
+        },
+        "chainId": "0xa"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x9be8b7cde445bc487477ccb63030e4d5f2b0323f522de408b30638aa6d7bf4eb"
+      }
+    },
+    {
+      "id": "digest-userophash/case-3/mut/pre/user_op/sender",
+      "op": "digest.userOpHash",
+      "calldata": "0x",
+      "pre": {
+        "userOp": {
+          "sender": "0x57bd5bcdc488cf7fca87903170813bdbbca95802",
+          "nonce": "0x1f5d300494ed5f2699d02e8ec7b6ad21ac8b4c27a5f62c3e1bd7fdd418ece19b",
+          "initCode": "0x",
+          "callData": "0xa640200dacd4bc855c69e5aba54864d9b2d1ba73d7f95a96ab747d4ac47b863730b136471f9bca640209bfd6906253d1debc5b4781804dce22ba1f72a64f8711de19246b",
+          "accountGasLimits": "0xe88a3c630465e11d77698b9124aebcabbb83cba644d6489c092e84516cf626af",
+          "preVerificationGas": "0x454050b42c54aa0c",
+          "gasFees": "0x40c38afb773c8cd93a03de13c7f4e27c85ce014ee81d80546092ecbf32ddbb25",
+          "paymasterAndData": "0xc4f5ee02af89eb6384c3b219f2cb88185da91555",
+          "signature": "0x"
+        },
+        "chainId": "0xa"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x5b727d7b881c1f430ac08a1a88fe852945a38e5fb79498a1c302ea1669a8fd4b"
+      }
+    },
+    {
+      "id": "digest-userophash/case-3/mut/pre/user_op/nonce",
+      "op": "digest.userOpHash",
+      "calldata": "0x",
+      "pre": {
+        "userOp": {
+          "sender": "0x57bd5bcdc488cf7fca87903174813bdbbca95802",
+          "nonce": "0x1bd7fdd418ece19c",
+          "initCode": "0x",
+          "callData": "0xa640200dacd4bc855c69e5aba54864d9b2d1ba73d7f95a96ab747d4ac47b863730b136471f9bca640209bfd6906253d1debc5b4781804dce22ba1f72a64f8711de19246b",
+          "accountGasLimits": "0xe88a3c630465e11d77698b9124aebcabbb83cba644d6489c092e84516cf626af",
+          "preVerificationGas": "0x454050b42c54aa0c",
+          "gasFees": "0x40c38afb773c8cd93a03de13c7f4e27c85ce014ee81d80546092ecbf32ddbb25",
+          "paymasterAndData": "0xc4f5ee02af89eb6384c3b219f2cb88185da91555",
+          "signature": "0x"
+        },
+        "chainId": "0xa"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xff01f13b1c8ef56bb655d06d75d980499bcd382d410a5fcb3bddfb5f93e82bcf"
+      }
+    },
+    {
+      "id": "digest-userophash/case-3/mut/pre/user_op/init_code",
+      "op": "digest.userOpHash",
+      "calldata": "0x",
+      "pre": {
+        "userOp": {
+          "sender": "0x57bd5bcdc488cf7fca87903174813bdbbca95802",
+          "nonce": "0x1f5d300494ed5f2699d02e8ec7b6ad21ac8b4c27a5f62c3e1bd7fdd418ece19b",
+          "initCode": "0x00",
+          "callData": "0xa640200dacd4bc855c69e5aba54864d9b2d1ba73d7f95a96ab747d4ac47b863730b136471f9bca640209bfd6906253d1debc5b4781804dce22ba1f72a64f8711de19246b",
+          "accountGasLimits": "0xe88a3c630465e11d77698b9124aebcabbb83cba644d6489c092e84516cf626af",
+          "preVerificationGas": "0x454050b42c54aa0c",
+          "gasFees": "0x40c38afb773c8cd93a03de13c7f4e27c85ce014ee81d80546092ecbf32ddbb25",
+          "paymasterAndData": "0xc4f5ee02af89eb6384c3b219f2cb88185da91555",
+          "signature": "0x"
+        },
+        "chainId": "0xa"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x47c3f5c418e7a71550245ce1adfca233098e172acb650115a9c4bf48da55a477"
+      }
+    },
+    {
+      "id": "digest-userophash/case-3/mut/pre/user_op/call_data",
+      "op": "digest.userOpHash",
+      "calldata": "0x",
+      "pre": {
+        "userOp": {
+          "sender": "0x57bd5bcdc488cf7fca87903174813bdbbca95802",
+          "nonce": "0x1f5d300494ed5f2699d02e8ec7b6ad21ac8b4c27a5f62c3e1bd7fdd418ece19b",
+          "initCode": "0x",
+          "callData": "0xa640200dacd4bc855c69e5aba54864d9b2d1ba73d7f95a96ab747c4ac47b863730b136471f9bca640209bfd6906253d1debc5b4781804dce22ba1f72a64f8711de19246b",
+          "accountGasLimits": "0xe88a3c630465e11d77698b9124aebcabbb83cba644d6489c092e84516cf626af",
+          "preVerificationGas": "0x454050b42c54aa0c",
+          "gasFees": "0x40c38afb773c8cd93a03de13c7f4e27c85ce014ee81d80546092ecbf32ddbb25",
+          "paymasterAndData": "0xc4f5ee02af89eb6384c3b219f2cb88185da91555",
+          "signature": "0x"
+        },
+        "chainId": "0xa"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x4285b300c107cecf5e99e6a69985f6167e2195b14c53e6439f1412b97448e5c0"
+      }
+    },
+    {
+      "id": "digest-userophash/case-3/mut/pre/user_op/account_gas_limits",
+      "op": "digest.userOpHash",
+      "calldata": "0x",
+      "pre": {
+        "userOp": {
+          "sender": "0x57bd5bcdc488cf7fca87903174813bdbbca95802",
+          "nonce": "0x1f5d300494ed5f2699d02e8ec7b6ad21ac8b4c27a5f62c3e1bd7fdd418ece19b",
+          "initCode": "0x",
+          "callData": "0xa640200dacd4bc855c69e5aba54864d9b2d1ba73d7f95a96ab747d4ac47b863730b136471f9bca640209bfd6906253d1debc5b4781804dce22ba1f72a64f8711de19246b",
+          "accountGasLimits": "0xe88a3c630465e11d77698b9124aebcabbb83cba644d6489c092e84536cf626af",
+          "preVerificationGas": "0x454050b42c54aa0c",
+          "gasFees": "0x40c38afb773c8cd93a03de13c7f4e27c85ce014ee81d80546092ecbf32ddbb25",
+          "paymasterAndData": "0xc4f5ee02af89eb6384c3b219f2cb88185da91555",
+          "signature": "0x"
+        },
+        "chainId": "0xa"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x932635023458194d669675faf810e7acf7f93a69008b4957a70de94abc732de1"
+      }
+    },
+    {
+      "id": "digest-userophash/case-3/mut/pre/user_op/pre_verification_gas",
+      "op": "digest.userOpHash",
+      "calldata": "0x",
+      "pre": {
+        "userOp": {
+          "sender": "0x57bd5bcdc488cf7fca87903174813bdbbca95802",
+          "nonce": "0x1f5d300494ed5f2699d02e8ec7b6ad21ac8b4c27a5f62c3e1bd7fdd418ece19b",
+          "initCode": "0x",
+          "callData": "0xa640200dacd4bc855c69e5aba54864d9b2d1ba73d7f95a96ab747d4ac47b863730b136471f9bca640209bfd6906253d1debc5b4781804dce22ba1f72a64f8711de19246b",
+          "accountGasLimits": "0xe88a3c630465e11d77698b9124aebcabbb83cba644d6489c092e84516cf626af",
+          "preVerificationGas": "0x454050b42c54aa0d",
+          "gasFees": "0x40c38afb773c8cd93a03de13c7f4e27c85ce014ee81d80546092ecbf32ddbb25",
+          "paymasterAndData": "0xc4f5ee02af89eb6384c3b219f2cb88185da91555",
+          "signature": "0x"
+        },
+        "chainId": "0xa"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x727528e0a37569ff6cfa277623e29dc0c1323253c23da5ec1a45cc32f7623028"
+      }
+    },
+    {
+      "id": "digest-userophash/case-3/mut/pre/user_op/gas_fees",
+      "op": "digest.userOpHash",
+      "calldata": "0x",
+      "pre": {
+        "userOp": {
+          "sender": "0x57bd5bcdc488cf7fca87903174813bdbbca95802",
+          "nonce": "0x1f5d300494ed5f2699d02e8ec7b6ad21ac8b4c27a5f62c3e1bd7fdd418ece19b",
+          "initCode": "0x",
+          "callData": "0xa640200dacd4bc855c69e5aba54864d9b2d1ba73d7f95a96ab747d4ac47b863730b136471f9bca640209bfd6906253d1debc5b4781804dce22ba1f72a64f8711de19246b",
+          "accountGasLimits": "0xe88a3c630465e11d77698b9124aebcabbb83cba644d6489c092e84516cf626af",
+          "preVerificationGas": "0x454050b42c54aa0c",
+          "gasFees": "0x40c38afb773c8cd93a03de13c7f4e27c85ce014ee81dc0546092ecbf32ddbb25",
+          "paymasterAndData": "0xc4f5ee02af89eb6384c3b219f2cb88185da91555",
+          "signature": "0x"
+        },
+        "chainId": "0xa"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xdfec55384609242da2edc30f3e7c8d0e634d0ba4c773fa98f943b98a29fd0bde"
+      }
+    },
+    {
+      "id": "digest-userophash/case-3/mut/pre/user_op/paymaster_and_data",
+      "op": "digest.userOpHash",
+      "calldata": "0x",
+      "pre": {
+        "userOp": {
+          "sender": "0x57bd5bcdc488cf7fca87903174813bdbbca95802",
+          "nonce": "0x1f5d300494ed5f2699d02e8ec7b6ad21ac8b4c27a5f62c3e1bd7fdd418ece19b",
+          "initCode": "0x",
+          "callData": "0xa640200dacd4bc855c69e5aba54864d9b2d1ba73d7f95a96ab747d4ac47b863730b136471f9bca640209bfd6906253d1debc5b4781804dce22ba1f72a64f8711de19246b",
+          "accountGasLimits": "0xe88a3c630465e11d77698b9124aebcabbb83cba644d6489c092e84516cf626af",
+          "preVerificationGas": "0x454050b42c54aa0c",
+          "gasFees": "0x40c38afb773c8cd93a03de13c7f4e27c85ce014ee81d80546092ecbf32ddbb25",
+          "paymasterAndData": "0xc4f5ee02af89eb6384c3b219f2cb88185da95555",
+          "signature": "0x"
+        },
+        "chainId": "0xa"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x64ef42efbb0c1a1ffc7315bc3b07d8f48dfe0d836b86d6bf06f40f08d4bc6f49"
+      }
+    },
+    {
+      "id": "digest-userophash/case-3/mut/pre/user_op/signature",
+      "op": "digest.userOpHash",
+      "calldata": "0x",
+      "pre": {
+        "userOp": {
+          "sender": "0x57bd5bcdc488cf7fca87903174813bdbbca95802",
+          "nonce": "0x1f5d300494ed5f2699d02e8ec7b6ad21ac8b4c27a5f62c3e1bd7fdd418ece19b",
+          "initCode": "0x",
+          "callData": "0xa640200dacd4bc855c69e5aba54864d9b2d1ba73d7f95a96ab747d4ac47b863730b136471f9bca640209bfd6906253d1debc5b4781804dce22ba1f72a64f8711de19246b",
+          "accountGasLimits": "0xe88a3c630465e11d77698b9124aebcabbb83cba644d6489c092e84516cf626af",
+          "preVerificationGas": "0x454050b42c54aa0c",
+          "gasFees": "0x40c38afb773c8cd93a03de13c7f4e27c85ce014ee81d80546092ecbf32ddbb25",
+          "paymasterAndData": "0xc4f5ee02af89eb6384c3b219f2cb88185da91555",
+          "signature": "0x00"
+        },
+        "chainId": "0xa"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x9be8b7cde445bc487477ccb63030e4d5f2b0323f522de408b30638aa6d7bf4eb"
+      }
+    },
+    {
+      "id": "digest-userophash/case-3/mut/pre/chain_id",
+      "op": "digest.userOpHash",
+      "calldata": "0x",
+      "pre": {
+        "userOp": {
+          "sender": "0x57bd5bcdc488cf7fca87903174813bdbbca95802",
+          "nonce": "0x1f5d300494ed5f2699d02e8ec7b6ad21ac8b4c27a5f62c3e1bd7fdd418ece19b",
+          "initCode": "0x",
+          "callData": "0xa640200dacd4bc855c69e5aba54864d9b2d1ba73d7f95a96ab747d4ac47b863730b136471f9bca640209bfd6906253d1debc5b4781804dce22ba1f72a64f8711de19246b",
+          "accountGasLimits": "0xe88a3c630465e11d77698b9124aebcabbb83cba644d6489c092e84516cf626af",
+          "preVerificationGas": "0x454050b42c54aa0c",
+          "gasFees": "0x40c38afb773c8cd93a03de13c7f4e27c85ce014ee81d80546092ecbf32ddbb25",
+          "paymasterAndData": "0xc4f5ee02af89eb6384c3b219f2cb88185da91555",
+          "signature": "0x"
+        },
+        "chainId": "0xb"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x63d3b2863395e1cf9791d2f10fb084cde7712c942947045f89f25d51d84a7f45"
+      }
+    }
+  ]
+}

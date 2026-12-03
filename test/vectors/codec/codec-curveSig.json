@@ -1,0 +1,1347 @@
+{
+  "format": "glaux.vectors/1",
+  "op": "codec.curveSig",
+  "seed": "0xa899e67a2fb81f42",
+  "vectors": [
+    {
+      "id": "codec-curvesig/kind1",
+      "op": "codec.curveSig",
+      "calldata": "0x5e6c112fdd77db14c166fcf0473764cf145576a7ad4783cadfecfe363a63ca9049d094b5a43a8ec58ad71e736d2ccc5453f3a30fd560eb4b671334cf8a88afe6",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x1"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x40",
+        "value": {
+          "kind": "0x1",
+          "word0": "0x5e6c112fdd77db14c166fcf0473764cf145576a7ad4783cadfecfe363a63ca90",
+          "word1": "0x49d094b5a43a8ec58ad71e736d2ccc5453f3a30fd560eb4b671334cf8a88afe6",
+          "authenticatorData": "0x",
+          "clientDataFields": "0x"
+        }
+      }
+    },
+    {
+      "id": "codec-curvesig/kind1/mut/calldata/word0/flip",
+      "op": "codec.curveSig",
+      "calldata": "0x5f6c112fdd77db14c166fcf0473764cf145576a7ad4783cadfecfe363a63ca9049d094b5a43a8ec58ad71e736d2ccc5453f3a30fd560eb4b671334cf8a88afe6",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x1"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x40",
+        "value": {
+          "kind": "0x1",
+          "word0": "0x5f6c112fdd77db14c166fcf0473764cf145576a7ad4783cadfecfe363a63ca90",
+          "word1": "0x49d094b5a43a8ec58ad71e736d2ccc5453f3a30fd560eb4b671334cf8a88afe6",
+          "authenticatorData": "0x",
+          "clientDataFields": "0x"
+        }
+      }
+    },
+    {
+      "id": "codec-curvesig/kind1/mut/calldata/word0/cut",
+      "op": "codec.curveSig",
+      "calldata": "0x5e6c112fdd77db14c166fcf0473764cf",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x1"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-curvesig/kind1/mut/calldata/word1/flip",
+      "op": "codec.curveSig",
+      "calldata": "0x5e6c112fdd77db14c166fcf0473764cf145576a7ad4783cadfecfe363a63ca9048d094b5a43a8ec58ad71e736d2ccc5453f3a30fd560eb4b671334cf8a88afe6",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x1"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x40",
+        "value": {
+          "kind": "0x1",
+          "word0": "0x5e6c112fdd77db14c166fcf0473764cf145576a7ad4783cadfecfe363a63ca90",
+          "word1": "0x48d094b5a43a8ec58ad71e736d2ccc5453f3a30fd560eb4b671334cf8a88afe6",
+          "authenticatorData": "0x",
+          "clientDataFields": "0x"
+        }
+      }
+    },
+    {
+      "id": "codec-curvesig/kind1/mut/calldata/word1/cut",
+      "op": "codec.curveSig",
+      "calldata": "0x5e6c112fdd77db14c166fcf0473764cf145576a7ad4783cadfecfe363a63ca9049d094b5a43a8ec58ad71e736d2ccc54",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x1"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-curvesig/kind1/mut/calldata/end/extra",
+      "op": "codec.curveSig",
+      "calldata": "0x5e6c112fdd77db14c166fcf0473764cf145576a7ad4783cadfecfe363a63ca9049d094b5a43a8ec58ad71e736d2ccc5453f3a30fd560eb4b671334cf8a88afe600",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x1"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x40",
+        "value": {
+          "kind": "0x1",
+          "word0": "0x5e6c112fdd77db14c166fcf0473764cf145576a7ad4783cadfecfe363a63ca90",
+          "word1": "0x49d094b5a43a8ec58ad71e736d2ccc5453f3a30fd560eb4b671334cf8a88afe6",
+          "authenticatorData": "0x",
+          "clientDataFields": "0x"
+        }
+      }
+    },
+    {
+      "id": "codec-curvesig/kind2",
+      "op": "codec.curveSig",
+      "calldata": "0x25b801e6d39e7d61ebfec4299ac4afc777589b1d26eaaa5ed258756e5ee8ca33b3c8f1bcf8c700226e747469227a6470666278766a6e6874707875737169766f6e797a6e69676b797a2c6eb2edf597bd17cb343dde1cfd7dcc05d9ee62a2d4e6c6c3c60ee5d156c4500aa569a5186f8c63f447f9ab19a980bf8f3483918a3e088cf2ccd41a7f9ccc6d51",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x8a",
+        "value": {
+          "kind": "0x2",
+          "word0": "0x6eb2edf597bd17cb343dde1cfd7dcc05d9ee62a2d4e6c6c3c60ee5d156c4500a",
+          "word1": "0xa569a5186f8c63f447f9ab19a980bf8f3483918a3e088cf2ccd41a7f9ccc6d51",
+          "authenticatorData": "0xb801e6d39e7d61ebfec4299ac4afc777589b1d26eaaa5ed258756e5ee8ca33b3c8f1bcf8c7",
+          "clientDataFields": "0x6e747469227a6470666278766a6e6874707875737169766f6e797a6e69676b797a2c"
+        }
+      }
+    },
+    {
+      "id": "codec-curvesig/kind2/mut/calldata/ad_len/below_min",
+      "op": "codec.curveSig",
+      "calldata": "0x24b801e6d39e7d61ebfec4299ac4afc777589b1d26eaaa5ed258756e5ee8ca33b3c8f1bcf8c700226e747469227a6470666278766a6e6874707875737169766f6e797a6e69676b797a2c6eb2edf597bd17cb343dde1cfd7dcc05d9ee62a2d4e6c6c3c60ee5d156c4500aa569a5186f8c63f447f9ab19a980bf8f3483918a3e088cf2ccd41a7f9ccc6d51",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-curvesig/kind2/mut/calldata/ad_len/zero",
+      "op": "codec.curveSig",
+      "calldata": "0x00b801e6d39e7d61ebfec4299ac4afc777589b1d26eaaa5ed258756e5ee8ca33b3c8f1bcf8c700226e747469227a6470666278766a6e6874707875737169766f6e797a6e69676b797a2c6eb2edf597bd17cb343dde1cfd7dcc05d9ee62a2d4e6c6c3c60ee5d156c4500aa569a5186f8c63f447f9ab19a980bf8f3483918a3e088cf2ccd41a7f9ccc6d51",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-curvesig/kind2/mut/calldata/ad_len/plus1",
+      "op": "codec.curveSig",
+      "calldata": "0x26b801e6d39e7d61ebfec4299ac4afc777589b1d26eaaa5ed258756e5ee8ca33b3c8f1bcf8c700226e747469227a6470666278766a6e6874707875737169766f6e797a6e69676b797a2c6eb2edf597bd17cb343dde1cfd7dcc05d9ee62a2d4e6c6c3c60ee5d156c4500aa569a5186f8c63f447f9ab19a980bf8f3483918a3e088cf2ccd41a7f9ccc6d51",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-curvesig/kind2/mut/calldata/ad_len/cut",
+      "op": "codec.curveSig",
+      "calldata": "0x",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-curvesig/kind2/mut/calldata/authenticator_data/flip",
+      "op": "codec.curveSig",
+      "calldata": "0x25b901e6d39e7d61ebfec4299ac4afc777589b1d26eaaa5ed258756e5ee8ca33b3c8f1bcf8c700226e747469227a6470666278766a6e6874707875737169766f6e797a6e69676b797a2c6eb2edf597bd17cb343dde1cfd7dcc05d9ee62a2d4e6c6c3c60ee5d156c4500aa569a5186f8c63f447f9ab19a980bf8f3483918a3e088cf2ccd41a7f9ccc6d51",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x8a",
+        "value": {
+          "kind": "0x2",
+          "word0": "0x6eb2edf597bd17cb343dde1cfd7dcc05d9ee62a2d4e6c6c3c60ee5d156c4500a",
+          "word1": "0xa569a5186f8c63f447f9ab19a980bf8f3483918a3e088cf2ccd41a7f9ccc6d51",
+          "authenticatorData": "0xb901e6d39e7d61ebfec4299ac4afc777589b1d26eaaa5ed258756e5ee8ca33b3c8f1bcf8c7",
+          "clientDataFields": "0x6e747469227a6470666278766a6e6874707875737169766f6e797a6e69676b797a2c"
+        }
+      }
+    },
+    {
+      "id": "codec-curvesig/kind2/mut/calldata/authenticator_data/cut",
+      "op": "codec.curveSig",
+      "calldata": "0x25b801e6d39e7d61ebfec4299ac4afc777589b",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-curvesig/kind2/mut/calldata/cf_len/above_max",
+      "op": "codec.curveSig",
+      "calldata": "0x25b801e6d39e7d61ebfec4299ac4afc777589b1d26eaaa5ed258756e5ee8ca33b3c8f1bcf8c707af6e747469227a6470666278766a6e6874707875737169766f6e797a6e69676b797a2c6eb2edf597bd17cb343dde1cfd7dcc05d9ee62a2d4e6c6c3c60ee5d156c4500aa569a5186f8c63f447f9ab19a980bf8f3483918a3e088cf2ccd41a7f9ccc6d51",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-curvesig/kind2/mut/calldata/cf_len/max",
+      "op": "codec.curveSig",
+      "calldata": "0x25b801e6d39e7d61ebfec4299ac4afc777589b1d26eaaa5ed258756e5ee8ca33b3c8f1bcf8c7ffff6e747469227a6470666278766a6e6874707875737169766f6e797a6e69676b797a2c6eb2edf597bd17cb343dde1cfd7dcc05d9ee62a2d4e6c6c3c60ee5d156c4500aa569a5186f8c63f447f9ab19a980bf8f3483918a3e088cf2ccd41a7f9ccc6d51",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-curvesig/kind2/mut/calldata/cf_len/plus1",
+      "op": "codec.curveSig",
+      "calldata": "0x25b801e6d39e7d61ebfec4299ac4afc777589b1d26eaaa5ed258756e5ee8ca33b3c8f1bcf8c700236e747469227a6470666278766a6e6874707875737169766f6e797a6e69676b797a2c6eb2edf597bd17cb343dde1cfd7dcc05d9ee62a2d4e6c6c3c60ee5d156c4500aa569a5186f8c63f447f9ab19a980bf8f3483918a3e088cf2ccd41a7f9ccc6d51",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-curvesig/kind2/mut/calldata/cf_len/cut",
+      "op": "codec.curveSig",
+      "calldata": "0x25b801e6d39e7d61ebfec4299ac4afc777589b1d26eaaa5ed258756e5ee8ca33b3c8f1bcf8c700",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-curvesig/kind2/mut/calldata/client_data_fields/flip",
+      "op": "codec.curveSig",
+      "calldata": "0x25b801e6d39e7d61ebfec4299ac4afc777589b1d26eaaa5ed258756e5ee8ca33b3c8f1bcf8c700226f747469227a6470666278766a6e6874707875737169766f6e797a6e69676b797a2c6eb2edf597bd17cb343dde1cfd7dcc05d9ee62a2d4e6c6c3c60ee5d156c4500aa569a5186f8c63f447f9ab19a980bf8f3483918a3e088cf2ccd41a7f9ccc6d51",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x8a",
+        "value": {
+          "kind": "0x2",
+          "word0": "0x6eb2edf597bd17cb343dde1cfd7dcc05d9ee62a2d4e6c6c3c60ee5d156c4500a",
+          "word1": "0xa569a5186f8c63f447f9ab19a980bf8f3483918a3e088cf2ccd41a7f9ccc6d51",
+          "authenticatorData": "0xb801e6d39e7d61ebfec4299ac4afc777589b1d26eaaa5ed258756e5ee8ca33b3c8f1bcf8c7",
+          "clientDataFields": "0x6f747469227a6470666278766a6e6874707875737169766f6e797a6e69676b797a2c"
+        }
+      }
+    },
+    {
+      "id": "codec-curvesig/kind2/mut/calldata/client_data_fields/cut",
+      "op": "codec.curveSig",
+      "calldata": "0x25b801e6d39e7d61ebfec4299ac4afc777589b1d26eaaa5ed258756e5ee8ca33b3c8f1bcf8c700226e747469227a6470666278766a6e687470",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-curvesig/kind2/mut/calldata/word0/flip",
+      "op": "codec.curveSig",
+      "calldata": "0x25b801e6d39e7d61ebfec4299ac4afc777589b1d26eaaa5ed258756e5ee8ca33b3c8f1bcf8c700226e747469227a6470666278766a6e6874707875737169766f6e797a6e69676b797a2c6fb2edf597bd17cb343dde1cfd7dcc05d9ee62a2d4e6c6c3c60ee5d156c4500aa569a5186f8c63f447f9ab19a980bf8f3483918a3e088cf2ccd41a7f9ccc6d51",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x8a",
+        "value": {
+          "kind": "0x2",
+          "word0": "0x6fb2edf597bd17cb343dde1cfd7dcc05d9ee62a2d4e6c6c3c60ee5d156c4500a",
+          "word1": "0xa569a5186f8c63f447f9ab19a980bf8f3483918a3e088cf2ccd41a7f9ccc6d51",
+          "authenticatorData": "0xb801e6d39e7d61ebfec4299ac4afc777589b1d26eaaa5ed258756e5ee8ca33b3c8f1bcf8c7",
+          "clientDataFields": "0x6e747469227a6470666278766a6e6874707875737169766f6e797a6e69676b797a2c"
+        }
+      }
+    },
+    {
+      "id": "codec-curvesig/kind2/mut/calldata/word0/cut",
+      "op": "codec.curveSig",
+      "calldata": "0x25b801e6d39e7d61ebfec4299ac4afc777589b1d26eaaa5ed258756e5ee8ca33b3c8f1bcf8c700226e747469227a6470666278766a6e6874707875737169766f6e797a6e69676b797a2c6eb2edf597bd17cb343dde1cfd7dcc05",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-curvesig/kind2/mut/calldata/word1/flip",
+      "op": "codec.curveSig",
+      "calldata": "0x25b801e6d39e7d61ebfec4299ac4afc777589b1d26eaaa5ed258756e5ee8ca33b3c8f1bcf8c700226e747469227a6470666278766a6e6874707875737169766f6e797a6e69676b797a2c6eb2edf597bd17cb343dde1cfd7dcc05d9ee62a2d4e6c6c3c60ee5d156c4500aa469a5186f8c63f447f9ab19a980bf8f3483918a3e088cf2ccd41a7f9ccc6d51",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x8a",
+        "value": {
+          "kind": "0x2",
+          "word0": "0x6eb2edf597bd17cb343dde1cfd7dcc05d9ee62a2d4e6c6c3c60ee5d156c4500a",
+          "word1": "0xa469a5186f8c63f447f9ab19a980bf8f3483918a3e088cf2ccd41a7f9ccc6d51",
+          "authenticatorData": "0xb801e6d39e7d61ebfec4299ac4afc777589b1d26eaaa5ed258756e5ee8ca33b3c8f1bcf8c7",
+          "clientDataFields": "0x6e747469227a6470666278766a6e6874707875737169766f6e797a6e69676b797a2c"
+        }
+      }
+    },
+    {
+      "id": "codec-curvesig/kind2/mut/calldata/word1/cut",
+      "op": "codec.curveSig",
+      "calldata": "0x25b801e6d39e7d61ebfec4299ac4afc777589b1d26eaaa5ed258756e5ee8ca33b3c8f1bcf8c700226e747469227a6470666278766a6e6874707875737169766f6e797a6e69676b797a2c6eb2edf597bd17cb343dde1cfd7dcc05d9ee62a2d4e6c6c3c60ee5d156c4500aa569a5186f8c63f447f9ab19a980bf8f",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-curvesig/kind2/mut/calldata/end/extra",
+      "op": "codec.curveSig",
+      "calldata": "0x25b801e6d39e7d61ebfec4299ac4afc777589b1d26eaaa5ed258756e5ee8ca33b3c8f1bcf8c700226e747469227a6470666278766a6e6874707875737169766f6e797a6e69676b797a2c6eb2edf597bd17cb343dde1cfd7dcc05d9ee62a2d4e6c6c3c60ee5d156c4500aa569a5186f8c63f447f9ab19a980bf8f3483918a3e088cf2ccd41a7f9ccc6d5100",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x8a",
+        "value": {
+          "kind": "0x2",
+          "word0": "0x6eb2edf597bd17cb343dde1cfd7dcc05d9ee62a2d4e6c6c3c60ee5d156c4500a",
+          "word1": "0xa569a5186f8c63f447f9ab19a980bf8f3483918a3e088cf2ccd41a7f9ccc6d51",
+          "authenticatorData": "0xb801e6d39e7d61ebfec4299ac4afc777589b1d26eaaa5ed258756e5ee8ca33b3c8f1bcf8c7",
+          "clientDataFields": "0x6e747469227a6470666278766a6e6874707875737169766f6e797a6e69676b797a2c"
+        }
+      }
+    },
+    {
+      "id": "codec-curvesig/kind3",
+      "op": "codec.curveSig",
+      "calldata": "0x4fc205bdadf5d2ac1d8f35542858e8bd95f97dc456d8af696b56407ff5abfe3e47508c142439b8634baae6429662329fa7ff2b2d561e23b0c8235d0a934d823f",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x3"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x40",
+        "value": {
+          "kind": "0x3",
+          "word0": "0x4fc205bdadf5d2ac1d8f35542858e8bd95f97dc456d8af696b56407ff5abfe3e",
+          "word1": "0x47508c142439b8634baae6429662329fa7ff2b2d561e23b0c8235d0a934d823f",
+          "authenticatorData": "0x",
+          "clientDataFields": "0x"
+        }
+      }
+    },
+    {
+      "id": "codec-curvesig/kind3/mut/calldata/word0/flip",
+      "op": "codec.curveSig",
+      "calldata": "0x4ec205bdadf5d2ac1d8f35542858e8bd95f97dc456d8af696b56407ff5abfe3e47508c142439b8634baae6429662329fa7ff2b2d561e23b0c8235d0a934d823f",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x3"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x40",
+        "value": {
+          "kind": "0x3",
+          "word0": "0x4ec205bdadf5d2ac1d8f35542858e8bd95f97dc456d8af696b56407ff5abfe3e",
+          "word1": "0x47508c142439b8634baae6429662329fa7ff2b2d561e23b0c8235d0a934d823f",
+          "authenticatorData": "0x",
+          "clientDataFields": "0x"
+        }
+      }
+    },
+    {
+      "id": "codec-curvesig/kind3/mut/calldata/word0/cut",
+      "op": "codec.curveSig",
+      "calldata": "0x4fc205bdadf5d2ac1d8f35542858e8bd",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x3"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-curvesig/kind3/mut/calldata/word1/flip",
+      "op": "codec.curveSig",
+      "calldata": "0x4fc205bdadf5d2ac1d8f35542858e8bd95f97dc456d8af696b56407ff5abfe3e46508c142439b8634baae6429662329fa7ff2b2d561e23b0c8235d0a934d823f",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x3"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x40",
+        "value": {
+          "kind": "0x3",
+          "word0": "0x4fc205bdadf5d2ac1d8f35542858e8bd95f97dc456d8af696b56407ff5abfe3e",
+          "word1": "0x46508c142439b8634baae6429662329fa7ff2b2d561e23b0c8235d0a934d823f",
+          "authenticatorData": "0x",
+          "clientDataFields": "0x"
+        }
+      }
+    },
+    {
+      "id": "codec-curvesig/kind3/mut/calldata/word1/cut",
+      "op": "codec.curveSig",
+      "calldata": "0x4fc205bdadf5d2ac1d8f35542858e8bd95f97dc456d8af696b56407ff5abfe3e47508c142439b8634baae6429662329f",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x3"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-curvesig/kind3/mut/calldata/end/extra",
+      "op": "codec.curveSig",
+      "calldata": "0x4fc205bdadf5d2ac1d8f35542858e8bd95f97dc456d8af696b56407ff5abfe3e47508c142439b8634baae6429662329fa7ff2b2d561e23b0c8235d0a934d823f00",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x3"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x40",
+        "value": {
+          "kind": "0x3",
+          "word0": "0x4fc205bdadf5d2ac1d8f35542858e8bd95f97dc456d8af696b56407ff5abfe3e",
+          "word1": "0x47508c142439b8634baae6429662329fa7ff2b2d561e23b0c8235d0a934d823f",
+          "authenticatorData": "0x",
+          "clientDataFields": "0x"
+        }
+      }
+    },
+    {
+      "id": "codec-curvesig/kind4",
+      "op": "codec.curveSig",
+      "calldata": "0x3c3f3666246316bb3c561045ea0ad4866fa96ac88b91595300c80b7cd413db9890fb6795877f17f914a69b53408595aab8ac8f053fe15bf4f0a2ac5c0f078299",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x4"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x40",
+        "value": {
+          "kind": "0x4",
+          "word0": "0x3c3f3666246316bb3c561045ea0ad4866fa96ac88b91595300c80b7cd413db98",
+          "word1": "0x90fb6795877f17f914a69b53408595aab8ac8f053fe15bf4f0a2ac5c0f078299",
+          "authenticatorData": "0x",
+          "clientDataFields": "0x"
+        }
+      }
+    },
+    {
+      "id": "codec-curvesig/kind4/mut/calldata/word0/flip",
+      "op": "codec.curveSig",
+      "calldata": "0x3d3f3666246316bb3c561045ea0ad4866fa96ac88b91595300c80b7cd413db9890fb6795877f17f914a69b53408595aab8ac8f053fe15bf4f0a2ac5c0f078299",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x4"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x40",
+        "value": {
+          "kind": "0x4",
+          "word0": "0x3d3f3666246316bb3c561045ea0ad4866fa96ac88b91595300c80b7cd413db98",
+          "word1": "0x90fb6795877f17f914a69b53408595aab8ac8f053fe15bf4f0a2ac5c0f078299",
+          "authenticatorData": "0x",
+          "clientDataFields": "0x"
+        }
+      }
+    },
+    {
+      "id": "codec-curvesig/kind4/mut/calldata/word0/cut",
+      "op": "codec.curveSig",
+      "calldata": "0x3c3f3666246316bb3c561045ea0ad486",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x4"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-curvesig/kind4/mut/calldata/word1/flip",
+      "op": "codec.curveSig",
+      "calldata": "0x3c3f3666246316bb3c561045ea0ad4866fa96ac88b91595300c80b7cd413db9891fb6795877f17f914a69b53408595aab8ac8f053fe15bf4f0a2ac5c0f078299",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x4"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x40",
+        "value": {
+          "kind": "0x4",
+          "word0": "0x3c3f3666246316bb3c561045ea0ad4866fa96ac88b91595300c80b7cd413db98",
+          "word1": "0x91fb6795877f17f914a69b53408595aab8ac8f053fe15bf4f0a2ac5c0f078299",
+          "authenticatorData": "0x",
+          "clientDataFields": "0x"
+        }
+      }
+    },
+    {
+      "id": "codec-curvesig/kind4/mut/calldata/word1/cut",
+      "op": "codec.curveSig",
+      "calldata": "0x3c3f3666246316bb3c561045ea0ad4866fa96ac88b91595300c80b7cd413db9890fb6795877f17f914a69b53408595aa",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x4"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-curvesig/kind4/mut/calldata/end/extra",
+      "op": "codec.curveSig",
+      "calldata": "0x3c3f3666246316bb3c561045ea0ad4866fa96ac88b91595300c80b7cd413db9890fb6795877f17f914a69b53408595aab8ac8f053fe15bf4f0a2ac5c0f07829900",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x4"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x40",
+        "value": {
+          "kind": "0x4",
+          "word0": "0x3c3f3666246316bb3c561045ea0ad4866fa96ac88b91595300c80b7cd413db98",
+          "word1": "0x90fb6795877f17f914a69b53408595aab8ac8f053fe15bf4f0a2ac5c0f078299",
+          "authenticatorData": "0x",
+          "clientDataFields": "0x"
+        }
+      }
+    },
+    {
+      "id": "codec-curvesig/webauthn/ad37",
+      "op": "codec.curveSig",
+      "calldata": "0x25f300d7fe642558a938609116db44c3596aac6c3b1ae80d6c3c3988c5522220a073888f2744003c78716c75716e6a616b6c6f622c6c71766b77672274632276726b6d6d2c74783a63716c666a726a686e6a63626468787669636571632c716b632c6c6c3de40a309986f4fbaf68453728418ca6b6097d77d23be39660f24b5602228a7210e9ad98de45b5568e4a396a893b35a542e3260ecc269769c6040bf3aea5b0f2",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0xa4",
+        "value": {
+          "kind": "0x2",
+          "word0": "0x3de40a309986f4fbaf68453728418ca6b6097d77d23be39660f24b5602228a72",
+          "word1": "0x10e9ad98de45b5568e4a396a893b35a542e3260ecc269769c6040bf3aea5b0f2",
+          "authenticatorData": "0xf300d7fe642558a938609116db44c3596aac6c3b1ae80d6c3c3988c5522220a073888f2744",
+          "clientDataFields": "0x78716c75716e6a616b6c6f622c6c71766b77672274632276726b6d6d2c74783a63716c666a726a686e6a63626468787669636571632c716b632c6c6c"
+        }
+      }
+    },
+    {
+      "id": "codec-curvesig/webauthn/ad37/mut/calldata/ad_len/cut",
+      "op": "codec.curveSig",
+      "calldata": "0x",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-curvesig/webauthn/ad37/mut/calldata/cf_len/cut",
+      "op": "codec.curveSig",
+      "calldata": "0x25f300d7fe642558a938609116db44c3596aac6c3b1ae80d6c3c3988c5522220a073888f274400",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-curvesig/webauthn/ad37/mut/calldata/end/extra",
+      "op": "codec.curveSig",
+      "calldata": "0x25f300d7fe642558a938609116db44c3596aac6c3b1ae80d6c3c3988c5522220a073888f2744003c78716c75716e6a616b6c6f622c6c71766b77672274632276726b6d6d2c74783a63716c666a726a686e6a63626468787669636571632c716b632c6c6c3de40a309986f4fbaf68453728418ca6b6097d77d23be39660f24b5602228a7210e9ad98de45b5568e4a396a893b35a542e3260ecc269769c6040bf3aea5b0f200",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0xa4",
+        "value": {
+          "kind": "0x2",
+          "word0": "0x3de40a309986f4fbaf68453728418ca6b6097d77d23be39660f24b5602228a72",
+          "word1": "0x10e9ad98de45b5568e4a396a893b35a542e3260ecc269769c6040bf3aea5b0f2",
+          "authenticatorData": "0xf300d7fe642558a938609116db44c3596aac6c3b1ae80d6c3c3988c5522220a073888f2744",
+          "clientDataFields": "0x78716c75716e6a616b6c6f622c6c71766b77672274632276726b6d6d2c74783a63716c666a726a686e6a63626468787669636571632c716b632c6c6c"
+        }
+      }
+    },
+    {
+      "id": "codec-curvesig/webauthn/ad38",
+      "op": "codec.curveSig",
+      "calldata": "0x263cbfd32a7450eac523ceaa3bfce429a3db0c06ebb768bfd594d006729cc400fad29d4ba9b0eb0000e2ab579a72e49544e41f8dbc1030aa458d8d18db75d22cb333a9ab6906919b163de27838cdad32cbde1e4108e2bec44e3c8372303828227d0f1238714802e8fe",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x69",
+        "value": {
+          "kind": "0x2",
+          "word0": "0xe2ab579a72e49544e41f8dbc1030aa458d8d18db75d22cb333a9ab6906919b16",
+          "word1": "0x3de27838cdad32cbde1e4108e2bec44e3c8372303828227d0f1238714802e8fe",
+          "authenticatorData": "0x3cbfd32a7450eac523ceaa3bfce429a3db0c06ebb768bfd594d006729cc400fad29d4ba9b0eb",
+          "clientDataFields": "0x"
+        }
+      }
+    },
+    {
+      "id": "codec-curvesig/webauthn/ad38/mut/calldata/cf_len/above_max",
+      "op": "codec.curveSig",
+      "calldata": "0x263cbfd32a7450eac523ceaa3bfce429a3db0c06ebb768bfd594d006729cc400fad29d4ba9b0eb07afe2ab579a72e49544e41f8dbc1030aa458d8d18db75d22cb333a9ab6906919b163de27838cdad32cbde1e4108e2bec44e3c8372303828227d0f1238714802e8fe",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-curvesig/webauthn/ad38/mut/calldata/cf_len/cut",
+      "op": "codec.curveSig",
+      "calldata": "0x263cbfd32a7450eac523ceaa3bfce429a3db0c06ebb768bfd594d006729cc400fad29d4ba9b0eb00",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-curvesig/webauthn/ad38/mut/calldata/word1/cut",
+      "op": "codec.curveSig",
+      "calldata": "0x263cbfd32a7450eac523ceaa3bfce429a3db0c06ebb768bfd594d006729cc400fad29d4ba9b0eb0000e2ab579a72e49544e41f8dbc1030aa458d8d18db75d22cb333a9ab6906919b163de27838cdad32cbde1e4108e2bec44e",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-curvesig/webauthn/ad254",
+      "op": "codec.curveSig",
+      "calldata": "0xfe7056cdd4d23b0d98bf6dbe95ef13c7dba4f6131e8e6b769ae372eab87bdd51a0beea5418b5bd57b9d9a39b3e27dcd5a696716eae5009dfca4cd88f0b3ad317f5bbb760b46b294eab5dad7f406ff498c389952729a4d57ce4c04632dd8fc58777ab270546da59b68111805cf28b5e4df0f8ffddee38616af0f615eacc3333ec349165eaa53881f270c3522d6d0f31537753eececd9780a702f06ef8b40e2d428e578fb2fc413888628c281fd6ce973753c32ef4c8601b67d3206fd453e04d5499cf1de4303c55c20f7f4f14e35d0921eb78ded0b6add5f0de5361307dd7abb0098663ac1d919f20b4df3e52421bb1949919a964f3377ad12a51ff48730f3200001d1af4ed0cb0e586b411ece87114490940abcec9ba0aa82216b20c2bc2f16a4c54e2a6db958a03906fc7dc59d92ce160e403526dc0fda5b9a9682bc38a46d17f",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x141",
+        "value": {
+          "kind": "0x2",
+          "word0": "0x1d1af4ed0cb0e586b411ece87114490940abcec9ba0aa82216b20c2bc2f16a4c",
+          "word1": "0x54e2a6db958a03906fc7dc59d92ce160e403526dc0fda5b9a9682bc38a46d17f",
+          "authenticatorData": "0x7056cdd4d23b0d98bf6dbe95ef13c7dba4f6131e8e6b769ae372eab87bdd51a0beea5418b5bd57b9d9a39b3e27dcd5a696716eae5009dfca4cd88f0b3ad317f5bbb760b46b294eab5dad7f406ff498c389952729a4d57ce4c04632dd8fc58777ab270546da59b68111805cf28b5e4df0f8ffddee38616af0f615eacc3333ec349165eaa53881f270c3522d6d0f31537753eececd9780a702f06ef8b40e2d428e578fb2fc413888628c281fd6ce973753c32ef4c8601b67d3206fd453e04d5499cf1de4303c55c20f7f4f14e35d0921eb78ded0b6add5f0de5361307dd7abb0098663ac1d919f20b4df3e52421bb1949919a964f3377ad12a51ff48730f32",
+          "clientDataFields": "0x"
+        }
+      }
+    },
+    {
+      "id": "codec-curvesig/webauthn/ad254/mut/calldata/ad_len/plus1",
+      "op": "codec.curveSig",
+      "calldata": "0xff7056cdd4d23b0d98bf6dbe95ef13c7dba4f6131e8e6b769ae372eab87bdd51a0beea5418b5bd57b9d9a39b3e27dcd5a696716eae5009dfca4cd88f0b3ad317f5bbb760b46b294eab5dad7f406ff498c389952729a4d57ce4c04632dd8fc58777ab270546da59b68111805cf28b5e4df0f8ffddee38616af0f615eacc3333ec349165eaa53881f270c3522d6d0f31537753eececd9780a702f06ef8b40e2d428e578fb2fc413888628c281fd6ce973753c32ef4c8601b67d3206fd453e04d5499cf1de4303c55c20f7f4f14e35d0921eb78ded0b6add5f0de5361307dd7abb0098663ac1d919f20b4df3e52421bb1949919a964f3377ad12a51ff48730f3200001d1af4ed0cb0e586b411ece87114490940abcec9ba0aa82216b20c2bc2f16a4c54e2a6db958a03906fc7dc59d92ce160e403526dc0fda5b9a9682bc38a46d17f",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-curvesig/webauthn/ad254/mut/calldata/cf_len/above_max",
+      "op": "codec.curveSig",
+      "calldata": "0xfe7056cdd4d23b0d98bf6dbe95ef13c7dba4f6131e8e6b769ae372eab87bdd51a0beea5418b5bd57b9d9a39b3e27dcd5a696716eae5009dfca4cd88f0b3ad317f5bbb760b46b294eab5dad7f406ff498c389952729a4d57ce4c04632dd8fc58777ab270546da59b68111805cf28b5e4df0f8ffddee38616af0f615eacc3333ec349165eaa53881f270c3522d6d0f31537753eececd9780a702f06ef8b40e2d428e578fb2fc413888628c281fd6ce973753c32ef4c8601b67d3206fd453e04d5499cf1de4303c55c20f7f4f14e35d0921eb78ded0b6add5f0de5361307dd7abb0098663ac1d919f20b4df3e52421bb1949919a964f3377ad12a51ff48730f3207af1d1af4ed0cb0e586b411ece87114490940abcec9ba0aa82216b20c2bc2f16a4c54e2a6db958a03906fc7dc59d92ce160e403526dc0fda5b9a9682bc38a46d17f",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-curvesig/webauthn/ad254/mut/calldata/cf_len/plus1",
+      "op": "codec.curveSig",
+      "calldata": "0xfe7056cdd4d23b0d98bf6dbe95ef13c7dba4f6131e8e6b769ae372eab87bdd51a0beea5418b5bd57b9d9a39b3e27dcd5a696716eae5009dfca4cd88f0b3ad317f5bbb760b46b294eab5dad7f406ff498c389952729a4d57ce4c04632dd8fc58777ab270546da59b68111805cf28b5e4df0f8ffddee38616af0f615eacc3333ec349165eaa53881f270c3522d6d0f31537753eececd9780a702f06ef8b40e2d428e578fb2fc413888628c281fd6ce973753c32ef4c8601b67d3206fd453e04d5499cf1de4303c55c20f7f4f14e35d0921eb78ded0b6add5f0de5361307dd7abb0098663ac1d919f20b4df3e52421bb1949919a964f3377ad12a51ff48730f3200011d1af4ed0cb0e586b411ece87114490940abcec9ba0aa82216b20c2bc2f16a4c54e2a6db958a03906fc7dc59d92ce160e403526dc0fda5b9a9682bc38a46d17f",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-curvesig/webauthn/ad255",
+      "op": "codec.curveSig",
+      "calldata": "0xff9465a547119921ce3d76d21804d0d0639ae44d63a7d1aaee47e5b50eb2522785fcb8165d9e913a40795f70363dd23a95e92391a8d96cab3e6903d3300dc798907c244840b040bdd01f999ebe1e1999ee0389dbc3200af97f633802304f7a761834501c3add008863153904c69c0f5eb0b2fc80148748dfa07e3f7a18acf581440173aaa10cac12b165c5ad8cb4dff41a5f8ef846d7ad2d78bab20994a4b3dbd09392d3c0fdb05d81fb7239eac9931e3440760a3aa9f658f44ef0c90ef68ab3e0666f0574352c88079ad6dbe4225e8e49a602b472771dc3239885b47f2169f519d9fab0285eecf2658244b84aa19dfc5cd16086e63c2f8681624925509ecd8000226d643a6a666c746b6d6d2c6268626876727270657222777a6d7a636f6d79793a746663264bebf3617d9c295f7e86489e4da8f477887b343b439baa87961a997b05b75ace2c3f1a2689479353c49c3e18d387cac2f77de97793673228bfcaf314495a",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x164",
+        "value": {
+          "kind": "0x2",
+          "word0": "0x63264bebf3617d9c295f7e86489e4da8f477887b343b439baa87961a997b05b7",
+          "word1": "0x5ace2c3f1a2689479353c49c3e18d387cac2f77de97793673228bfcaf314495a",
+          "authenticatorData": "0x9465a547119921ce3d76d21804d0d0639ae44d63a7d1aaee47e5b50eb2522785fcb8165d9e913a40795f70363dd23a95e92391a8d96cab3e6903d3300dc798907c244840b040bdd01f999ebe1e1999ee0389dbc3200af97f633802304f7a761834501c3add008863153904c69c0f5eb0b2fc80148748dfa07e3f7a18acf581440173aaa10cac12b165c5ad8cb4dff41a5f8ef846d7ad2d78bab20994a4b3dbd09392d3c0fdb05d81fb7239eac9931e3440760a3aa9f658f44ef0c90ef68ab3e0666f0574352c88079ad6dbe4225e8e49a602b472771dc3239885b47f2169f519d9fab0285eecf2658244b84aa19dfc5cd16086e63c2f8681624925509ecd80",
+          "clientDataFields": "0x6d643a6a666c746b6d6d2c6268626876727270657222777a6d7a636f6d79793a7466"
+        }
+      }
+    },
+    {
+      "id": "codec-curvesig/webauthn/ad255/mut/calldata/ad_len/below_min",
+      "op": "codec.curveSig",
+      "calldata": "0x249465a547119921ce3d76d21804d0d0639ae44d63a7d1aaee47e5b50eb2522785fcb8165d9e913a40795f70363dd23a95e92391a8d96cab3e6903d3300dc798907c244840b040bdd01f999ebe1e1999ee0389dbc3200af97f633802304f7a761834501c3add008863153904c69c0f5eb0b2fc80148748dfa07e3f7a18acf581440173aaa10cac12b165c5ad8cb4dff41a5f8ef846d7ad2d78bab20994a4b3dbd09392d3c0fdb05d81fb7239eac9931e3440760a3aa9f658f44ef0c90ef68ab3e0666f0574352c88079ad6dbe4225e8e49a602b472771dc3239885b47f2169f519d9fab0285eecf2658244b84aa19dfc5cd16086e63c2f8681624925509ecd8000226d643a6a666c746b6d6d2c6268626876727270657222777a6d7a636f6d79793a746663264bebf3617d9c295f7e86489e4da8f477887b343b439baa87961a997b05b75ace2c3f1a2689479353c49c3e18d387cac2f77de97793673228bfcaf314495a",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-curvesig/webauthn/ad255/mut/calldata/cf_len/plus1",
+      "op": "codec.curveSig",
+      "calldata": "0xff9465a547119921ce3d76d21804d0d0639ae44d63a7d1aaee47e5b50eb2522785fcb8165d9e913a40795f70363dd23a95e92391a8d96cab3e6903d3300dc798907c244840b040bdd01f999ebe1e1999ee0389dbc3200af97f633802304f7a761834501c3add008863153904c69c0f5eb0b2fc80148748dfa07e3f7a18acf581440173aaa10cac12b165c5ad8cb4dff41a5f8ef846d7ad2d78bab20994a4b3dbd09392d3c0fdb05d81fb7239eac9931e3440760a3aa9f658f44ef0c90ef68ab3e0666f0574352c88079ad6dbe4225e8e49a602b472771dc3239885b47f2169f519d9fab0285eecf2658244b84aa19dfc5cd16086e63c2f8681624925509ecd8000236d643a6a666c746b6d6d2c6268626876727270657222777a6d7a636f6d79793a746663264bebf3617d9c295f7e86489e4da8f477887b343b439baa87961a997b05b75ace2c3f1a2689479353c49c3e18d387cac2f77de97793673228bfcaf314495a",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-curvesig/webauthn/ad255/mut/calldata/word1/flip",
+      "op": "codec.curveSig",
+      "calldata": "0xff9465a547119921ce3d76d21804d0d0639ae44d63a7d1aaee47e5b50eb2522785fcb8165d9e913a40795f70363dd23a95e92391a8d96cab3e6903d3300dc798907c244840b040bdd01f999ebe1e1999ee0389dbc3200af97f633802304f7a761834501c3add008863153904c69c0f5eb0b2fc80148748dfa07e3f7a18acf581440173aaa10cac12b165c5ad8cb4dff41a5f8ef846d7ad2d78bab20994a4b3dbd09392d3c0fdb05d81fb7239eac9931e3440760a3aa9f658f44ef0c90ef68ab3e0666f0574352c88079ad6dbe4225e8e49a602b472771dc3239885b47f2169f519d9fab0285eecf2658244b84aa19dfc5cd16086e63c2f8681624925509ecd8000226d643a6a666c746b6d6d2c6268626876727270657222777a6d7a636f6d79793a746663264bebf3617d9c295f7e86489e4da8f477887b343b439baa87961a997b05b75bce2c3f1a2689479353c49c3e18d387cac2f77de97793673228bfcaf314495a",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x164",
+        "value": {
+          "kind": "0x2",
+          "word0": "0x63264bebf3617d9c295f7e86489e4da8f477887b343b439baa87961a997b05b7",
+          "word1": "0x5bce2c3f1a2689479353c49c3e18d387cac2f77de97793673228bfcaf314495a",
+          "authenticatorData": "0x9465a547119921ce3d76d21804d0d0639ae44d63a7d1aaee47e5b50eb2522785fcb8165d9e913a40795f70363dd23a95e92391a8d96cab3e6903d3300dc798907c244840b040bdd01f999ebe1e1999ee0389dbc3200af97f633802304f7a761834501c3add008863153904c69c0f5eb0b2fc80148748dfa07e3f7a18acf581440173aaa10cac12b165c5ad8cb4dff41a5f8ef846d7ad2d78bab20994a4b3dbd09392d3c0fdb05d81fb7239eac9931e3440760a3aa9f658f44ef0c90ef68ab3e0666f0574352c88079ad6dbe4225e8e49a602b472771dc3239885b47f2169f519d9fab0285eecf2658244b84aa19dfc5cd16086e63c2f8681624925509ecd80",
+          "clientDataFields": "0x6d643a6a666c746b6d6d2c6268626876727270657222777a6d7a636f6d79793a7466"
+        }
+      }
+    },
+    {
+      "id": "codec-curvesig/webauthn/cf0",
+      "op": "codec.curveSig",
+      "calldata": "0x25959d8cd03a128fe7351d7a34b0b5a0e959740f7c817692afe16a5a7565a69bc5b892ed14030000faec26d4dd3a812f48f08a0c4e871507d626e8f757a6ac4777efa81683a8bfa82059998091dd6630e3d398f5ec3b7ebffd35fd5eeb84df0b1f20ad479980bbbb",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x68",
+        "value": {
+          "kind": "0x2",
+          "word0": "0xfaec26d4dd3a812f48f08a0c4e871507d626e8f757a6ac4777efa81683a8bfa8",
+          "word1": "0x2059998091dd6630e3d398f5ec3b7ebffd35fd5eeb84df0b1f20ad479980bbbb",
+          "authenticatorData": "0x959d8cd03a128fe7351d7a34b0b5a0e959740f7c817692afe16a5a7565a69bc5b892ed1403",
+          "clientDataFields": "0x"
+        }
+      }
+    },
+    {
+      "id": "codec-curvesig/webauthn/cf0/mut/calldata/authenticator_data/cut",
+      "op": "codec.curveSig",
+      "calldata": "0x25959d8cd03a128fe7351d7a34b0b5a0e95974",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-curvesig/webauthn/cf0/mut/calldata/word0/cut",
+      "op": "codec.curveSig",
+      "calldata": "0x25959d8cd03a128fe7351d7a34b0b5a0e959740f7c817692afe16a5a7565a69bc5b892ed14030000faec26d4dd3a812f48f08a0c4e871507",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-curvesig/webauthn/cf1",
+      "op": "codec.curveSig",
+      "calldata": "0x45552fa23445e6db3e51b6340f7267ee6514f4951601aa20f424885cd5e9b7f718eb9bd0b26ed940d259bd44b0650ebd87e2d5db83cfec7e79c72c81581e89f6a1a4d97c8dbd00012c98c8e48ea24cf030581d3eb5c8da8fcadc3e0207710225758891adf84e49a3dc2f5aebbf7a5b7d7a169688d162ea6d04b384a48e62e576c42706535568e10b1f",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x89",
+        "value": {
+          "kind": "0x2",
+          "word0": "0x98c8e48ea24cf030581d3eb5c8da8fcadc3e0207710225758891adf84e49a3dc",
+          "word1": "0x2f5aebbf7a5b7d7a169688d162ea6d04b384a48e62e576c42706535568e10b1f",
+          "authenticatorData": "0x552fa23445e6db3e51b6340f7267ee6514f4951601aa20f424885cd5e9b7f718eb9bd0b26ed940d259bd44b0650ebd87e2d5db83cfec7e79c72c81581e89f6a1a4d97c8dbd",
+          "clientDataFields": "0x2c"
+        }
+      }
+    },
+    {
+      "id": "codec-curvesig/webauthn/cf1/mut/calldata/cf_len/above_max",
+      "op": "codec.curveSig",
+      "calldata": "0x45552fa23445e6db3e51b6340f7267ee6514f4951601aa20f424885cd5e9b7f718eb9bd0b26ed940d259bd44b0650ebd87e2d5db83cfec7e79c72c81581e89f6a1a4d97c8dbd07af2c98c8e48ea24cf030581d3eb5c8da8fcadc3e0207710225758891adf84e49a3dc2f5aebbf7a5b7d7a169688d162ea6d04b384a48e62e576c42706535568e10b1f",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-curvesig/webauthn/cf1/mut/calldata/word1/flip",
+      "op": "codec.curveSig",
+      "calldata": "0x45552fa23445e6db3e51b6340f7267ee6514f4951601aa20f424885cd5e9b7f718eb9bd0b26ed940d259bd44b0650ebd87e2d5db83cfec7e79c72c81581e89f6a1a4d97c8dbd00012c98c8e48ea24cf030581d3eb5c8da8fcadc3e0207710225758891adf84e49a3dc2e5aebbf7a5b7d7a169688d162ea6d04b384a48e62e576c42706535568e10b1f",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x89",
+        "value": {
+          "kind": "0x2",
+          "word0": "0x98c8e48ea24cf030581d3eb5c8da8fcadc3e0207710225758891adf84e49a3dc",
+          "word1": "0x2e5aebbf7a5b7d7a169688d162ea6d04b384a48e62e576c42706535568e10b1f",
+          "authenticatorData": "0x552fa23445e6db3e51b6340f7267ee6514f4951601aa20f424885cd5e9b7f718eb9bd0b26ed940d259bd44b0650ebd87e2d5db83cfec7e79c72c81581e89f6a1a4d97c8dbd",
+          "clientDataFields": "0x2c"
+        }
+      }
+    },
+    {
+      "id": "codec-curvesig/webauthn/cf1965",
+      "op": "codec.curveSig",
+      "calldata": "0x45ef2f4f1361d6e0471ade75e9af65d565b472b04267bf522e59099cd136e6afb2176c09e919e770863366c6b48c145034bb82f2f3e7c7a0ec7201a3809daae150fb860606ea07ad77637173737322756f732c75753a6b6d652c6a70726d666e6672717567726b6a6e6d646a7a686377786369762c74767575787865766f6d7875666876742c7664627962706e616a72787a707a78626d786a2269767073676d617774737179777562617472757961666462642c676d67646a686b227a6f672c676d6e667a6f6f68667a2c717a73716374622c6e7875766971756174732c6a7272796b786d77222c6e676661746c6d7a66637178686a6a2c6a66796474782c67656f706f7a736f626d6f636d786a633a736a6c747722647561633a6572747361726f6f6b6a6f776c63683a666a626667772c6f676c6b66726a73746863782c656d7562753a2c72746170767169726a6a7672637462633a6b6378227a3a756b62726f2c647165686b776c2c6c74716d6d70697767783a3a6b746e786e6f75706d6a2c7563706d71706a73772c702c7164746f613a227a626662766c7961636477666b6d6b79676d61693a68636864697779706261657674716f2c736771766c7a74663a6f737572746b6a2c62767477616f752c686762762c226c64656375766e756e697568643a2c72686272666971767373776b77792c63696178656f6f78746a78616772716a6d3a6f79796f2c6776707378777a717066223a697462756463796c6b3a626472766373707466797766773a626267686b7a6b6a642c72636b626d7478632c79746779657668723a69696a67637071686a626f756d3a757069696d706762616a6e2c6d70736e707163656d7622713a6a726a6f75226972747672757422753a2c706466646568626d61786c6167737164226a6e636679713a636e667a646d617679676676796d736b6c3a6f6d6d766c6e6e796d717166616377666f652c6d6972746d6678666c6e6378637a6f636c736e6e6a6b3a73703a7261226270686270777578732c70222276672c737a6a6472646e6277746b69716d747563676476716e6c78626f6f6b736e6d6e7476226f3a7365773a7375616f727a2c757a227578636662666c6b7778622c6762666765756d756c6776226b617471642267756e706e716d22636e6f617465736522626d7922742c677a6d2c707722706877776c66677a706f6f6c773a796b6e686f6d646e676d63656363657a3a66686a627373656e66766b6f706571686a643a727a747173696b73776a61656c61737868636c67616d6b6e6c74616c776b6e716b6b687a75777469626c6f7676742c6a6e22656a6a7771686c6d75626f772c6670657268712c726469687865786b66626866777a6c7a676f75646f6f2c6e3a716277696b746d74797967636179656a677461716a74686d716274792c6f786278663a2c716c7a786d7a2c763a72746d756a2222723a616d766174716f6b6b746d71627522647476717061652261646e6b2c6276766861796f67642c672c7622756a676c657761663a766d626266667563616770646676226e627468746279687a7564666b78736b6b76707a642c726e7a6361666479732c75727078787a78656d7a686a73617163737a677a706964706f6e616f63656972657273772c76676661743a6a6468727a622c6f796678756c677a762270616770716e7567787622647164686f2c766462226d656473626222737262626b787074686d6a62716a3a64633a6e7669797374646e6d756371792c667a6766766271696475717864636a78763a6b7863777165672273677a77767a706d7167776964656c7572686e77677366223a2c7175642222716961622c707570682272766d6b6c7362767263726873693a6a2c6666727a686d69663a67656774223a7967786a6776713a6a656c68686a78712c686165726b667422627674617269796d7172652c676c7a75737266666b696373776873643a6f7a797676716e68673a3a717072793a6272746c6d79617175226d7a7777727871677267766d3a637569672c6b63786775736a676b2c6d7069636a76787a6c6f76753a7a77707a6d736e692c796f79767374656a61786774666f777a70752273716a666c646e6462717462646475676e7a76637478676a78707476682c66726a7a61226e226870756c3a6e6e756e7573733a6b227565797566716f6c6875733a74766b7468786f6e667266773a796774746f6f6d75716d657a7872786b73766f66756f2c2c7161757673646a6e2c2c6a7361626265797a6a6d6661756d756f617172796d7562692c72746d7061737761637a7371647a716b79787a75656161616b65727a76226a69227a22696c727476746d6177726d7469646a22777a3a6368766161796b65707778616f6e7578636d78776e7175747a737a6a73716676646674227a70652266666a797973736666737872666c6e61776c777a78766173787a6968776a7a76716c6d69796d647175683a6b7677226a226d6d6c7577683a616a77726c6e626e6f222c61762c706d6f707765773a22636d732264627a6a6a6c7a6c627563676c652c717479656b796a7374656e2269657865706872687571676a6972746c22676361736f3a726d636d7a696d79666965693a6a636b682c7661763a6e706d68626f682c6669727265797377777279692c656a687373766e687075666f6f7a6e6a72696c62796d7174747a61776b74797373626370717468227a6c7670616172766e7422717264616877746e6b732c767570686469796a6d7065647261656372777a626f7163753a64736b766c75756c6b7966796b743a5673b323505b9d75a2c358ed3e142229686a00f8e8da4b06411669fa419e9226b634eb29cd08c9de2f38bf1fa2b43747bef80dea8041dfdf21abb4b34f5b2dac",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x835",
+        "value": {
+          "kind": "0x2",
+          "word0": "0x5673b323505b9d75a2c358ed3e142229686a00f8e8da4b06411669fa419e9226",
+          "word1": "0xb634eb29cd08c9de2f38bf1fa2b43747bef80dea8041dfdf21abb4b34f5b2dac",
+          "authenticatorData": "0xef2f4f1361d6e0471ade75e9af65d565b472b04267bf522e59099cd136e6afb2176c09e919e770863366c6b48c145034bb82f2f3e7c7a0ec7201a3809daae150fb860606ea",
+          "clientDataFields": "0x77637173737322756f732c75753a6b6d652c6a70726d666e6672717567726b6a6e6d646a7a686377786369762c74767575787865766f6d7875666876742c7664627962706e616a72787a707a78626d786a2269767073676d617774737179777562617472757961666462642c676d67646a686b227a6f672c676d6e667a6f6f68667a2c717a73716374622c6e7875766971756174732c6a7272796b786d77222c6e676661746c6d7a66637178686a6a2c6a66796474782c67656f706f7a736f626d6f636d786a633a736a6c747722647561633a6572747361726f6f6b6a6f776c63683a666a626667772c6f676c6b66726a73746863782c656d7562753a2c72746170767169726a6a7672637462633a6b6378227a3a756b62726f2c647165686b776c2c6c74716d6d70697767783a3a6b746e786e6f75706d6a2c7563706d71706a73772c702c7164746f613a227a626662766c7961636477666b6d6b79676d61693a68636864697779706261657674716f2c736771766c7a74663a6f737572746b6a2c62767477616f752c686762762c226c64656375766e756e697568643a2c72686272666971767373776b77792c63696178656f6f78746a78616772716a6d3a6f79796f2c6776707378777a717066223a697462756463796c6b3a626472766373707466797766773a626267686b7a6b6a642c72636b626d7478632c79746779657668723a69696a67637071686a626f756d3a757069696d706762616a6e2c6d70736e707163656d7622713a6a726a6f75226972747672757422753a2c706466646568626d61786c6167737164226a6e636679713a636e667a646d617679676676796d736b6c3a6f6d6d766c6e6e796d717166616377666f652c6d6972746d6678666c6e6378637a6f636c736e6e6a6b3a73703a7261226270686270777578732c70222276672c737a6a6472646e6277746b69716d747563676476716e6c78626f6f6b736e6d6e7476226f3a7365773a7375616f727a2c757a227578636662666c6b7778622c6762666765756d756c6776226b617471642267756e706e716d22636e6f617465736522626d7922742c677a6d2c707722706877776c66677a706f6f6c773a796b6e686f6d646e676d63656363657a3a66686a627373656e66766b6f706571686a643a727a747173696b73776a61656c61737868636c67616d6b6e6c74616c776b6e716b6b687a75777469626c6f7676742c6a6e22656a6a7771686c6d75626f772c6670657268712c726469687865786b66626866777a6c7a676f75646f6f2c6e3a716277696b746d74797967636179656a677461716a74686d716274792c6f786278663a2c716c7a786d7a2c763a72746d756a2222723a616d766174716f6b6b746d71627522647476717061652261646e6b2c6276766861796f67642c672c7622756a676c657761663a766d626266667563616770646676226e627468746279687a7564666b78736b6b76707a642c726e7a6361666479732c75727078787a78656d7a686a73617163737a677a706964706f6e616f63656972657273772c76676661743a6a6468727a622c6f796678756c677a762270616770716e7567787622647164686f2c766462226d656473626222737262626b787074686d6a62716a3a64633a6e7669797374646e6d756371792c667a6766766271696475717864636a78763a6b7863777165672273677a77767a706d7167776964656c7572686e77677366223a2c7175642222716961622c707570682272766d6b6c7362767263726873693a6a2c6666727a686d69663a67656774223a7967786a6776713a6a656c68686a78712c686165726b667422627674617269796d7172652c676c7a75737266666b696373776873643a6f7a797676716e68673a3a717072793a6272746c6d79617175226d7a7777727871677267766d3a637569672c6b63786775736a676b2c6d7069636a76787a6c6f76753a7a77707a6d736e692c796f79767374656a61786774666f777a70752273716a666c646e6462717462646475676e7a76637478676a78707476682c66726a7a61226e226870756c3a6e6e756e7573733a6b227565797566716f6c6875733a74766b7468786f6e667266773a796774746f6f6d75716d657a7872786b73766f66756f2c2c7161757673646a6e2c2c6a7361626265797a6a6d6661756d756f617172796d7562692c72746d7061737761637a7371647a716b79787a75656161616b65727a76226a69227a22696c727476746d6177726d7469646a22777a3a6368766161796b65707778616f6e7578636d78776e7175747a737a6a73716676646674227a70652266666a797973736666737872666c6e61776c777a78766173787a6968776a7a76716c6d69796d647175683a6b7677226a226d6d6c7577683a616a77726c6e626e6f222c61762c706d6f707765773a22636d732264627a6a6a6c7a6c627563676c652c717479656b796a7374656e2269657865706872687571676a6972746c22676361736f3a726d636d7a696d79666965693a6a636b682c7661763a6e706d68626f682c6669727265797377777279692c656a687373766e687075666f6f7a6e6a72696c62796d7174747a61776b74797373626370717468227a6c7670616172766e7422717264616877746e6b732c767570686469796a6d7065647261656372777a626f7163753a64736b766c75756c6b7966796b743a"
+        }
+      }
+    },
+    {
+      "id": "codec-curvesig/webauthn/cf1965/mut/calldata/cf_len/cut",
+      "op": "codec.curveSig",
+      "calldata": "0x45ef2f4f1361d6e0471ade75e9af65d565b472b04267bf522e59099cd136e6afb2176c09e919e770863366c6b48c145034bb82f2f3e7c7a0ec7201a3809daae150fb860606ea07",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-curvesig/webauthn/cf1965/mut/calldata/end/extra",
+      "op": "codec.curveSig",
+      "calldata": "0x45ef2f4f1361d6e0471ade75e9af65d565b472b04267bf522e59099cd136e6afb2176c09e919e770863366c6b48c145034bb82f2f3e7c7a0ec7201a3809daae150fb860606ea07ad77637173737322756f732c75753a6b6d652c6a70726d666e6672717567726b6a6e6d646a7a686377786369762c74767575787865766f6d7875666876742c7664627962706e616a72787a707a78626d786a2269767073676d617774737179777562617472757961666462642c676d67646a686b227a6f672c676d6e667a6f6f68667a2c717a73716374622c6e7875766971756174732c6a7272796b786d77222c6e676661746c6d7a66637178686a6a2c6a66796474782c67656f706f7a736f626d6f636d786a633a736a6c747722647561633a6572747361726f6f6b6a6f776c63683a666a626667772c6f676c6b66726a73746863782c656d7562753a2c72746170767169726a6a7672637462633a6b6378227a3a756b62726f2c647165686b776c2c6c74716d6d70697767783a3a6b746e786e6f75706d6a2c7563706d71706a73772c702c7164746f613a227a626662766c7961636477666b6d6b79676d61693a68636864697779706261657674716f2c736771766c7a74663a6f737572746b6a2c62767477616f752c686762762c226c64656375766e756e697568643a2c72686272666971767373776b77792c63696178656f6f78746a78616772716a6d3a6f79796f2c6776707378777a717066223a697462756463796c6b3a626472766373707466797766773a626267686b7a6b6a642c72636b626d7478632c79746779657668723a69696a67637071686a626f756d3a757069696d706762616a6e2c6d70736e707163656d7622713a6a726a6f75226972747672757422753a2c706466646568626d61786c6167737164226a6e636679713a636e667a646d617679676676796d736b6c3a6f6d6d766c6e6e796d717166616377666f652c6d6972746d6678666c6e6378637a6f636c736e6e6a6b3a73703a7261226270686270777578732c70222276672c737a6a6472646e6277746b69716d747563676476716e6c78626f6f6b736e6d6e7476226f3a7365773a7375616f727a2c757a227578636662666c6b7778622c6762666765756d756c6776226b617471642267756e706e716d22636e6f617465736522626d7922742c677a6d2c707722706877776c66677a706f6f6c773a796b6e686f6d646e676d63656363657a3a66686a627373656e66766b6f706571686a643a727a747173696b73776a61656c61737868636c67616d6b6e6c74616c776b6e716b6b687a75777469626c6f7676742c6a6e22656a6a7771686c6d75626f772c6670657268712c726469687865786b66626866777a6c7a676f75646f6f2c6e3a716277696b746d74797967636179656a677461716a74686d716274792c6f786278663a2c716c7a786d7a2c763a72746d756a2222723a616d766174716f6b6b746d71627522647476717061652261646e6b2c6276766861796f67642c672c7622756a676c657761663a766d626266667563616770646676226e627468746279687a7564666b78736b6b76707a642c726e7a6361666479732c75727078787a78656d7a686a73617163737a677a706964706f6e616f63656972657273772c76676661743a6a6468727a622c6f796678756c677a762270616770716e7567787622647164686f2c766462226d656473626222737262626b787074686d6a62716a3a64633a6e7669797374646e6d756371792c667a6766766271696475717864636a78763a6b7863777165672273677a77767a706d7167776964656c7572686e77677366223a2c7175642222716961622c707570682272766d6b6c7362767263726873693a6a2c6666727a686d69663a67656774223a7967786a6776713a6a656c68686a78712c686165726b667422627674617269796d7172652c676c7a75737266666b696373776873643a6f7a797676716e68673a3a717072793a6272746c6d79617175226d7a7777727871677267766d3a637569672c6b63786775736a676b2c6d7069636a76787a6c6f76753a7a77707a6d736e692c796f79767374656a61786774666f777a70752273716a666c646e6462717462646475676e7a76637478676a78707476682c66726a7a61226e226870756c3a6e6e756e7573733a6b227565797566716f6c6875733a74766b7468786f6e667266773a796774746f6f6d75716d657a7872786b73766f66756f2c2c7161757673646a6e2c2c6a7361626265797a6a6d6661756d756f617172796d7562692c72746d7061737761637a7371647a716b79787a75656161616b65727a76226a69227a22696c727476746d6177726d7469646a22777a3a6368766161796b65707778616f6e7578636d78776e7175747a737a6a73716676646674227a70652266666a797973736666737872666c6e61776c777a78766173787a6968776a7a76716c6d69796d647175683a6b7677226a226d6d6c7577683a616a77726c6e626e6f222c61762c706d6f707765773a22636d732264627a6a6a6c7a6c627563676c652c717479656b796a7374656e2269657865706872687571676a6972746c22676361736f3a726d636d7a696d79666965693a6a636b682c7661763a6e706d68626f682c6669727265797377777279692c656a687373766e687075666f6f7a6e6a72696c62796d7174747a61776b74797373626370717468227a6c7670616172766e7422717264616877746e6b732c767570686469796a6d7065647261656372777a626f7163753a64736b766c75756c6b7966796b743a5673b323505b9d75a2c358ed3e142229686a00f8e8da4b06411669fa419e9226b634eb29cd08c9de2f38bf1fa2b43747bef80dea8041dfdf21abb4b34f5b2dac00",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x835",
+        "value": {
+          "kind": "0x2",
+          "word0": "0x5673b323505b9d75a2c358ed3e142229686a00f8e8da4b06411669fa419e9226",
+          "word1": "0xb634eb29cd08c9de2f38bf1fa2b43747bef80dea8041dfdf21abb4b34f5b2dac",
+          "authenticatorData": "0xef2f4f1361d6e0471ade75e9af65d565b472b04267bf522e59099cd136e6afb2176c09e919e770863366c6b48c145034bb82f2f3e7c7a0ec7201a3809daae150fb860606ea",
+          "clientDataFields": "0x77637173737322756f732c75753a6b6d652c6a70726d666e6672717567726b6a6e6d646a7a686377786369762c74767575787865766f6d7875666876742c7664627962706e616a72787a707a78626d786a2269767073676d617774737179777562617472757961666462642c676d67646a686b227a6f672c676d6e667a6f6f68667a2c717a73716374622c6e7875766971756174732c6a7272796b786d77222c6e676661746c6d7a66637178686a6a2c6a66796474782c67656f706f7a736f626d6f636d786a633a736a6c747722647561633a6572747361726f6f6b6a6f776c63683a666a626667772c6f676c6b66726a73746863782c656d7562753a2c72746170767169726a6a7672637462633a6b6378227a3a756b62726f2c647165686b776c2c6c74716d6d70697767783a3a6b746e786e6f75706d6a2c7563706d71706a73772c702c7164746f613a227a626662766c7961636477666b6d6b79676d61693a68636864697779706261657674716f2c736771766c7a74663a6f737572746b6a2c62767477616f752c686762762c226c64656375766e756e697568643a2c72686272666971767373776b77792c63696178656f6f78746a78616772716a6d3a6f79796f2c6776707378777a717066223a697462756463796c6b3a626472766373707466797766773a626267686b7a6b6a642c72636b626d7478632c79746779657668723a69696a67637071686a626f756d3a757069696d706762616a6e2c6d70736e707163656d7622713a6a726a6f75226972747672757422753a2c706466646568626d61786c6167737164226a6e636679713a636e667a646d617679676676796d736b6c3a6f6d6d766c6e6e796d717166616377666f652c6d6972746d6678666c6e6378637a6f636c736e6e6a6b3a73703a7261226270686270777578732c70222276672c737a6a6472646e6277746b69716d747563676476716e6c78626f6f6b736e6d6e7476226f3a7365773a7375616f727a2c757a227578636662666c6b7778622c6762666765756d756c6776226b617471642267756e706e716d22636e6f617465736522626d7922742c677a6d2c707722706877776c66677a706f6f6c773a796b6e686f6d646e676d63656363657a3a66686a627373656e66766b6f706571686a643a727a747173696b73776a61656c61737868636c67616d6b6e6c74616c776b6e716b6b687a75777469626c6f7676742c6a6e22656a6a7771686c6d75626f772c6670657268712c726469687865786b66626866777a6c7a676f75646f6f2c6e3a716277696b746d74797967636179656a677461716a74686d716274792c6f786278663a2c716c7a786d7a2c763a72746d756a2222723a616d766174716f6b6b746d71627522647476717061652261646e6b2c6276766861796f67642c672c7622756a676c657761663a766d626266667563616770646676226e627468746279687a7564666b78736b6b76707a642c726e7a6361666479732c75727078787a78656d7a686a73617163737a677a706964706f6e616f63656972657273772c76676661743a6a6468727a622c6f796678756c677a762270616770716e7567787622647164686f2c766462226d656473626222737262626b787074686d6a62716a3a64633a6e7669797374646e6d756371792c667a6766766271696475717864636a78763a6b7863777165672273677a77767a706d7167776964656c7572686e77677366223a2c7175642222716961622c707570682272766d6b6c7362767263726873693a6a2c6666727a686d69663a67656774223a7967786a6776713a6a656c68686a78712c686165726b667422627674617269796d7172652c676c7a75737266666b696373776873643a6f7a797676716e68673a3a717072793a6272746c6d79617175226d7a7777727871677267766d3a637569672c6b63786775736a676b2c6d7069636a76787a6c6f76753a7a77707a6d736e692c796f79767374656a61786774666f777a70752273716a666c646e6462717462646475676e7a76637478676a78707476682c66726a7a61226e226870756c3a6e6e756e7573733a6b227565797566716f6c6875733a74766b7468786f6e667266773a796774746f6f6d75716d657a7872786b73766f66756f2c2c7161757673646a6e2c2c6a7361626265797a6a6d6661756d756f617172796d7562692c72746d7061737761637a7371647a716b79787a75656161616b65727a76226a69227a22696c727476746d6177726d7469646a22777a3a6368766161796b65707778616f6e7578636d78776e7175747a737a6a73716676646674227a70652266666a797973736666737872666c6e61776c777a78766173787a6968776a7a76716c6d69796d647175683a6b7677226a226d6d6c7577683a616a77726c6e626e6f222c61762c706d6f707765773a22636d732264627a6a6a6c7a6c627563676c652c717479656b796a7374656e2269657865706872687571676a6972746c22676361736f3a726d636d7a696d79666965693a6a636b682c7661763a6e706d68626f682c6669727265797377777279692c656a687373766e687075666f6f7a6e6a72696c62796d7174747a61776b74797373626370717468227a6c7670616172766e7422717264616877746e6b732c767570686469796a6d7065647261656372777a626f7163753a64736b766c75756c6b7966796b743a"
+        }
+      }
+    },
+    {
+      "id": "codec-curvesig/webauthn/cf1966",
+      "op": "codec.curveSig",
+      "calldata": "0x256ed2a0855413c4d9d01aa47da843ba225c137a0483dbf9f0c3aad0a0c1d659ce5d4974745207ae2c717a63796b73773a652c227679636b7162746d6e2c3a6170226e706f6563756d74796b627579656a3a6b6a2c6273687473666866687361616b677074632270796f65776b6b69686a67226663757a776878736b636b6563626b6a706c656f656a63666d626822636166796c6a6e7a6f697a7a6776633a6d66626974636779726c6b6879766c6e7671702c747871716b64787062676f716468797a736e77636d68616667636c636d2c6b72717261227676716d6b3a6366613a68666e67746661657a7968726a6c776a78726a7569617164677770756d6e7664616566626c61647970666a646774773a7873733a612c786971626b756f6c7a776e69706b6b22797278756f622c6a763a2c6a716a63692c7663676b6f3a6673776b7177616f6866666a63693a653a62766274226466656b716464716c69782261736576766568646c64687a6368677a743a78653a6e7873716f617178716667713a6871687075627469776167727364756c6e7563757761612c6c7772696b7875626d6a7a737861633a617678653a7771747871722c776a6d226a7a6378766f746f70677176733a71787571676a67227578687972693a63767366757570636e686c69627669676e7461786b6777626877677a6c6667666b223a79696b646e6b706b7868657a76612c797a64676f72753a66656472756670707122716e6e746722756878633a6b697671636e626173726879617867786d7a7668742c76636c766d6d656a717662686e7876612c64706c626464737264667a6d7263726b6c6875786e69656a3a66716375636c6d746d6e707071697a766d692262636c66757467737376616e69696763713a6c797170756a3a7364756e756d70797366726e79617069716d2c64686563716b6c6661636f7067656d6e76656b3a64627a6764726f6676627822747372772c6b6d64656b74737622672c79706d62646d73646c6e64767574722c6c69646362677068686178656867736d64226364636a68757166756a64713a637166222c6664222c6a6673646a72646376666a616a70673a616c6971696b6e626c3a73676371776f77626a2c6b72727479676c78666871776e6179626d22616878643a22227663616170736c77776a67746b6c63226a6d6b7078617a6a646270636b6a796d69622c716c6b73667262706c786565776265726f733a706a2274636c6c7065637574633a6c6579776962766c6c786b63226962656f7670637a686f646965676a77227a677322626b6266716c672c7270736e7077716d2c73706b75637677226e79686e3a7277616a71776a6d6a6c783a6a6778746464716b79676c6c6a71796d63222c6377617562682c6b6367786c622268636e65666c726a6a757772726676787077736a6f6d766f666868766679727666616d7177676e6d6972742c706b6570706765626e226f716a6c646b61642c66617065616c22637562746f757867616c6f6265647270702c76746f77756676626e3a7362766e6f68666167626a2222782c676961666177617774736f737a762c66227874617677757265706822657476797776676e772c7675676e6563726366746b6c6a6f6875636567793a6d63716a68626e786c6963676d6b756d766f78696269666c6578617a71726e656a7922796665676d66687a786e666379777a683a222c6a71796f69622c733a776271726167666f626264696b726b22746469626d65616b75736a62646c6473657a6b7579697863796b63746c6d616c74636d776f726c6c696e716d3a717668696374746564666b746f64766a7578776a636278643a717172646477686b6a6b772c797579226a63763a737779767077752c62672275767a6e797763782c3a746e6b797477767674686f6967743a66706c66746f6468713a2270736a682c682265616c7077736e6a61717872626e72656d6a6a7874736b6c6f64646f717876796976223a652c656171746f6c3a776673627a6f3a70756b7a612c786c6f636b786e2c7364626f643a2c67757577776f64707573716c77756764687073703a6967776479626a667a6a7275782c65706c796f6b626368657162626d63736678656962716e6a6f687067617074797570227722763a737861706268686264626e6d7965786c6566766c78652274716a22672c666d6c2c716c73756261646b6f666822716f6d6c68786369702c637a68786776677864766a64797168776c636b793a72676b75643a6d78786471743a7a767375782c6e2c6772716f6161222c68792c746d6a6a6b6f7a796171647173706b68726d6f627662717070676c78716a667373656f7a77766874687178647665733a62692c74666c6a766c776d7a6a6e7776666e3a2c6e6267666467676f7a2271727872726b227164723a75677661652c2c773a226974666a7a61226e2c62776b6c6978746b6461732c7777226b786b737379737977746c6a6e2265696572653a6c6868666371756d727279646778627068657968737475756d63757a6276626e77713a6822697a6c7561657a707972697579776472746e777067786e7262783a7465676b69666976632271727064766163646a6c646274686d72706875227772686c716d7067696a7876766d6b626675796469796e692c737668726c7a6c77727a6a6f726e69226c656e7a6775616c7a696e6174636a666b6671706969747869726e6869656b686e3a22766c77616467706b6f617368777a7667726c6a70743a7167b1a7c46910a0ff5731627a7c4f18c800b319e379554a5c68c14fbf9f5c312212bb81a57bb594d018da76da756a2ae07de9a0235b9e82c677cdbe9be62ed82775",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x816",
+        "value": {
+          "kind": "0x2",
+          "word0": "0xb1a7c46910a0ff5731627a7c4f18c800b319e379554a5c68c14fbf9f5c312212",
+          "word1": "0xbb81a57bb594d018da76da756a2ae07de9a0235b9e82c677cdbe9be62ed82775",
+          "authenticatorData": "0x6ed2a0855413c4d9d01aa47da843ba225c137a0483dbf9f0c3aad0a0c1d659ce5d49747452",
+          "clientDataFields": "0x2c717a63796b73773a652c227679636b7162746d6e2c3a6170226e706f6563756d74796b627579656a3a6b6a2c6273687473666866687361616b677074632270796f65776b6b69686a67226663757a776878736b636b6563626b6a706c656f656a63666d626822636166796c6a6e7a6f697a7a6776633a6d66626974636779726c6b6879766c6e7671702c747871716b64787062676f716468797a736e77636d68616667636c636d2c6b72717261227676716d6b3a6366613a68666e67746661657a7968726a6c776a78726a7569617164677770756d6e7664616566626c61647970666a646774773a7873733a612c786971626b756f6c7a776e69706b6b22797278756f622c6a763a2c6a716a63692c7663676b6f3a6673776b7177616f6866666a63693a653a62766274226466656b716464716c69782261736576766568646c64687a6368677a743a78653a6e7873716f617178716667713a6871687075627469776167727364756c6e7563757761612c6c7772696b7875626d6a7a737861633a617678653a7771747871722c776a6d226a7a6378766f746f70677176733a71787571676a67227578687972693a63767366757570636e686c69627669676e7461786b6777626877677a6c6667666b223a79696b646e6b706b7868657a76612c797a64676f72753a66656472756670707122716e6e746722756878633a6b697671636e626173726879617867786d7a7668742c76636c766d6d656a717662686e7876612c64706c626464737264667a6d7263726b6c6875786e69656a3a66716375636c6d746d6e707071697a766d692262636c66757467737376616e69696763713a6c797170756a3a7364756e756d70797366726e79617069716d2c64686563716b6c6661636f7067656d6e76656b3a64627a6764726f6676627822747372772c6b6d64656b74737622672c79706d62646d73646c6e64767574722c6c69646362677068686178656867736d64226364636a68757166756a64713a637166222c6664222c6a6673646a72646376666a616a70673a616c6971696b6e626c3a73676371776f77626a2c6b72727479676c78666871776e6179626d22616878643a22227663616170736c77776a67746b6c63226a6d6b7078617a6a646270636b6a796d69622c716c6b73667262706c786565776265726f733a706a2274636c6c7065637574633a6c6579776962766c6c786b63226962656f7670637a686f646965676a77227a677322626b6266716c672c7270736e7077716d2c73706b75637677226e79686e3a7277616a71776a6d6a6c783a6a6778746464716b79676c6c6a71796d63222c6377617562682c6b6367786c622268636e65666c726a6a757772726676787077736a6f6d766f666868766679727666616d7177676e6d6972742c706b6570706765626e226f716a6c646b61642c66617065616c22637562746f757867616c6f6265647270702c76746f77756676626e3a7362766e6f68666167626a2222782c676961666177617774736f737a762c66227874617677757265706822657476797776676e772c7675676e6563726366746b6c6a6f6875636567793a6d63716a68626e786c6963676d6b756d766f78696269666c6578617a71726e656a7922796665676d66687a786e666379777a683a222c6a71796f69622c733a776271726167666f626264696b726b22746469626d65616b75736a62646c6473657a6b7579697863796b63746c6d616c74636d776f726c6c696e716d3a717668696374746564666b746f64766a7578776a636278643a717172646477686b6a6b772c797579226a63763a737779767077752c62672275767a6e797763782c3a746e6b797477767674686f6967743a66706c66746f6468713a2270736a682c682265616c7077736e6a61717872626e72656d6a6a7874736b6c6f64646f717876796976223a652c656171746f6c3a776673627a6f3a70756b7a612c786c6f636b786e2c7364626f643a2c67757577776f64707573716c77756764687073703a6967776479626a667a6a7275782c65706c796f6b626368657162626d63736678656962716e6a6f687067617074797570227722763a737861706268686264626e6d7965786c6566766c78652274716a22672c666d6c2c716c73756261646b6f666822716f6d6c68786369702c637a68786776677864766a64797168776c636b793a72676b75643a6d78786471743a7a767375782c6e2c6772716f6161222c68792c746d6a6a6b6f7a796171647173706b68726d6f627662717070676c78716a667373656f7a77766874687178647665733a62692c74666c6a766c776d7a6a6e7776666e3a2c6e6267666467676f7a2271727872726b227164723a75677661652c2c773a226974666a7a61226e2c62776b6c6978746b6461732c7777226b786b737379737977746c6a6e2265696572653a6c6868666371756d727279646778627068657968737475756d63757a6276626e77713a6822697a6c7561657a707972697579776472746e777067786e7262783a7465676b69666976632271727064766163646a6c646274686d72706875227772686c716d7067696a7876766d6b626675796469796e692c737668726c7a6c77727a6a6f726e69226c656e7a6775616c7a696e6174636a666b6671706969747869726e6869656b686e3a22766c77616467706b6f617368777a7667726c6a70743a7167"
+        }
+      }
+    },
+    {
+      "id": "codec-curvesig/webauthn/cf1966/mut/calldata/ad_len/below_min",
+      "op": "codec.curveSig",
+      "calldata": "0x246ed2a0855413c4d9d01aa47da843ba225c137a0483dbf9f0c3aad0a0c1d659ce5d4974745207ae2c717a63796b73773a652c227679636b7162746d6e2c3a6170226e706f6563756d74796b627579656a3a6b6a2c6273687473666866687361616b677074632270796f65776b6b69686a67226663757a776878736b636b6563626b6a706c656f656a63666d626822636166796c6a6e7a6f697a7a6776633a6d66626974636779726c6b6879766c6e7671702c747871716b64787062676f716468797a736e77636d68616667636c636d2c6b72717261227676716d6b3a6366613a68666e67746661657a7968726a6c776a78726a7569617164677770756d6e7664616566626c61647970666a646774773a7873733a612c786971626b756f6c7a776e69706b6b22797278756f622c6a763a2c6a716a63692c7663676b6f3a6673776b7177616f6866666a63693a653a62766274226466656b716464716c69782261736576766568646c64687a6368677a743a78653a6e7873716f617178716667713a6871687075627469776167727364756c6e7563757761612c6c7772696b7875626d6a7a737861633a617678653a7771747871722c776a6d226a7a6378766f746f70677176733a71787571676a67227578687972693a63767366757570636e686c69627669676e7461786b6777626877677a6c6667666b223a79696b646e6b706b7868657a76612c797a64676f72753a66656472756670707122716e6e746722756878633a6b697671636e626173726879617867786d7a7668742c76636c766d6d656a717662686e7876612c64706c626464737264667a6d7263726b6c6875786e69656a3a66716375636c6d746d6e707071697a766d692262636c66757467737376616e69696763713a6c797170756a3a7364756e756d70797366726e79617069716d2c64686563716b6c6661636f7067656d6e76656b3a64627a6764726f6676627822747372772c6b6d64656b74737622672c79706d62646d73646c6e64767574722c6c69646362677068686178656867736d64226364636a68757166756a64713a637166222c6664222c6a6673646a72646376666a616a70673a616c6971696b6e626c3a73676371776f77626a2c6b72727479676c78666871776e6179626d22616878643a22227663616170736c77776a67746b6c63226a6d6b7078617a6a646270636b6a796d69622c716c6b73667262706c786565776265726f733a706a2274636c6c7065637574633a6c6579776962766c6c786b63226962656f7670637a686f646965676a77227a677322626b6266716c672c7270736e7077716d2c73706b75637677226e79686e3a7277616a71776a6d6a6c783a6a6778746464716b79676c6c6a71796d63222c6377617562682c6b6367786c622268636e65666c726a6a757772726676787077736a6f6d766f666868766679727666616d7177676e6d6972742c706b6570706765626e226f716a6c646b61642c66617065616c22637562746f757867616c6f6265647270702c76746f77756676626e3a7362766e6f68666167626a2222782c676961666177617774736f737a762c66227874617677757265706822657476797776676e772c7675676e6563726366746b6c6a6f6875636567793a6d63716a68626e786c6963676d6b756d766f78696269666c6578617a71726e656a7922796665676d66687a786e666379777a683a222c6a71796f69622c733a776271726167666f626264696b726b22746469626d65616b75736a62646c6473657a6b7579697863796b63746c6d616c74636d776f726c6c696e716d3a717668696374746564666b746f64766a7578776a636278643a717172646477686b6a6b772c797579226a63763a737779767077752c62672275767a6e797763782c3a746e6b797477767674686f6967743a66706c66746f6468713a2270736a682c682265616c7077736e6a61717872626e72656d6a6a7874736b6c6f64646f717876796976223a652c656171746f6c3a776673627a6f3a70756b7a612c786c6f636b786e2c7364626f643a2c67757577776f64707573716c77756764687073703a6967776479626a667a6a7275782c65706c796f6b626368657162626d63736678656962716e6a6f687067617074797570227722763a737861706268686264626e6d7965786c6566766c78652274716a22672c666d6c2c716c73756261646b6f666822716f6d6c68786369702c637a68786776677864766a64797168776c636b793a72676b75643a6d78786471743a7a767375782c6e2c6772716f6161222c68792c746d6a6a6b6f7a796171647173706b68726d6f627662717070676c78716a667373656f7a77766874687178647665733a62692c74666c6a766c776d7a6a6e7776666e3a2c6e6267666467676f7a2271727872726b227164723a75677661652c2c773a226974666a7a61226e2c62776b6c6978746b6461732c7777226b786b737379737977746c6a6e2265696572653a6c6868666371756d727279646778627068657968737475756d63757a6276626e77713a6822697a6c7561657a707972697579776472746e777067786e7262783a7465676b69666976632271727064766163646a6c646274686d72706875227772686c716d7067696a7876766d6b626675796469796e692c737668726c7a6c77727a6a6f726e69226c656e7a6775616c7a696e6174636a666b6671706969747869726e6869656b686e3a22766c77616467706b6f617368777a7667726c6a70743a7167b1a7c46910a0ff5731627a7c4f18c800b319e379554a5c68c14fbf9f5c312212bb81a57bb594d018da76da756a2ae07de9a0235b9e82c677cdbe9be62ed82775",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-curvesig/webauthn/cf1966/mut/calldata/cf_len/plus1",
+      "op": "codec.curveSig",
+      "calldata": "0x256ed2a0855413c4d9d01aa47da843ba225c137a0483dbf9f0c3aad0a0c1d659ce5d4974745207af2c717a63796b73773a652c227679636b7162746d6e2c3a6170226e706f6563756d74796b627579656a3a6b6a2c6273687473666866687361616b677074632270796f65776b6b69686a67226663757a776878736b636b6563626b6a706c656f656a63666d626822636166796c6a6e7a6f697a7a6776633a6d66626974636779726c6b6879766c6e7671702c747871716b64787062676f716468797a736e77636d68616667636c636d2c6b72717261227676716d6b3a6366613a68666e67746661657a7968726a6c776a78726a7569617164677770756d6e7664616566626c61647970666a646774773a7873733a612c786971626b756f6c7a776e69706b6b22797278756f622c6a763a2c6a716a63692c7663676b6f3a6673776b7177616f6866666a63693a653a62766274226466656b716464716c69782261736576766568646c64687a6368677a743a78653a6e7873716f617178716667713a6871687075627469776167727364756c6e7563757761612c6c7772696b7875626d6a7a737861633a617678653a7771747871722c776a6d226a7a6378766f746f70677176733a71787571676a67227578687972693a63767366757570636e686c69627669676e7461786b6777626877677a6c6667666b223a79696b646e6b706b7868657a76612c797a64676f72753a66656472756670707122716e6e746722756878633a6b697671636e626173726879617867786d7a7668742c76636c766d6d656a717662686e7876612c64706c626464737264667a6d7263726b6c6875786e69656a3a66716375636c6d746d6e707071697a766d692262636c66757467737376616e69696763713a6c797170756a3a7364756e756d70797366726e79617069716d2c64686563716b6c6661636f7067656d6e76656b3a64627a6764726f6676627822747372772c6b6d64656b74737622672c79706d62646d73646c6e64767574722c6c69646362677068686178656867736d64226364636a68757166756a64713a637166222c6664222c6a6673646a72646376666a616a70673a616c6971696b6e626c3a73676371776f77626a2c6b72727479676c78666871776e6179626d22616878643a22227663616170736c77776a67746b6c63226a6d6b7078617a6a646270636b6a796d69622c716c6b73667262706c786565776265726f733a706a2274636c6c7065637574633a6c6579776962766c6c786b63226962656f7670637a686f646965676a77227a677322626b6266716c672c7270736e7077716d2c73706b75637677226e79686e3a7277616a71776a6d6a6c783a6a6778746464716b79676c6c6a71796d63222c6377617562682c6b6367786c622268636e65666c726a6a757772726676787077736a6f6d766f666868766679727666616d7177676e6d6972742c706b6570706765626e226f716a6c646b61642c66617065616c22637562746f757867616c6f6265647270702c76746f77756676626e3a7362766e6f68666167626a2222782c676961666177617774736f737a762c66227874617677757265706822657476797776676e772c7675676e6563726366746b6c6a6f6875636567793a6d63716a68626e786c6963676d6b756d766f78696269666c6578617a71726e656a7922796665676d66687a786e666379777a683a222c6a71796f69622c733a776271726167666f626264696b726b22746469626d65616b75736a62646c6473657a6b7579697863796b63746c6d616c74636d776f726c6c696e716d3a717668696374746564666b746f64766a7578776a636278643a717172646477686b6a6b772c797579226a63763a737779767077752c62672275767a6e797763782c3a746e6b797477767674686f6967743a66706c66746f6468713a2270736a682c682265616c7077736e6a61717872626e72656d6a6a7874736b6c6f64646f717876796976223a652c656171746f6c3a776673627a6f3a70756b7a612c786c6f636b786e2c7364626f643a2c67757577776f64707573716c77756764687073703a6967776479626a667a6a7275782c65706c796f6b626368657162626d63736678656962716e6a6f687067617074797570227722763a737861706268686264626e6d7965786c6566766c78652274716a22672c666d6c2c716c73756261646b6f666822716f6d6c68786369702c637a68786776677864766a64797168776c636b793a72676b75643a6d78786471743a7a767375782c6e2c6772716f6161222c68792c746d6a6a6b6f7a796171647173706b68726d6f627662717070676c78716a667373656f7a77766874687178647665733a62692c74666c6a766c776d7a6a6e7776666e3a2c6e6267666467676f7a2271727872726b227164723a75677661652c2c773a226974666a7a61226e2c62776b6c6978746b6461732c7777226b786b737379737977746c6a6e2265696572653a6c6868666371756d727279646778627068657968737475756d63757a6276626e77713a6822697a6c7561657a707972697579776472746e777067786e7262783a7465676b69666976632271727064766163646a6c646274686d72706875227772686c716d7067696a7876766d6b626675796469796e692c737668726c7a6c77727a6a6f726e69226c656e7a6775616c7a696e6174636a666b6671706969747869726e6869656b686e3a22766c77616467706b6f617368777a7667726c6a70743a7167b1a7c46910a0ff5731627a7c4f18c800b319e379554a5c68c14fbf9f5c312212bb81a57bb594d018da76da756a2ae07de9a0235b9e82c677cdbe9be62ed82775",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-curvesig/kind1/read-as-other-kinds",
+      "op": "codec.curveSig",
+      "calldata": "0x3340d9eda60be6e38140e610f358b60b3bf5d745856acd136fc2490c5bc3b9ba7b5113cbabeed30b22d83dbd3cc5ae4f6416026b695b3d181bb5497e68de3d82",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x1"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x40",
+        "value": {
+          "kind": "0x1",
+          "word0": "0x3340d9eda60be6e38140e610f358b60b3bf5d745856acd136fc2490c5bc3b9ba",
+          "word1": "0x7b5113cbabeed30b22d83dbd3cc5ae4f6416026b695b3d181bb5497e68de3d82",
+          "authenticatorData": "0x",
+          "clientDataFields": "0x"
+        }
+      }
+    },
+    {
+      "id": "codec-curvesig/kind1/read-as-other-kinds/mut/pre/kind/kind2",
+      "op": "codec.curveSig",
+      "calldata": "0x3340d9eda60be6e38140e610f358b60b3bf5d745856acd136fc2490c5bc3b9ba7b5113cbabeed30b22d83dbd3cc5ae4f6416026b695b3d181bb5497e68de3d82",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-curvesig/kind1/read-as-other-kinds/mut/pre/kind/kind3",
+      "op": "codec.curveSig",
+      "calldata": "0x3340d9eda60be6e38140e610f358b60b3bf5d745856acd136fc2490c5bc3b9ba7b5113cbabeed30b22d83dbd3cc5ae4f6416026b695b3d181bb5497e68de3d82",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x3"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x40",
+        "value": {
+          "kind": "0x3",
+          "word0": "0x3340d9eda60be6e38140e610f358b60b3bf5d745856acd136fc2490c5bc3b9ba",
+          "word1": "0x7b5113cbabeed30b22d83dbd3cc5ae4f6416026b695b3d181bb5497e68de3d82",
+          "authenticatorData": "0x",
+          "clientDataFields": "0x"
+        }
+      }
+    },
+    {
+      "id": "codec-curvesig/kind1/read-as-other-kinds/mut/pre/kind/kind4",
+      "op": "codec.curveSig",
+      "calldata": "0x3340d9eda60be6e38140e610f358b60b3bf5d745856acd136fc2490c5bc3b9ba7b5113cbabeed30b22d83dbd3cc5ae4f6416026b695b3d181bb5497e68de3d82",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x4"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x40",
+        "value": {
+          "kind": "0x4",
+          "word0": "0x3340d9eda60be6e38140e610f358b60b3bf5d745856acd136fc2490c5bc3b9ba",
+          "word1": "0x7b5113cbabeed30b22d83dbd3cc5ae4f6416026b695b3d181bb5497e68de3d82",
+          "authenticatorData": "0x",
+          "clientDataFields": "0x"
+        }
+      }
+    },
+    {
+      "id": "codec-curvesig/kind2/offset",
+      "op": "codec.curveSig",
+      "calldata": "0x71253fcb54ffa0a3bf5b78c1961ac938f3b18f4510666bf99f314543c866296906908022421229966bfa7b1b6f4416dc00ce414a7c99c42f0fecda595114aad36b623a7ab7a2877eb7c9048d9a3c3b4450201ee627f1b1dac30328f2d487a935f6cb6036994fd480f043961a37b942f5066a6b247bbe11ff1c20cf5cd56a43e616afc19a75a1a227788f0913ecfa1a00ad4601d606aa9e288e23cc1536476a378f9ec267d4c879c528587b76894cad5a269954265c76e53415725f0862c91fbd74b4a0b50b4888af298d68402202ae94b426dfea11f249b16b5c0bbe84a37f67ba194b29ad190510b59c20200f608ab20c0f8e5a51e641df06dd3277956b8da3db58e4235000226b756362727977686e6667662c767a61737875762c616f736a632c79696b76773a3a4379771f91ecc165096763a2934d6d6e695812bcec3c602387fcc05e6e0e9950be9a1edd45768c13bc0aefaeff013fbae8ea79768cc0c47e569752fc96a7981c07",
+      "pre": {
+        "offset": "0x5",
+        "kind": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x169",
+        "value": {
+          "kind": "0x2",
+          "word0": "0x4379771f91ecc165096763a2934d6d6e695812bcec3c602387fcc05e6e0e9950",
+          "word1": "0xbe9a1edd45768c13bc0aefaeff013fbae8ea79768cc0c47e569752fc96a7981c",
+          "authenticatorData": "0xa0a3bf5b78c1961ac938f3b18f4510666bf99f314543c866296906908022421229966bfa7b1b6f4416dc00ce414a7c99c42f0fecda595114aad36b623a7ab7a2877eb7c9048d9a3c3b4450201ee627f1b1dac30328f2d487a935f6cb6036994fd480f043961a37b942f5066a6b247bbe11ff1c20cf5cd56a43e616afc19a75a1a227788f0913ecfa1a00ad4601d606aa9e288e23cc1536476a378f9ec267d4c879c528587b76894cad5a269954265c76e53415725f0862c91fbd74b4a0b50b4888af298d68402202ae94b426dfea11f249b16b5c0bbe84a37f67ba194b29ad190510b59c20200f608ab20c0f8e5a51e641df06dd3277956b8da3db58e42350",
+          "clientDataFields": "0x6b756362727977686e6667662c767a61737875762c616f736a632c79696b76773a3a"
+        }
+      }
+    },
+    {
+      "id": "codec-curvesig/kind3/short",
+      "op": "codec.curveSig",
+      "calldata": "0x000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x3"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-curvesig/webauthn/cf-past-end",
+      "op": "codec.curveSig",
+      "calldata": "0x250000000000000000000000000000000000000000000000000000000000000000000000000007ae00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "pre": {
+        "offset": "0x0",
+        "kind": "0x2"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    }
+  ]
+}

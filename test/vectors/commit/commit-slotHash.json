@@ -1,0 +1,787 @@
+{
+  "format": "glaux.vectors/1",
+  "op": "commit.slotHash",
+  "seed": "0x80af63cbb0c0aaff",
+  "vectors": [
+    {
+      "id": "commit-slothash/kind1/zero",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x1",
+        "key": "0x00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xc07a1e8b7e0057673fdc2affe190d8a960c5fe615663f27b7ce84f3d93ef92a6"
+      }
+    },
+    {
+      "id": "commit-slothash/kind1/zero/mut/pre/kind",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x2",
+        "key": "0x00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xb725f85eef4a0529eb196a4e20a12653bbd905f6228c68c6f9bc9ec72350d1ab"
+      }
+    },
+    {
+      "id": "commit-slothash/kind1/zero/mut/pre/key",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x1",
+        "key": "0x00000000000000000000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x6dcc75bb34dd54bbeeaae3687232016729e99fa7a7a693855f2ee0ca2cca8be0"
+      }
+    },
+    {
+      "id": "commit-slothash/kind1/ones",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x1",
+        "key": "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x629dc8c5909c20831a9c6d1861b31d9284f41c67c8162400a591166d4d44d342"
+      }
+    },
+    {
+      "id": "commit-slothash/kind1/ones/mut/pre/kind",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x2",
+        "key": "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xcbfa5b28cfe1582afbda182ca0a1641a2ab4b5241f248882a20b6f46ed3565b5"
+      }
+    },
+    {
+      "id": "commit-slothash/kind1/ones/mut/pre/key",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x1",
+        "key": "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffbfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x70f9d6a6f963d09cdc73dd2765a41bad99c25c99ebfcb0335b9fb14f2fac8776"
+      }
+    },
+    {
+      "id": "commit-slothash/kind1/real",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x1",
+        "key": "0x40f67790589065fcd04dabb71e6e39e77111c7dd4a57ac760cb46dc74b03e0dad42dada7c31d2f690943a7cabbe3cf36ccd05c67fa62843cea0828318c3b8e9d"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xc7fcebf2563125970fbf2faee3cef83547f026ad9762438b69f9b99ad28ceb30"
+      }
+    },
+    {
+      "id": "commit-slothash/kind1/real/mut/pre/kind",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x2",
+        "key": "0x40f67790589065fcd04dabb71e6e39e77111c7dd4a57ac760cb46dc74b03e0dad42dada7c31d2f690943a7cabbe3cf36ccd05c67fa62843cea0828318c3b8e9d"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xea1b32a11300345593626260474bc04e257e7087fd81e2f6576bf66c48f2efe1"
+      }
+    },
+    {
+      "id": "commit-slothash/kind1/real/mut/pre/key",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x1",
+        "key": "0x40f67790589065fcd04dabb71e6e39e77111c7dd4a57ac760cb46dc74b03e0fad42dada7c31d2f690943a7cabbe3cf36ccd05c67fa62843cea0828318c3b8e9d"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xe42a5f7067e78af3cc18dbb28c235a6b713e7f0ae22323757937f5c6877d0492"
+      }
+    },
+    {
+      "id": "commit-slothash/kind1/random-0",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x1",
+        "key": "0x22d2df68ae1aca08a9a81f20645adb7536edf26d4101865427a34d290530b4fb0256cbcfcb71a637af9df11687764e0449329337c759045d172a1bcb00f54ab4"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xb6ee0c784f4ef64fd9307bc74ab325241fee2ddc08882094b6f6f2ecb91322ff"
+      }
+    },
+    {
+      "id": "commit-slothash/kind1/random-0/mut/pre/kind",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x2",
+        "key": "0x22d2df68ae1aca08a9a81f20645adb7536edf26d4101865427a34d290530b4fb0256cbcfcb71a637af9df11687764e0449329337c759045d172a1bcb00f54ab4"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xf8548191160d564966e8b6d3a19a5028ab0b51a1f001eb8dd0b058af908a8fa7"
+      }
+    },
+    {
+      "id": "commit-slothash/kind1/random-0/mut/pre/key",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x1",
+        "key": "0x22d2df68ae1aca08a9a81f20645adb7536edf26d4101865427a34d290530b4fb0256cbcf4b71a637af9df11687764e0449329337c759045d172a1bcb00f54ab4"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x7e47fde204be15883ec9aaec64921857c25a6de7175127f212046d257816a289"
+      }
+    },
+    {
+      "id": "commit-slothash/kind1/random-1",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x1",
+        "key": "0x4e203fb83c6d66e3d6654de4236c02681c644ed195ff4b03dfd0633861c58568dab887c973d608cbbd83f4daa925e7d0d3aeeab9ed4e49156506f18db4089710"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xdc176c1392e079a05188a8f80c3c6978105f3479d5c24b96a4b1be213ca0c7a2"
+      }
+    },
+    {
+      "id": "commit-slothash/kind1/random-1/mut/pre/kind",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x2",
+        "key": "0x4e203fb83c6d66e3d6654de4236c02681c644ed195ff4b03dfd0633861c58568dab887c973d608cbbd83f4daa925e7d0d3aeeab9ed4e49156506f18db4089710"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xe6039e7643746eb703c88ac7eaf19b539ac4987d2a19894989cef7ca64be644d"
+      }
+    },
+    {
+      "id": "commit-slothash/kind1/random-1/mut/pre/key",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x1",
+        "key": "0x4e203fb83c6d66e3d6654de4236c02681c644ed195ff4b03dfd0633861c58568dab887c973d608cbbd8374daa925e7d0d3aeeab9ed4e49156506f18db4089710"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xe0a2ee015b3e5cf6887a603774b1be06d59000b61e6b40929bbe7b2455144a7e"
+      }
+    },
+    {
+      "id": "commit-slothash/kind2/zero",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x2",
+        "key": "0x00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xb725f85eef4a0529eb196a4e20a12653bbd905f6228c68c6f9bc9ec72350d1ab"
+      }
+    },
+    {
+      "id": "commit-slothash/kind2/zero/mut/pre/kind",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x1",
+        "key": "0x00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xc07a1e8b7e0057673fdc2affe190d8a960c5fe615663f27b7ce84f3d93ef92a6"
+      }
+    },
+    {
+      "id": "commit-slothash/kind2/zero/mut/pre/key",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x2",
+        "key": "0x00000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xb701ebc13a44ca8c34fa8c79b4616326f7cb5f9ffb22c75363d4d0a9ded17c18"
+      }
+    },
+    {
+      "id": "commit-slothash/kind2/ones",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x2",
+        "key": "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xcbfa5b28cfe1582afbda182ca0a1641a2ab4b5241f248882a20b6f46ed3565b5"
+      }
+    },
+    {
+      "id": "commit-slothash/kind2/ones/mut/pre/kind",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x1",
+        "key": "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x629dc8c5909c20831a9c6d1861b31d9284f41c67c8162400a591166d4d44d342"
+      }
+    },
+    {
+      "id": "commit-slothash/kind2/ones/mut/pre/key",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x2",
+        "key": "0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7ffffffffffffffff"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xc340147e82a635b67147cc1dfb53c6cbb49b0272c4f53b88858b304a02e38028"
+      }
+    },
+    {
+      "id": "commit-slothash/kind2/real",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x2",
+        "key": "0x40f67790589065fcd04dabb71e6e39e77111c7dd4a57ac760cb46dc74b03e0dad42dada7c31d2f690943a7cabbe3cf36ccd05c67fa62843cea0828318c3b8e9d"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xea1b32a11300345593626260474bc04e257e7087fd81e2f6576bf66c48f2efe1"
+      }
+    },
+    {
+      "id": "commit-slothash/kind2/real/mut/pre/kind",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x1",
+        "key": "0x40f67790589065fcd04dabb71e6e39e77111c7dd4a57ac760cb46dc74b03e0dad42dada7c31d2f690943a7cabbe3cf36ccd05c67fa62843cea0828318c3b8e9d"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xc7fcebf2563125970fbf2faee3cef83547f026ad9762438b69f9b99ad28ceb30"
+      }
+    },
+    {
+      "id": "commit-slothash/kind2/real/mut/pre/key",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x2",
+        "key": "0x40f67790589065fcd04dabb71e6e39e77111c7dd4a57ac760cb46dc74b03e0dad42dada7c31d2f690943a7cabbe3cf36ccd05c67fa62843cea082831883b8e9d"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x98851e2c5aaa6fb207fc2ad3e96fe8847a596d4506c79c8ebfbd6fc72ae4ad69"
+      }
+    },
+    {
+      "id": "commit-slothash/kind2/random-0",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x2",
+        "key": "0xc30b38ea2c0d3c928bc639c361115ab8f2581a1ec82a01bea2f9f0ceaed05f368aea1af488b3e6cae7fb592adf6400d879bcb6d22b864c29492d6a526d7691be"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xed2f3a95c09d9b846cc7d2e48863e1d712f7fbaead01b2cde3ad7d53c6f6ce28"
+      }
+    },
+    {
+      "id": "commit-slothash/kind2/random-0/mut/pre/kind",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x1",
+        "key": "0xc30b38ea2c0d3c928bc639c361115ab8f2581a1ec82a01bea2f9f0ceaed05f368aea1af488b3e6cae7fb592adf6400d879bcb6d22b864c29492d6a526d7691be"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x6df850b3dd0418c31f7e25649616a7e7fcfe4383a8cf9bd48f4f69f00b3b2de7"
+      }
+    },
+    {
+      "id": "commit-slothash/kind2/random-0/mut/pre/key",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x2",
+        "key": "0xc30b38ea2c0d3c928bd639c361115ab8f2581a1ec82a01bea2f9f0ceaed05f368aea1af488b3e6cae7fb592adf6400d879bcb6d22b864c29492d6a526d7691be"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x31cda4591bcd536a05b9cf8e607270b7b6d1302bc71b773cf8cb88fb33b471b2"
+      }
+    },
+    {
+      "id": "commit-slothash/kind2/random-1",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x2",
+        "key": "0x91c0752c907849f29c2a8bf0c78365f9e8dd7bddac8f082ccb655a3cbd7b5ba30923d99affc3be86bc63bdce84cc88f1810000e2506013f6190fd23c2a95b35a"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x79a40643df5338135c4b87b1f760df062212fa2d61d08d3d7318fd51ef815934"
+      }
+    },
+    {
+      "id": "commit-slothash/kind2/random-1/mut/pre/kind",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x1",
+        "key": "0x91c0752c907849f29c2a8bf0c78365f9e8dd7bddac8f082ccb655a3cbd7b5ba30923d99affc3be86bc63bdce84cc88f1810000e2506013f6190fd23c2a95b35a"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x4af757d824255fd14435462fdbb713e6f03b0ee8a5889c340bf3066080ebb5d8"
+      }
+    },
+    {
+      "id": "commit-slothash/kind2/random-1/mut/pre/key",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x2",
+        "key": "0x95c0752c907849f29c2a8bf0c78365f9e8dd7bddac8f082ccb655a3cbd7b5ba30923d99affc3be86bc63bdce84cc88f1810000e2506013f6190fd23c2a95b35a"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x3711f63bc9ab8ff71c34ff8fbeafb65b94e57d44340a56a9d4e30345c4aa93e1"
+      }
+    },
+    {
+      "id": "commit-slothash/kind3/zero",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x3",
+        "key": "0x0000000000000000000000000000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xc294765099c2b9ea6a60cff738acf1ec86fbdc094887f49e25cd9e4c574e823f"
+      }
+    },
+    {
+      "id": "commit-slothash/kind3/zero/mut/pre/kind",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x4",
+        "key": "0x0000000000000000000000000000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xf8b09378014701b122407e219211c16610e74fb34efa8c97cd2a33e429409366"
+      }
+    },
+    {
+      "id": "commit-slothash/kind3/zero/mut/pre/key",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x3",
+        "key": "0x0000000000000000000000000000000000000002"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xc9556e6885b52bf4e67dc3e825a06de765c6673390c86d928eebb2f14699d6ce"
+      }
+    },
+    {
+      "id": "commit-slothash/kind3/ones",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x3",
+        "key": "0xffffffffffffffffffffffffffffffffffffffff"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x1a8763b4643c7f747f5ccf2790f366f101e5e557e225a6e72817500a7fda04e0"
+      }
+    },
+    {
+      "id": "commit-slothash/kind3/ones/mut/pre/kind",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x4",
+        "key": "0xffffffffffffffffffffffffffffffffffffffff"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x9bc86f97dad739ef4ea2ea71c6eb2ebaff6f28128a477d94f1ed7ed6ed88a3d7"
+      }
+    },
+    {
+      "id": "commit-slothash/kind3/ones/mut/pre/key",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x3",
+        "key": "0xfffffffffffffffffffdffffffffffffffffffff"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xf6a970fdfd1e881bd7e8e8fdcc3bb4204724a1e80ce6a02268c64becbd140738"
+      }
+    },
+    {
+      "id": "commit-slothash/kind3/real",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x3",
+        "key": "0xf73695321ab79d731528e6b98782a96952f3d6b4"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x0b13c3322ff7481e9485f5cbaa4dec95f3296754f4e8e9c2b17cbc07f46379b7"
+      }
+    },
+    {
+      "id": "commit-slothash/kind3/real/mut/pre/kind",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x4",
+        "key": "0xf73695321ab79d731528e6b98782a96952f3d6b4"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x009711aff336d918d420373fb19745597ae1309e316fd685d700b6cb48e6487b"
+      }
+    },
+    {
+      "id": "commit-slothash/kind3/real/mut/pre/key",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x3",
+        "key": "0xf73795321ab79d731528e6b98782a96952f3d6b4"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xd6a4ea05a0b513620f21e305c46d0c444025cb1e85d8edc24584a824b8896a33"
+      }
+    },
+    {
+      "id": "commit-slothash/kind3/random-0",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x3",
+        "key": "0x34344987b8d9a62d4b3176f8d5ae06350c2c43c0"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x730630482455b70d473a3780cee8a140a536b82104c8173024e35bcee21c0169"
+      }
+    },
+    {
+      "id": "commit-slothash/kind3/random-0/mut/pre/kind",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x4",
+        "key": "0x34344987b8d9a62d4b3176f8d5ae06350c2c43c0"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x5d6a9bc75e049439aad593947342ccd5d3d0a60540b70f8781cf49164198ea9c"
+      }
+    },
+    {
+      "id": "commit-slothash/kind3/random-0/mut/pre/key",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x3",
+        "key": "0x34344987b8d9a62d4b3976f8d5ae06350c2c43c0"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x9ab0e5827d67e7489cfc92f8712a1ff5c9cb1a19fe58b4e8791bcb4e08d6a2e9"
+      }
+    },
+    {
+      "id": "commit-slothash/kind3/random-1",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x3",
+        "key": "0x98594a96491932db1bbda22c9fba66660e35bc4a"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xd3c49808cc88b535f32bba7657933e5c1c34e25065fa0565de694bdf7a74aff8"
+      }
+    },
+    {
+      "id": "commit-slothash/kind3/random-1/mut/pre/kind",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x4",
+        "key": "0x98594a96491932db1bbda22c9fba66660e35bc4a"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xe7ac9ef540277f2fb2d8f64028cc6d1f889a9eedc1c4f15b3077e05282d5774c"
+      }
+    },
+    {
+      "id": "commit-slothash/kind3/random-1/mut/pre/key",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x3",
+        "key": "0x99594a96491932db1bbda22c9fba66660e35bc4a"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x1404f7c66965b1b991a7d424595f8a771a224039e24643484a0cf77c5dc8fe1f"
+      }
+    },
+    {
+      "id": "commit-slothash/kind4/zero",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x4",
+        "key": "0x0000000000000000000000000000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xf8b09378014701b122407e219211c16610e74fb34efa8c97cd2a33e429409366"
+      }
+    },
+    {
+      "id": "commit-slothash/kind4/zero/mut/pre/kind",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x3",
+        "key": "0x0000000000000000000000000000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xc294765099c2b9ea6a60cff738acf1ec86fbdc094887f49e25cd9e4c574e823f"
+      }
+    },
+    {
+      "id": "commit-slothash/kind4/zero/mut/pre/key",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x4",
+        "key": "0x0000000000000040000000000000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x7b09ee6d153b4b4afc3314e6b5c39dc9f024c082078d5c580cc1690db8e12772"
+      }
+    },
+    {
+      "id": "commit-slothash/kind4/ones",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x4",
+        "key": "0xffffffffffffffffffffffffffffffffffffffff"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x9bc86f97dad739ef4ea2ea71c6eb2ebaff6f28128a477d94f1ed7ed6ed88a3d7"
+      }
+    },
+    {
+      "id": "commit-slothash/kind4/ones/mut/pre/kind",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x3",
+        "key": "0xffffffffffffffffffffffffffffffffffffffff"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x1a8763b4643c7f747f5ccf2790f366f101e5e557e225a6e72817500a7fda04e0"
+      }
+    },
+    {
+      "id": "commit-slothash/kind4/ones/mut/pre/key",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x4",
+        "key": "0xfffffffffffffffffffffffffffffffff7ffffff"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x4d7d4bc4017520a51aba10f0b54750646a13dcf4b33d49675f9a5d918cda9234"
+      }
+    },
+    {
+      "id": "commit-slothash/kind4/real",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x4",
+        "key": "0xf73695321ab79d731528e6b98782a96952f3d6b4"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x009711aff336d918d420373fb19745597ae1309e316fd685d700b6cb48e6487b"
+      }
+    },
+    {
+      "id": "commit-slothash/kind4/real/mut/pre/kind",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x3",
+        "key": "0xf73695321ab79d731528e6b98782a96952f3d6b4"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x0b13c3322ff7481e9485f5cbaa4dec95f3296754f4e8e9c2b17cbc07f46379b7"
+      }
+    },
+    {
+      "id": "commit-slothash/kind4/real/mut/pre/key",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x4",
+        "key": "0xf73695121ab79d731528e6b98782a96952f3d6b4"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x18122baa3a4219bd8ff7b9ef9e1296bc22d31999cb80f8054cb0b4f7fb08390c"
+      }
+    },
+    {
+      "id": "commit-slothash/kind4/random-0",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x4",
+        "key": "0xd28e3662e5b467ecbc362f10e67802d821c6c791"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x8547843c50d0790e50175dfe5522f8213b24c55769998fe78a2cff67babba192"
+      }
+    },
+    {
+      "id": "commit-slothash/kind4/random-0/mut/pre/kind",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x3",
+        "key": "0xd28e3662e5b467ecbc362f10e67802d821c6c791"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x49085d0c8c6c669184058c166ebdf91e8bf25233cb3e4b33a143e847614d6882"
+      }
+    },
+    {
+      "id": "commit-slothash/kind4/random-0/mut/pre/key",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x4",
+        "key": "0xd28e3662e5b467ecbc362f10e67802d861c6c791"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x3af02aa30bb4b3e59fdbb2347679e1c66690b7766a73587c16bf657d783c69df"
+      }
+    },
+    {
+      "id": "commit-slothash/kind4/random-1",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x4",
+        "key": "0x320342e72dd866883b571ab0e66238924196c0af"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x14d4533c471b95c0cc101187197d6ab99423d46fe570350dbeb91f00cffcad41"
+      }
+    },
+    {
+      "id": "commit-slothash/kind4/random-1/mut/pre/kind",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x3",
+        "key": "0x320342e72dd866883b571ab0e66238924196c0af"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x303802fd9a3440fa2bfcd579861b0d118f12dc3a390c90fdad97d8612b157ef7"
+      }
+    },
+    {
+      "id": "commit-slothash/kind4/random-1/mut/pre/key",
+      "op": "commit.slotHash",
+      "calldata": "0x",
+      "pre": {
+        "kind": "0x4",
+        "key": "0x320342c72dd866883b571ab0e66238924196c0af"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x8299efceca4a83c436571b8e2c72ecc0301a28a5e5e21f149af8050ae5e7d443"
+      }
+    }
+  ]
+}

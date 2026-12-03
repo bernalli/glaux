@@ -1,0 +1,13 @@
+# Lint configuration for the Python tooling in scripts/.
+# The rule set is pinned here so that `ruff check scripts` gives the same result
+# everywhere instead of following the defaults of a newer ruff. The ruff version
+# itself is pinned in scripts/requirements.lock, and the tooling targets
+# Python 3.12 (.python-version).
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+# Pyflakes (F), the pycodestyle errors (E), import sorting (I) and blind
+# `except` (BLE): every handler names the exceptions it expects.
+select = ["E", "F", "I", "BLE"]

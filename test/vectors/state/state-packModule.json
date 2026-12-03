@@ -1,0 +1,280 @@
+{
+  "format": "glaux.vectors/1",
+  "op": "state.packModule",
+  "seed": "0xfd53948511467639",
+  "vectors": [
+    {
+      "id": "state-packmodule/zero",
+      "op": "state.packModule",
+      "calldata": "0x",
+      "pre": {
+        "module": "0x0000000000000000000000000000000000000000",
+        "moduleEpoch": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x0"
+      }
+    },
+    {
+      "id": "state-packmodule/zero/mut/pre/module",
+      "op": "state.packModule",
+      "calldata": "0x",
+      "pre": {
+        "module": "0x0000000000000000000000000010000000000000",
+        "moduleEpoch": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x10000000000000"
+      }
+    },
+    {
+      "id": "state-packmodule/zero/mut/pre/module_epoch",
+      "op": "state.packModule",
+      "calldata": "0x",
+      "pre": {
+        "module": "0x0000000000000000000000000000000000000000",
+        "moduleEpoch": "0x1"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x10000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "id": "state-packmodule/zero/epoch-max",
+      "op": "state.packModule",
+      "calldata": "0x",
+      "pre": {
+        "module": "0x0000000000000000000000000000000000000000",
+        "moduleEpoch": "0xffffffff"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xffffffff0000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "id": "state-packmodule/zero/epoch-max/mut/pre/module",
+      "op": "state.packModule",
+      "calldata": "0x",
+      "pre": {
+        "module": "0x0000000000000200000000000000000000000000",
+        "moduleEpoch": "0xffffffff"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xffffffff0000000000000200000000000000000000000000"
+      }
+    },
+    {
+      "id": "state-packmodule/zero/epoch-max/mut/pre/module_epoch",
+      "op": "state.packModule",
+      "calldata": "0x",
+      "pre": {
+        "module": "0x0000000000000000000000000000000000000000",
+        "moduleEpoch": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x0"
+      }
+    },
+    {
+      "id": "state-packmodule/ones",
+      "op": "state.packModule",
+      "calldata": "0x",
+      "pre": {
+        "module": "0xffffffffffffffffffffffffffffffffffffffff",
+        "moduleEpoch": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xffffffffffffffffffffffffffffffffffffffff"
+      }
+    },
+    {
+      "id": "state-packmodule/ones/mut/pre/module",
+      "op": "state.packModule",
+      "calldata": "0x",
+      "pre": {
+        "module": "0xffffffffffffffffffffffefffffffffffffffff",
+        "moduleEpoch": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xffffffffffffffffffffffefffffffffffffffff"
+      }
+    },
+    {
+      "id": "state-packmodule/ones/mut/pre/module_epoch",
+      "op": "state.packModule",
+      "calldata": "0x",
+      "pre": {
+        "module": "0xffffffffffffffffffffffffffffffffffffffff",
+        "moduleEpoch": "0x1"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x1ffffffffffffffffffffffffffffffffffffffff"
+      }
+    },
+    {
+      "id": "state-packmodule/ones/epoch-max",
+      "op": "state.packModule",
+      "calldata": "0x",
+      "pre": {
+        "module": "0xffffffffffffffffffffffffffffffffffffffff",
+        "moduleEpoch": "0xffffffff"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xffffffffffffffffffffffffffffffffffffffffffffffff"
+      }
+    },
+    {
+      "id": "state-packmodule/ones/epoch-max/mut/pre/module",
+      "op": "state.packModule",
+      "calldata": "0x",
+      "pre": {
+        "module": "0xfffffffffffffffffffffffffffffffffffff7ff",
+        "moduleEpoch": "0xffffffff"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xfffffffffffffffffffffffffffffffffffffffffffff7ff"
+      }
+    },
+    {
+      "id": "state-packmodule/ones/epoch-max/mut/pre/module_epoch",
+      "op": "state.packModule",
+      "calldata": "0x",
+      "pre": {
+        "module": "0xffffffffffffffffffffffffffffffffffffffff",
+        "moduleEpoch": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xffffffffffffffffffffffffffffffffffffffff"
+      }
+    },
+    {
+      "id": "state-packmodule/random-0",
+      "op": "state.packModule",
+      "calldata": "0x",
+      "pre": {
+        "module": "0x70f39aafdb4254bad056d73651ed5d85926d0526",
+        "moduleEpoch": "0x442b196a"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x442b196a70f39aafdb4254bad056d73651ed5d85926d0526"
+      }
+    },
+    {
+      "id": "state-packmodule/random-0/mut/pre/module",
+      "op": "state.packModule",
+      "calldata": "0x",
+      "pre": {
+        "module": "0x70739aafdb4254bad056d73651ed5d85926d0526",
+        "moduleEpoch": "0x442b196a"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x442b196a70739aafdb4254bad056d73651ed5d85926d0526"
+      }
+    },
+    {
+      "id": "state-packmodule/random-0/mut/pre/module_epoch",
+      "op": "state.packModule",
+      "calldata": "0x",
+      "pre": {
+        "module": "0x70f39aafdb4254bad056d73651ed5d85926d0526",
+        "moduleEpoch": "0x442b196b"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x442b196b70f39aafdb4254bad056d73651ed5d85926d0526"
+      }
+    },
+    {
+      "id": "state-packmodule/random-1",
+      "op": "state.packModule",
+      "calldata": "0x",
+      "pre": {
+        "module": "0x70ad38a754c71ccff9228a938e3a8e6952a46823",
+        "moduleEpoch": "0xfc4997b9"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xfc4997b970ad38a754c71ccff9228a938e3a8e6952a46823"
+      }
+    },
+    {
+      "id": "state-packmodule/random-1/mut/pre/module",
+      "op": "state.packModule",
+      "calldata": "0x",
+      "pre": {
+        "module": "0x70ad38a754c71ccff9228a938c3a8e6952a46823",
+        "moduleEpoch": "0xfc4997b9"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xfc4997b970ad38a754c71ccff9228a938c3a8e6952a46823"
+      }
+    },
+    {
+      "id": "state-packmodule/random-1/mut/pre/module_epoch",
+      "op": "state.packModule",
+      "calldata": "0x",
+      "pre": {
+        "module": "0x70ad38a754c71ccff9228a938e3a8e6952a46823",
+        "moduleEpoch": "0xfc4997ba"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xfc4997ba70ad38a754c71ccff9228a938e3a8e6952a46823"
+      }
+    },
+    {
+      "id": "state-packmodule/random-2",
+      "op": "state.packModule",
+      "calldata": "0x",
+      "pre": {
+        "module": "0x253008b48ad34164b499a67016733968caf4f8c2",
+        "moduleEpoch": "0xecdaab2d"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xecdaab2d253008b48ad34164b499a67016733968caf4f8c2"
+      }
+    },
+    {
+      "id": "state-packmodule/random-2/mut/pre/module",
+      "op": "state.packModule",
+      "calldata": "0x",
+      "pre": {
+        "module": "0x253008b48ad34164b499a67016733968cbf4f8c2",
+        "moduleEpoch": "0xecdaab2d"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xecdaab2d253008b48ad34164b499a67016733968cbf4f8c2"
+      }
+    },
+    {
+      "id": "state-packmodule/random-2/mut/pre/module_epoch",
+      "op": "state.packModule",
+      "calldata": "0x",
+      "pre": {
+        "module": "0x253008b48ad34164b499a67016733968caf4f8c2",
+        "moduleEpoch": "0xecdaab2e"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xecdaab2e253008b48ad34164b499a67016733968caf4f8c2"
+      }
+    }
+  ]
+}

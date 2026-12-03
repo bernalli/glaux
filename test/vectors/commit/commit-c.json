@@ -1,0 +1,562 @@
+{
+  "format": "glaux.vectors/1",
+  "op": "commit.c",
+  "seed": "0xa5408c61dc775ff2",
+  "vectors": [
+    {
+      "id": "commit-c/n3/zero",
+      "op": "commit.c",
+      "calldata": "0x",
+      "pre": {
+        "n": "0x3",
+        "slotHashes": [
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000"
+        ],
+        "x": "0x0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x905cf9d02dad98148248b1d9900b31e0aed35517ce93ca192d1bab6bd9c625bd"
+      }
+    },
+    {
+      "id": "commit-c/n3/zero/mut/pre/slot_hashes/0",
+      "op": "commit.c",
+      "calldata": "0x",
+      "pre": {
+        "n": "0x3",
+        "slotHashes": [
+          "0x0000000000000000000001000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000"
+        ],
+        "x": "0x0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xb4dc632494f841608ec496d53b81c759287f828973e4d5837606cbe8d5e11b73"
+      }
+    },
+    {
+      "id": "commit-c/n3/zero/mut/pre/x",
+      "op": "commit.c",
+      "calldata": "0x",
+      "pre": {
+        "n": "0x3",
+        "slotHashes": [
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000"
+        ],
+        "x": "0x0000000000000000000000000000000000000100000000000000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x33ee8738be03d72c138db4ada1b3551c997e98caf226e346d4f754fb7067540b"
+      }
+    },
+    {
+      "id": "commit-c/n3/random-0",
+      "op": "commit.c",
+      "calldata": "0x",
+      "pre": {
+        "n": "0x3",
+        "slotHashes": [
+          "0xd3b2fa5f3ec3d7e6c78f0331d537aa84e760a610879881d98479ae99216eb38f",
+          "0xed60ff31fc909c05654dfcdb1cbccd3c6abe55f62dc1677aacae7081af31cd94",
+          "0xcff2c995015bc5c3d8bc63d54a3919a7b6a4cca0ff854a0411574b7e323f043a"
+        ],
+        "x": "0x8f4f6cf83f0e406cc255c1eed4a41171022096d03374663ae9860dbf22a549ca"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xe0f404323be229fd1542b420d9b4e1e2cd682790c913db5d9753c56281db8783"
+      }
+    },
+    {
+      "id": "commit-c/n3/random-0/mut/pre/slot_hashes/0",
+      "op": "commit.c",
+      "calldata": "0x",
+      "pre": {
+        "n": "0x3",
+        "slotHashes": [
+          "0xd3b2fa5f3ec3d7e6c78f0331d537aa84e360a610879881d98479ae99216eb38f",
+          "0xed60ff31fc909c05654dfcdb1cbccd3c6abe55f62dc1677aacae7081af31cd94",
+          "0xcff2c995015bc5c3d8bc63d54a3919a7b6a4cca0ff854a0411574b7e323f043a"
+        ],
+        "x": "0x8f4f6cf83f0e406cc255c1eed4a41171022096d03374663ae9860dbf22a549ca"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x860e2ca1ed435d1e9c6c74deb6498c5b42b6ba53b1925e17f4c645f6f38bfeff"
+      }
+    },
+    {
+      "id": "commit-c/n3/random-0/mut/pre/x",
+      "op": "commit.c",
+      "calldata": "0x",
+      "pre": {
+        "n": "0x3",
+        "slotHashes": [
+          "0xd3b2fa5f3ec3d7e6c78f0331d537aa84e760a610879881d98479ae99216eb38f",
+          "0xed60ff31fc909c05654dfcdb1cbccd3c6abe55f62dc1677aacae7081af31cd94",
+          "0xcff2c995015bc5c3d8bc63d54a3919a7b6a4cca0ff854a0411574b7e323f043a"
+        ],
+        "x": "0x8f4f6cf93f0e406cc255c1eed4a41171022096d03374663ae9860dbf22a549ca"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xe3d378e86bb23bd94fde481d5c0c00446466afd4dbcca8eceb655ae5060f51db"
+      }
+    },
+    {
+      "id": "commit-c/n3/random-1",
+      "op": "commit.c",
+      "calldata": "0x",
+      "pre": {
+        "n": "0x3",
+        "slotHashes": [
+          "0xdd9dbdbd04ddbf4949196d5c9432278d59b1d1fc8dd60cd05eafef73d1d9c3c3",
+          "0xe2ae0884da1e911708a572e6886160238f0014a52e943776042f16920d061e74",
+          "0x3a24bc385c3c0e595ede12db41d93c8dd1b86578676933e8f3de4e87d8ef8746"
+        ],
+        "x": "0x273a5f84502f0a9fc09d0e5182095803f062cefa98a88b544bef9baf263ff74f"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x1b943a0935e697d3ce3698f60ec3acf2cbb9a1ed56a7fadc381a9684b913c11b"
+      }
+    },
+    {
+      "id": "commit-c/n3/random-1/mut/pre/slot_hashes/0",
+      "op": "commit.c",
+      "calldata": "0x",
+      "pre": {
+        "n": "0x3",
+        "slotHashes": [
+          "0xdd9dbdbd04ddbf4949196d5c9432278d59b1d1f88dd60cd05eafef73d1d9c3c3",
+          "0xe2ae0884da1e911708a572e6886160238f0014a52e943776042f16920d061e74",
+          "0x3a24bc385c3c0e595ede12db41d93c8dd1b86578676933e8f3de4e87d8ef8746"
+        ],
+        "x": "0x273a5f84502f0a9fc09d0e5182095803f062cefa98a88b544bef9baf263ff74f"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x90cc1456f303245cbc8d004d3f2101b4ed46c856645c17f934acfedf8dda02b7"
+      }
+    },
+    {
+      "id": "commit-c/n3/random-1/mut/pre/x",
+      "op": "commit.c",
+      "calldata": "0x",
+      "pre": {
+        "n": "0x3",
+        "slotHashes": [
+          "0xdd9dbdbd04ddbf4949196d5c9432278d59b1d1fc8dd60cd05eafef73d1d9c3c3",
+          "0xe2ae0884da1e911708a572e6886160238f0014a52e943776042f16920d061e74",
+          "0x3a24bc385c3c0e595ede12db41d93c8dd1b86578676933e8f3de4e87d8ef8746"
+        ],
+        "x": "0x273a5f84502f0a9dc09d0e5182095803f062cefa98a88b544bef9baf263ff74f"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xd500428fe0827b76467b78628bc6c8a9acea5497f4d154651123d1cad33e0101"
+      }
+    },
+    {
+      "id": "commit-c/n3/random-2",
+      "op": "commit.c",
+      "calldata": "0x",
+      "pre": {
+        "n": "0x3",
+        "slotHashes": [
+          "0xd7ba54b0e85aa6fee4c517c8b30a3a6a0d5dfc5d9d09f4beecabca3713ff5bbf",
+          "0xf1af09eb0140ecc0f20c63ef096eb4566bdbd06db4d154e87fb7cc3b08015b2c",
+          "0x68638c5c8cf546af7dd71ac912bfca145c997ec6005e1d34f7921e33dea4c8db"
+        ],
+        "x": "0x01d3eab658c688609a11136d3e52850e7ff8fe1782b6daf535a3c27ef4e11f43"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x546208c99ea0a0395691ca118cbe1741467299f5d6cb8874cdd618e5e9bb4f04"
+      }
+    },
+    {
+      "id": "commit-c/n3/random-2/mut/pre/slot_hashes/1",
+      "op": "commit.c",
+      "calldata": "0x",
+      "pre": {
+        "n": "0x3",
+        "slotHashes": [
+          "0xd7ba54b0e85aa6fee4c517c8b30a3a6a0d5dfc5d9d09f4beecabca3713ff5bbf",
+          "0xf1ae09eb0140ecc0f20c63ef096eb4566bdbd06db4d154e87fb7cc3b08015b2c",
+          "0x68638c5c8cf546af7dd71ac912bfca145c997ec6005e1d34f7921e33dea4c8db"
+        ],
+        "x": "0x01d3eab658c688609a11136d3e52850e7ff8fe1782b6daf535a3c27ef4e11f43"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xf9257de2c538afba7e6d8c29c58934207a3689e3f6e52780fc5e097f15d84b59"
+      }
+    },
+    {
+      "id": "commit-c/n3/random-2/mut/pre/x",
+      "op": "commit.c",
+      "calldata": "0x",
+      "pre": {
+        "n": "0x3",
+        "slotHashes": [
+          "0xd7ba54b0e85aa6fee4c517c8b30a3a6a0d5dfc5d9d09f4beecabca3713ff5bbf",
+          "0xf1af09eb0140ecc0f20c63ef096eb4566bdbd06db4d154e87fb7cc3b08015b2c",
+          "0x68638c5c8cf546af7dd71ac912bfca145c997ec6005e1d34f7921e33dea4c8db"
+        ],
+        "x": "0x01d3eab658c688609a11136d3e52850e7ff8fe178296daf535a3c27ef4e11f43"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x7075c017d76fa04c2c1d539d9597d55a9f9339912e2e111deff54dbd4f6b29bd"
+      }
+    },
+    {
+      "id": "commit-c/n3/real",
+      "op": "commit.c",
+      "calldata": "0x",
+      "pre": {
+        "n": "0x3",
+        "slotHashes": [
+          "0x90de2c8327423a295116d34077851066178d86322d5ab6b32036666db89792b1",
+          "0x5ad944a8e4181e21a5ca5002a57a18d264c1b77d8c3b33339fef332d0741459a",
+          "0x4eb3f9fa28aa92525dc415441901f88f29e87e62be0629ce66180ea94c6401c4"
+        ],
+        "x": "0x2c65032b02d8dd5b375d8ba65ec4ff7c90072d104b9fbad791b7dfde6ca60063"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x4d60f0946d781b7390d4efdbf9a2cc56bc69e768aac4f52378506509a691f126"
+      }
+    },
+    {
+      "id": "commit-c/n3/real/mut/pre/slot_hashes/1",
+      "op": "commit.c",
+      "calldata": "0x",
+      "pre": {
+        "n": "0x3",
+        "slotHashes": [
+          "0x90de2c8327423a295116d34077851066178d86322d5ab6b32036666db89792b1",
+          "0x5ad944a8e4181e21a5ca5002a57a18d264c1b77d8c3b33339fef332d2741459a",
+          "0x4eb3f9fa28aa92525dc415441901f88f29e87e62be0629ce66180ea94c6401c4"
+        ],
+        "x": "0x2c65032b02d8dd5b375d8ba65ec4ff7c90072d104b9fbad791b7dfde6ca60063"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x269b7997eb69292481b1a817ee81b36b63712ff7936594e145ecdeb056f8e17f"
+      }
+    },
+    {
+      "id": "commit-c/n3/real/mut/pre/x",
+      "op": "commit.c",
+      "calldata": "0x",
+      "pre": {
+        "n": "0x3",
+        "slotHashes": [
+          "0x90de2c8327423a295116d34077851066178d86322d5ab6b32036666db89792b1",
+          "0x5ad944a8e4181e21a5ca5002a57a18d264c1b77d8c3b33339fef332d0741459a",
+          "0x4eb3f9fa28aa92525dc415441901f88f29e87e62be0629ce66180ea94c6401c4"
+        ],
+        "x": "0x2c65032b02d8dd5b375d8ba65ec4ff7c90072d104b9fbad791b7dfde6ca60263"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x6c18245e14ef086f359f020558991d81f0e1b0f808c3a07bcfa23052606df70f"
+      }
+    },
+    {
+      "id": "commit-c/n4/zero",
+      "op": "commit.c",
+      "calldata": "0x",
+      "pre": {
+        "n": "0x4",
+        "slotHashes": [
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000"
+        ],
+        "x": "0x0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x8590386edfeee30f152156714b180dc670951da412a47cd3533fdf39531c0541"
+      }
+    },
+    {
+      "id": "commit-c/n4/zero/mut/pre/slot_hashes/2",
+      "op": "commit.c",
+      "calldata": "0x",
+      "pre": {
+        "n": "0x4",
+        "slotHashes": [
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000020000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000"
+        ],
+        "x": "0x0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x3614d288f7ece3558eb9883cb671b21e52b5d18da3a584d3b0bc9efefd7f3167"
+      }
+    },
+    {
+      "id": "commit-c/n4/zero/mut/pre/x",
+      "op": "commit.c",
+      "calldata": "0x",
+      "pre": {
+        "n": "0x4",
+        "slotHashes": [
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000000000000000000000000000"
+        ],
+        "x": "0x0000000000000000000000080000000000000000000000000000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x4b4e2bef2d75b4738d0baace369c9bd4321074b151d1976b3e010172327f94a8"
+      }
+    },
+    {
+      "id": "commit-c/n4/random-0",
+      "op": "commit.c",
+      "calldata": "0x",
+      "pre": {
+        "n": "0x4",
+        "slotHashes": [
+          "0x008a2efca5a3e49b1d247ad9bdd66c822fee4ac4495eb9cbdd130425ac7c9ee4",
+          "0xee7049e6c53e26e2ff9193ad7bfef5ebe2588eae02ec46c628a8b03e0f60e78e",
+          "0x8126824e7ce90248f0f030523c25d09c737f8adcbb2397d3e390ab4e41a16517",
+          "0xf88be98f01fa96e05ac33907f8c6e925e6e309d0389e13546da09193bd807b90"
+        ],
+        "x": "0xed3b3fbcc3b9e0f0fadeadfc115d58c260f2f6eab5cffa5bc9a4e611f69cd2b9"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x1f386a36fc49aa250bef9634a4287e1a222c5aefa57643cfb725b195dad8d04e"
+      }
+    },
+    {
+      "id": "commit-c/n4/random-0/mut/pre/slot_hashes/0",
+      "op": "commit.c",
+      "calldata": "0x",
+      "pre": {
+        "n": "0x4",
+        "slotHashes": [
+          "0x008a2efca5a3ec9b1d247ad9bdd66c822fee4ac4495eb9cbdd130425ac7c9ee4",
+          "0xee7049e6c53e26e2ff9193ad7bfef5ebe2588eae02ec46c628a8b03e0f60e78e",
+          "0x8126824e7ce90248f0f030523c25d09c737f8adcbb2397d3e390ab4e41a16517",
+          "0xf88be98f01fa96e05ac33907f8c6e925e6e309d0389e13546da09193bd807b90"
+        ],
+        "x": "0xed3b3fbcc3b9e0f0fadeadfc115d58c260f2f6eab5cffa5bc9a4e611f69cd2b9"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xbe7d3f398e79f11e35b1acdf3776ae5bc4b67a60ba94b64e1fe11b6f043e8d24"
+      }
+    },
+    {
+      "id": "commit-c/n4/random-0/mut/pre/x",
+      "op": "commit.c",
+      "calldata": "0x",
+      "pre": {
+        "n": "0x4",
+        "slotHashes": [
+          "0x008a2efca5a3e49b1d247ad9bdd66c822fee4ac4495eb9cbdd130425ac7c9ee4",
+          "0xee7049e6c53e26e2ff9193ad7bfef5ebe2588eae02ec46c628a8b03e0f60e78e",
+          "0x8126824e7ce90248f0f030523c25d09c737f8adcbb2397d3e390ab4e41a16517",
+          "0xf88be98f01fa96e05ac33907f8c6e925e6e309d0389e13546da09193bd807b90"
+        ],
+        "x": "0xed3b3fbcc3b9a0f0fadeadfc115d58c260f2f6eab5cffa5bc9a4e611f69cd2b9"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xfc06697a3f34acb4ec6c5cbe220f34804b1d33bb34f95403523dd813cd5977ed"
+      }
+    },
+    {
+      "id": "commit-c/n4/random-1",
+      "op": "commit.c",
+      "calldata": "0x",
+      "pre": {
+        "n": "0x4",
+        "slotHashes": [
+          "0xee1aecdcce8912e85e6650ef0b40032ecbd68152c5f35a6171143375af7eec7a",
+          "0x92b515fd9894efeab275cdf901d62d3cd7399a25ed4e7fab59d33af851ffc3ea",
+          "0xcfc62aa4b3835f441a76a9901fc97bee1655af2eee081c3689183715add36b83",
+          "0x379aee8d822b960c0575335cabe3d62a8f570376748958d7d6a9c48411565c28"
+        ],
+        "x": "0x6967072fe0c4729628d3f5d470db95a38c5ce26d3bd59f06982fdac49bff85bb"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x0b97fcd08a521b319c8b174a1854d7428543f0afcae6bc52512823aa955a895c"
+      }
+    },
+    {
+      "id": "commit-c/n4/random-1/mut/pre/slot_hashes/0",
+      "op": "commit.c",
+      "calldata": "0x",
+      "pre": {
+        "n": "0x4",
+        "slotHashes": [
+          "0xfe1aecdcce8912e85e6650ef0b40032ecbd68152c5f35a6171143375af7eec7a",
+          "0x92b515fd9894efeab275cdf901d62d3cd7399a25ed4e7fab59d33af851ffc3ea",
+          "0xcfc62aa4b3835f441a76a9901fc97bee1655af2eee081c3689183715add36b83",
+          "0x379aee8d822b960c0575335cabe3d62a8f570376748958d7d6a9c48411565c28"
+        ],
+        "x": "0x6967072fe0c4729628d3f5d470db95a38c5ce26d3bd59f06982fdac49bff85bb"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xd9de5ff4bb5ac5f6eaf1ee78fbbb370f76385dcb3fb38782853b16cfccd82096"
+      }
+    },
+    {
+      "id": "commit-c/n4/random-1/mut/pre/x",
+      "op": "commit.c",
+      "calldata": "0x",
+      "pre": {
+        "n": "0x4",
+        "slotHashes": [
+          "0xee1aecdcce8912e85e6650ef0b40032ecbd68152c5f35a6171143375af7eec7a",
+          "0x92b515fd9894efeab275cdf901d62d3cd7399a25ed4e7fab59d33af851ffc3ea",
+          "0xcfc62aa4b3835f441a76a9901fc97bee1655af2eee081c3689183715add36b83",
+          "0x379aee8d822b960c0575335cabe3d62a8f570376748958d7d6a9c48411565c28"
+        ],
+        "x": "0x6967072fe0c4721628d3f5d470db95a38c5ce26d3bd59f06982fdac49bff85bb"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x4d03bdde58339b9ed45446eeadfc39ec2a12598761bae93f11c86748c11ebcf2"
+      }
+    },
+    {
+      "id": "commit-c/n4/random-2",
+      "op": "commit.c",
+      "calldata": "0x",
+      "pre": {
+        "n": "0x4",
+        "slotHashes": [
+          "0x09206781d42e5783b981e62c07d9d5e3fc2f638a59b7b4d5b11ac5405a2ee992",
+          "0xb3ef2a7b06cb17e36fc560116fa0ce3b2e82f4fef3ef4895b59f940190106e3e",
+          "0x9a239bbef0d27061f7cb5a0d5a3b7011ccd8cbceccbfaec165f0d44922272e2c",
+          "0xc8effe4caf9511aaf614c07939c5554ec003e7965a131187fec3ede827d4d82e"
+        ],
+        "x": "0x3f7df1674833a4cfef57e76f18d53e9cacf6d08f1ff08cf0602aac4a02ca0c84"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xb17260d90f5fe42111e2fcab78329e81bcd4daa05b3df1319e3caa1e01ec2d12"
+      }
+    },
+    {
+      "id": "commit-c/n4/random-2/mut/pre/slot_hashes/3",
+      "op": "commit.c",
+      "calldata": "0x",
+      "pre": {
+        "n": "0x4",
+        "slotHashes": [
+          "0x09206781d42e5783b981e62c07d9d5e3fc2f638a59b7b4d5b11ac5405a2ee992",
+          "0xb3ef2a7b06cb17e36fc560116fa0ce3b2e82f4fef3ef4895b59f940190106e3e",
+          "0x9a239bbef0d27061f7cb5a0d5a3b7011ccd8cbceccbfaec165f0d44922272e2c",
+          "0xc8effe0caf9511aaf614c07939c5554ec003e7965a131187fec3ede827d4d82e"
+        ],
+        "x": "0x3f7df1674833a4cfef57e76f18d53e9cacf6d08f1ff08cf0602aac4a02ca0c84"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x5615327226c4f1b5e07295342c761339e3373af67ee390fa849934391b3c482d"
+      }
+    },
+    {
+      "id": "commit-c/n4/random-2/mut/pre/x",
+      "op": "commit.c",
+      "calldata": "0x",
+      "pre": {
+        "n": "0x4",
+        "slotHashes": [
+          "0x09206781d42e5783b981e62c07d9d5e3fc2f638a59b7b4d5b11ac5405a2ee992",
+          "0xb3ef2a7b06cb17e36fc560116fa0ce3b2e82f4fef3ef4895b59f940190106e3e",
+          "0x9a239bbef0d27061f7cb5a0d5a3b7011ccd8cbceccbfaec165f0d44922272e2c",
+          "0xc8effe4caf9511aaf614c07939c5554ec003e7965a131187fec3ede827d4d82e"
+        ],
+        "x": "0x3f7df1674833a4cfef57e76f18d53e8cacf6d08f1ff08cf0602aac4a02ca0c84"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x77ccffea23fb1cb760bb828c873cfe51e05753b676d48816c9e3836c3ac322be"
+      }
+    },
+    {
+      "id": "commit-c/n4/real",
+      "op": "commit.c",
+      "calldata": "0x",
+      "pre": {
+        "n": "0x4",
+        "slotHashes": [
+          "0xe8f87f2c2e479e9a4665bf13aa28d2b3356b021db97dd43bbe98d95b5971b87c",
+          "0x252c53de96de0ddb821cd324711a99abfec41c3d8610ca5735bd0018cdb1df8d",
+          "0xb29edbdcfff2511dcecff7b3cd4ca843b9ab8217be36eacaee04076a8224d4f9",
+          "0xc6aa9edb69551b237ff727e09a16065452def43f561a74bdbe9ac39fa26812fa"
+        ],
+        "x": "0xe16ca276393a5a27d56c94706ea50a47e8b0ceb9354eacd3074acc7ec1c8ab6c"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x4991c69883cbd8fd692d6c4731db3c8bc493034263f85b13c20068dbe04b3909"
+      }
+    },
+    {
+      "id": "commit-c/n4/real/mut/pre/slot_hashes/1",
+      "op": "commit.c",
+      "calldata": "0x",
+      "pre": {
+        "n": "0x4",
+        "slotHashes": [
+          "0xe8f87f2c2e479e9a4665bf13aa28d2b3356b021db97dd43bbe98d95b5971b87c",
+          "0x252c43de96de0ddb821cd324711a99abfec41c3d8610ca5735bd0018cdb1df8d",
+          "0xb29edbdcfff2511dcecff7b3cd4ca843b9ab8217be36eacaee04076a8224d4f9",
+          "0xc6aa9edb69551b237ff727e09a16065452def43f561a74bdbe9ac39fa26812fa"
+        ],
+        "x": "0xe16ca276393a5a27d56c94706ea50a47e8b0ceb9354eacd3074acc7ec1c8ab6c"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xeaa5d73f08d4e5e3d12d9023efb3f1308721df6a2c82bede8dfaae62117eef57"
+      }
+    },
+    {
+      "id": "commit-c/n4/real/mut/pre/x",
+      "op": "commit.c",
+      "calldata": "0x",
+      "pre": {
+        "n": "0x4",
+        "slotHashes": [
+          "0xe8f87f2c2e479e9a4665bf13aa28d2b3356b021db97dd43bbe98d95b5971b87c",
+          "0x252c53de96de0ddb821cd324711a99abfec41c3d8610ca5735bd0018cdb1df8d",
+          "0xb29edbdcfff2511dcecff7b3cd4ca843b9ab8217be36eacaee04076a8224d4f9",
+          "0xc6aa9edb69551b237ff727e09a16065452def43f561a74bdbe9ac39fa26812fa"
+        ],
+        "x": "0xe16ca276393a5827d56c94706ea50a47e8b0ceb9354eacd3074acc7ec1c8ab6c"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xc831b6207940fc64c3f1490c92beebd5c63765e2868505108026af4c98f2e786"
+      }
+    }
+  ]
+}

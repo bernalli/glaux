@@ -1,0 +1,207 @@
+{
+  "format": "glaux.sequence/1",
+  "id": "sequence/cascade-overlap",
+  "worlds": {
+    "A": {
+      "context": {
+        "chainId": "0x1",
+        "number": "0x1",
+        "timestamp": "0x1",
+        "basefee": "0x0",
+        "coinbase": "0x000000000000000000000000000000000000b001",
+        "prevrandao": "0x0000000000000000000000000000000000000000000000000000000000000000",
+        "gasprice": "0x0"
+      },
+      "pre": {
+        "components": {
+          "impl": "0x000000000000000000000000000000000000a001",
+          "entry": "0x000000000000000000000000000000000000a002",
+          "p256Soft": "0x000000000000000000000000000000000000a003",
+          "slhVerifier": "0x000000000000000000000000000000000000a004"
+        },
+        "accounts": {
+          "0x000000000000000000000000000000000000a001": {"kind": "glaux_impl", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},
+          "0x000000000000000000000000000000000000a002": {"kind": "glaux_entry", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},
+          "0x000000000000000000000000000000000000a003": {"kind": "p256_soft", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},
+          "0x000000000000000000000000000000000000a004": {"kind": "slh_verifier", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},
+          "0x0000000071727de22e5e9d8baf0edac6f37da032": {"kind": "entrypoint", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {"deposits": {}, "nonces": {}}},
+          "0x4e59b44847b379578588920ca78fbf26c0b4956c": {"kind": "nick", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},
+          "0xefc2c1444ebcc4db75e7613d20c6a62ff67a167c": {"kind": "sender_creator", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},
+          "0x000000000000000000000000000000000000b001": {"kind": "eoa", "balance": "0x0", "nonce": "0x0", "codeSize": "0x0", "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470", "storage": {}, "fixture": {}},
+          "0x2222222222222222222222222222222222222222": {"kind": "glaux_account", "balance": "0x0", "nonce": "0x1", "codeSize": "0x34", "codeHash": "0xfbd41258a675f93827f6d2fabacb55bc841e9df5c48e215b5847cc552e291a2c", "storage": {"0x3550438b409726a1b544ab7c4b3cea9bb069be6d895c0315fa8c17f793549052": "0x0"}, "fixture": {"impl": "0x000000000000000000000000000000000000a001"}}
+        }
+      }
+    }
+  },
+  "steps": [
+    {
+      "world": "A",
+      "action": {
+        "sender": "0x000000000000000000000000000000000000b001",
+        "to": "0x2222222222222222222222222222222222222222",
+        "value": "0x0",
+        "gas": "0xf4240",
+        "data": "0x7cee514a"
+      },
+      "expected": {
+        "status": "success",
+        "returndata": "0x",
+        "error": null,
+        "post": {
+          "components": {
+            "impl": "0x000000000000000000000000000000000000a001",
+            "entry": "0x000000000000000000000000000000000000a002",
+            "p256Soft": "0x000000000000000000000000000000000000a003",
+            "slhVerifier": "0x000000000000000000000000000000000000a004"
+          },
+          "accounts": {
+            "0x000000000000000000000000000000000000a001": {"kind": "glaux_impl", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},
+            "0x000000000000000000000000000000000000a002": {"kind": "glaux_entry", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},
+            "0x000000000000000000000000000000000000a003": {"kind": "p256_soft", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},
+            "0x000000000000000000000000000000000000a004": {"kind": "slh_verifier", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},
+            "0x0000000071727de22e5e9d8baf0edac6f37da032": {"kind": "entrypoint", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {"deposits": {}, "nonces": {}}},
+            "0x4e59b44847b379578588920ca78fbf26c0b4956c": {"kind": "nick", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},
+            "0xefc2c1444ebcc4db75e7613d20c6a62ff67a167c": {"kind": "sender_creator", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},
+            "0x000000000000000000000000000000000000b001": {"kind": "eoa", "balance": "0x0", "nonce": "0x1", "codeSize": "0x0", "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470", "storage": {}, "fixture": {}},
+            "0x2222222222222222222222222222222222222222": {"kind": "glaux_account", "balance": "0x0", "nonce": "0x1", "codeSize": "0x34", "codeHash": "0xfbd41258a675f93827f6d2fabacb55bc841e9df5c48e215b5847cc552e291a2c", "storage": {"0x3550438b409726a1b544ab7c4b3cea9bb069be6d895c0315fa8c17f793549052": "0x3"}, "fixture": {"impl": "0x000000000000000000000000000000000000a001"}}
+          }
+        },
+        "events": [],
+        "frames": [
+          {
+            "depth": "0x0",
+            "kind": "CALL",
+            "sender": "0x000000000000000000000000000000000000b001",
+            "to": "0x2222222222222222222222222222222222222222",
+            "codeAddress": "0x2222222222222222222222222222222222222222",
+            "value": "0x0",
+            "input": "0x7cee514a",
+            "status": "success",
+            "output": "0x",
+            "unmodelledInputWords": []
+          }
+        ],
+        "writes": [
+          {
+            "frameIndex": "0x0",
+            "address": "0x2222222222222222222222222222222222222222",
+            "slot": "0x3550438b409726a1b544ab7c4b3cea9bb069be6d895c0315fa8c17f793549052",
+            "value": "0x3",
+            "reverted": false
+          }
+        ],
+        "userOps": []
+      }
+    },
+    {
+      "world": "A",
+      "action": {
+        "sender": "0x000000000000000000000000000000000000b001",
+        "to": "0x2222222222222222222222222222222222222222",
+        "value": "0x0",
+        "gas": "0xf4240",
+        "data": "0x74e58e5c"
+      },
+      "expected": {
+        "status": "success",
+        "returndata": "0x",
+        "error": null,
+        "post": {
+          "components": {
+            "impl": "0x000000000000000000000000000000000000a001",
+            "entry": "0x000000000000000000000000000000000000a002",
+            "p256Soft": "0x000000000000000000000000000000000000a003",
+            "slhVerifier": "0x000000000000000000000000000000000000a004"
+          },
+          "accounts": {
+            "0x000000000000000000000000000000000000a001": {"kind": "glaux_impl", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},
+            "0x000000000000000000000000000000000000a002": {"kind": "glaux_entry", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},
+            "0x000000000000000000000000000000000000a003": {"kind": "p256_soft", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},
+            "0x000000000000000000000000000000000000a004": {"kind": "slh_verifier", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},
+            "0x0000000071727de22e5e9d8baf0edac6f37da032": {"kind": "entrypoint", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {"deposits": {}, "nonces": {}}},
+            "0x4e59b44847b379578588920ca78fbf26c0b4956c": {"kind": "nick", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},
+            "0xefc2c1444ebcc4db75e7613d20c6a62ff67a167c": {"kind": "sender_creator", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},
+            "0x000000000000000000000000000000000000b001": {"kind": "eoa", "balance": "0x0", "nonce": "0x2", "codeSize": "0x0", "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470", "storage": {}, "fixture": {}},
+            "0x2222222222222222222222222222222222222222": {"kind": "glaux_account", "balance": "0x0", "nonce": "0x1", "codeSize": "0x34", "codeHash": "0xfbd41258a675f93827f6d2fabacb55bc841e9df5c48e215b5847cc552e291a2c", "storage": {"0x3550438b409726a1b544ab7c4b3cea9bb069be6d895c0315fa8c17f793549052": "0x6"}, "fixture": {"impl": "0x000000000000000000000000000000000000a001"}}
+          }
+        },
+        "events": [],
+        "frames": [
+          {
+            "depth": "0x0",
+            "kind": "CALL",
+            "sender": "0x000000000000000000000000000000000000b001",
+            "to": "0x2222222222222222222222222222222222222222",
+            "codeAddress": "0x2222222222222222222222222222222222222222",
+            "value": "0x0",
+            "input": "0x74e58e5c",
+            "status": "success",
+            "output": "0x",
+            "unmodelledInputWords": []
+          }
+        ],
+        "writes": [
+          {
+            "frameIndex": "0x0",
+            "address": "0x2222222222222222222222222222222222222222",
+            "slot": "0x3550438b409726a1b544ab7c4b3cea9bb069be6d895c0315fa8c17f793549052",
+            "value": "0x6",
+            "reverted": false
+          }
+        ],
+        "userOps": []
+      }
+    },
+    {
+      "world": "A",
+      "action": {
+        "sender": "0x000000000000000000000000000000000000b001",
+        "to": "0x2222222222222222222222222222222222222222",
+        "value": "0x0",
+        "gas": "0xf4240",
+        "data": "0x14fc78fc"
+      },
+      "expected": {
+        "status": "success",
+        "returndata": "0x0000000000000000000000000000000000000000000000000000000000000006",
+        "error": null,
+        "post": {
+          "components": {
+            "impl": "0x000000000000000000000000000000000000a001",
+            "entry": "0x000000000000000000000000000000000000a002",
+            "p256Soft": "0x000000000000000000000000000000000000a003",
+            "slhVerifier": "0x000000000000000000000000000000000000a004"
+          },
+          "accounts": {
+            "0x000000000000000000000000000000000000a001": {"kind": "glaux_impl", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},
+            "0x000000000000000000000000000000000000a002": {"kind": "glaux_entry", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},
+            "0x000000000000000000000000000000000000a003": {"kind": "p256_soft", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},
+            "0x000000000000000000000000000000000000a004": {"kind": "slh_verifier", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},
+            "0x0000000071727de22e5e9d8baf0edac6f37da032": {"kind": "entrypoint", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {"deposits": {}, "nonces": {}}},
+            "0x4e59b44847b379578588920ca78fbf26c0b4956c": {"kind": "nick", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},
+            "0xefc2c1444ebcc4db75e7613d20c6a62ff67a167c": {"kind": "sender_creator", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},
+            "0x000000000000000000000000000000000000b001": {"kind": "eoa", "balance": "0x0", "nonce": "0x3", "codeSize": "0x0", "codeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470", "storage": {}, "fixture": {}},
+            "0x2222222222222222222222222222222222222222": {"kind": "glaux_account", "balance": "0x0", "nonce": "0x1", "codeSize": "0x34", "codeHash": "0xfbd41258a675f93827f6d2fabacb55bc841e9df5c48e215b5847cc552e291a2c", "storage": {"0x3550438b409726a1b544ab7c4b3cea9bb069be6d895c0315fa8c17f793549052": "0x6"}, "fixture": {"impl": "0x000000000000000000000000000000000000a001"}}
+          }
+        },
+        "events": [],
+        "frames": [
+          {
+            "depth": "0x0",
+            "kind": "CALL",
+            "sender": "0x000000000000000000000000000000000000b001",
+            "to": "0x2222222222222222222222222222222222222222",
+            "codeAddress": "0x2222222222222222222222222222222222222222",
+            "value": "0x0",
+            "input": "0x14fc78fc",
+            "status": "success",
+            "output": "0x0000000000000000000000000000000000000000000000000000000000000006",
+            "unmodelledInputWords": []
+          }
+        ],
+        "writes": [],
+        "userOps": []
+      }
+    }
+  ]
+}

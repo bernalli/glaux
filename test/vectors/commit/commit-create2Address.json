@@ -1,0 +1,280 @@
+{
+  "format": "glaux.vectors/1",
+  "op": "commit.create2Address",
+  "seed": "0x94c232841ebe390a",
+  "vectors": [
+    {
+      "id": "commit-create2address/zero",
+      "op": "commit.create2Address",
+      "calldata": "0x",
+      "pre": {
+        "salt": "0x0000000000000000000000000000000000000000000000000000000000000000",
+        "initHash": "0x0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x778a4590f20db0c23cb7c1befc8da04549f2aa95"
+      }
+    },
+    {
+      "id": "commit-create2address/zero/mut/pre/salt",
+      "op": "commit.create2Address",
+      "calldata": "0x",
+      "pre": {
+        "salt": "0x0000000000000000000000000000000000000200000000000000000000000000",
+        "initHash": "0x0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x4162c5f6f4ab7741cf1003d6959ef6daa78b7bfb"
+      }
+    },
+    {
+      "id": "commit-create2address/zero/mut/pre/init_hash",
+      "op": "commit.create2Address",
+      "calldata": "0x",
+      "pre": {
+        "salt": "0x0000000000000000000000000000000000000000000000000000000000000000",
+        "initHash": "0x0000000000000040000000000000000000000000000000000000000000000000"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x05198439663432c1c0bcc093ddfda79028c47efd"
+      }
+    },
+    {
+      "id": "commit-create2address/zero-impl",
+      "op": "commit.create2Address",
+      "calldata": "0x",
+      "pre": {
+        "salt": "0x9bd34e3f38c3ffd32299b21f31b220b2340f6236e07a7bec54ca63c59d572947",
+        "initHash": "0x58ec0fd402b18699e6b36778b3fd2cb7cc7f02a7c9afcd1fd0d844efa5ae25f4"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xdadfb3d2e5ff8109dcb19f46678a2f95e29bed6f"
+      }
+    },
+    {
+      "id": "commit-create2address/zero-impl/mut/pre/salt",
+      "op": "commit.create2Address",
+      "calldata": "0x",
+      "pre": {
+        "salt": "0x9bd34e3f38c3ffd32299b21f31b220b2340f6236e07a7bec44ca63c59d572947",
+        "initHash": "0x58ec0fd402b18699e6b36778b3fd2cb7cc7f02a7c9afcd1fd0d844efa5ae25f4"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xffac2e4195652ebeaa7fbe5488959abbc4f1e9f7"
+      }
+    },
+    {
+      "id": "commit-create2address/zero-impl/mut/pre/init_hash",
+      "op": "commit.create2Address",
+      "calldata": "0x",
+      "pre": {
+        "salt": "0x9bd34e3f38c3ffd32299b21f31b220b2340f6236e07a7bec54ca63c59d572947",
+        "initHash": "0x58cc0fd402b18699e6b36778b3fd2cb7cc7f02a7c9afcd1fd0d844efa5ae25f4"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xed95d55f66cd44acaaabb278654a580c743ddd6e"
+      }
+    },
+    {
+      "id": "commit-create2address/clone-0",
+      "op": "commit.create2Address",
+      "calldata": "0x",
+      "pre": {
+        "salt": "0xc67080fb3f3d8adf23416dee59fdb5a2448e38dcb101ec602a349dc3a29bfedc",
+        "initHash": "0xf517b05738fe1a4e0fc0e7bf30d717317be6f6ae155d6aae8838813237668801"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xc44a24d6a74e255c5c37346fe632bb297f2d68c0"
+      }
+    },
+    {
+      "id": "commit-create2address/clone-0/mut/pre/salt",
+      "op": "commit.create2Address",
+      "calldata": "0x",
+      "pre": {
+        "salt": "0xc67080fb3f3d8adf23416dee59fdb5a2448e38dcb141ec602a349dc3a29bfedc",
+        "initHash": "0xf517b05738fe1a4e0fc0e7bf30d717317be6f6ae155d6aae8838813237668801"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x9ab0e3b88cf519ad27c21116f0311d8c2ba99549"
+      }
+    },
+    {
+      "id": "commit-create2address/clone-0/mut/pre/init_hash",
+      "op": "commit.create2Address",
+      "calldata": "0x",
+      "pre": {
+        "salt": "0xc67080fb3f3d8adf23416dee59fdb5a2448e38dcb101ec602a349dc3a29bfedc",
+        "initHash": "0xd517b05738fe1a4e0fc0e7bf30d717317be6f6ae155d6aae8838813237668801"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xc2e968807848bc3a5b4ea2d1cc8d15a3be98ae9b"
+      }
+    },
+    {
+      "id": "commit-create2address/clone-1",
+      "op": "commit.create2Address",
+      "calldata": "0x",
+      "pre": {
+        "salt": "0x0e95719492df52b21dfef0bde96bd7b3133ccdc68bc13c969c8ad01929ec7d6d",
+        "initHash": "0xa8cbaf1710049b90edb3703e1c73bb3d9ec4022e39a64bfedd19b3e33771b9a8"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xe2114bdce9fd0e6aaec070e36b53e23fb3447daf"
+      }
+    },
+    {
+      "id": "commit-create2address/clone-1/mut/pre/salt",
+      "op": "commit.create2Address",
+      "calldata": "0x",
+      "pre": {
+        "salt": "0x0e95719492df52b21dfef0bde96bd7b3133ccdc6abc13c969c8ad01929ec7d6d",
+        "initHash": "0xa8cbaf1710049b90edb3703e1c73bb3d9ec4022e39a64bfedd19b3e33771b9a8"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x24414fb40e3f2a1c648b779162f35edef15c8ade"
+      }
+    },
+    {
+      "id": "commit-create2address/clone-1/mut/pre/init_hash",
+      "op": "commit.create2Address",
+      "calldata": "0x",
+      "pre": {
+        "salt": "0x0e95719492df52b21dfef0bde96bd7b3133ccdc68bc13c969c8ad01929ec7d6d",
+        "initHash": "0xa8cbaf1710049b90edb3703e1c73bb3d9ec4022e39a64bfedd18b3e33771b9a8"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x001851d87b8a7345cab7123baa6d937950663f65"
+      }
+    },
+    {
+      "id": "commit-create2address/clone-2",
+      "op": "commit.create2Address",
+      "calldata": "0x",
+      "pre": {
+        "salt": "0x84278cc67a110c78b14f681f461cf8414c98a5c8c15a5d1dbe4ea64749dcfdce",
+        "initHash": "0x4e49bfcc655d39c3f228ace4d101695c4e7f047bd1bafb0c9d8288f7444ed475"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xe16726d5d68cb0519831ce0ac83d9b90de99b2a1"
+      }
+    },
+    {
+      "id": "commit-create2address/clone-2/mut/pre/salt",
+      "op": "commit.create2Address",
+      "calldata": "0x",
+      "pre": {
+        "salt": "0x84278cc67a110c78b14f681f4e1cf8414c98a5c8c15a5d1dbe4ea64749dcfdce",
+        "initHash": "0x4e49bfcc655d39c3f228ace4d101695c4e7f047bd1bafb0c9d8288f7444ed475"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x4e1c81ad41608d59669027598110ee553f0a7877"
+      }
+    },
+    {
+      "id": "commit-create2address/clone-2/mut/pre/init_hash",
+      "op": "commit.create2Address",
+      "calldata": "0x",
+      "pre": {
+        "salt": "0x84278cc67a110c78b14f681f461cf8414c98a5c8c15a5d1dbe4ea64749dcfdce",
+        "initHash": "0x4e49bfcc655d39c3f228ace4d101695c4e7f047bd1bafb0c9d8288f7444fd475"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x603884ad33f4a84148ae0cb5c443c9eea907763b"
+      }
+    },
+    {
+      "id": "commit-create2address/random-0",
+      "op": "commit.create2Address",
+      "calldata": "0x",
+      "pre": {
+        "salt": "0x3c17796d40b9de4f25e9f312ba002dfc7b1701c8823641ef6f2be6aa25d1617f",
+        "initHash": "0x3935aa68e4ff373609aadf58d71fd3ac3428689ff2a9a69bd715d9b362503dc3"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x155ecbf2477c8f05cc453826551563ddec9fbe95"
+      }
+    },
+    {
+      "id": "commit-create2address/random-0/mut/pre/salt",
+      "op": "commit.create2Address",
+      "calldata": "0x",
+      "pre": {
+        "salt": "0x3c17796d40b9de4f25e9f312ba002df87b1701c8823641ef6f2be6aa25d1617f",
+        "initHash": "0x3935aa68e4ff373609aadf58d71fd3ac3428689ff2a9a69bd715d9b362503dc3"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x301042cbae66faec454a3e17f317a5e412f42f8d"
+      }
+    },
+    {
+      "id": "commit-create2address/random-0/mut/pre/init_hash",
+      "op": "commit.create2Address",
+      "calldata": "0x",
+      "pre": {
+        "salt": "0x3c17796d40b9de4f25e9f312ba002dfc7b1701c8823641ef6f2be6aa25d1617f",
+        "initHash": "0x3935aa68e4ff373609aadf58d71fd3ac3428689ff2a9a69bd715d9b362503cc3"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x7f66ea891511a5494943aee4ae189229f77fbd5e"
+      }
+    },
+    {
+      "id": "commit-create2address/random-1",
+      "op": "commit.create2Address",
+      "calldata": "0x",
+      "pre": {
+        "salt": "0x06a6422353a97286a71c6a1f87edf02b1df84ffd37daf900fe84793ec8f8f34c",
+        "initHash": "0xd76143c71185caf554c075313800ee65982a6d336b8550ee895648551f0d9b1d"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0xc8931141cdd77a9d4a51580f4de4e0e3d92ba7fa"
+      }
+    },
+    {
+      "id": "commit-create2address/random-1/mut/pre/salt",
+      "op": "commit.create2Address",
+      "calldata": "0x",
+      "pre": {
+        "salt": "0x06a6422373a97286a71c6a1f87edf02b1df84ffd37daf900fe84793ec8f8f34c",
+        "initHash": "0xd76143c71185caf554c075313800ee65982a6d336b8550ee895648551f0d9b1d"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x8f092b9b1bf128345b6a465d032377eb688b68e1"
+      }
+    },
+    {
+      "id": "commit-create2address/random-1/mut/pre/init_hash",
+      "op": "commit.create2Address",
+      "calldata": "0x",
+      "pre": {
+        "salt": "0x06a6422353a97286a71c6a1f87edf02b1df84ffd37daf900fe84793ec8f8f34c",
+        "initHash": "0xd76143c71185caf554c075313800ee65982a6d336b8550ee895648550f0d9b1d"
+      },
+      "ctx": {},
+      "expected": {
+        "value": "0x5db034e62d4697076cce28d145eb15d3629b0eb6"
+      }
+    }
+  ]
+}

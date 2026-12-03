@@ -1,0 +1,58 @@
+# Default Foundry profile: compilation and test settings.
+#
+# Every setting that reaches the compiler (evm_version, optimizer,
+# optimizer_runs, bytecode_hash and the compilation restrictions below) is part
+# of the deployed bytecode, and therefore of every CREATE2 address and runtime
+# code hash derived from it. Change them only by an explicit decision, never as
+# tuning. codehash.lock records the resulting hashes and
+# `scripts/tools/codehash_lock.py --check` fails when a build drifts from it.
+#
+# foundry.osaka.toml is this file plus three execution-only keys, and
+# scripts/tools/test_foundry_profiles.py fails on any other difference: a change
+# here must be copied there.
+[profile.default]
+src = "src"
+out = "out"
+libs = ["lib"]
+evm_version = "prague"
+optimizer = true
+optimizer_runs = 10000
+# Deployed bytecode must be reproducible from the source alone. By default the
+# compiler appends a CBOR metadata hash that covers the compiler settings, the
+# source unit names and the keccak of every source file, comments included.
+# That hash would enter every CREATE2 address and runtime code hash, so editing
+# a comment would move them. "none" strips it.
+bytecode_hash = "none"
+# Declaring fs_permissions makes the list exclusive: out/ must be granted
+# explicitly, or tests that read compiled artifacts (vm.getDeployedCode) fail
+# with "path not allowed". out-osaka/ is granted too, because tests run under
+# foundry.osaka.toml read their artifacts from there (--out out-osaka). Tests
+# read the vectors and the gas cells, and write the Solidity vector output and
+# the gas output. No effect on compiled bytecode.
+fs_permissions = [
+    { access = "read", path = "./out" },
+    { access = "read", path = "./out-osaka" },
+    { access = "read", path = "./test/vectors" },
+    { access = "read", path = "./test/gas/cells" },
+    { access = "read", path = "./test/sequences" },
+    { access = "read", path = "./test/replay/fixtures" },
+    { access = "read-write", path = "./test/vectors/solidity_out" },
+    { access = "read-write", path = "./test/gas/out" },
+]
+
+# The vendored P-256 verifier in lib/p256-verifier is compiled unmodified with
+# its own pragma (solc 0.8.21) and needs the IR pipeline. The contracts and
+# scripts of this repository compile with exactly 0.8.28 on the legacy pipeline.
+# These restrictions keep the two apart instead of editing the vendored source
+# or moving deployed code to another pipeline.
+[[profile.default.additional_compiler_profiles]]
+name = "via-ir"
+via_ir = true
+
+[[profile.default.compilation_restrictions]]
+paths = "{src,script}/**"
+version = "=0.8.28"
+
+[[profile.default.compilation_restrictions]]
+paths = "lib/p256-verifier/src/**"
+via_ir = true

@@ -1,0 +1,384 @@
+{
+  "format": "glaux.vectors/1",
+  "op": "codec.validUntil",
+  "seed": "0x99a09f662881a024",
+  "vectors": [
+    {
+      "id": "codec-validuntil/zero",
+      "op": "codec.validUntil",
+      "calldata": "0x0000000000",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x5",
+        "value": {
+          "validUntil": "0x0"
+        }
+      }
+    },
+    {
+      "id": "codec-validuntil/zero/mut/calldata/valid_until/flip",
+      "op": "codec.validUntil",
+      "calldata": "0x0100000000",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x5",
+        "value": {
+          "validUntil": "0x100000000"
+        }
+      }
+    },
+    {
+      "id": "codec-validuntil/zero/mut/calldata/valid_until/cut",
+      "op": "codec.validUntil",
+      "calldata": "0x0000",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-validuntil/zero/mut/calldata/end/extra",
+      "op": "codec.validUntil",
+      "calldata": "0x000000000000",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x5",
+        "value": {
+          "validUntil": "0x0"
+        }
+      }
+    },
+    {
+      "id": "codec-validuntil/one",
+      "op": "codec.validUntil",
+      "calldata": "0x0000000001",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x5",
+        "value": {
+          "validUntil": "0x1"
+        }
+      }
+    },
+    {
+      "id": "codec-validuntil/one/mut/calldata/valid_until/flip",
+      "op": "codec.validUntil",
+      "calldata": "0x0100000001",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x5",
+        "value": {
+          "validUntil": "0x100000001"
+        }
+      }
+    },
+    {
+      "id": "codec-validuntil/one/mut/calldata/valid_until/cut",
+      "op": "codec.validUntil",
+      "calldata": "0x0000",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-validuntil/one/mut/calldata/end/extra",
+      "op": "codec.validUntil",
+      "calldata": "0x000000000100",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x5",
+        "value": {
+          "validUntil": "0x1"
+        }
+      }
+    },
+    {
+      "id": "codec-validuntil/max",
+      "op": "codec.validUntil",
+      "calldata": "0xffffffffff",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x5",
+        "value": {
+          "validUntil": "0xffffffffff"
+        }
+      }
+    },
+    {
+      "id": "codec-validuntil/max/mut/calldata/valid_until/flip",
+      "op": "codec.validUntil",
+      "calldata": "0xfeffffffff",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x5",
+        "value": {
+          "validUntil": "0xfeffffffff"
+        }
+      }
+    },
+    {
+      "id": "codec-validuntil/max/mut/calldata/valid_until/cut",
+      "op": "codec.validUntil",
+      "calldata": "0xffff",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-validuntil/max/mut/calldata/end/extra",
+      "op": "codec.validUntil",
+      "calldata": "0xffffffffff00",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x5",
+        "value": {
+          "validUntil": "0xffffffffff"
+        }
+      }
+    },
+    {
+      "id": "codec-validuntil/two-pow-32",
+      "op": "codec.validUntil",
+      "calldata": "0x0100000000",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x5",
+        "value": {
+          "validUntil": "0x100000000"
+        }
+      }
+    },
+    {
+      "id": "codec-validuntil/two-pow-32/mut/calldata/valid_until/flip",
+      "op": "codec.validUntil",
+      "calldata": "0x0000000000",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x5",
+        "value": {
+          "validUntil": "0x0"
+        }
+      }
+    },
+    {
+      "id": "codec-validuntil/two-pow-32/mut/calldata/valid_until/cut",
+      "op": "codec.validUntil",
+      "calldata": "0x0100",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-validuntil/two-pow-32/mut/calldata/end/extra",
+      "op": "codec.validUntil",
+      "calldata": "0x010000000000",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x5",
+        "value": {
+          "validUntil": "0x100000000"
+        }
+      }
+    },
+    {
+      "id": "codec-validuntil/random-0",
+      "op": "codec.validUntil",
+      "calldata": "0x4ec43e6e7148",
+      "pre": {
+        "offset": "0x1"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x6",
+        "value": {
+          "validUntil": "0xc43e6e7148"
+        }
+      }
+    },
+    {
+      "id": "codec-validuntil/random-1",
+      "op": "codec.validUntil",
+      "calldata": "0xce1e1a72c8f06193e301",
+      "pre": {
+        "offset": "0x4"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0x9",
+        "value": {
+          "validUntil": "0xc8f06193e3"
+        }
+      }
+    },
+    {
+      "id": "codec-validuntil/random-2",
+      "op": "codec.validUntil",
+      "calldata": "0xb861f3b1667208b6d4c12a540101",
+      "pre": {
+        "offset": "0x7"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0xc",
+        "value": {
+          "validUntil": "0xb6d4c12a54"
+        }
+      }
+    },
+    {
+      "id": "codec-validuntil/random-3",
+      "op": "codec.validUntil",
+      "calldata": "0x9c40fb73d8b37f472538140255418f010101",
+      "pre": {
+        "offset": "0xa"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "ok",
+        "error": null,
+        "end": "0xf",
+        "value": {
+          "validUntil": "0x140255418f"
+        }
+      }
+    },
+    {
+      "id": "codec-validuntil/empty",
+      "op": "codec.validUntil",
+      "calldata": "0x",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-validuntil/four-bytes",
+      "op": "codec.validUntil",
+      "calldata": "0x00000000",
+      "pre": {
+        "offset": "0x0"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    },
+    {
+      "id": "codec-validuntil/past-end",
+      "op": "codec.validUntil",
+      "calldata": "0x0000000000",
+      "pre": {
+        "offset": "0x1"
+      },
+      "ctx": {},
+      "expected": {
+        "status": "error",
+        "error": "BadEncoding",
+        "end": null,
+        "value": null
+      }
+    }
+  ]
+}

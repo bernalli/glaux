@@ -1,0 +1,71 @@
+# Execution profile: the fork the target chains run today (Osaka), with the
+# on-chain size limits. Select it with the environment variable
+# `FOUNDRY_CONFIG=foundry.osaka.toml` (forge's `--config-path` accepts only a file
+# named foundry.toml); a build that must stay next to the default one also
+# passes `--out out-osaka`.
+#
+# By default forge applies neither the EIP-170 runtime limit nor the EIP-3860
+# initcode limit in tests: a 24,577-byte runtime deploys. Any size claim, and
+# any test whose result depends on a contract deploying on chain, runs under
+# this file.
+#
+# This file is foundry.toml plus exactly three keys (hardfork, code_size_limit,
+# isolate). scripts/tools/test_foundry_profiles.py fails on any other
+# difference, so a change to foundry.toml must be copied here. The three keys
+# are for execution only: both profiles must produce the same bytecode, and
+# scripts/tools/profile_bytecode_identity.py checks that on the two outputs.
+[profile.default]
+# Execution fork, distinct from the compiler target (evm_version = "prague"
+# below). Osaka adds, among others, the native P256VERIFY precompile at 0x100
+# (EIP-7951).
+hardfork = "osaka"
+# EIP-170 limit; forge derives the EIP-3860 initcode limit as twice this value.
+code_size_limit = 24576
+# Every top-level call is its own transaction, so the intrinsic and calldata
+# floor costs of EIP-7623 are charged as on chain.
+isolate = true
+src = "src"
+out = "out"
+libs = ["lib"]
+evm_version = "prague"
+optimizer = true
+optimizer_runs = 10000
+# Deployed bytecode must be reproducible from the source alone. By default the
+# compiler appends a CBOR metadata hash that covers the compiler settings, the
+# source unit names and the keccak of every source file, comments included.
+# That hash would enter every CREATE2 address and runtime code hash, so editing
+# a comment would move them. "none" strips it.
+bytecode_hash = "none"
+# Declaring fs_permissions makes the list exclusive: out/ must be granted
+# explicitly, or tests that read compiled artifacts (vm.getDeployedCode) fail
+# with "path not allowed". out-osaka/ is granted too, because tests run under
+# foundry.osaka.toml read their artifacts from there (--out out-osaka). Tests
+# read the vectors, gas cells, sequences and replay fixtures, and write the
+# Solidity vector output and the gas output. No effect on compiled bytecode.
+fs_permissions = [
+    { access = "read", path = "./out" },
+    { access = "read", path = "./out-osaka" },
+    { access = "read", path = "./test/vectors" },
+    { access = "read", path = "./test/gas/cells" },
+    { access = "read", path = "./test/sequences" },
+    { access = "read", path = "./test/replay/fixtures" },
+    { access = "read-write", path = "./test/vectors/solidity_out" },
+    { access = "read-write", path = "./test/gas/out" },
+]
+
+# The vendored P-256 verifier in lib/p256-verifier is compiled unmodified with
+# its own pragma (solc 0.8.21) and needs the IR pipeline. The contracts and
+# scripts of this repository compile with exactly 0.8.28 on the legacy pipeline.
+# These restrictions keep the two apart instead of editing the vendored source
+# or moving deployed code to another pipeline.
+[[profile.default.additional_compiler_profiles]]
+name = "via-ir"
+via_ir = true
+
+[[profile.default.compilation_restrictions]]
+paths = "{src,script}/**"
+version = "=0.8.28"
+
+[[profile.default.compilation_restrictions]]
+paths = "lib/p256-verifier/src/**"
+via_ir = true

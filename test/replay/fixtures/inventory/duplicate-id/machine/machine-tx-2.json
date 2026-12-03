@@ -1,0 +1,15 @@
+{
+  "format": "glaux.vectors/1",
+  "op": "machine.tx",
+  "seed": "0x00000000000000aa",
+  "vectors": [
+    {
+      "id": "fixture/a",
+      "op": "machine.tx",
+      "calldata": "0x01",
+      "ctx": {},
+      "pre": {},
+      "expected": {}
+    }
+  ]
+}
