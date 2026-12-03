@@ -1,6 +1,6 @@
 # Licences
 
-This page lists the licence of the glaux contract source, its vendored Solidity dependencies, its test-only material and exceptions, and its Python and compiler tooling. glaux is an unaudited reference implementation targeting test networks only; the dependency list below covers release `v0.1.0`.
+This page lists the licence of the glaux contract source, its vendored Solidity dependencies, its test-only material and exceptions, and its Python and compiler tooling. glaux is an unaudited reference implementation running in the local test bench only at release `v0.1.0`; the dependency list below covers release `v0.1.0`.
 
 ## Contract source
 

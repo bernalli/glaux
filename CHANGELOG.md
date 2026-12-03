@@ -21,7 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [0.1.0] - 2026-12-03
 
-First pre-release of the glaux reference implementation. **Unaudited; targets test networks only; do not use with real funds.** Release `v0.1.0` includes account creation with post-quantum fingerprints, MIGRA, post-quantum spending, and integrated verification; see [docs/milestones.md](docs/milestones.md) for what remains open.
+First pre-release of the glaux reference implementation. **Unaudited; runs in the local test bench only (`COLD_HASH`/`CHECKS_HASH` bind test-world addresses); do not use with real funds.** Release `v0.1.0` includes account creation with post-quantum fingerprints, MIGRA, post-quantum spending, and integrated verification; see [docs/milestones.md](docs/milestones.md) for what remains open.
 
 ### Added
 
@@ -36,7 +36,7 @@ First pre-release of the glaux reference implementation. **Unaudited; targets te
 
 ### Notes and declared limits
 
-- Unaudited reference implementation; test networks only; no canonical deployments and no qualified networks yet.
+- Unaudited reference implementation; runs in the local test bench only; no canonical deployments, published salts, or qualified networks yet.
 - The code-update channel is specified but remains inactive in `v0.1.0`.
 - The public client kit is outside the first release and remains planned on the public roadmap.
 - Specific device compatibility, runtime ERC-4337 bundler acceptance of P-256 validation, and end-to-end ERC-6492 checks are not yet verified.

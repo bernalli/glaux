@@ -220,7 +220,7 @@ A network on which deployment, bytecode, precompiles, fees and end-to-end operat
 
 ### Reference implementation
 
-Code published to show and test the design; unaudited, for test networks only and not for real funds.
+Code published to show and test the design; unaudited, running in the local test bench only at `v0.1.0` and not for real funds.
 
 ### Relayer
 

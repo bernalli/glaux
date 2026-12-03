@@ -19,7 +19,7 @@
 Deployment and build rules:
 
 - `INIT_HASH = keccak256(cloneInitCode(GlauxAccount))`. The account address is `address(keccak256(0xff || NICK || c || INIT_HASH)[12:])`.
-- Compiler settings: `solc =0.8.28`, optimizer enabled with `runs = 10000`, `bytecode_hash = "none"`, `evm_version = "prague"`, legacy pipeline (`via-IR` only for step 3 of [§4.5](spec-part-01.md#45-cost-optimisations-considered)). Because these settings enter the deployed bytecode and deterministic addresses, they MUST NOT change without an explicit release decision.
+- Compiler settings: `solc =0.8.28`, optimizer enabled with `runs = 10000`, `bytecode_hash = "none"`, `evm_version = "prague"`, legacy pipeline (`via-IR` is optional for `src/` under [§4.5](spec-part-01.md#45-cost-optimisations-considered); the vendored `P256SoftVerifier` uses `solc 0.8.21` with `viaIR = true`). Because these settings enter the deployed bytecode and deterministic addresses, they MUST NOT change without an explicit release decision.
 - Every component MUST have reproducible bytecode built solely from its source; a CI codehash lock MUST fail if any component codehash changes without an explicit lock update.
 - No component contains any administration function, owner, or global kill switch.
 
@@ -135,7 +135,7 @@ Staged state and spending (MUST):
 
 Limits on `R` (MUST):
 
-- `R` has only a `payable` `fallback` (no ABI functions or selectors of its own). It reads the first four bytes of the received `calldata` (the account's calldata) and serves only the eight entries above; every other input, including `SEL_PQ_SPEND`, reverts with `BadState()`.
+- `R` has only a `payable` `fallback` (no ABI functions or selectors of its own). It reads the first four bytes of the received `calldata` (the account's calldata) and serves only the six implemented entries above in `v0.1.0` (eight in the full [§8](spec-part-03.md#8-code-upgrades) design); every other input, including `SEL_PQ_SPEND` and unimplemented `SEL_UPGRADE`, reverts with `BadState()`.
 - `R` executes only via `DELEGATECALL`. It stores its own address in immutable `SELF` and requires `address(this) != SELF` as its first check, otherwise reverting with `BadState()`. Called directly, `R` reads and writes nothing.
 - Excluding data sections and `PUSH` immediates, `R`'s runtime bytecode MUST NOT contain `CALL`, `CALLCODE`, `DELEGATECALL`, `SELFDESTRUCT`, `CREATE`, `CREATE2`, `TLOAD`, `TSTORE`, `BALANCE`, `SELFBALANCE`, or `ORIGIN`. `R` never transfers value, never executes signed `Calls`, and never delegates.
 - `R`'s only outbound calls are `STATICCALL` to a closed list: `C` (immutable `CHECKS`); `F` (immutable `P256_SOFT`) and precompiles `0x01`, `0x02`, `0x100` for the curve pair in `INIT_RESERVE`; and `address(this)` to read `initHash()`. No target comes from calldata or storage.
@@ -493,7 +493,7 @@ PQCERTKEY_TYPEHASH    = keccak256("GlauxPqCertKey(bytes32 oldPqRoot,bytes32 newP
 PQRESERVEKEY_TYPEHASH = keccak256("GlauxPqReserveKey(bytes32 configDigest,bytes32 oldPqRoot,bytes32 newPqRoot,uint8 index,bytes32 keyId)") // structural binding via fixed ABI layout; concrete qualification pending
 ```
 
-Every PQ family binds `pqRoot`: `PQCERT` binds old and new roots, while `MIGRA`, `PQSPEND`, and `PQMODULE` bind the current root verified against `PQ_ROOT_SLOT`. Delivering a PQ certificate first therefore causes any `PQSPEND` submitted with its stale `PqOpening` (even with an otherwise valid payload and unexpired `validUntil`) to fail the root comparison with `BadConfig()` before signature verification; supplying the current `PqOpening` with old votes that fail verification reaches `BadAuth()` ([§11.3](spec-part-04.md#113-state-transitions)). Note that `GlauxConstants` defines 15 operational typehashes (including `UPGRADE_TYPEHASH`, unused in `v0.1.0`) plus `DOMAIN_TYPEHASH`.
+Every PQ family binds `pqRoot`: `PQCERT` binds old and new roots, while `MIGRA`, `PQSPEND`, and `PQMODULE` bind the current root verified against `PQ_ROOT_SLOT`. Delivering a PQ certificate first therefore causes any `PQSPEND` submitted with its stale `PqOpening` (even with an otherwise valid payload and unexpired `validUntil`) to fail the root comparison with `BadConfig()` before signature verification; supplying the current `PqOpening` with old votes that fail verification reaches `BadAuth()` ([§11.3](spec-part-04.md#113-state-transitions)). Note that `GlauxConstants` in `v0.1.0` defines 15 of the 16 operational typehashes listed above (all except `UPGRADE_TYPEHASH`, which belongs to the future [§8](spec-part-03.md#8-code-upgrades) design and is absent from `v0.1.0`, and including `PQRESERVEKEY_TYPEHASH`) plus `DOMAIN_TYPEHASH`.
 
 Birth family:
 
