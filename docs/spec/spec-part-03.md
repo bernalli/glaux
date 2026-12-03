@@ -223,7 +223,7 @@ updateAndSpend():
   any parse/auth/CALL failure reverts all writes and events
 ```
 
-- The message omits `chainId`: it is signed once and replayed on each network upon first use (deferred delivery). On a network lagging by `k` changes, all `k` changes are replayed in order inside the first spend (`SEL_UPDATE_SPEND`).
+- The message omits `chainId`: it is signed once and delivered on each network either immediately via `SEL_CONFIG` or lazily when the client chooses deferred delivery. On a network lagging by `k` changes, up to `255` pending changes can be replayed in order inside one spend (`SEL_UPDATE_SPEND`); longer backlogs are delivered across multiple `SEL_CONFIG` or `SEL_UPDATE_SPEND` calls.
 - A signing seat may replace itself; the new key does not count as a signer of its own admission.
 - Expected gas: historical prototype key change `59,596` gas (`DC B`, `historical-measurement`, before adding the PQ anchor read and core split, so no longer a valid total estimate) vs historical Safe `87,726` gas; deferred-delivery replay benchmarks are specified in [§4.3](spec-part-01.md#43-continuous-integration-measurements).
 - Errors: `BadState`, `BadEncoding`, `BadConfig`, `Duplicate`, `Overflow`, `BadAuth`.

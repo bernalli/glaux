@@ -125,7 +125,7 @@ Account creation installs three or four classical key slots and zero to four pos
 
 ## Journal and delivery order
 
-Configuration changes, reserve additions, post-quantum certificates, and MIGRA carry no `chainId` and no expiry, so each authorization is signed once and delivered lazily to every network as needed ([Specification §5.7](spec/spec-part-02.md#57-signature-domains), [multichain](multichain.md)).
+Configuration changes, reserve additions, post-quantum certificates, and MIGRA carry no `chainId` and no expiry, so each authorization is signed once and delivered to every network either immediately or lazily as needed ([Specification §5.7](spec/spec-part-02.md#57-signature-domains), [multichain](multichain.md)).
 
 ### What the journal must store
 
@@ -142,6 +142,7 @@ Before signing, refuse any request that conflicts with an existing journal entry
 
 When acting on a lagging network, query its current `updateNonce`, `pqRoot()`, and `MODE_PQ` flag, then deliver every missing authorization in exact historical order:
 
+- **Delivery policy (eager or lazy).** Clients can submit signed changes immediately on active networks to shorten the stale-key window, or defer them until needed. Before MIGRA, use `config` for one classical update or `updateAndSpend` for ordered updates followed by a separately authorized spend on that network. Deliver certificates through `pqCert` under either policy, before or after MIGRA. When the holder authorizes migration, up to four pending certificates can travel at the head of `migra`. Deliver any earlier certificates through `pqCert` first. Any submitter can relay the complete authorization and the openings required by the target copy ([Specification §6.3](spec/spec-part-02.md#63-deferred-post-quantum-certificate), [§7.4](spec/spec-part-03.md#74-key-replacement-and-deferred-delivery), [§7.8](spec/spec-part-03.md#78-migra-spending-and-module-replacement)).
 - **Combined classical delivery and spend (`glaux.updateAndSpend`).** Pack `k` pending `UpdateBlock` entries (`1 <= k <= 255`) in `updateNonce` order, each opened against the intermediate state produced by the previous block, followed by the final spend opened against the resulting configuration ([Specification §5.6](spec/spec-part-02.md#56-compact-calldata-format), [Specification §7.4](spec/spec-part-03.md#74-key-replacement-and-deferred-delivery)).
 - **Removing a key in another slot.** `ADD` applies only to slot `3` when `n == 3`, and `REMOVE` applies only to slot `3` when `n == 4`. To drop a different key from a four-key account, build two consecutive blocks. First `REMOVE` slot `3`, then `REPLACE` the target slot with the key formerly in slot `3`. `REMOVE` leaves the post-quantum reserve intact ([Specification §7.6](spec/spec-part-03.md#76-fourth-key-addition-and-removal)).
 - **Rebuilding transport openings without re-signing.** The opening bytes in calldata (`CurveOpening` and `HashOpening`) are transport envelopes, not the signed authorization itself ([Specification §6.3](spec/spec-part-02.md#63-deferred-post-quantum-certificate)).
