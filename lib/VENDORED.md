@@ -7,7 +7,7 @@ tests after the source-only build.
 
 | Path | Upstream | Ref | Commit | Used for |
 |---|---|---|---|---|
-| `lib/forge-std` | https://github.com/foundry-rs/forge-std | `v1.16.2` | `bf647bd6046f2f7da30d0c2bf435e5c76a780c1b` | test framework and deployment-script tooling (`script/Deploy.s.sol`) |
+| `lib/forge-std` | https://github.com/foundry-rs/forge-std | `v1.16.2` | `bf647bd6046f2f7da30d0c2bf435e5c76a780c1b` | test framework |
 | `lib/account-abstraction` | https://github.com/eth-infinitism/account-abstraction | `v0.7.0` | `7af70c8993a6f42973f520ae0752386a5032abe7` | Fetched and verified by CI for ERC-4337 EntryPoint and paymaster tests |
 | `lib/p256-verifier` | https://github.com/daimo-eth/p256-verifier | `master` | `607d3ec8377a3f59d65eca60d87dee8485d2ebcc` | Compiled for tests and optional deployment as `P256SoftVerifier` |
 | `lib/openzeppelin-contracts` | https://github.com/OpenZeppelin/openzeppelin-contracts | `v5.0.2` | `dbb6104ce834628e473d2173bbc9d47f81a9eec3` | Used only through `account-abstraction` in tests |
@@ -78,8 +78,7 @@ unmodified.
   including LGPL-3.0-only. Tests use its EntryPoint and paymaster code.
 - `src/interfaces/PackedUserOperation.sol` declares glaux's MIT-licensed
   nine-field ERC-4337 packed wire format.
-- `lib/forge-std` is available under MIT or Apache-2.0 and is used by
-  tests and deployment-script tooling, including `script/Deploy.s.sol`.
+- `lib/forge-std` is available under MIT or Apache-2.0 and is used by tests.
 - `lib/p256-verifier` is MIT. Its Solidity sources are compiled with `solc 0.8.21`
   for tests and optional deployment as `P256SoftVerifier`.
 - `lib/openzeppelin-contracts` is MIT and is used only through

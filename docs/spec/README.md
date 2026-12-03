@@ -1,12 +1,13 @@
 # glaux specification
 
-Normative English specification for the **glaux** smart account (`v0.1.0`).
+Normative English specification for the **glaux** smart account (`v0.1.x`).
 
 ## Scope and conventions
 
 - **RFC 2119 keywords:** The key words `MUST`, `MUST NOT`, `REQUIRED`, `SHALL`, `SHALL NOT`, `SHOULD`, `SHOULD NOT`, `RECOMMENDED`, `MAY`, and `OPTIONAL` in this specification are to be interpreted as described in RFC 2119.
 - **Numbered sections:** Public sections are numbered `§0`, `§0.1`, `§1`, `§3`–`§11` (including standalone `§11.3-bis`), and `§14`. Sections `2`, `12`, and `13` are intentionally omitted from the public specification; all normative requirements needed by implementers and reviewers reside in the published parts below.
-- **Network boundary (`v0.1.0`):** `v0.1.0` targets test networks only; no mainnet use with real funds is authorised until the release and qualification conditions in `§0.1`, `§4.4`, `§10`, and `§14` are satisfied. Creation is planned for Ethereum, Base, and Arbitrum, with the final network set subject to deployment and funding.
+- **Network boundary (`v0.1.x`):** `v0.1.0` (and doc-only updates sharing its `src/` tree) runs in the local test bench only (`COLD_HASH`/`CHECKS_HASH` bind local test-world addresses, `codehash.lock` records `canonical: false`, and canonical deployment salts arrive with the first deployable testnet release). No mainnet use with real funds is authorised until the release and qualification conditions in `§0.1`, `§4.4`, `§10`, and `§14` are satisfied. Creation is planned for Ethereum, Base, and Arbitrum, with the final network set subject to deployment and funding.
+- **Implemented in `v0.1.x` vs future design:** The compiled contracts in `src/` implement **10 compact selectors**, **12 public ABI functions** on `GlauxAccount` (`22` selectors total), **8 `GlauxChecks` ports**, **6 `GlauxCold` dispatch paths**, and **15 operational EIP-712 typehashes plus `DOMAIN_TYPEHASH`** (`16` typehash constants total). Bit 59 (`UPGRADED`) stays `0`; [Specification §8](spec-part-03.md#8-code-upgrades) (`SEL_UPGRADE`, `checkUpgrade`, `classify`) is future design not implemented in `v0.1.x` bytecode.
 
 ## Parts
 

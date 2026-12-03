@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- Clarified configurable eager vs lazy delivery policy, the `updateAndSpend` `255`-update cap, and the four-certificate `MIGRA` limit across docs and normative [§7.4](docs/spec/spec-part-03.md#74-key-replacement-and-deferred-delivery) / [Issue #5](https://github.com/bernalli/glaux/issues/5).
+- Hyperlinked all specification references in `README.md` directly to their normative sections in [docs/spec/](docs/spec/README.md).
+
+### Fixed
+
+- Aligned specification and public documentation with `v0.1.0` bytecode (`src/` unchanged): corrected the `pqSpend` signing domain (`chainId` and expiry bound), ERC-4337 `execute4337` single entry configuration check, partial ERC-1271 revocation semantics on slot changes, `pqSpend` `BadConfig` vs `BadAuth` error precedence, released selector/port/Cold-entry counts (`10` / `8` / `6`, with §8 `SEL_UPGRADE` marked as future design), local test-bench boundary (`COLD_HASH`/`CHECKS_HASH` test-world literals, no published deployment salts or `script/Deploy.s.sol`), EIP-7702 designator module boundary, SLH-DSA software/paper custody note, and CI test-exclusion disclosures.
+
 ### Planned (public roadmap)
 
 - See the [cost comparison](docs/comparison.md#cost-comparison) for comparable-operation measurements (pending publication) and the [public roadmap](docs/milestones.md#open-items-after-v010) for planned work.

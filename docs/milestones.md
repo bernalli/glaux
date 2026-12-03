@@ -4,7 +4,7 @@ This page describes what glaux delivers at release `v0.1.0`, lists every tempora
 
 ## Status
 
-**Unaudited reference implementation. Release `v0.1.0` targets test networks only. Do not use it to hold real funds.** No external audit has been performed, no canonical deployment exists, no network is qualified yet, and no bug bounty exists. An external security audit and a public demonstration across several test networks are planned, seeking funding, with no dates.
+**Unaudited reference implementation. Release `v0.1.0` (and its doc-only updates on `main`) runs in the local test bench only (`COLD_HASH`/`CHECKS_HASH` bind local test-world addresses); do not use it to hold real funds.** No external audit has been performed, no canonical deployment or published salts exist, no network is qualified yet, and no bug bounty exists. An external security audit and a public demonstration across several test networks are planned, seeking funding, with no dates.
 
 ## What v0.1.0 delivers
 
@@ -72,7 +72,7 @@ Any controlled mainnet experiment requires a separately documented scope and its
 
 ## Network qualification
 
-The contracts are network independent: no constructor reads the chain ID ([Specification §5.1](spec/spec-part-02.md#51-components-and-addresses)). Using the deterministic deployment proxy, fixed published salts, and reproducible bytecode, the same initial keys and post-quantum fingerprints produce the same CREATE2 address on every eligible EVM network ([multichain](multichain.md), [Specification §5.1](spec/spec-part-02.md#51-components-and-addresses)).
+The contracts are network independent: no constructor reads the chain ID ([Specification §5.1](spec/spec-part-02.md#51-components-and-addresses)). Once canonical salts and manifests are published (not yet in `v0.1.0`), using the deterministic deployment proxy, fixed published salts, and reproducible bytecode produces the same CREATE2 address on every eligible EVM network for the same initial keys and post-quantum fingerprints ([multichain](multichain.md), [Specification §5.1](spec/spec-part-02.md#51-components-and-addresses)).
 
 No network is declared qualified yet, and no canonical deployment exists. Account creation is planned on Ethereum, Base, and Arbitrum; the final set of networks depends on deployment and support.
 
@@ -105,6 +105,6 @@ Open items and roadmap work are tracked as [issues](https://github.com/bernalli/
 Keep these repository constraints in mind before opening a pull request:
 
 - **Licences.** Contract source files are licensed under MIT ([Specification §1.2](spec/spec-part-01.md#12-requirements)). Default allowed dependency licences are MIT, Apache, BSD, and ISC; see [licences](licences.md) for the full dependency list and the two test-only exceptions (the NIST ACVP test vectors and the Unlicense file in the `account-abstraction` dependency).
-- **Offline, reproducible builds.** Dependencies are vendored so a clean checkout builds and tests offline. The toolchain pins Foundry 1.7.1, `solc` 0.8.28 for account contracts (`solc` 0.8.21 for the vendored software P-256 verifier), legacy compiler pipeline, optimizer enabled with 10,000 runs, metadata hash disabled (`bytecode_hash = "none"`), Prague EVM target, and Python 3.12 ([Specification §5.1](spec/spec-part-02.md#51-components-and-addresses)). See `.github/workflows/ci.yml` (badge `ci`) and `CONTRIBUTING.md` for build, test, and verification commands.
+- **Offline, reproducible builds.** With the toolchain installed, `src/` compiles offline; running the full test suite also requires fetching the pinned `account-abstraction` dependency and installing the locked Python/OpenSSL prerequisites as documented in `BUILDING.md`. The toolchain pins Foundry 1.7.1, `solc` 0.8.28 for account contracts (`solc` 0.8.21 for the vendored software P-256 verifier), legacy compiler pipeline, optimizer enabled with 10,000 runs, metadata hash disabled (`bytecode_hash = "none"`), Prague EVM target, and Python 3.12 ([Specification §5.1](spec/spec-part-02.md#51-components-and-addresses)). See `.github/workflows/ci.yml` (badge `ci`) and `CONTRIBUTING.md` for build, test, and verification commands.
 - **Code-hash lock and CI.** Compiler settings are part of every deterministic address. The CI workflow (`.github/workflows/ci.yml`) enforces a code-hash lock that fails the build on any unrecorded bytecode change ([Specification §5.1](spec/spec-part-02.md#51-components-and-addresses)).
 - **Core invariants.** Changes must preserve the core design rules: no administrator, owner, or pause switch; no single-key control or single-key recovery; no on-chain spending limits; and independent parity between the Solidity contracts and the Python oracle ([Specification §1.2](spec/spec-part-01.md#12-requirements), [Specification §11.4](spec/spec-part-04.md#114-independent-oracle-and-parity)).

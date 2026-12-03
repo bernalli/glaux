@@ -2,7 +2,7 @@
 
 Short answers to the questions people ask when learning how glaux works. For fuller explanations, follow the section link at the end of each answer or read the [overview](overview.md), [concepts](concepts.md), and [glossary](glossary.md).
 
-> **Status:** glaux is an unaudited reference implementation. Release `v0.1.0` targets test networks only. Do not use it to hold real funds.
+> **Status:** glaux is an unaudited reference implementation. Release `v0.1.0` runs in the local test bench only (`COLD_HASH`/`CHECKS_HASH` bind test-world addresses; no canonical deployments or published salts yet). Do not use it to hold real funds.
 
 ## Security
 
@@ -36,7 +36,7 @@ Yes. glaux implements ERC-1271 so sites can verify a two-key classical message s
 
 ### Can I use my account to prove that it approved a document without publishing the document?
 
-Yes. Use a message that states what is being approved and commits to the document hash. Two current classical keys can sign it for the account before MIGRA. A verifier can check it against the initialized account with an `eth_call` to `isValidSignature` without publishing the document or recording an on-chain receipt. The signature binds the account, `chainId`, message hash and a non-zero expiry. Verification uses the configuration and time at the block being checked. A key change can invalidate a previously valid signature. The classical verifier returns `0xffffffff` after expiry or MIGRA on that network. For an uninitialized account, ERC-6492 is designed to simulate full creation through `GlauxEntry`. End-to-end testing remains open for `v0.1.0`. A valid result establishes the account key quorum for that message. Identity, legal status and proof of when it was signed require separate evidence (Specification §7.3, §10.5). See [ERC-1271 and ERC-6492 (gas-free sign-in)](concepts.md#erc-1271-and-erc-6492-gas-free-sign-in) and [Declared limits](threat-model.md#declared-limits).
+Yes. Use a message that states what is being approved and commits to the document hash. Two current classical keys can sign it for the account before MIGRA. A verifier can check it against the initialized account with an `eth_call` to `isValidSignature` without publishing the document or recording an on-chain receipt. The signature binds the account, `chainId`, message hash and a non-zero expiry. Verification uses the configuration and time at the block being checked. A key change that replaces or removes one of the two signing seats invalidates the signature; changing an unrelated seat, the salt, or the post-quantum reserve invalidates only the serialized opening (which can be rebuilt from public events), not the underlying votes. The classical verifier returns `0xffffffff` after expiry or MIGRA on that network. For an uninitialized account, ERC-6492 is designed to simulate full creation through `GlauxEntry`. End-to-end testing remains open for `v0.1.0`. A valid result establishes the account key quorum for that message. Identity, legal status and proof of when it was signed require separate evidence ([Specification §7.3](spec/spec-part-03.md#73-message-signatures), [§10.5](spec/spec-part-04.md#105-client-and-contract-obligations)). See [ERC-1271 and ERC-6492 (gas-free sign-in)](concepts.md#erc-1271-and-erc-6492-gas-free-sign-in) and [Declared limits](threat-model.md#declared-limits).
 
 ## Keys and recovery
 
@@ -198,7 +198,7 @@ The specified route uses a different address. The glaux address derives from the
 
 ### Is glaux audited? Can I use it with real funds?
 
-No. glaux is an unaudited reference implementation, and release `v0.1.0` targets test networks only—do not use it to hold real funds. An external security audit and a public demonstration on several test networks are planned, seeking funding, with no fixed dates, and no bug bounty exists. Before any mainnet use, the project requires closing open assurance items (including correlated-key quorum assurance), network qualification, canonical deployment, red-team review, and an external audit. Vulnerability reporting instructions live in `SECURITY.md` in the repository (`https://github.com/bernalli/glaux`). See [Open items after v0.1.0](milestones.md#open-items-after-v010) and [Open questions and proof obligations](threat-model.md#open-questions-and-proof-obligations).
+No. glaux is an unaudited reference implementation, and release `v0.1.0` runs in the local test bench only (no canonical deployments or published salts yet)—do not use it to hold real funds. An external security audit and a public demonstration on several test networks are planned, seeking funding, with no fixed dates, and no bug bounty exists. Before any mainnet use, the project requires closing open assurance items (including correlated-key quorum assurance), network qualification, canonical deployment, red-team review, and an external audit. Vulnerability reporting instructions live in `SECURITY.md` in the repository (`https://github.com/bernalli/glaux`). See [Open items after v0.1.0](milestones.md#open-items-after-v010) and [Open questions and proof obligations](threat-model.md#open-questions-and-proof-obligations).
 
 ### What does glaux intentionally leave out?
 
