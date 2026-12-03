@@ -1,8 +1,8 @@
 # Overview
 
-glaux is a two-of-three multisig account for people who want to use their own devices without keeping a seed phrase. Choose three supported keys. Any two can authorize a payment or replace a lost key. You keep the same address on every eligible EVM network without relying on a particular wallet app, device vendor, or project server (Specification §1.1–§1.2, §5.1–§5.3, §7.4).
+glaux is a two-of-three multisig account for people who want to use their own devices without keeping a seed phrase. Choose three supported keys. Any two can authorize a payment or replace a lost key. You keep the same address on every eligible EVM network without relying on a particular wallet app, device vendor, or project server ([Specification §1.1](spec/spec-part-01.md#11-intent)–[§1.2](spec/spec-part-01.md#12-requirements), [§5.1](spec/spec-part-02.md#51-components-and-addresses)–[§5.3](spec/spec-part-02.md#53-configuration-commitment), [§7.4](spec/spec-part-03.md#74-key-replacement-and-deferred-delivery)).
 
-You can also register post-quantum key fingerprints when you create the account. Two usable reserve keys let you switch to post-quantum spending later, at the same address. Until MIGRA takes effect on a network, spending there still relies on classical signatures (Specification §5.3, §6.1, §6.4, §10.4).
+You can also register post-quantum key fingerprints when you create the account. Two usable reserve keys let you switch to post-quantum spending later, at the same address. Until MIGRA takes effect on a network, spending there still relies on classical signatures ([Specification §5.3](spec/spec-part-02.md#53-configuration-commitment), [§6.1](spec/spec-part-02.md#61-reserve-at-creation), [§6.4](spec/spec-part-02.md#64-migra), [§10.4](spec/spec-part-04.md#104-limits-and-qualification-gates)).
 
 > **Status:** Unaudited reference implementation. Release `v0.1.0` runs in the local test bench only (`COLD_HASH`/`CHECKS_HASH` bind test-world addresses; no canonical deployments or published salts yet). Do not use real funds.
 
@@ -14,7 +14,7 @@ This page explains the design goals, contract architecture, key model, multi-net
 
 ### Problems glaux solves
 
-- **Loss of a device.** If the lost device held just one of your three classical keys, the other two can spend and replace it. A device that can use two keys already controls a spending pair (Specification §1.2, §7.4, §10.1–§10.2).
+- **Loss of a device.** If the lost device held just one of your three classical keys, the other two can spend and replace it. A device that can use two keys already controls a spending pair ([Specification §1.2](spec/spec-part-01.md#12-requirements), [§7.4](spec/spec-part-03.md#74-key-replacement-and-deferred-delivery), [§10.1](spec/spec-part-04.md#101-assets-and-adversaries)–[§10.2](spec/spec-part-04.md#102-guarantees)).
 - **No vendor, app, or server lock-in.** Users mix supported key hardware freely, submit transactions through any relayer, bundler, or another account of their own, and recover state from public chain data if an app or service disappears ([Specification §1.1](spec/spec-part-01.md#11-intent), [Specification §7.9](spec/spec-part-03.md#79-recovery)).
 - **One identity across EVM networks.** The account keeps one address across eligible networks, including networks launched later, without an L1 registry or a bridge. Classical key changes are signed once and delivered either immediately across active networks or lazily as networks are used ([Specification §1.2](spec/spec-part-01.md#12-requirements), [Specification §7.4](spec/spec-part-03.md#74-key-replacement-and-deferred-delivery)).
 - **Quantum protection built in from birth without paying post-quantum fees every day.** Post-quantum fingerprints enter the address at creation and remain dormant during ordinary classical spending, governed separately from classical keys so compromised curve keys cannot remove an established reserve ([Specification §5.3](spec/spec-part-02.md#53-configuration-commitment), [Specification §6.1](spec/spec-part-02.md#61-reserve-at-creation), [Specification §6.2](spec/spec-part-02.md#62-reserve-vector-and-epoch)).
@@ -177,7 +177,7 @@ For accounts that have not yet been deployed on a network, the specification is 
 
 ## Primitives
 
-The account derives an address from the initial keys, checks possession when a key enters, and accepts a signed key change on each network in order (Specification §5.1–§5.3, §5.8, §7.4). See the [primitive catalogue](primitives.md#summary) for guarantees and limits and the [prior-art review](primitives.md#prior-art-method-positioning-and-patents) for precedents.
+The account derives an address from the initial keys, checks possession when a key enters, and accepts a signed key change on each network in order ([Specification §5.1](spec/spec-part-02.md#51-components-and-addresses)–[§5.3](spec/spec-part-02.md#53-configuration-commitment), [§5.8](spec/spec-part-02.md#58-atomic-creation-with-full-proofs), [§7.4](spec/spec-part-03.md#74-key-replacement-and-deferred-delivery)). See the [primitive catalogue](primitives.md#summary) for guarantees and limits and the [prior-art review](primitives.md#prior-art-method-positioning-and-patents) for precedents.
 
 ---
 
@@ -222,11 +222,11 @@ The specification includes client rules—journaling before signing to avoid equ
 
 ## Positioning and comparison
 
-When choosing between a seed-phrase wallet, a passkey wallet, and an MPC wallet, ask what someone who obtains your phone can sign and what you need if the phone is lost. In glaux, access to just one classical key gives no spending authority. Two current keys can replace the lost key, and the change takes effect on each network when delivered. No provider can restore access if you have lost the required keys (Specification §1.2–§1.3, §6.2, §7.4, §7.9). See the [wallet comparison](comparison.md) for worked examples.
+When choosing between a seed-phrase wallet, a passkey wallet, and an MPC wallet, ask what someone who obtains your phone can sign and what you need if the phone is lost. In glaux, access to just one classical key gives no spending authority. Two current keys can replace the lost key, and the change takes effect on each network when delivered. No provider can restore access if you have lost the required keys ([Specification §1.2](spec/spec-part-01.md#12-requirements)–[§1.3](spec/spec-part-01.md#13-non-goals), [§6.2](spec/spec-part-02.md#62-reserve-vector-and-epoch), [§7.4](spec/spec-part-03.md#74-key-replacement-and-deferred-delivery), [§7.9](spec/spec-part-03.md#79-recovery)). See the [wallet comparison](comparison.md) for worked examples.
 
 ### Costs and measurement method
 
-For a payment or swap, compare the total fee for the same result on the same network. The [cost comparison](comparison.md#cost-comparison) gives the single-key baseline and the matched multisig method (Specification §4.1–§4.4).
+For a payment or swap, compare the total fee for the same result on the same network. The [cost comparison](comparison.md#cost-comparison) gives the single-key baseline and the matched multisig method ([Specification §4.1](spec/spec-part-01.md#41-measurement-method)–[§4.4](spec/spec-part-01.md#44-network-and-release-qualification)).
 
 ---
 

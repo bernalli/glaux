@@ -24,7 +24,7 @@ Most smart accounts rely only on classical elliptic curves. Adding post-quantum 
 
 Other EVM post-quantum designs make a different trade-off: the Ethereum Foundation Kohaku `pq-account` prototype verifies one classical and one post-quantum signature on every operation, and the PQ1 smart wallet uses a single post-quantum signer per operation with no classical path ([References](#prior-art-and-references)). glaux keeps the post-quantum reserve dormant until MIGRA so ordinary spending stays on classical curves, while requiring two distinct post-quantum keys for post-quantum authority ([Specification §6.1](spec/spec-part-02.md#61-reserve-at-creation), [§6.2](spec/spec-part-02.md#62-reserve-vector-and-epoch)).
 
-The holder can establish a post-quantum reserve at creation and later authorize migration at the same address (Specification §5.3, §6.1–§6.4). See the [primitive catalogue](primitives.md#summary).
+The holder can establish a post-quantum reserve at creation and later authorize migration at the same address ([Specification §5.3](spec/spec-part-02.md#53-configuration-commitment), [§6.1](spec/spec-part-02.md#61-reserve-at-creation)–[§6.4](spec/spec-part-02.md#64-migra)). See the [primitive catalogue](primitives.md#summary).
 
 ## Fingerprints and the post-quantum reserve
 
@@ -92,7 +92,7 @@ A certificate specifies a new four-position fingerprint vector and increments th
 
 Because the signed certificate binds only the account and the old and new roots, the transport opening is not part of the signed authorization. Before MIGRA, a standalone certificate updates both the stored root and the classical commitment, so a client rebuilds the current `HashOpening` from on-chain state without re-signing; conversely, a pending classical key change delivered after a certificate updates its transport opening without re-signing ([Specification §6.3](spec/spec-part-02.md#63-deferred-post-quantum-certificate)). Certificates carried at the head of MIGRA, or delivered after MIGRA, use a `PqOpening` (epoch and four fingerprints only) and never touch the classical commitment ([Specification §5.6](spec/spec-part-02.md#56-compact-calldata-format), [§6.3](spec/spec-part-02.md#63-deferred-post-quantum-certificate), [§7.7](spec/spec-part-03.md#77-post-quantum-certificate-and-conservative-addition)).
 
-Once the reserve has at least two fingerprints, changing it requires authorization from two current reserve keys (Specification §6.2–§6.3).
+Once the reserve has at least two fingerprints, changing it requires authorization from two current reserve keys ([Specification §6.2](spec/spec-part-02.md#62-reserve-vector-and-epoch)–[§6.3](spec/spec-part-02.md#63-deferred-post-quantum-certificate)).
 
 ### Conservative additions (zero or one fingerprint)
 
@@ -142,7 +142,7 @@ Three structural properties make MIGRA usable under stress:
 - **Not blocked by classical key rotation.** MIGRA and its head certificates open only the 256-bit post-quantum root (`PqOpening`), never the classical commitment. An attacker who compromises classical keys and rotates them before MIGRA lands cannot invalidate MIGRA ([Specification §6.4](spec/spec-part-02.md#64-migra), [§6.7](spec/spec-part-02.md#67-consequences-of-broken-curves)). On a lagging network still below two fingerprints, authorized conservative additions reaching the quorum must be delivered first in order before MIGRA applies there ([Specification §6.4](spec/spec-part-02.md#64-migra), [§7.5](spec/spec-part-03.md#75-device-replacement)).
 - **Deliverable everywhere by anyone.** The MIGRA digest has no `chainId` and no expiry. Anyone holding the signed message can deliver it to every network, including networks where the user holds no gas ([Specification §5.7](spec/spec-part-02.md#57-signature-domains), [§6.4](spec/spec-part-02.md#64-migra)).
 
-Once MIGRA takes effect on a network, classical keys permanently lose spending authority there (Specification §6.4).
+Once MIGRA takes effect on a network, classical keys permanently lose spending authority there ([Specification §6.4](spec/spec-part-02.md#64-migra)).
 
 ## After MIGRA: built-in spend, optional module, and future schemes
 
@@ -186,7 +186,7 @@ Comparable-operation gas measurements are pending publication; see the [cost com
 
 Ordinary classical spending performs no post-quantum verification and carries only one fixed 32-byte commitment field for the reserve, so everyday fees do not grow with the number of registered fingerprints ([Specification §5.3](spec/spec-part-02.md#53-configuration-commitment), [§6.1](spec/spec-part-02.md#61-reserve-at-creation)). Operations that verify SLH-DSA signatures—creation with fingerprints, conservative reserve additions, certificates, MIGRA, built-in post-quantum spends, and module changes—are substantially heavier than classical operations because of SLH-DSA signature length and SHA-256 verification work ([Specification §5.6](spec/spec-part-02.md#56-compact-calldata-format), [§6.1](spec/spec-part-02.md#61-reserve-at-creation), [§6.6](spec/spec-part-02.md#66-post-quantum-cost-references)).
 
-Report post-quantum operations separately from classical payments (Specification §4.1–§4.4, §6.6). See the [measurement method](comparison.md#measurement-method).
+Report post-quantum operations separately from classical payments ([Specification §4.1](spec/spec-part-01.md#41-measurement-method)–[§4.4](spec/spec-part-01.md#44-network-and-release-qualification), [§6.6](spec/spec-part-02.md#66-post-quantum-cost-references)). See the [measurement method](comparison.md#measurement-method).
 
 ## Declared risks, operational limits, and deferred proofs
 

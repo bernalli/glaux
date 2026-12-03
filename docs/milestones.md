@@ -4,7 +4,7 @@ This page describes what glaux delivers at release `v0.1.0`, lists every tempora
 
 ## Status
 
-**Unaudited reference implementation. Release `v0.1.0` (and its doc-only updates on `main`) runs in the local test bench only (`COLD_HASH`/`CHECKS_HASH` bind local test-world addresses); do not use it to hold real funds.** No external audit has been performed, no canonical deployment or published salts exist, no network is qualified yet, and no bug bounty exists. An external security audit and a public demonstration across several test networks are planned, seeking funding, with no dates.
+**Unaudited reference implementation. Release `v0.1.1` (sharing the unchanged `v0.1.0` contract tree) runs in the local test bench only (`COLD_HASH`/`CHECKS_HASH` bind local test-world addresses); do not use it to hold real funds.** No external audit has been performed, no canonical deployment or published salts exist, no network is qualified yet, and no bug bounty exists. An external security audit and a public demonstration across several test networks are planned, seeking funding, with no dates.
 
 ## What v0.1.0 delivers
 
@@ -41,7 +41,7 @@ Every temporary gap outside `v0.1.0` is tracked in the table below.
 
 | Item | Status | Scope and next step |
 |---|---|---|
-| **Moving funds from a seed-phrase wallet** | Priority after `v0.1.0`, planned, not implemented | Study and demonstrate an assisted transfer from an existing single-key wallet to a glaux account at its own address on a test network. This work does not require the two addresses to match. Same-address delegation is a [separate study](#candidate-items-under-study) (Specification §5.1–§5.3). |
+| **Moving funds from a seed-phrase wallet** | Priority after `v0.1.0`, planned, not implemented | Study and demonstrate an assisted transfer from an existing single-key wallet to a glaux account at its own address on a test network. This work does not require the two addresses to match. Same-address delegation is a [separate study](#candidate-items-under-study) ([Specification §5.1](spec/spec-part-02.md#51-components-and-addresses)–[§5.3](spec/spec-part-02.md#53-configuration-commitment)). |
 | **External security audit and red-team review** | Planned, seeking funding (no dates) | Run pre-audit red-team review—including re-examining an extra cross-signature `r`-value comparison that was evaluated and not adopted ([Specification §10.4](spec/spec-part-04.md#104-limits-and-qualification-gates))—and complete an independent external security audit of the contracts and client safeguards. No bug bounty exists. |
 | **Public client kit** | Planned, not implemented | Build and qualify a reusable client kit that implements the safeguards in [client guidance](client-guidance.md) and qualifies signers ([Specification §10.5](spec/spec-part-04.md#105-client-and-contract-obligations)). Support eager fan-out and deferred catch-up, including standalone certificate delivery through `pqCert` before and after MIGRA. |
 | **Commercial device and passkey compatibility** | Unverified | Test commercial passkey managers, FIDO2 security keys (WebAuthn `clientDataJSON` layout and mandatory UP/UV flags), hardware wallets (chain-agnostic EIP-712 domain without `chainId`), and hardware capable of holding FIPS 205 SLH-DSA keys ([keys and signatures](keys-and-signatures.md), [Specification §5.2](spec/spec-part-02.md#52-key-types), [Specification §9](spec/spec-part-03.md#9-device-compatibility)). |

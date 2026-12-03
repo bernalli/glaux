@@ -8,7 +8,7 @@ Lazy delivery has declared trade-offs: until a signed change reaches a lagging n
 
 ## Address derivation
 
-The initial configuration determines the account address on each eligible network (Specification §5.1, §5.3). See the [primitive catalogue](primitives.md#summary).
+The initial configuration determines the account address on each eligible network ([Specification §5.1](spec/spec-part-02.md#51-components-and-addresses), [§5.3](spec/spec-part-02.md#53-configuration-commitment)). See the [primitive catalogue](primitives.md#summary).
 
 ### Shared contracts and deterministic deployment
 
@@ -69,7 +69,7 @@ Declared limits on address derivation and creation:
 
 ## Signed-once changes and ordered delivery
 
-Sign a classical key change once and deliver it in order on each network where you use the account (Specification §7.4). See the [primitive catalogue](primitives.md#summary).
+Sign a classical key change once and deliver it in order on each network where you use the account ([Specification §7.4](spec/spec-part-03.md#74-key-replacement-and-deferred-delivery)). See the [primitive catalogue](primitives.md#summary).
 
 ### Which messages bind `chainId` and which do not
 
@@ -125,7 +125,7 @@ These concrete scenarios illustrate how multi-chain delivery works in practice, 
 
 Different smart accounts make different trade-offs across networks (full comparison in [Comparison](comparison.md)):
 
-- **glaux** keeps the same address across eligible networks. Sign a classical key change once and deliver it in order on each network. Until delivery, the previous key remains valid there (Specification §5.1, §5.7, §7.4).
+- **glaux** keeps the same address across eligible networks. Sign a classical key change once and deliver it in order on each network. Until delivery, the previous key remains valid there ([Specification §5.1](spec/spec-part-02.md#51-components-and-addresses), [§5.7](spec/spec-part-02.md#57-signature-domains), [§7.4](spec/spec-part-03.md#74-key-replacement-and-deferred-delivery)).
 - **Coinbase Smart Wallet** supports replayable owner changes signed once without `chainId` (`executeWithoutChainIdValidation`), but any single owner can execute—there is no threshold [[11]](#sources)[[12]](#sources).
 - **Sequence (v3)** combines weighted thresholds with chain-agnostic configuration updates and checkpointer attestations [[5]](#sources)[[13]](#sources)[[14]](#sources). By default its SDK stores configuration trees and update signatures in the Key Machine service (local, remote, and Arweave storage providers also exist in the SDK), and removed signers remain valid on a chain until the configuration is updated there or reflected by the checkpointer [[14]](#sources)[[15]](#sources)[[16]](#sources).
 
@@ -174,7 +174,7 @@ Because the account has no externally owned key, a submitter must send each tran
 
 ## Recovery from chain data
 
-A client can reconstruct published changes from account events and transaction calldata (Specification §7.9). See the [primitive catalogue](primitives.md#summary).
+A client can reconstruct published changes from account events and transaction calldata ([Specification §7.9](spec/spec-part-03.md#79-recovery)). See the [primitive catalogue](primitives.md#summary).
 
 With a single key, nothing can be recovered. Every operation needs two keys of the same group: before MIGRA, any two valid classical keys out of three or four let the user replace lost classical keys using `REPLACE` and deliver the change to every other network, with gas required on each network where an operation is submitted ([Specification §7.9](spec/spec-part-03.md#79-recovery)), while without two classical keys only two keys of the post-quantum reserve can recover through MIGRA ([Specification §1.3](spec/spec-part-01.md#13-non-goals), [§6.2](spec/spec-part-02.md#62-reserve-vector-and-epoch), [§6.4](spec/spec-part-02.md#64-migra)–[§6.5](spec/spec-part-02.md#65-spending-after-migra)); see [keys left and what can be recovered](client-guidance.md#keys-left-and-what-can-be-recovered).
 
@@ -224,8 +224,8 @@ Before a network is declared qualified and canonical contracts are published the
 2. **EVM compatibility and gas-guard qualification.** The network must support the compiled EVM semantics (`evm_version = "prague"`) and satisfy the per-call gas-minimum overhead bound so every call in a signed batch receives at least its signed minimum call gas ([Specification §3](spec/spec-part-01.md#3-assumptions), [§4.4](spec/spec-part-01.md#44-network-and-release-qualification), [§7.1](spec/spec-part-03.md#71-native-spending)).
 3. **P-256 verification path.** glaux verifies P-256 and WebAuthn signatures using the network P-256 precompile at `0x100` (EIP-7951 [[20]](#sources) on Ethereum, RIP-7212 on rollups), accepting a result only when it returns exactly 32 bytes equal to `1` ([Specification §5.2](spec/spec-part-02.md#52-key-types)). If the call fails, glaux checks a known valid vector on `0x100` and falls back to `P256SoftVerifier` only if that check also fails ([Specification §5.2](spec/spec-part-02.md#52-key-types)). Live checks found `0x100` active on Ethereum, Base, Optimism, and Arbitrum, pending formal per-network qualification.
    - *Precompile trust limit:* a network whose `0x100` precompile falsely returns success would accept any P-256 signature ([Specification §10.1](spec/spec-part-04.md#101-assets-and-adversaries)).
-   - *Networks without `0x100`.* Qualify the `P256SoftVerifier` path separately for P-256 and passkey signers (Specification §5.2). See the [measurement method](comparison.md#measurement-method).
-4. **Fee profile and end-to-end tests.** Test cross-network delivery on the release build and account for execution, rollup data fees, and operator fees on the receiving network (Specification §4.4). See the [cost comparison](comparison.md#cost-comparison).
+   - *Networks without `0x100`.* Qualify the `P256SoftVerifier` path separately for P-256 and passkey signers ([Specification §5.2](spec/spec-part-02.md#52-key-types)). See the [measurement method](comparison.md#measurement-method).
+4. **Fee profile and end-to-end tests.** Test cross-network delivery on the release build and account for execution, rollup data fees, and operator fees on the receiving network ([Specification §4.4](spec/spec-part-01.md#44-network-and-release-qualification)). See the [cost comparison](comparison.md#cost-comparison).
 5. **Chain ID isolation and ERC-4337 bundlers.** Any shared `chainId` risk must be declared ([Specification §3](spec/spec-part-01.md#3-assumptions), [§10.2](spec/spec-part-04.md#102-guarantees)). For ERC-4337, run-time bundler acceptance of the P-256 precompile during validation must be verified per network: a pre-release source reading of five open-source bundlers found that four refuse a call to `0x100` during validation under default settings and one accepts it, while the native path is unaffected ([Milestones](milestones.md)).
 
 ### Unmet requirements and unqualified networks
