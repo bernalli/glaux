@@ -6,13 +6,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- Clarified configurable eager vs lazy delivery policy, the `updateAndSpend` `255`-update cap, and the four-certificate `MIGRA` limit across docs and normative [§7.4](docs/spec/spec-part-03.md#74-key-replacement-and-deferred-delivery) / [Issue #5](https://github.com/bernalli/glaux/issues/5).
+- Hyperlinked all specification references in `README.md` directly to their normative sections in [docs/spec/](docs/spec/README.md).
+
+### Fixed
+
+- Aligned specification and public documentation with `v0.1.0` bytecode (`src/` unchanged): corrected the `pqSpend` signing domain (`chainId` and expiry bound), ERC-4337 `execute4337` single entry configuration check, partial ERC-1271 revocation semantics on slot changes, `pqSpend` `BadConfig` vs `BadAuth` error precedence, released selector/port/Cold-entry counts (`10` / `8` / `6`, with §8 `SEL_UPGRADE` marked as future design), local test-bench boundary (`COLD_HASH`/`CHECKS_HASH` test-world literals, no published deployment salts or `script/Deploy.s.sol`), EIP-7702 designator module boundary, SLH-DSA software/paper custody note, and CI test-exclusion disclosures.
+
 ### Planned (public roadmap)
 
 - See the [cost comparison](docs/comparison.md#cost-comparison) for comparable-operation measurements (pending publication) and the [public roadmap](docs/milestones.md#open-items-after-v010) for planned work.
 
 ## [0.1.0] - 2026-12-03
 
-First pre-release of the glaux reference implementation. **Unaudited; targets test networks only; do not use with real funds.** Release `v0.1.0` includes account creation with post-quantum fingerprints, MIGRA, post-quantum spending, and integrated verification; see [docs/milestones.md](docs/milestones.md) for what remains open.
+First pre-release of the glaux reference implementation. **Unaudited; runs in the local test bench only (`COLD_HASH`/`CHECKS_HASH` bind test-world addresses); do not use with real funds.** Release `v0.1.0` includes account creation with post-quantum fingerprints, MIGRA, post-quantum spending, and integrated verification; see [docs/milestones.md](docs/milestones.md) for what remains open.
 
 ### Added
 
@@ -27,7 +36,7 @@ First pre-release of the glaux reference implementation. **Unaudited; targets te
 
 ### Notes and declared limits
 
-- Unaudited reference implementation; test networks only; no canonical deployments and no qualified networks yet.
+- Unaudited reference implementation; runs in the local test bench only; no canonical deployments, published salts, or qualified networks yet.
 - The code-update channel is specified but remains inactive in `v0.1.0`.
 - The public client kit is outside the first release and remains planned on the public roadmap.
 - Specific device compatibility, runtime ERC-4337 bundler acceptance of P-256 validation, and end-to-end ERC-6492 checks are not yet verified.

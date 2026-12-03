@@ -1,12 +1,12 @@
 # Security Policy
 
-**glaux is an unaudited reference implementation. Release `v0.1.0` targets test networks only. Do not use glaux to hold real funds.**
+**glaux is an unaudited reference implementation. Release `v0.1.0` (and its doc-only updates on `main`) runs in the local test bench only (`COLD_HASH` / `CHECKS_HASH` constructor literals bind local test-world addresses, and no canonical deployment salts or manifests ship yet); do not deploy with real funds.**
 
 ## Supported versions
 
 | Version | Status | Supported for security reports |
 |---|---|---|
-| `v0.1.0` | Unaudited reference implementation, test networks only | Yes |
+| `v0.1.0` | Unaudited reference implementation, local test bench only | Yes |
 | Earlier snapshots or branches | Pre-release development | No |
 
 ## Reporting a vulnerability
@@ -46,7 +46,7 @@ The following items are known declared limits or outside the scope of this repos
 - Hostile or pruned RPC nodes, loss of off-chain creation artifacts or undelivered signed changes, faulty network P-256 precompiles, or replay across distinct networks that reuse the same chain ID.
 - Open assurance work already tracked in [docs/milestones.md](docs/milestones.md), including formal post-quantum proofs (QROM analysis) and the open quorum-independence question for correlated or third-party-supplied keys.
 - External wallet applications, hardware devices, relayers, bundlers, and paymasters. Specific device compatibility and runtime ERC-4337 bundler acceptance are not yet verified.
-- The code-update channel, which is specified but inactive in `v0.1.0`.
+- The code-update channel, which is specified as future design and not implemented in `v0.1.0` bytecode.
 
 ## Response process
 

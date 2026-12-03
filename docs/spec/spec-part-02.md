@@ -19,7 +19,7 @@
 Deployment and build rules:
 
 - `INIT_HASH = keccak256(cloneInitCode(GlauxAccount))`. The account address is `address(keccak256(0xff || NICK || c || INIT_HASH)[12:])`.
-- Compiler settings: `solc =0.8.28`, optimizer enabled with `runs = 10000`, `bytecode_hash = "none"`, `evm_version = "prague"`, legacy pipeline (`via-IR` only for step 3 of [§4.5](spec-part-01.md#45-cost-optimisations-considered)). Because these settings enter the deployed bytecode and deterministic addresses, they MUST NOT change without an explicit release decision.
+- Compiler settings: `solc =0.8.28`, optimizer enabled with `runs = 10000`, `bytecode_hash = "none"`, `evm_version = "prague"`, legacy pipeline (`via-IR` is optional for `src/` under [§4.5](spec-part-01.md#45-cost-optimisations-considered); the vendored `P256SoftVerifier` uses `solc 0.8.21` with `viaIR = true`). Because these settings enter the deployed bytecode and deterministic addresses, they MUST NOT change without an explicit release decision.
 - Every component MUST have reproducible bytecode built solely from its source; a CI codehash lock MUST fail if any component codehash changes without an explicit lock update.
 - No component contains any administration function, owner, or global kill switch.
 
@@ -112,7 +112,7 @@ Boundary between `I` and `R` (MUST):
 
 An address without code returns zero bytes, which fails the format check and reverts with `BadState()` without side effects.
 
-`I` invokes the cold helper only at the eight closed entry points listed below, exactly once when the listed operation reaches the indicated point:
+`I` invokes the cold helper only at the six closed entry points below in `v0.1.0` (the two `SEL_UPGRADE` rows represent the future [§8](spec-part-03.md#8-code-upgrades) code-update channel and are not implemented in `v0.1.0` bytecode), exactly once when the listed operation reaches the indicated point:
 
 | Entry | Point in `I` | `R` executes | `r1, r2, r3` | Next, in `I` |
 |---|---|---|---|---|
@@ -122,10 +122,10 @@ An address without code returns zero bytes, which fails the format check and rev
 | `SEL_PQ_MODULE` | at dispatch | `pqSetModule` ([§7.8](spec-part-03.md#78-migra-spending-and-module-replacement)), including writes | `0, 0, 0` | done |
 | `SEL_UPDATE_SPEND` | at dispatch | `k` update blocks in staged state, without writing | `st, root, p` | final spend |
 | `SEL_INIT` with `m >= 1` | at step 7 of [§5.8](#58-atomic-creation-with-full-proofs) | port 9 (`checkBirthProofs`) | `0, 0, 0` | step 8 |
-| `SEL_UPGRADE`, tag `0x00` | after tag match | [§8.1](spec-part-03.md#81-upgrade-requirements) point 5, including writes | `0, 0, 0` | done |
-| `SEL_UPGRADE`, tag `0x01` | before value and state | `classify`, port 6 | `0, 0, 0` | [§8.1](spec-part-03.md#81-upgrade-requirements) point 4(a) and delegate to `B` |
+| `SEL_UPGRADE`, tag `0x00` *(future §8, absent in `v0.1.0`)* | after tag match | [§8.1](spec-part-03.md#81-upgrade-requirements) point 5, including writes | `0, 0, 0` | done |
+| `SEL_UPGRADE`, tag `0x01` *(future §8, absent in `v0.1.0`)* | before value and state | `classify`, port 6 | `0, 0, 0` | [§8.1](spec-part-03.md#81-upgrade-requirements) point 4(a) and delegate to `B` |
 
-"At dispatch" means after matching the selector and after choosing between the base body and forwarding to `A` where [§8](spec-part-03.md#8-code-upgrades) requires forwarding. `I` does not apply the body's state guards; `R` applies them. Outside these eight points, `I` never accesses `R`. Unused return words are zero and ignored by `I`. `SEL_PQ_SPEND` is not in this list: `I` serves it directly without jumping to `R`. If `R` receives `SEL_PQ_SPEND` or any unlisted selector via `DELEGATECALL`, `R` MUST revert with `BadState()`.
+"At dispatch" means after matching the selector and after choosing between the base body and forwarding to `A` where [§8](spec-part-03.md#8-code-upgrades) requires forwarding. `I` does not apply the body's state guards; `R` applies them. Outside these six implemented points (eight in the full §8 design), `I` never accesses `R`. Unused return words are zero and ignored by `I`. `SEL_PQ_SPEND` is not in this list: `I` serves it directly without jumping to `R`. If `R` receives `SEL_PQ_SPEND` or any unlisted selector via `DELEGATECALL`, `R` MUST revert with `BadState()`.
 
 Staged state and spending (MUST):
 
@@ -135,7 +135,7 @@ Staged state and spending (MUST):
 
 Limits on `R` (MUST):
 
-- `R` has only a `payable` `fallback` (no ABI functions or selectors of its own). It reads the first four bytes of the received `calldata` (the account's calldata) and serves only the eight entries above; every other input, including `SEL_PQ_SPEND`, reverts with `BadState()`.
+- `R` has only a `payable` `fallback` (no ABI functions or selectors of its own). It reads the first four bytes of the received `calldata` (the account's calldata) and serves only the six implemented entries above in `v0.1.0` (eight in the full [§8](spec-part-03.md#8-code-upgrades) design); every other input, including `SEL_PQ_SPEND` and unimplemented `SEL_UPGRADE`, reverts with `BadState()`.
 - `R` executes only via `DELEGATECALL`. It stores its own address in immutable `SELF` and requires `address(this) != SELF` as its first check, otherwise reverting with `BadState()`. Called directly, `R` reads and writes nothing.
 - Excluding data sections and `PUSH` immediates, `R`'s runtime bytecode MUST NOT contain `CALL`, `CALLCODE`, `DELEGATECALL`, `SELFDESTRUCT`, `CREATE`, `CREATE2`, `TLOAD`, `TSTORE`, `BALANCE`, `SELFBALANCE`, or `ORIGIN`. `R` never transfers value, never executes signed `Calls`, and never delegates.
 - `R`'s only outbound calls are `STATICCALL` to a closed list: `C` (immutable `CHECKS`); `F` (immutable `P256_SOFT`) and precompiles `0x01`, `0x02`, `0x100` for the curve pair in `INIT_RESERVE`; and `address(this)` to read `initHash()`. No target comes from calldata or storage.
@@ -353,11 +353,11 @@ In the `0x00` upgrade body:
 
 Selector uniqueness (MUST):
 
-All 11 compact selectors MUST be pairwise distinct and distinct from all 12 exposed ABI selectors ([§5.10](#510-dispatch-and-standard-interfaces)), including ERC-165, ERC-721/1155/777 receiver hooks, ERC-1271, ERC-4337, and `decodeValidation(uint8,bytes,bytes,bytes32)`.
+All 10 compiled compact selectors in `v0.1.0` (11 in the full [§8](spec-part-03.md#8-code-upgrades) design including `SEL_UPGRADE`, which is absent in `v0.1.0`) MUST be pairwise distinct and distinct from all 12 exposed ABI selectors ([§5.10](#510-dispatch-and-standard-interfaces)), including ERC-165, ERC-721/1155/777 receiver hooks, ERC-1271, ERC-4337, and `decodeValidation(uint8,bytes,bytes,bytes32)`.
 
 #### ABI between the account and GlauxChecks
 
-The ten ports below belong solely to `C` (`GlauxChecks`). The account retains its 12 ABI selectors and 11 compact selectors; `GlauxCold` exposes no selectors of its own ([§5.1](#51-components-and-addresses)).
+In `v0.1.0`, `C` (`GlauxChecks`) exposes the **8** non-upgrade ports below (`checkUpgrade` and `classify` are future [§8](spec-part-03.md#8-code-upgrades) design absent from `v0.1.0`, bringing the full specified table to 10 ports). The account retains its 12 ABI selectors and 10 compact selectors in `v0.1.0` (11 with future `SEL_UPGRADE`); `GlauxCold` exposes no selectors of its own ([§5.1](#51-components-and-addresses)).
 
 Every port has the identical external `view` signature `(uint256 w0, bytes32 w1, bytes32 w2, bytes body)`. Request layout is `selector || abi.encode(w0, w1, w2, body)`: four head words (the fourth equal to `0x80`), followed by `body.length`, `body` bytes, and zero padding to a 32 B boundary. The account constructs only canonical requests; any unused head word is set to `0` and ignored by `C`.
 
@@ -367,14 +367,14 @@ Every port has the identical external `view` signature `(uint256 w0, bytes32 w1,
 | `checkMigra(uint256,bytes32,bytes32,bytes)` | `0xe1d5d0b5` | 800 B |
 | `checkPqSpend(uint256,bytes32,bytes32,bytes)` | `0xf54f2be0` | 32 B |
 | `checkPqModule(uint256,bytes32,bytes32,bytes)` | `0x5904dbe9` | 96 B |
-| `checkUpgrade(uint256,bytes32,bytes32,bytes)` | `0x94e68094` | 64 B |
-| `classify(uint256,bytes32,bytes32,bytes)` | `0x565a9174` | 32 B |
+| `checkUpgrade(uint256,bytes32,bytes32,bytes)` *(future §8, absent in `v0.1.0`)* | `0x94e68094` | 64 B |
+| `classify(uint256,bytes32,bytes32,bytes)` *(future §8, absent in `v0.1.0`)* | `0x565a9174` | 32 B |
 | `checkReserve(uint256,bytes32,bytes32,bytes)` | `0xd9dcd5b0` | 224 B |
 | `checkReserveProofs(uint256,bytes32,bytes32,bytes)` | `0x6b6be6fa` | 32 B |
 | `checkBirthProofs(uint256,bytes32,bytes32,bytes)` | `0xa095c6d6` | 32 B |
 | `checkChange(uint256,bytes32,bytes32,bytes)` | `0x9c9de7a8` | 224 B |
 
-These ten selectors are pairwise distinct and distinct from all 23 selectors of the account ([§5.10](#510-dispatch-and-standard-interfaces)). None is an entry point on the account.
+These selectors (8 compiled in `v0.1.0`, 10 in the full §8 design) are pairwise distinct and distinct from all 22 selectors of the `v0.1.0` account (23 with `SEL_UPGRADE`, [§5.10](#510-dispatch-and-standard-interfaces)). None is an entry point on the account.
 
 Bridge helper, one per calling runtime (MUST):
 
@@ -493,7 +493,7 @@ PQCERTKEY_TYPEHASH    = keccak256("GlauxPqCertKey(bytes32 oldPqRoot,bytes32 newP
 PQRESERVEKEY_TYPEHASH = keccak256("GlauxPqReserveKey(bytes32 configDigest,bytes32 oldPqRoot,bytes32 newPqRoot,uint8 index,bytes32 keyId)") // structural binding via fixed ABI layout; concrete qualification pending
 ```
 
-Every PQ family binds `pqRoot`: `PQCERT` binds old and new roots, while `MIGRA`, `PQSPEND`, and `PQMODULE` bind the current root verified against `PQ_ROOT_SLOT`. Delivering a PQ certificate first therefore causes any `PQSPEND` signed over the prior root to fail with `BadAuth()`.
+Every PQ family binds `pqRoot`: `PQCERT` binds old and new roots, while `MIGRA`, `PQSPEND`, and `PQMODULE` bind the current root verified against `PQ_ROOT_SLOT`. Delivering a PQ certificate first therefore causes any `PQSPEND` submitted with its stale `PqOpening` (even with an otherwise valid payload and unexpired `validUntil`) to fail the root comparison with `BadConfig()` before signature verification; supplying the current `PqOpening` with old votes that fail verification reaches `BadAuth()` ([§11.3](spec-part-04.md#113-state-transitions)). Note that `GlauxConstants` in `v0.1.0` defines 15 of the 16 operational typehashes listed above (all except `UPGRADE_TYPEHASH`, which belongs to the future [§8](spec-part-03.md#8-code-upgrades) design and is absent from `v0.1.0`, and including `PQRESERVEKEY_TYPEHASH`) plus `DOMAIN_TYPEHASH`.
 
 Birth family:
 

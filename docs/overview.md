@@ -4,7 +4,7 @@ glaux is a two-of-three multisig account for people who want to use their own de
 
 You can also register post-quantum key fingerprints when you create the account. Two usable reserve keys let you switch to post-quantum spending later, at the same address. Until MIGRA takes effect on a network, spending there still relies on classical signatures (Specification §5.3, §6.1, §6.4, §10.4).
 
-> **Status:** Unaudited reference implementation. Release `v0.1.0` targets test networks only. Do not use real funds.
+> **Status:** Unaudited reference implementation. Release `v0.1.0` runs in the local test bench only (`COLD_HASH`/`CHECKS_HASH` bind test-world addresses; no canonical deployments or published salts yet). Do not use real funds.
 
 This page explains the design goals, contract architecture, key model, multi-network mechanics, post-quantum reserve, integration ports, usage scenarios, security boundaries, and market positioning in one read. For definitions of every term, see [docs/glossary.md](glossary.md); for the full catalogue of mechanisms and their prior art, see [docs/primitives.md](primitives.md).
 
@@ -123,7 +123,7 @@ With any two usable keys in a network's active configuration, the holder replace
 
 ### Network support
 
-The contracts are network independent ([Specification §5.1](spec/spec-part-02.md#51-components-and-addresses)). Account creation is planned on Ethereum, Base, and Arbitrum; the final set of supported networks depends on deployment and support. No network is declared qualified yet, and no canonical deployment exists yet; release `v0.1.0` targets test networks only ([docs/multichain.md](multichain.md)).
+The contracts use network-independent constructor code ([Specification §5.1](spec/spec-part-02.md#51-components-and-addresses)). Account creation is planned on Ethereum, Base, and Arbitrum; the final set of supported networks depends on deployment and support. No network is declared qualified yet, and no canonical deployment or published salts exist yet; release `v0.1.0` runs in the local test bench only ([docs/multichain.md](multichain.md)).
 
 ---
 
@@ -232,7 +232,7 @@ For a payment or swap, compare the total fee for the same result on the same net
 
 ## Release status and planned work
 
-glaux is an unaudited reference implementation. Release `v0.1.0` targets test networks only; do not use real funds.
+glaux is an unaudited reference implementation. Release `v0.1.0` runs in the local test bench only (`COLD_HASH`/`CHECKS_HASH` bind test-world addresses; no canonical deployments or published salts yet); do not use real funds.
 
 See [what v0.1.0 delivers](milestones.md#what-v010-delivers) for release scope and [open items after v0.1.0](milestones.md#open-items-after-v010) for network qualification, device support, and external assurance.
 
