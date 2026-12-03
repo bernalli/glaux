@@ -1,6 +1,6 @@
 # glaux Specification — Part 1: Scope, Assumptions, and Cost Measurement
 
-> **Scope note:** This document is Part 1 of the public `glaux` specification, covering `§0`, `§0.1`, `§1` (`§1.1`–`§1.3`), `§3`, and `§4` (`§4.1`–`§4.6`). Section 2 is intentionally omitted from the public specification.
+> **Scope note:** This document is Part 1 of the public `glaux` specification, covering [`§0`](#0-qualification-requirements), [`§0.1`](#01-creation-and-qualification-requirements), [`§1`](#1-intent-and-non-goals) ([`§1.1`](#11-intent)–[`§1.3`](#13-non-goals)), [`§3`](#3-assumptions), and [`§4`](#4-cost-measurement) ([`§4.1`](#41-measurement-method)–[`§4.6`](#46-derived-design-deltas)). Section 2 is intentionally omitted from the public specification.
 >
 > **Normative language:** `MUST` denotes a mandatory requirement verified by a test or qualification check, and `MUST NOT` denotes a prohibition verified by a negative test.
 

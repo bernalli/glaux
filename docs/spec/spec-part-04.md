@@ -1,6 +1,6 @@
 # glaux Specification — Part 4: Threat Model, Property Tests, and Boundaries
 
-> **Scope note:** This document is Part 4 of the public `glaux` specification, covering `§10` (`§10.1`–`§10.6`), `§11` (`§11.1`–`§11.5`, including `§11.3-bis`), and `§14`. Sections 12 and 13 (internal migration phase tracking and future-iteration inventories) are intentionally omitted from the public specification.
+> **Scope note:** This document is Part 4 of the public `glaux` specification, covering [`§10`](#10-threat-model) ([`§10.1`](#101-assets-and-adversaries)–[`§10.6`](#106-additional-protocol-obligations)), [`§11`](#11-property-tests) ([`§11.1`](#111-calldata-parser)–[`§11.5`](#115-gas), including [`§11.3-bis`](#113-bis-reserve-and-wrapper-qualification)), and [`§14`](#14-specification-boundaries). Sections 12 and 13 (internal migration phase tracking and future-iteration inventories) are intentionally omitted from the public specification.
 >
 > **Normative language:** The key words `MUST` and `MUST NOT` in this document are to be interpreted as described in RFC 2119. Normative cross-references to other parts point to [Part 1](spec-part-01.md), [Part 2](spec-part-02.md), and [Part 3](spec-part-03.md).
 

@@ -122,10 +122,10 @@ An address without code returns zero bytes, which fails the format check and rev
 | `SEL_PQ_MODULE` | at dispatch | `pqSetModule` ([§7.8](spec-part-03.md#78-migra-spending-and-module-replacement)), including writes | `0, 0, 0` | done |
 | `SEL_UPDATE_SPEND` | at dispatch | `k` update blocks in staged state, without writing | `st, root, p` | final spend |
 | `SEL_INIT` with `m >= 1` | at step 7 of [§5.8](#58-atomic-creation-with-full-proofs) | port 9 (`checkBirthProofs`) | `0, 0, 0` | step 8 |
-| `SEL_UPGRADE`, tag `0x00` *(future §8, absent in `v0.1.0`)* | after tag match | [§8.1](spec-part-03.md#81-upgrade-requirements) point 5, including writes | `0, 0, 0` | done |
-| `SEL_UPGRADE`, tag `0x01` *(future §8, absent in `v0.1.0`)* | before value and state | `classify`, port 6 | `0, 0, 0` | [§8.1](spec-part-03.md#81-upgrade-requirements) point 4(a) and delegate to `B` |
+| `SEL_UPGRADE`, tag `0x00` *(future [§8](spec-part-03.md#8-code-upgrades), absent in `v0.1.0`)* | after tag match | [§8.1](spec-part-03.md#81-upgrade-requirements) point 5, including writes | `0, 0, 0` | done |
+| `SEL_UPGRADE`, tag `0x01` *(future [§8](spec-part-03.md#8-code-upgrades), absent in `v0.1.0`)* | before value and state | `classify`, port 6 | `0, 0, 0` | [§8.1](spec-part-03.md#81-upgrade-requirements) point 4(a) and delegate to `B` |
 
-"At dispatch" means after matching the selector and after choosing between the base body and forwarding to `A` where [§8](spec-part-03.md#8-code-upgrades) requires forwarding. `I` does not apply the body's state guards; `R` applies them. Outside these six implemented points (eight in the full §8 design), `I` never accesses `R`. Unused return words are zero and ignored by `I`. `SEL_PQ_SPEND` is not in this list: `I` serves it directly without jumping to `R`. If `R` receives `SEL_PQ_SPEND` or any unlisted selector via `DELEGATECALL`, `R` MUST revert with `BadState()`.
+"At dispatch" means after matching the selector and after choosing between the base body and forwarding to `A` where [§8](spec-part-03.md#8-code-upgrades) requires forwarding. `I` does not apply the body's state guards; `R` applies them. Outside these six implemented points (eight in the full [§8](spec-part-03.md#8-code-upgrades) design), `I` never accesses `R`. Unused return words are zero and ignored by `I`. `SEL_PQ_SPEND` is not in this list: `I` serves it directly without jumping to `R`. If `R` receives `SEL_PQ_SPEND` or any unlisted selector via `DELEGATECALL`, `R` MUST revert with `BadState()`.
 
 Staged state and spending (MUST):
 
@@ -367,14 +367,14 @@ Every port has the identical external `view` signature `(uint256 w0, bytes32 w1,
 | `checkMigra(uint256,bytes32,bytes32,bytes)` | `0xe1d5d0b5` | 800 B |
 | `checkPqSpend(uint256,bytes32,bytes32,bytes)` | `0xf54f2be0` | 32 B |
 | `checkPqModule(uint256,bytes32,bytes32,bytes)` | `0x5904dbe9` | 96 B |
-| `checkUpgrade(uint256,bytes32,bytes32,bytes)` *(future §8, absent in `v0.1.0`)* | `0x94e68094` | 64 B |
-| `classify(uint256,bytes32,bytes32,bytes)` *(future §8, absent in `v0.1.0`)* | `0x565a9174` | 32 B |
+| `checkUpgrade(uint256,bytes32,bytes32,bytes)` *(future [§8](spec-part-03.md#8-code-upgrades), absent in `v0.1.0`)* | `0x94e68094` | 64 B |
+| `classify(uint256,bytes32,bytes32,bytes)` *(future [§8](spec-part-03.md#8-code-upgrades), absent in `v0.1.0`)* | `0x565a9174` | 32 B |
 | `checkReserve(uint256,bytes32,bytes32,bytes)` | `0xd9dcd5b0` | 224 B |
 | `checkReserveProofs(uint256,bytes32,bytes32,bytes)` | `0x6b6be6fa` | 32 B |
 | `checkBirthProofs(uint256,bytes32,bytes32,bytes)` | `0xa095c6d6` | 32 B |
 | `checkChange(uint256,bytes32,bytes32,bytes)` | `0x9c9de7a8` | 224 B |
 
-These selectors (8 compiled in `v0.1.0`, 10 in the full §8 design) are pairwise distinct and distinct from all 22 selectors of the `v0.1.0` account (23 with `SEL_UPGRADE`, [§5.10](#510-dispatch-and-standard-interfaces)). None is an entry point on the account.
+These selectors (8 compiled in `v0.1.0`, 10 in the full [§8](spec-part-03.md#8-code-upgrades) design) are pairwise distinct and distinct from all 22 selectors of the `v0.1.0` account (23 with `SEL_UPGRADE`, [§5.10](#510-dispatch-and-standard-interfaces)). None is an entry point on the account.
 
 Bridge helper, one per calling runtime (MUST):
 

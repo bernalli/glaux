@@ -34,8 +34,8 @@ Do not send private keys or sensitive credentials.
 
 ### In scope
 
-- The immutable core contracts (`GlauxAccount`, `GlauxCold`, `GlauxChecks`), the entry contract (`GlauxEntry`), and the deterministic deployment and initialization paths (Specification §5.1, §5.8).
-- The signature verifiers (`GlauxSlhVerifier`, `P256SoftVerifier`), compact encoding grammar, signing domains, configuration commitment, post-quantum reserve governance, and MIGRA migration paths (Specification §5.2–§5.7, §6.1–§6.7, §7.1–§7.10).
+- The immutable core contracts (`GlauxAccount`, `GlauxCold`, `GlauxChecks`), the entry contract (`GlauxEntry`), and the deterministic deployment and initialization paths ([Specification §5.1](docs/spec/spec-part-02.md#51-components-and-addresses), [§5.8](docs/spec/spec-part-02.md#58-atomic-creation-with-full-proofs)).
+- The signature verifiers (`GlauxSlhVerifier`, `P256SoftVerifier`), compact encoding grammar, signing domains, configuration commitment, post-quantum reserve governance, and MIGRA migration paths ([Specification §5.2](docs/spec/spec-part-02.md#52-key-types)–[§5.7](docs/spec/spec-part-02.md#57-signature-domains), [§6.1](docs/spec/spec-part-02.md#61-reserve-at-creation)–[§6.7](docs/spec/spec-part-02.md#67-consequences-of-broken-curves), [§7.1](docs/spec/spec-part-03.md#71-native-spending)–[§7.10](docs/spec/spec-part-03.md#710-errors-and-events)).
 - Reproducible build integrity, code-hash lock checks, and reference verification code in this repository.
 
 ### Out of scope and declared limits

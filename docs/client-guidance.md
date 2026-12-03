@@ -16,7 +16,7 @@ Record every state-changing authorization in a durable journal before requesting
 
 ### 2. Collect all creation proofs before showing the address
 
-Count the signatures the account requires separately from the prompts a person sees. The number of device prompts and user confirmations during creation has not been verified on real signing devices (Specification §9, §10.5).
+Count the signatures the account requires separately from the prompts a person sees. The number of device prompts and user confirmations during creation has not been verified on real signing devices ([Specification §9](spec/spec-part-03.md#9-device-compatibility), [§10.5](spec/spec-part-04.md#105-client-and-contract-obligations)).
 
 Do not display an account address for receiving funds until every configured classical key slot and every non-zero post-quantum reserve position has produced its creation proof ([Specification §5.8](spec/spec-part-02.md#58-atomic-creation-with-full-proofs), [Specification §10.5](spec/spec-part-04.md#105-client-and-contract-obligations)). Funds sent before creation can become permanently inaccessible if the required creation proofs can no longer be produced ([Specification §10.4](spec/spec-part-04.md#104-limits-and-qualification-gates)). Showing the address late is a client mitigation, not a contract guarantee, because any third party can compute and fund the deterministic address earlier ([Specification §10.5](spec/spec-part-04.md#105-client-and-contract-obligations)).
 
@@ -60,7 +60,7 @@ See [Gas budgets and receipts](#gas-budgets-and-receipts) for native gas estimat
 
 ## Key types and signing rules
 
-The user and the client choose the keys. Two-of-three protection against a single compromise works only if two keys cannot be used from the same place, such as one unlocked device or one sync account. Distinct public keys alone do not establish that separation (Specification §5.2, §5.7, §10.1–§10.2).
+The user and the client choose the keys. Two-of-three protection against a single compromise works only if two keys cannot be used from the same place, such as one unlocked device or one sync account. Distinct public keys alone do not establish that separation ([Specification §5.2](spec/spec-part-02.md#52-key-types), [§5.7](spec/spec-part-02.md#57-signature-domains), [§10.1](spec/spec-part-04.md#101-assets-and-adversaries)–[§10.2](spec/spec-part-04.md#102-guarantees)).
 
 The account contract accepts a closed set of four classical key types ([Specification §5.2](spec/spec-part-02.md#52-key-types)). No operation can add a new classical key type to an existing account. Any combination of the four types is valid across the three or four key slots, including all slots of the same type ([Specification §5.2](spec/spec-part-02.md#52-key-types), [Specification §9](spec/spec-part-03.md#9-device-compatibility)).
 

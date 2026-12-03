@@ -6,7 +6,7 @@ A glaux account is controlled by three or four equal classical keys in any mix o
 
 ## Key types and device classes
 
-Each classical slot can hold any of the four supported key types (Specification §5.2, §5.6). See the [primitive catalogue](primitives.md#summary) for the design and its precedents.
+Each classical slot can hold any of the four supported key types ([Specification §5.2](spec/spec-part-02.md#52-key-types), [§5.6](spec/spec-part-02.md#56-compact-calldata-format)). See the [primitive catalogue](primitives.md#summary) for the design and its precedents.
 
 | `kind` | Name | Key material (`key`) | Signature wire format | Designed device class |
 |---:|---|---|---|---|
@@ -203,7 +203,7 @@ PQRESERVEKEY_TYPEHASH = keccak256("GlauxPqReserveKey(bytes32 configDigest,bytes3
 
 ## Possession proofs
 
-Every incoming classical key and every incoming post-quantum fingerprint requires a possession proof verified on chain (Specification §5.8, §7.4–§7.7). See the [primitive catalogue](primitives.md#summary).
+Every incoming classical key and every incoming post-quantum fingerprint requires a possession proof verified on chain ([Specification §5.8](spec/spec-part-02.md#58-atomic-creation-with-full-proofs), [§7.4](spec/spec-part-03.md#74-key-replacement-and-deferred-delivery)–[§7.7](spec/spec-part-03.md#77-post-quantum-certificate-and-conservative-addition)). See the [primitive catalogue](primitives.md#summary).
 
 | Event | Proof family | Who signs | What the digest binds |
 |---|---|---|---|

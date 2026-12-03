@@ -5,18 +5,18 @@ Normative English specification for the **glaux** smart account (`v0.1.x`).
 ## Scope and conventions
 
 - **RFC 2119 keywords:** The key words `MUST`, `MUST NOT`, `REQUIRED`, `SHALL`, `SHALL NOT`, `SHOULD`, `SHOULD NOT`, `RECOMMENDED`, `MAY`, and `OPTIONAL` in this specification are to be interpreted as described in RFC 2119.
-- **Numbered sections:** Public sections are numbered `§0`, `§0.1`, `§1`, `§3`–`§11` (including standalone `§11.3-bis`), and `§14`. Sections `2`, `12`, and `13` are intentionally omitted from the public specification; all normative requirements needed by implementers and reviewers reside in the published parts below.
-- **Network boundary (`v0.1.x`):** `v0.1.0` (and doc-only updates sharing its `src/` tree) runs in the local test bench only (`COLD_HASH`/`CHECKS_HASH` bind local test-world addresses, `codehash.lock` records `canonical: false`, and canonical deployment salts arrive with the first deployable testnet release). No mainnet use with real funds is authorised until the release and qualification conditions in `§0.1`, `§4.4`, `§10`, and `§14` are satisfied. Creation is planned for Ethereum, Base, and Arbitrum, with the final network set subject to deployment and funding.
+- **Numbered sections:** Public sections are numbered [`§0`](spec-part-01.md#0-qualification-requirements), [`§0.1`](spec-part-01.md#01-creation-and-qualification-requirements), [`§1`](spec-part-01.md#1-intent-and-non-goals), [`§3`](spec-part-01.md#3-assumptions)–[`§11`](spec-part-04.md#11-property-tests) (including standalone [`§11.3-bis`](spec-part-04.md#113-bis-reserve-and-wrapper-qualification)), and [`§14`](spec-part-04.md#14-specification-boundaries). Sections `2`, `12`, and `13` are intentionally omitted from the public specification; all normative requirements needed by implementers and reviewers reside in the published parts below.
+- **Network boundary (`v0.1.x`):** `v0.1.1` (sharing the unchanged `v0.1.0` `src/` tree) runs in the local test bench only (`COLD_HASH`/`CHECKS_HASH` bind local test-world addresses, `codehash.lock` records `canonical: false`, and canonical deployment salts arrive with the first deployable testnet release). No mainnet use with real funds is authorised until the release and qualification conditions in [`§0.1`](spec-part-01.md#01-creation-and-qualification-requirements), [`§4.4`](spec-part-01.md#44-network-and-release-qualification), [`§10`](spec-part-04.md#10-threat-model), and [`§14`](spec-part-04.md#14-specification-boundaries) are satisfied. Creation is planned for Ethereum, Base, and Arbitrum, with the final network set subject to deployment and funding.
 - **Implemented in `v0.1.x` vs future design:** The compiled contracts in `src/` implement **10 compact selectors**, **12 public ABI functions** on `GlauxAccount` (`22` selectors total), **8 `GlauxChecks` ports**, **6 `GlauxCold` dispatch paths**, and **15 operational EIP-712 typehashes plus `DOMAIN_TYPEHASH`** (`16` typehash constants total). Bit 59 (`UPGRADED`) stays `0`; [Specification §8](spec-part-03.md#8-code-upgrades) (`SEL_UPGRADE`, `checkUpgrade`, `classify`) is future design not implemented in `v0.1.x` bytecode.
 
 ## Parts
 
 | Part | Scope | File |
 |---|---|---|
-| Part 01 | Scope, Assumptions, and Cost Measurement (`§0, §0.1, §1, §3–§4.6`) | [`docs/spec/spec-part-01.md`](spec-part-01.md) |
-| Part 02 | Account Model and Post-Quantum Reserve (`§5–§6.7`) | [`docs/spec/spec-part-02.md`](spec-part-02.md) |
-| Part 03 | Operations, Code Upgrades, and Device Compatibility (`§7–§9`) | [`docs/spec/spec-part-03.md`](spec-part-03.md) |
-| Part 04 | Threat Model, Property Tests, and Boundaries (`§10–§11.5, §14`) | [`docs/spec/spec-part-04.md`](spec-part-04.md) |
+| Part 01 | Scope, Assumptions, and Cost Measurement ([§0](spec-part-01.md#0-qualification-requirements), [§0.1](spec-part-01.md#01-creation-and-qualification-requirements), [§1](spec-part-01.md#1-intent-and-non-goals), [§3](spec-part-01.md#3-assumptions)–[§4.6](spec-part-01.md#46-derived-design-deltas)) | [`docs/spec/spec-part-01.md`](spec-part-01.md) |
+| Part 02 | Account Model and Post-Quantum Reserve ([§5](spec-part-02.md#5-account-model)–[§6.7](spec-part-02.md#67-consequences-of-broken-curves)) | [`docs/spec/spec-part-02.md`](spec-part-02.md) |
+| Part 03 | Operations, Code Upgrades, and Device Compatibility ([§7](spec-part-03.md#7-operations)–[§9](spec-part-03.md#9-device-compatibility)) | [`docs/spec/spec-part-03.md`](spec-part-03.md) |
+| Part 04 | Threat Model, Property Tests, and Boundaries ([§10](spec-part-04.md#10-threat-model)–[§11.5](spec-part-04.md#115-gas), [§14](spec-part-04.md#14-specification-boundaries)) | [`docs/spec/spec-part-04.md`](spec-part-04.md) |
 
 ## Section index
 

@@ -318,7 +318,8 @@ contract PqbWorldCollisionTest is PqbKit {
     }
 
     function testFuzz_freeAddressesRecordNoCollision(address echo, address account, address module) public {
-        vm.assume(uint160(echo) > 0xff && uint160(account) > 0xff && uint160(module) > 0xff);
+        // Exclude precompiles through 0x0100 (EIP-7951 P256VERIFY on Osaka).
+        vm.assume(uint160(echo) > 0x100 && uint160(account) > 0x100 && uint160(module) > 0x100);
         vm.assume(echo != address(vm) && account != address(vm) && module != address(vm));
         vm.assume(echo != ORIGIN && account != ORIGIN && echo != account);
         vm.assume(echo.code.length == 0 && account.code.length == 0 && module.code.length == 0);
