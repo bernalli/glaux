@@ -2,6 +2,8 @@ name: CI
 
 on:
   push:
+    branches: [main]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
@@ -13,9 +15,9 @@ defaults:
     shell: bash
 
 jobs:
-  checks:
+  solidity:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -43,21 +45,6 @@ jobs:
 
       - name: Check approved Solidity compiler pins
         run: python .github/tools/check_compiler_pins.py
-
-      - name: Install Gitleaks 8.30.1
-        run: |
-          gitleaks_dir=$(mktemp -d "$RUNNER_TEMP/gitleaks.XXXXXX")
-          gitleaks_archive="$gitleaks_dir/gitleaks.tar.gz"
-          trap 'rm -f -- "$gitleaks_archive"' EXIT
-          curl --fail --silent --show-error --location --retry 3 \
-            --connect-timeout 15 --max-time 120 --proto '=https' --proto-redir '=https' \
-            'https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz' \
-            -o "$gitleaks_archive"
-          printf '%s  %s\n' '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb' "$gitleaks_archive" \
-            | sha256sum --check
-          tar -xzf "$gitleaks_archive" -C "$gitleaks_dir" gitleaks
-          test "$("$gitleaks_dir/gitleaks" version)" = '8.30.1'
-          printf '%s\n' "$gitleaks_dir" >> "$GITHUB_PATH"
 
       - name: Install the pinned Solidity compilers
         run: |
@@ -164,8 +151,85 @@ jobs:
             --no-match-contract '^(ParityWrite|PqbPropsTest|PqbKitParityTest|PqbReaderTest|CorpusReplayTest|SpendWorldSequencesTest|SpendWorldStepsTest)$' \
             --no-match-test '^(test_presentVectorPreservesDirectReadBytes|test_returnGuard_(precedesCopyInCore|traceWitnessOnModel)|test_gate_rejectsWrongListForSelectedBase|test_list_(parsesTheClosedList|rejectsUnknownCorpus)|testFuzz_step7_anySignatureBit_badAuth|test_S23_step7_oneFalseProofAmongFour_badAuth|test_V17_V19_step7_(wrongDomainOnSecondProof|wrongDomainSignatures)_badAuth|test_V19_step7_curveFamilyDigests_badAuth|test_step7_signatureBitFlip_everyRegion_badAuth|test_T9_secondNetwork_bornFromPublicDataOfTheFirst_m[34]|testFuzz_worlds_body_(dynamic_offset_outside|missing_static_fields|wrong_uint8_width)|test_CONFIG_(3_badConfig_openingFieldMutated|(4_badEncoding_opOutOfDomainInitReserve|7_badEncoding_initReserveEveryIndexAboveZero)N[34])|test_F01_(op_(migra|pqCert_mode(Off|Pq)|pqModule|pqSpend)_truncationEveryByte|pq(Pair|Sig)_truncationEveryByte)_BadEncoding|test_F12_op_pqIndicesEveryNewPath_BadEncoding|test_F25_birthCurveProofs_truncationEveryByte_kind2MaximumN[34]_BadEncoding|test_SPEND_(1_badState_everyOpeningBitFlipWithZeroStateN4_F13|3_expired_validUntil(Past|Zero)WithEveryLaterCut_F01_F09_part[13]of3|4_(badEncoding_everyPrefixInsideOpening_F01|byReference_bitFlipEveryOpeningByte(After(Add|Replace)_F13|N3_F13|N4_F13_part[1-4]of4))|5_badEncoding_everyPrefixInsideSignatures_F01|6_badEncoding_valueLength33To255_F06_part[123]of3)|test_UPDSPEND_2_3_4_badEncoding_everyStrictPrefix_part2of2|test_initReserveSlh_(bindingTagOfTheDoubleFailsBadAuth|swapped(KeysAndSignatures|Signatures)FailBadAuth|swappedProofsFailBadEncoding)|test_traceOracle_(GC5_outOfDomainScalarTraceAccepted|PRE2_appliedTraceMatchesTheFullModel|PT09_firstKnownVectorCallRemoved|PT11_finalP256GroupRemoved|PT1[57]_spendCheckMovedFromTheAccountFrameTo[CR])|test_worlds_(apply_(leftoverRecorders_notInOutcome|step5_projection_revertsOracleProjectionMismatch|unmodelledWord_checkedForPresenceOnly)|birth_(curveKeys_bornInBothWorlds|journaledInEachWorld_replayRecreatesIt|probe_(oneWorldOnly|replayLosesBirth_revertsReplayMismatch|segmentDiffers_(bothBorn|rejectedInOne)))|failed_attempt_journaled|full_call_rollback|independent_external_state|journal_(deep_copy|records_sealed)|publish_(declaredSlot_oncePerWorld_replayRecreatesIt|fourSlotDomain_(badConfigIsJournaled|revertsDomainViolation))|restore_unlisted_sentinel|sender_origin_and_fault_replayed))\('
 
-      - name: Run Python tests
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.packages.outcome == 'success' }}
+  python:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: false
+
+      - name: Set up Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version-file: .python-version
+
+      - name: Install Gitleaks 8.30.1
+        run: |
+          gitleaks_dir=$(mktemp -d "$RUNNER_TEMP/gitleaks.XXXXXX")
+          gitleaks_archive="$gitleaks_dir/gitleaks.tar.gz"
+          trap 'rm -f -- "$gitleaks_archive"' EXIT
+          curl --fail --silent --show-error --location --retry 3 \
+            --connect-timeout 15 --max-time 120 --proto '=https' --proto-redir '=https' \
+            'https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz' \
+            -o "$gitleaks_archive"
+          printf '%s  %s\n' '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb' "$gitleaks_archive" \
+            | sha256sum --check
+          tar -xzf "$gitleaks_archive" -C "$gitleaks_dir" gitleaks
+          test "$("$gitleaks_dir/gitleaks" version)" = '8.30.1'
+          printf '%s\n' "$gitleaks_dir" >> "$GITHUB_PATH"
+
+      - name: Install OpenSSL 3.5.10
+        run: |
+          ossl_src=$(mktemp -d "$RUNNER_TEMP/openssl-src.XXXXXX")
+          ossl_prefix="$RUNNER_TEMP/openssl-3.5.10"
+          ossl_archive="$ossl_src/openssl-3.5.10.tar.gz"
+          trap 'rm -rf -- "$ossl_src"' EXIT
+          curl --fail --silent --show-error --location --retry 3 \
+            --connect-timeout 15 --max-time 120 --proto '=https' --proto-redir '=https' \
+            'https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz' \
+            -o "$ossl_archive"
+          printf '%s  %s\n' '809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03' "$ossl_archive" \
+            | sha256sum --check
+          tar -xzf "$ossl_archive" -C "$ossl_src"
+          (
+            cd "$ossl_src/openssl-3.5.10"
+            ./Configure linux-x86_64 no-shared no-tests no-docs no-legacy --prefix="$ossl_prefix" --openssldir="$ossl_prefix/ssl"
+            make -j"$(nproc)" build_programs
+            install -D -m 0755 apps/openssl "$ossl_prefix/bin/openssl"
+          )
+          "$ossl_prefix/bin/openssl" version | grep -q '^OpenSSL 3\.5\.10 '
+          "$ossl_prefix/bin/openssl" list -signature-algorithms | grep -qi 'SLH-DSA-SHA2-128s'
+          printf '' | "$ossl_prefix/bin/openssl" dgst -keccak-256 -binary >/dev/null
+          printf '%s\n' "$ossl_prefix/bin" >> "$GITHUB_PATH"
+
+      - name: Install the locked Python packages from PyPI
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip --isolated --disable-pip-version-check install \
+            --index-url https://pypi.org/simple --require-hashes -r scripts/requirements.lock
+
+      - name: Run Python tests (shard ${{ matrix.shard }}/4)
         run: |
           test "$(gitleaks version)" = '8.30.1'
-          .venv/bin/python -m pytest scripts test/tools .github/tools -q -rs
+          openssl version | grep -q '^OpenSSL 3\.5\.10 '
+          PYTHONPATH=.github/tools .venv/bin/python -m pytest -p pytest_shard \
+            --shard-id "${{ matrix.shard }}" --num-shards 4 \
+            scripts test/tools .github/tools -q -rs
+
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs: [solidity, python]
+    if: always()
+    steps:
+      - name: Verify required CI jobs passed
+        run: |
+          test "${{ needs.solidity.result }}" = 'success'
+          test "${{ needs.python.result }}" = 'success'

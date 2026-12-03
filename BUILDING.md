@@ -7,7 +7,7 @@ Run these commands from the root of a clean `bernalli/glaux` checkout. Use Bash 
 - **Foundry `v1.7.1`** and **Python `3.12`**.
 - **Solidity `0.8.28+commit.7893614a`** for `src/` and `script/`. Keep `viaIR` disabled for these sources under the project's compiler policy for [SOL-2026-7](https://blog.soliditylang.org/2026/10/22/yul-optimizer-knowledge-base-stale-bookkeeping-bug/).
 - **Solidity `0.8.21+commit.d9974bed`** for the test verifier in `lib/p256-verifier`. The pinned verifier compilation unit uses `viaIR`.
-- **Gitleaks `8.30.1`** for the CI Python test run.
+- **Gitleaks `8.30.1`** and **OpenSSL `3.5` or later** (with `SLH-DSA-SHA2-128s` and `keccak-256` support) for the full CI Python test run.
 
 Before building offline, install both compiler binaries where Foundry can find them. On Linux x86-64, CI verifies the SHA-256 of each binary and installs it at `$HOME/.svm/<version>/solc-<version>`. The workflow also shows how CI installs Gitleaks. See the [CI workflow](.github/workflows/ci.yml).
 
