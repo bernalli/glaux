@@ -1,12 +1,12 @@
 # glaux Whitepaper
 
-glaux is a two-of-three multisig account for an individual. You keep keys on devices you choose, with no seed phrase to store. If you lose one device, the two surviving classical keys can authorize its replacement. You keep your address across eligible EVM networks and can change wallet software without a device vendor or project server approving the change ([Specification §1.1](spec/spec-part-01.md#11-intent)–[§1.2](spec/spec-part-01.md#12-requirements), [§5.1](spec/spec-part-02.md#51-components-and-addresses)–[§5.3](spec/spec-part-02.md#53-configuration-commitment), [§7.4](spec/spec-part-03.md#74-key-replacement-and-deferred-delivery), [§7.9](spec/spec-part-03.md#79-recovery)).
+glaux is a two-of-three or two-of-four multisig account for an individual. You keep keys on devices you choose, with no seed phrase to store. If you lose one device and retain two usable classical keys, those keys can authorize its replacement. You keep your address across eligible EVM networks and can change wallet software without a device vendor or project server approving the change ([Specification §1.1](spec/spec-part-01.md#11-intent)–[§1.2](spec/spec-part-01.md#12-requirements), [§5.1](spec/spec-part-02.md#51-components-and-addresses)–[§5.3](spec/spec-part-02.md#53-configuration-commitment), [§7.4](spec/spec-part-03.md#74-key-replacement-and-deferred-delivery), [§7.9](spec/spec-part-03.md#79-recovery)).
 
 The address can also commit to post-quantum keys at creation. Two current reserve keys can later authorize migration (MIGRA) at that address. The switch takes effect separately on each network. Until it arrives, anyone able to forge the required classical signatures can spend there ([Specification §6.1](spec/spec-part-02.md#61-reserve-at-creation), [§6.4](spec/spec-part-02.md#64-migra), [§10.4](spec/spec-part-04.md#104-limits-and-qualification-gates)).
 
 > **Status:** glaux is an unaudited reference implementation. Release `v0.1.1` (sharing the unchanged `v0.1.0` contract tree) runs in the local test bench only (`COLD_HASH`/`CHECKS_HASH` bind local test-world addresses; no canonical deployments or published salts yet); do not use real funds. An external security audit and a demonstration on several test networks are planned, seeking funding. See the [release scope and open items](milestones.md).
 
-The normative technical specification lives in English under [`docs/spec/`](spec/README.md). Throughout this document, section references such as [Specification §5.1](spec/spec-part-02.md#51-components-and-addresses) point to that specification.
+The normative technical specification lives in English under [`docs/spec/`](spec/README.md). Throughout this document, section references such as [Specification §5.1](spec/spec-part-02.md#51-components-and-addresses) point to that specification; see [docs/recovery-walkthrough.md](recovery-walkthrough.md) for a step-by-step recovery lifecycle and [docs/evidence.md](evidence.md) for the public verification matrix (`E1`–`E12`).
 
 ---
 
@@ -145,7 +145,7 @@ To keep every runtime within the EVM contract code-size limit (EIP-170) without 
 | Component | Role | Mutability and trust boundary |
 |---|---|---|
 | `GlauxAccount` | Account core: dispatcher, hot paths, batch execution, built-in post-quantum spend | Immutable; reached by `DELEGATECALL` from each clone; binds `GlauxCold` and `GlauxChecks` by code hash in its constructor |
-| `GlauxCold` | Cold runtime: infrequent state transitions (config changes, PQ certificates, MIGRA, PQ module change, PQ birth step, code-update channel) | Immutable; reached only via one fixed `DELEGATECALL` helper from `GlauxAccount`; binds `GlauxChecks` by code hash; cannot execute `CALL`, `DELEGATECALL`, or move funds |
+| `GlauxCold` | Cold runtime: infrequent state transitions (config changes, PQ certificates, MIGRA, PQ module change, update-and-spend change loop, PQ birth step; the code-update channel is specified future design, absent from `v0.1.1`) | Immutable; reached only via one fixed `DELEGATECALL` helper from `GlauxAccount`; binds `GlauxChecks` by code hash; cannot execute `CALL`, `DELEGATECALL`, or move funds |
 | `GlauxChecks` | Pure checks contract: parsing, digests, quorum and signature predicates, sole SLH-DSA driver in the core | Immutable; reached only via `STATICCALL`; no storage access, logs, `CALL`, `DELEGATECALL`, or fund exits |
 | `GlauxEntry` | Stateless entry contract: atomic creation inside first operation, ERC-4337 factory, designed as ERC-6492 factory target (not yet tested end to end) | Immutable; no storage, no caller restriction |
 | Account clone | 52-byte EIP-1167 minimal proxy with immediate return on empty calldata | Immutable per account; `CREATE2` salt is the initial configuration commitment |
@@ -411,173 +411,16 @@ The 22 primitives below are the building blocks of glaux. Each entry summarizes 
 
 ## 7. Positioning
 
-Evaluating an account design requires keeping product maturity levels separate. Shipped products already secure live funds on mainnet; modular frameworks and libraries provide building blocks for wallet teams; proposals, research prototypes, and pre-release implementations have not yet earned production history. glaux `v0.1.0` is an **unaudited reference implementation** running in the local test bench only (`COLD_HASH`/`CHECKS_HASH` bind local test-world addresses; no canonical deployment or published salts yet).
+See the [wallet comparison](comparison.md) for account-by-account evidence, costs, and sources. The [verification matrix](evidence.md#verification-matrix) tracks the experiments still needed.
 
-Every statement about third-party projects below comes from public sources accessed on 2026-11-24 (listed with URLs and access dates in [§7.8 Sources](#78-sources)); the full comparison matrix lives in [`docs/comparison.md`](comparison.md).
-
-### 7.1 Signing and recovery for an individual
-
-Consider three ways to keep a personal wallet: back up the seed phrase for an ordinary single-key account, enroll a passkey in a smart account, or use a wallet that splits signing across participants through multi-party computation (MPC). The practical questions are who can authorize a payment and what the holder needs after losing a device. A passkey identifies a way to sign. By itself it tells the holder neither how many signers the account requires nor who can replace them.
-
-In glaux the account checks two distinct classical keys on chain. Either can be replaced with approval from two current keys and proof from the incoming key. A provider holds no required share, and one remaining key alone cannot restore access ([Specification §1.2](spec/spec-part-01.md#12-requirements), [§5.2](spec/spec-part-02.md#52-key-types), [§7.4](spec/spec-part-03.md#74-key-replacement-and-deferred-delivery), [§7.9](spec/spec-part-03.md#79-recovery)). The [wallet comparison](comparison.md) applies these questions to specific designs and gives their sources.
-
-### 7.2 Chain-agnostic and consumer smart accounts
-
-- **Coinbase Smart Wallet** (shipped product, MIT) deploys deterministically to the same address across 248 chains and supports passkeys and Ethereum addresses with chain-agnostic owner changes (`executeWithoutChainIdValidation`) replayable by anyone ([S17], [S18]). It has multiple external audits, mainnet history since 2024-06-10, millions of activations (4,906,005 factory and 1,627,402 EIP-7702 activations in the BundleBear window), a first-party SDK, and a Coinbase onchain bounty up to USD 5M ([S16], [S19], [S20], [S21], [S22]). Unlike glaux, **any single owner can execute or upgrade the account**—there is no threshold—and it has no post-quantum support ([S17], [S18], [S11]).
-- **Sequence v3** (shipped product and framework, Apache-2.0) is the closest architectural neighbour for multi-network multisig: it uses weighted threshold configuration trees with passkeys, timed recovery keys, and a single configuration root across chains, with multiple audits from May 2025 to May 2026 ([S23], [S24], [S25]). Chain-agnostic configuration updates (`noChainId`) are valid by contract without Sequence's server, and an optional checkpointer rejects stale configurations ([S24], [S25]). However, by default the SDK stores configuration trees and update signatures in Sequence's Key Machine service (alternative storage backends exist in the SDK), the on-chain image hash does not expose the signer list directly, and Sequence has no post-quantum support ([S23], [S26], [S27], [S11]). Polygon Labs announced definitive agreements to acquire Sequence on 2026-01-13 ([S28]).
-- **Ambire** (shipped product, AGPL-3.0, live since late 2021) supports ERC-4337 v0.7, EIP-7702, ERC-1271, ERC-6492, and direct execution without a relayer, with ~10 account-related audit reports ([S29], [S30], [S31]). Any single privileged key acts alone (its multisig mode chains signers N-of-N without a configurable threshold), signatures bind `chainId`, its 2023 address-and-password design used a back-end HSM share with a 72-hour time lock, and its Immunefi bounty has been inactive since August 2025 ([S29], [S32], [S33]).
-- **Other consumer wallets** have narrowed scope or wound down: **Argent** stopped new Ethereum Vault accounts and directs users to Ready on Starknet ([S34], [S35]); **Clave** and **ZKsync SSO** are single-owner passkey accounts on ZKsync Era with guardian recovery (ZKsync SSO's contract repository was archived on 2026-06-23) ([S36], [S37]); **Porto / Ithaca** implemented mixed-type multisig over EIP-7702 under MIT but was archived and deprecated on 2026-08-19 ([S38], [S39]); **Daimo** (1-of-n P-256/WebAuthn, home-chain signing only) archived its repository and instructed users to withdraw funds ([S40], [S41]). None offers post-quantum support.
-
-### 7.3 Modular smart-account frameworks and libraries
-
-- **ZeroDev Kernel** (MIT, live since 2023-07-29; 998,797 factory and 1,360,939 EIP-7702 activations in the BundleBear window) supports ERC-4337, ERC-7579, EIP-7702, and ERC-1271, with a weighted mixed-type multisig validator and guardian recovery ([S16], [S42], [S43], [S44], [S45]). By default it uses a single root validator that can upgrade the account; no bug bounty was found, audits cover up to v3.1 (2024), and no post-quantum feature was found ([S42], [S46], [S47], [S11]).
-- **Biconomy Nexus** (MIT, ERC-7579, EIP-7702, ERC-4337, ERC-1271; audited from September 2024 to July 2026; bounty up to USD 50,000; 71,481 activations in the BundleBear window) uses a single ECDSA validator by default, supports multi-chain "supertransactions" through MEE nodes rather than cross-chain key synchronization, and has no post-quantum support ([S16], [S48], [S49], [S50], [S51]).
-- **Alchemy Modular Account v2** (GPL-3.0, ERC-6900, ERC-4337 v0.7, EIP-7702, ERC-1271; audited 2024; Cantina bounty up to USD 100,000; 72,743 activations) supports direct runtime execution without a bundler, lists single-signer and WebAuthn modules with no multisig module in its README or bounty scope, and has no post-quantum support ([S16], [S52], [S53], [S54], [S11]).
-- **MetaMask Smart Accounts (Delegation Framework)** (MIT/Apache-2.0; 14 audit reports from 2024 to 2026; ERC-4337, ERC-7579, EIP-7702, ERC-1271) splits mixed key types (1-of-n `HybridDeleGator`) from thresholds (EOA-only `MultisigDeleGator`), and its `DelegationManager` has an owner able to pause delegation redemption ([S55], [S56], [S57], [S58]). PQbeat rates MetaMask Stage 0 ([S11]).
-- **OpenZeppelin Account** (MIT library, added v5.4.0 on 2025-07-17; Immunefi bounty up to USD 25,000; in-house audits) provides `MultiSignerERC7913` fixed and weighted mixed-type multisigs plus ERC-4337/7702/1271/7579 building blocks, leaving deployment, upgradeability, recovery, and cross-chain sync to the integrator, with no post-quantum support ([S59], [S60], [S61], [S11]).
-- **Rhinestone** (ERC-7579 `OwnableValidator`, AGPL-3.0) offers threshold validation and a hosted cross-chain passkey wallet with the same address across chains, while explicitly noting that changing a signer on one chain does not update the others ([S62], [S63]). **Etherspot Modular** (MIT, ERC-7579, guardian recovery with 24-hour time lock) and **thirdweb Account** (Apache-2.0, contracts repository archived 2026-09-15; 100,145 activations) use single-owner signing without cross-chain key sync or post-quantum features ([S16], [S64], [S65], [S66]).
-
-### 7.4 MPC and embedded wallet infrastructure
-
-Commercial embedded and institutional stacks—**Zengo** ([S67]), **Fireblocks** ([S68]), **Dynamic** (acquired by Fireblocks, 2025-10-23) ([S69], [S70]), **Privy** ([S71], [S72]), **Turnkey** ([S73], [S74]), **Abstract Global Wallet** (ZKsync-based single chain, using Privy) ([S75], [S76]), and **Openfort** (archived unaudited EIP-7702 account; self-hostable Shamir signer) ([S77], [S78])—offer turnkey onboarding and key export or recovery paths rather than purely custodial designs. Architecturally, however, they enforce quorums off chain inside MPC shares, Shamir splits, or vendor secure enclaves, presenting a single elliptic-curve key on chain. None of the reviewed embedded stacks enforces an on-chain two-key threshold, chain-agnostic on-chain key rotation, or on-chain post-quantum signing ([S67]–[S78]).
-
-### 7.5 Post-quantum accounts, proposals, and non-EVM chains
-
-Post-quantum account work on EVM and other chains makes different trade-offs from glaux's dormant reserve:
-
-- **Ethereum Foundation Kohaku `pq-account`** (framework/prototype, unaudited) is an ERC-4337 account verifying **two signatures on every operation**—one classical and one post-quantum (ML-DSA, Falcon, or EVM variants)—with verifiers on Sepolia and Arbitrum Sepolia and no post-quantum threshold ([S79], [S80]).
-- **PQ1** (Freedom Factory, MIT contracts) is an ERC-4337 v0.6 smart wallet. Each operation verifies a single compressed SPHINCS+C10 signature, with a cap of 65,536 signatures per key and chain. It uses a seed-phrase backup and has no threshold. As of 2026-11-24, its external audit was incomplete and no device had shipped ([S81], [S82], [S83]).
-- **EVM research prototypes and proposals:** **WOTS-39** (ERC-4337 testnet, one-time Winternitz hash-chain keys from a BIP-39 seed) ([S84]), **Ephemeral Keys Protocol** (Sepolia samples rotating keys every transaction) ([S85]), **Cointrol QuantumAccount** (Sepolia, unaudited single Falcon key) ([S86]), **`pq-evm-account`** (ECDSA plus one SPHINCS-family signature above a value threshold, not a signer threshold) ([S87]), **hidden-public-key upgrade** (ethresear.ch single-user one-tx switch) ([S88]), **EIP-7851** (EOA switch) ([S89]), and **EIP-8130** (Draft keystore accounts committing classical authenticators with chain-agnostic sync, post-quantum deferred) ([S90]). **ERC-8443 Quantum Bridge Shield** (draft ERC, 2026-10-14) requires a strict majority of distinct hash-based LMS keys, but is a chain-bound **bridge guard**, not an account ([S91], [S92]). The **Ethereum protocol roadmap** targets signature agility through account abstraction and core post-quantum infrastructure around 2029 as a planning goal ([S93]).
-- **Non-EVM chains and libraries:** **QRL** has shipped weighted m-of-n multisignature addresses using stateful hash-based XMSS signatures on its own chain since 2020 ([S94], [S95]); its newer EVM-like chain **QRL 2.0 (Zond)** targets ML-DSA-87 accounts on testnet ([S96]). The **`falcon-multisig`** Rust crate derives an M-of-N address from sorted Falcon-512 keys (no classical side or migration, non-EVM) ([S97]). **Sui** has announced ML-DSA-65 accounts, Move SLH-DSA vaults, address aliases that keep the address, and ML-DSA-65 support in multisig ([S98], [S99]). **Algorand** supports Falcon logic signatures and plans mixed classical/post-quantum weighted multisig ([S100], [S101]). **Aptos AIP-137** proposes optional single-key SLH-DSA-SHA2-128s accounts, leaving multi-key thresholds open ([S102]). **Starknet** has experimental unaudited Falcon-512 accounts ([S103], [S104]). **Sei SIP-5** proposes a chain-level one-way switch for a single EOA with a creation commitment ([S105]). **Circle's Arc** chain reports SLH-DSA support without specifying an account threshold design ([S106]). Outside EVM, **Bitcoin** fallback proposals ([S109], [S107]) and **KERI** pre-rotation ([S108]) provide the closest conceptual precedents for committing dormant hash-based keys in advance.
-
-### 7.6 Positioning in the reviewed set
-
-Individual mechanisms in glaux have public precedents across EVM and non-EVM systems—including QRL weighted post-quantum multisignatures ([S94], [S95]), the `falcon-multisig` crate ([S97]), Sui and Algorand post-quantum multisig plans ([S98]–[S101]), and the proposed ERC-8443 bridge guard on EVM ([S91]). glaux combines the same address across eligible EVM networks, a mixed-type two-of-n classical threshold, post-quantum fingerprints committed into the address at creation, a two-key post-quantum threshold, and user-authorized chain-agnostic migration without a server. The full comparison against the accounts reviewed on 2026-11-24—including the scoped positioning claims and every condition attached to them—lives in [`docs/comparison.md`](comparison.md).
-
-### 7.7 What a holder gives up
+### What a holder gives up
 
 - **Recovery assistance.** No provider can reset a glaux account for its holder. Recovery requires two usable keys of the same group. A holder who wants assisted recovery should compare the credentials and services the recovery procedure requires ([Specification §1.3](spec/spec-part-01.md#13-non-goals), [§6.2](spec/spec-part-02.md#62-reserve-vector-and-epoch), [§7.9](spec/spec-part-03.md#79-recovery)). See the [wallet comparison](comparison.md).
-- **Device support and assurance.** glaux is an unaudited reference implementation; release `v0.1.0` runs in the local test bench only. Compatibility with specific hardware wallets and passkey managers remains unverified. See [open items after v0.1.0](milestones.md#open-items-after-v010).
-- **Standards breadth and bundler acceptance.** Several competitors already support EIP-7702, ERC-7579, or verified ERC-6492 flows ([S29], [S42], [S48], [S55]). glaux does not implement EIP-7702 or ERC-7579, ERC-6492 is not yet tested end to end, runtime ERC-4337 bundler acceptance of P-256 validation through `0x100` remains unverified (source reading of five open-source bundlers found four refuse it under default settings), and ERC-4337 creation with software P-256 verification needs a high verification gas limit that some bundlers may refuse.
+- **Device support and assurance.** glaux is an unaudited reference implementation; release `v0.1.1` (identical `src/` bytecode to `v0.1.0`) runs in the local test bench only. Compatibility with specific hardware wallets and passkey managers remains unverified. See [open items after v0.1.0](milestones.md#open-items-after-v010) and [evidence](evidence.md).
+- **Standards breadth and bundler acceptance.** glaux does not implement EIP-7702 or ERC-7579, ERC-6492 is not yet tested end to end, runtime ERC-4337 bundler acceptance of P-256 validation through `0x100` remains unverified (source reading of five open-source bundlers found four refuse it under default settings), and ERC-4337 creation with software P-256 verification needs a high verification gas limit that some bundlers may refuse.
 - **Cost trade-offs.** Longer glaux signatures increase L1 data fees on data-fee rollups compared with compact ECDSA multisigs; networks without the `0x100` P-256 precompile pay substantially more for software P-256 verification; post-quantum operations (creation with fingerprints, certificates, MIGRA, and built-in post-quantum spends) are substantially more expensive than classical operations, and creation with fingerprints cannot use ERC-4337 ([Specification §5.8](spec/spec-part-02.md#58-atomic-creation-with-full-proofs), [§6.6](spec/spec-part-02.md#66-post-quantum-cost-references), [§9](spec/spec-part-03.md#9-device-compatibility)). See [§8](#8-cost-measurement-method) and [`docs/comparison.md`](comparison.md).
 - **Lazy delivery, equivocation, and submitters.** On any lagging network, replaced keys remain valid until undelivered changes arrive; two conflicting signed changes for the same counter or root fork networks; and someone must send each transaction on the target network, although the account itself can bear the gas cost in that network's native currency through the ERC-4337 EntryPoint (unless a paymaster pays) or via a refund call in a native batch, with no cross-network gas payment ([Specification §7.1](spec/spec-part-03.md#71-native-spending), [§7.2](spec/spec-part-03.md#72-erc-4337-spending), [§7.4](spec/spec-part-03.md#74-key-replacement-and-deferred-delivery), [§10.4](spec/spec-part-04.md#104-limits-and-qualification-gates)).
 - **Open assurance items.** Vote independence for correlated or third-party-supplied keys and formal post-quantum proofs remain open work ([Specification §3](spec/spec-part-01.md#3-assumptions), [§10.2](spec/spec-part-04.md#102-guarantees)).
-
-### 7.8 Sources
-
-All competitor and market sources [S1]–[S107] were accessed on 2026-11-24 unless marked otherwise; conceptual precedents [S108]–[S109] were accessed on 2026-11-13.
-
-| Ref | Source | URL | Published / Date | Accessed |
-|---|---|---|---|---|
-| [S1] | Safe smart account repository | https://github.com/safe-global/safe-smart-account | v1.5.0 | 2026-11-24 |
-| [S2] | Safe.sol | https://raw.githubusercontent.com/safe-global/safe-smart-account/main/contracts/Safe.sol | main branch | 2026-11-24 |
-| [S3] | Safe docs, smart account signatures | https://docs.safe.global/advanced/smart-account-signatures | undated | 2026-11-24 |
-| [S4] | Safe passkey module | https://github.com/safe-global/safe-modules/tree/main/modules/passkey | undated | 2026-11-24 |
-| [S5] | Safe docs, passkeys overview | https://docs.safe.global/advanced/passkeys/overview | undated | 2026-11-24 |
-| [S6] | Safe Help Center, multi-chain Safe | https://help.safe.global/articles/9317165368 | undated | 2026-11-24 |
-| [S7] | Candide docs, Safe Unified Account | https://docs.candide.dev/wallet/guides/chain-abstraction-overview.md | undated | 2026-11-24 |
-| [S8] | Safe 4337 module | https://github.com/safe-global/safe-modules/tree/main/modules/4337 | undated | 2026-11-24 |
-| [S9] | Candide social recovery module | https://github.com/candidelabs/candide-contracts | undated | 2026-11-24 |
-| [S10] | Ledger Enterprise Multisig (on Safe) | https://www.ledger.com/blog-enterprise-multisig-new-era | 2025-10-23 | 2026-11-24 |
-| [S11] | PQbeat tracker (ZKNox) | https://github.com/ZKNoxHQ/PQbeat | 2026-01-30 | 2026-11-24 |
-| [S12] | Safe releases | https://api.github.com/repos/safe-fndn/safe-smart-account/releases | v1.0.0–v1.5.0 | 2026-11-24 |
-| [S13] | Safe Q1 2026 quarterly report | https://safefoundation.org/blog/safe-q1-2026-quarterly-report | 2026-04-23 | 2026-11-24 |
-| [S14] | Safe bug bounty | https://docs.safefoundation.org/security/bug-bounty | undated | 2026-12-01 |
-| [S15] | BleepingComputer, Bybit front-end breach | https://www.bleepingcomputer.com/news/security/lazarus-hacked-bybit-via-a-breached-safe-wallet-developer-machine/ | 2025-02-26 | 2026-11-24 |
-| [S16] | BundleBear ERC-4337 activations | https://www.bundlebear.com/erc4337-account-activation/all | 2025-10-27 to 2026-11-16 | 2026-11-24 |
-| [S17] | Coinbase Smart Wallet README | https://github.com/coinbase/smart-wallet | undated | 2026-11-24 |
-| [S18] | CoinbaseSmartWallet.sol | https://raw.githubusercontent.com/coinbase/smart-wallet/main/src/CoinbaseSmartWallet.sol | main branch | 2026-11-24 |
-| [S19] | Coinbase Smart Wallet audits | https://github.com/coinbase/smart-wallet/tree/main/audits | Dec 2023–Apr 2024 | 2026-11-24 |
-| [S20] | Coinbase Smart Wallet releases | https://api.github.com/repos/coinbase/smart-wallet/releases | v1.0.0–v1.1.0 | 2026-11-24 |
-| [S21] | Coinbase onchain bounty (Cantina) | https://cantina.xyz/bounties/55316f42-3c5e-4746-9bd0-0f18dcbc344b | 2025-07-08 | 2026-11-24 |
-| [S22] | Base Account migration guide | https://docs.base.org/base-account/guides/migration-guide | undated | 2026-11-24 |
-| [S23] | Sequence wallet-contracts-v3 | https://github.com/0xsequence/wallet-contracts-v3 | 2026-10-27 | 2026-11-24 |
-| [S24] | Sequence ecosystem wallet configuration | https://docs.sequence.xyz/solutions/wallets/ecosystems/wallet-config.md | undated | 2026-11-24 |
-| [S25] | Sequence audits & Code4rena contest | https://github.com/0xsequence/wallet-contracts-v3/tree/master/audits ; https://github.com/code-423n4/2025-10-sequence | May 2025–May 2026 | 2026-11-24 |
-| [S26] | sequence.js wallet.ts | https://github.com/0xsequence/sequence.js/blob/master/packages/wallet/core/src/wallet.ts | undated | 2026-11-24 |
-| [S27] | sequence.js Key Machine state provider | https://github.com/0xsequence/sequence.js/blob/master/packages/wallet/core/src/state/sequence/index.ts | undated | 2026-11-24 |
-| [S28] | Polygon Labs blog, Sequence acquisition | https://polygon.technology/blog/polygon-labs-to-acquire-coinme-and-sequence-to-offer-regulated-stablecoin-payments-in-the-u-s | 2026-01-13 | 2026-11-24 |
-| [S29] | Ambire account contracts (branch v2) | https://github.com/AmbireTech/ambire-common | 2026-11-24 | 2026-11-24 |
-| [S30] | Ambire audits | https://github.com/AmbireTech/ambire-common/tree/v2/audits | 2023–2025-02-20 | 2026-11-24 |
-| [S31] | Ambire EIP-7702 launch | https://blog.ambire.com/eip-7702-wallet/ | 2025-04-12 | 2026-11-24 |
-| [S32] | Ambire EF grant proposal (address/password) | https://blog.ambire.com/ambire-ef-grant-proposal/ | 2023-04-07 | 2026-11-24 |
-| [S33] | Ambire Immunefi bounty (inactive note) | https://blog.ambire.com/ambire-x-immunefy-bug-bounty-audit-our-code-and-earn-rewards/ | 2021-12-17 (note Aug 2025) | 2026-11-24 |
-| [S34] | Argent Ethereum contracts | https://github.com/argentlabs/argent-contracts | undated | 2026-11-24 |
-| [S35] | App Store, Argent Ethereum Vault | https://apps.apple.com/us/app/-/id6746411858 | 2025-09-09 | 2026-11-24 |
-| [S36] | Clave contracts | https://github.com/getclave/clave-contracts | 2024-11-14 | 2026-11-24 |
-| [S37] | ZKsync SSO contracts (archived) | https://github.com/matter-labs/zksync-sso-clave-contracts | archived 2026-06-23 | 2026-11-24 |
-| [S38] | Ithaca account repository | https://github.com/ithacaxyz/account | undated | 2026-11-24 |
-| [S39] | Porto repository (deprecation notice) | https://github.com/ithacaxyz/porto | archived 2026-08-19 | 2026-11-24 |
-| [S40] | Daimo repository (archived) | https://github.com/daimo-eth/daimo | archived 2026-11-02 | 2026-11-24 |
-| [S41] | DaimoAccountV2.sol | https://raw.githubusercontent.com/daimo-eth/daimo/master/packages/contract/src/DaimoAccountV2.sol | undated | 2026-11-24 |
-| [S42] | ZeroDev Kernel v3.3 Kernel.sol & releases | https://raw.githubusercontent.com/zerodevapp/kernel/release/v3.3/src/Kernel.sol ; https://api.github.com/repos/zerodevapp/kernel/releases | 2023-07-29 to 2026-10-05 | 2026-11-24 |
-| [S43] | ZeroDev docs, multisig | https://docs.zerodev.app/advanced/multisig | undated | 2026-11-24 |
-| [S44] | ZeroDev docs, recovery | https://docs.zerodev.app/advanced/account-recovery/sdk-recovery | undated | 2026-11-24 |
-| [S45] | ZeroDev docs, passkeys | https://docs.zerodev.app/onboarding/passkeys/overview | undated | 2026-11-24 |
-| [S46] | ZeroDev Kernel audits | https://api.github.com/repos/zerodevapp/kernel/contents/audits?ref=release/v3.3 | Apr–Aug 2024 | 2026-11-24 |
-| [S47] | ZeroDev security docs | https://v3-docs.zerodev.app/security | undated | 2026-11-24 |
-| [S48] | Biconomy Nexus.sol | https://raw.githubusercontent.com/bcnmy/nexus/main/contracts/Nexus.sol | main branch | 2026-11-24 |
-| [S49] | Biconomy contracts and audits | https://docs.biconomy.io/contracts-and-audits ; https://github.com/bcnmy/nexus | Sep 2024–Jul 2026 | 2026-11-24 |
-| [S50] | Biconomy Nexus SECURITY.md | https://raw.githubusercontent.com/bcnmy/nexus/main/SECURITY.md | 2026-07-24 | 2026-11-24 |
-| [S51] | Biconomy MEE versions | https://docs.biconomy.io/upgrade-migrate/mee-versions | undated | 2026-11-24 |
-| [S52] | Alchemy Modular Account README | https://github.com/alchemyplatform/modular-account | undated | 2026-11-24 |
-| [S53] | Alchemy Modular Account audits | https://api.github.com/repos/alchemyplatform/modular-account/contents/audits | Jan–Dec 2024 | 2026-11-24 |
-| [S54] | Alchemy Modular Account v2 bounty | https://cantina.xyz/bounties/246de4d3-e138-4340-bdfc-fc4c95951491 | 2025-02-05 | 2026-11-24 |
-| [S55] | MetaMask delegation framework (HybridDeleGator & MultisigDeleGator) | https://github.com/MetaMask/delegation-framework/blob/main/documents/HybridDeleGator.md ; https://github.com/MetaMask/delegation-framework/blob/main/documents/MultisigDeleGator.md | undated | 2026-11-24 |
-| [S56] | MetaMask DelegationManager.sol | https://raw.githubusercontent.com/MetaMask/delegation-framework/main/src/DelegationManager.sol | main branch | 2026-11-24 |
-| [S57] | MetaMask delegation framework audits | https://github.com/MetaMask/delegation-framework/tree/main/audits | 2024–2026 | 2026-11-24 |
-| [S58] | MetaMask delegation framework README | https://github.com/MetaMask/delegation-framework | undated | 2026-11-24 |
-| [S59] | OpenZeppelin Contracts repository | https://github.com/OpenZeppelin/openzeppelin-contracts | v5.4.0–v5.7.0 | 2026-11-24 |
-| [S60] | OpenZeppelin Contracts audits | https://github.com/OpenZeppelin/openzeppelin-contracts/blob/master/audits/README.md | Jul 2025–Feb 2026 | 2026-11-24 |
-| [S61] | OpenZeppelin Immunefi bounty | https://immunefi.com/bug-bounty/openzeppelin/ | live since 2021-11-15 | 2026-11-24 |
-| [S62] | Rhinestone smart accounts docs | https://docs.rhinestone.dev/home/concepts/smart-accounts.md | undated | 2026-11-24 |
-| [S63] | Rhinestone core-modules (OwnableValidator) | https://github.com/rhinestonewtf/core-modules | undated | 2026-11-24 |
-| [S64] | Etherspot modular accounts | https://github.com/etherspot/etherspot-modular-accounts | v1.0.0 2025-02-12 | 2026-11-24 |
-| [S65] | thirdweb contracts (archived) | https://github.com/thirdweb-dev/contracts | archived 2026-09-15 | 2026-11-24 |
-| [S66] | thirdweb ERC-4337 Account docs | https://portal.thirdweb.com/tokens/build/base-contracts/erc-4337/account | undated | 2026-11-24 |
-| [S67] | Zengo security model | https://intercom.help/zengo/en/articles/2603678-our-security-model | 2024-05-23 | 2026-11-24 |
-| [S68] | Fireblocks, MPC vs multisig | https://www.fireblocks.com/blog/mpc-vs-multi-sig | updated Apr 2026 | 2026-11-24 |
-| [S69] | Dynamic MPC architecture | https://www.dynamic.xyz/docs/embedded-wallets/mpc/architecture | undated | 2026-11-24 |
-| [S70] | Dynamic recovery & Fireblocks acquisition | https://www.dynamic.xyz/docs/react-native/wallets/embedded-wallets/mpc/recovery ; https://www.fireblocks.com/company-news-updates/fireblocks-acquires-dynamic | 2025-10-23 | 2026-11-24 |
-| [S71] | Privy security FAQ | https://docs.privy.io/security/security-faqs | undated | 2026-11-24 |
-| [S72] | Privy embedded & smart wallets | https://docs.privy.io/wallets/overview/embedded ; https://docs.privy.io/wallets/using-wallets/evm-smart-wallets/overview | undated | 2026-11-24 |
-| [S73] | Turnkey whitepaper, architecture | https://whitepaper.turnkey.com/architecture | Jan 2025 | 2026-11-24 |
-| [S74] | Turnkey export & secret storage | https://docs.turnkey.com/wallets/export-wallets ; https://docs.turnkey.com/features/secrets | undated | 2026-11-24 |
-| [S75] | Abstract Global Wallet architecture | https://docs.abs.xyz/abstract-global-wallet/architecture.md | undated | 2026-11-24 |
-| [S76] | Abstract Global Wallet FAQ | https://docs.abs.xyz/abstract-global-wallet/frequently-asked-questions.md | undated | 2026-11-24 |
-| [S77] | Openfort EIP-7702 account (archived) | https://github.com/openfort-xyz/openfort-7702-account | undated | 2026-11-24 |
-| [S78] | Openfort OpenSigner | https://github.com/openfort-xyz/opensigner | undated | 2026-11-24 |
-| [S79] | Ethereum Foundation Kohaku repository | https://github.com/ethereum/kohaku | undated | 2026-11-24 |
-| [S80] | Kohaku pq-account package | https://github.com/ethereum/kohaku/tree/master/packages/pq-account | undated | 2026-11-24 |
-| [S81] | Freedom Factory PQ1 | https://freedomfactory.io ; https://freedomfactory.io/learn/25-quantum-wallet-myths-answered | 2026-07-28 to 2026-08-05 | 2026-11-24 |
-| [S82] | PQ1 repository | https://github.com/EthereumPhone/PQ1 | 2026-11-10 | 2026-11-24 |
-| [S83] | PQ1 smart-wallet contracts | https://github.com/EthereumPhone/PQ1/tree/master/contracts/smart-wallet | undated | 2026-11-24 |
-| [S84] | WOTS-39 wallet (Ethereum Magicians) | https://ethereum-magicians.org/t/post-quantum-erc-4337-wots-39-winternitz-one-time-signature-wallet-for-ethereum/28715 | 2026-06-05 | 2026-11-24 |
-| [S85] | Ephemeral key pairs and AA (ethresear.ch) | https://ethresear.ch/t/achieving-quantum-safety-through-ephemeral-key-pairs-and-account-abstraction/24273 | 2026-03-04 (upd. 2026-05-20) | 2026-11-24 |
-| [S86] | Cointrol QuantumAccount | https://github.com/Cointrol-Limited/QuantumAccount | 2026-03-19 | 2026-11-24 |
-| [S87] | pq-evm-account | https://github.com/lvingsarcophagus/pq-evm-account | 2026 | 2026-11-24 |
-| [S88] | Hidden-public-key upgrade (ethresear.ch) | https://ethresear.ch/t/upgrade-any-ethereum-wallet-to-post-quantum-security-in-one-transaction-using-zk-proofs-with-a-hidden-public-key/24754 | 2026-04-29 | 2026-11-13 |
-| [S89] | EIP-7851 | https://eips.ethereum.org/EIPS/eip-7851 | 2024-12-27 | 2026-11-13 |
-| [S90] | EIP-8130 Keystore Accounts | https://eips.ethereum.org/EIPS/eip-8130 | 2025-10-14 (Draft) | 2026-11-24 |
-| [S91] | ERC-8443 Quantum Bridge Shield | https://ethereum-magicians.org/t/erc-8443-quantum-bridge-shield/29969 | 2026-10-14 | 2026-11-24 |
-| [S92] | Quantova bridge guard repository | https://github.com/quantova-inc/Quantova-bridge-guard | undated | 2026-11-24 |
-| [S93] | ethereum.org quantum resistance roadmap | https://ethereum.org/roadmap/future-proofing/quantum-resistance/ | 2026-10-23 | 2026-11-24 |
-| [S94] | QRL post-quantum multisignature wallets | https://www.theqrl.org/blog/post-quantum-secure-multisignature-wallets/ | 2018-10-19 | 2026-11-24 |
-| [S95] | QRL Bromine hard fork | https://www.theqrl.org/blog/the-qrl-bromine-hardfork-a-look-inside | 2020-04-07 | 2026-11-24 |
-| [S96] | QRL roadmap (Zond) | https://www.theqrl.org/roadmap | 2026-10-21 | 2026-11-24 |
-| [S97] | falcon-multisig 0.1.0 (docs.rs) | https://docs.rs/crate/falcon-multisig/0.1.0 | 2026 | 2026-11-24 |
-| [S98] | Sui blog, making Sui quantum-ready | https://www.sui.io/blog/making-sui-quantum-ready | 2026-08-06 | 2026-11-24 |
-| [S99] | Sui blog, post-quantum signature schemes | https://www.sui.io/blog/suis-post-quantum-signature-schemes | 2026-08-18 | 2026-11-24 |
-| [S100] | Algorand post-quantum roadmap | https://algorand.co/blog/algorand-post-quantum-cryptography-roadmap | Aug 2026 | 2026-11-24 |
-| [S101] | Algorand Falcon logic signatures | https://algorand.co/blog/technical-brief-quantum-resistant-transactions-on-algorand-with-falcon-signatures | 2025-11-03 (upd. 2026-06-01) | 2026-11-24 |
-| [S102] | Aptos AIP-137 (SLH-DSA accounts) | https://gregnazario.github.io/AIPs/aips/137/ | undated | 2026-11-24 |
-| [S103] | StarkWare, Starknet's quantum edge | https://starkware.co/blog/starknets-quantum-edge-starks-and-native-account-abstraction/ | 2026-07-20 | 2026-11-24 |
-| [S104] | OpenZeppelin cairo-pq-verifiers | https://github.com/OpenZeppelin/cairo-pq-verifiers | undated | 2026-11-24 |
-| [S105] | Sei SIP-5 | https://github.com/sei-protocol/sips/blob/main/sips/sip-5.md | 2026-07-27 | 2026-11-20 |
-| [S106] | Circle blog (Arc chain PQ plans) | https://www.circle.com/blog/the-quantum-gap-is-closing | 2026-08-31 | 2026-11-24 |
-| [S107] | Quantumroot (Bitcoin Cash) | https://blog.bitjson.com/quantumroot/ | 2025-07-01 | 2026-11-13 |
-| [S108] | KERI specification v1.1 | https://trustoverip.github.io/kswg-keri-specification/ | undated | 2026-11-13 |
-| [S109] | Bitcoin post-quantum fallback proposal (bitcoindev) | https://groups.google.com/g/bitcoindev/c/8O857bRSVV8 | 2024-12-15 | 2026-11-13 |
 
 ---
 

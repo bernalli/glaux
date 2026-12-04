@@ -6,8 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- Added [docs/recovery-walkthrough.md](docs/recovery-walkthrough.md) (chronological creation, phone/cloud loss, independent recovery via two sequential `REPLACE` transitions, untouched-network recovery, and failure boundaries) and [docs/evidence.md](docs/evidence.md) (public verification matrix `E1`–`E12`, CI exclusions, and open empirical questions).
+- Added the optional Independent Exit Profile and versioned recovery descriptor guidance in [docs/client-guidance.md](docs/client-guidance.md#optional-independent-exit-profile-and-recovery-descriptor), the pending untouched-network comparative scenario (Sequence v3, standard Safe, Coinbase Smart Wallet) in [docs/comparison.md](docs/comparison.md#common-untouched-network-recovery-scenario-pending-reproduction), and expanded recovery/ownership answers in [docs/faq.md](docs/faq.md).
+- Added [`.github/tools/check_docs_consistency.py`](.github/tools/check_docs_consistency.py) and its unit/negative test suite in [`.github/tools/test_check_docs_consistency.py`](.github/tools/test_check_docs_consistency.py), wired into [`.github/workflows/ci.yml`](.github/workflows/ci.yml), to enforce single-source status versions (`CHANGELOG.md`), local test-bench disclosures, markdown link and anchor integrity, hyperlinked specification references, zero internal leaks, and factual regression guards.
+
 ### Changed
 
+- Reordered [`README.md`](README.md) and [docs/overview.md](docs/overview.md) around personal independent ownership (`A+B` everyday vs `C+D` disjoint exit pair, single-device correlation caveat, immediate vs deferred delivery, and recovery preconditions including address/`BirthSegment`), clarified 3-or-4 seat registration at creation vs post-creation `ADD` in [Specification §1.2](docs/spec/spec-part-01.md#12-requirements), aligned remaining `v0.1.1` status banners across `docs/`, and added glossary terms in [docs/glossary.md](docs/glossary.md).
 - Hyperlinked all specification section references (`§...`) across root and `docs/` markdown documents directly to their target sections in [docs/spec/](docs/spec/README.md), aligned residual `v0.1.1` status notes in [docs/whitepaper.md](docs/whitepaper.md), [docs/milestones.md](docs/milestones.md), and [docs/spec/README.md](docs/spec/README.md), and added explicit PR references and repository path links below.
 
 ### Fixed

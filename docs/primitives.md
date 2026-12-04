@@ -2,7 +2,7 @@
 
 The 22 entries below describe the account mechanisms defined in the [specification](spec/README.md). Check each entry’s status before relying on it in an integration.
 
-glaux is an **unaudited reference implementation**. Release `v0.1.0` runs in the local test bench only (`COLD_HASH`/`CHECKS_HASH` bind test-world addresses); do not use it with real funds. No network is qualified and no canonical deployment or published salts exist yet. Account creation is planned on Ethereum, Base and Arbitrum; the final set of networks depends on deployment and support. An independent external audit and a demonstration on several test networks are planned, seeking funding. See [milestones](milestones.md) for the full release scope and roadmap.
+glaux is an **unaudited reference implementation**. Release `v0.1.1` (identical `src/` bytecode to `v0.1.0`) runs in the local test bench only (`COLD_HASH`/`CHECKS_HASH` bind test-world addresses); do not use it with real funds. No network is qualified and no canonical deployment or published salts exist yet. Account creation is planned on Ethereum, Base and Arbitrum; the final set of networks depends on deployment and support. An independent external audit and a demonstration on several test networks are planned, seeking funding. See [milestones](milestones.md) and [evidence](evidence.md) for the full release scope, open evidence gates, and roadmap.
 
 **Cost method.** No historical prototype or pre-release gas, fee, ratio or bytecode-size figures appear here. Where costs apply, comparable-operation measurements are pending publication. Release measurements run on the integrated release build under isolated execution, comparing the same operations against an equivalent Safe 2-of-3 account (Safe ECDSA for non-WebAuthn pairs; matching Safe passkey configurations for WebAuthn pairs) and an ordinary single-key wallet, recording execution gas, calldata, base-layer data fees and operator fees per network and fork, with the software P-256 path measured separately ([Specification §4.1](spec/spec-part-01.md#41-measurement-method)–[§4.4](spec/spec-part-01.md#44-network-and-release-qualification), [Specification §11.5](spec/spec-part-04.md#115-gas)). Ongoing fee reduction — including on rollups where base-layer data fees dominate — is a public roadmap item ([milestones](milestones.md)).
 
@@ -117,7 +117,7 @@ glaux is an **unaudited reference implementation**. Release `v0.1.0` runs in the
 
 **Why it matters.** Losing or leaking one key cannot move funds or alter keys. Any two surviving keys can spend and replace a lost key immediately, so no single device is irreplaceable ([concepts](concepts.md)).
 
-**How it works.** Each classical operation supplies a configuration opening that reveals the two signing slots and hashes the remaining slots. The account verifies the opening against its stored commitment, checks that the two revealed keys carry distinct underlying material (comparing 64-byte coordinates for P-256 and 20-byte addresses for secp256k1, even across sibling key types of the same curve), and verifies each signature against its slot-bound vote digest ([Specification §5.2](spec/spec-part-02.md#52-key-types), [Specification §5.7](spec/spec-part-02.md#57-signature-domains)). Safe offers the same core m-of-n threshold property through `OwnerManager` ([Safe smart account](https://github.com/safe-global/safe-smart-account), accessed 2026-11-24).
+**How it works.** Each classical operation supplies a configuration opening that reveals the two signing slots and hashes the remaining slots. The account verifies the opening against its stored commitment, checks that the two revealed keys carry distinct underlying material (comparing 64-byte coordinates for P-256 and 20-byte addresses for secp256k1, even across sibling key types of the same curve), and verifies each signature against its slot-bound vote digest ([Specification §5.2](spec/spec-part-02.md#52-key-types), [Specification §5.7](spec/spec-part-02.md#57-signature-domains)).
 
 **Guarantees.**
 
@@ -147,7 +147,7 @@ glaux is an **unaudited reference implementation**. Release `v0.1.0` runs in the
 
 **What it does.** Each key slot holds one of four specified classical key types: raw P-256, WebAuthn P-256, raw secp256k1 (EIP-2098 compact signatures) and secp256k1 with an EIP-712 envelope. Any combination is allowed, including all slots of one type ([Specification §5.2](spec/spec-part-02.md#52-key-types), [keys and signatures](keys-and-signatures.md)).
 
-**Why it matters.** Users and wallet integrators choose the signers they trust — device secure elements, passkeys in password managers, FIDO2 security keys, software keys, and software or hardware wallets, including two hardware wallets in one account — without tying the account to a single vendor ([Specification §9](spec/spec-part-03.md#9-device-compatibility)). Safe also supports mixed signers by pairing EOAs with passkey signer proxies through its passkey module ([Safe passkey module](https://github.com/safe-global/safe-modules/tree/main/modules/passkey), accessed 2026-11-24); glaux verifies all four types directly inside the core contract.
+**Why it matters.** Users and wallet integrators choose the signers they trust — device secure elements, passkeys in password managers, FIDO2 security keys, software keys, and software or hardware wallets, including two hardware wallets in one account — without tying the account to a single vendor ([Specification §9](spec/spec-part-03.md#9-device-compatibility)).
 
 **How it works.** The contract embeds one verifier per key type ([Specification §5.2](spec/spec-part-02.md#52-key-types)):
 
@@ -181,7 +181,7 @@ glaux is an **unaudited reference implementation**. Release `v0.1.0` runs in the
 
 ## 5. Optional fourth key
 
-**What it does.** An account starts with three keys and can add an optional fourth key at any time, or start with four keys. The fourth key holds the same authority as the other three and can be removed later. No operation can reduce an account to two keys or expand it to five ([Specification §7.6](spec/spec-part-03.md#76-fourth-key-addition-and-removal)).
+**What it does.** An account starts with three or four keys. With three, the holder can add a fourth later. The fourth key holds the same authority as the other three and can be removed later. No operation can reduce an account to two keys or expand it to five ([Specification §7.6](spec/spec-part-03.md#76-fourth-key-addition-and-removal)).
 
 **Why it matters.** Adding a fourth key increases redundancy without changing the threshold: with four equal keys and a threshold of two, the account survives the loss of two keys ([Specification §7.6](spec/spec-part-03.md#76-fourth-key-addition-and-removal)).
 
@@ -189,7 +189,7 @@ glaux is an **unaudited reference implementation**. Release `v0.1.0` runs in the
 
 **Guarantees.**
 
-- The fourth slot never activates without two valid current signatures and an on-chain possession proof from the incoming key ([Specification §7.4](spec/spec-part-03.md#74-key-replacement-and-deferred-delivery), [Specification §7.6](spec/spec-part-03.md#76-fourth-key-addition-and-removal)).
+- At birth, the fourth key signs its own `BIRTH` proof. A later `ADD` requires two current votes and the incoming key’s possession proof ([Specification §7.4](spec/spec-part-03.md#74-key-replacement-and-deferred-delivery), [Specification §7.6](spec/spec-part-03.md#76-fourth-key-addition-and-removal)).
 - No operation takes the account below three keys or above four ([Specification §7.6](spec/spec-part-03.md#76-fourth-key-addition-and-removal)).
 - Removing the fourth key never alters or removes any post-quantum fingerprint ([Specification §7.6](spec/spec-part-03.md#76-fourth-key-addition-and-removal)).
 
@@ -270,7 +270,7 @@ glaux is an **unaudited reference implementation**. Release `v0.1.0` runs in the
 
 **What it does.** A classical key change is signed once and remains valid on every eligible EVM network, including networks reached years later. When the user next acts on a lagging network, pending changes are delivered in order inside that spend ([Specification §7.4](spec/spec-part-03.md#74-key-replacement-and-deferred-delivery), [multichain](multichain.md)).
 
-**Why it matters.** Replacing a lost device does not require separate signatures per network, a cross-chain bridge, a central registry on Ethereum, or gas on every network at the moment of replacement. By contrast, Safe binds `chainId` in its transaction hash, so Safe owner changes are signed and executed per network and networks deployed later start with the initial owners ([Safe.sol](https://raw.githubusercontent.com/safe-global/safe-smart-account/main/contracts/Safe.sol), [Safe multi-chain guide](https://help.safe.global/articles/9317165368), both accessed 2026-11-24).
+**Why it matters.** Replacing a lost device does not require separate signatures per network, a cross-chain bridge, a central registry on Ethereum, or gas on every network at the moment of replacement.
 
 **How it works.** Configuration-change digests carry no `chainId` and no expiry. They bind the account address, the next `updateNonce`, the operation (`REPLACE`, `ADD`, `REMOVE` or `INIT_RESERVE`), the slot index, the target subject and a fresh `newSalt` ([Specification §5.7](spec/spec-part-02.md#57-signature-domains)). A combined `updateAndSpend` operation stages one or more signed change blocks through `GlauxCold` and then verifies and executes the final spend against the resulting state in `GlauxAccount`, atomically in one transaction ([Specification §5.1](spec/spec-part-02.md#51-components-and-addresses), [Specification §7.4](spec/spec-part-03.md#74-key-replacement-and-deferred-delivery)). Any party holding the signed blocks can deliver them, and the strict `updateNonce + 1` rule enforces a single order.
 
@@ -731,6 +731,6 @@ glaux is an **unaudited reference implementation**. Release `v0.1.0` runs in the
 
 **Positioning against the reviewed market.** The [comparison](comparison.md) gives the reviewed accounts, sources, and conditions for both positioning claims. Post-quantum multisignatures have precedents outside the EVM. QRL has supported them since 2020 ([QRL multisignature wallets](https://www.theqrl.org/blog/post-quantum-secure-multisignature-wallets/), [QRL Bromine hard fork](https://www.theqrl.org/blog/the-qrl-bromine-hardfork-a-look-inside), both accessed 2026-11-24).
 
-Safe publishes independent audits of its deployed account contracts ([Safe smart account](https://github.com/safe-global/safe-smart-account), accessed 2026-11-24). glaux is unaudited and has no canonical deployment. Release `v0.1.0` excludes a public client kit. Runtime ERC-4337 bundler acceptance of P-256 verification through `0x100` remains unverified ([milestones](milestones.md)). See the [comparison](comparison.md) for adoption, tooling and policy differences.
+glaux is unaudited and has no canonical deployment. Release `v0.1.0` excludes a public client kit. Runtime ERC-4337 bundler acceptance of P-256 verification through `0x100` remains unverified ([milestones](milestones.md)). See the [comparison](comparison.md) for adoption, tooling and policy differences.
 
 **Patents.** No patent has been filed for glaux. No patent review has been performed; this is not legal advice.

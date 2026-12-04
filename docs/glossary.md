@@ -70,11 +70,19 @@ A signature by each key and each fingerprint over the full configuration, requir
 
 ## D
 
+### Delivery policy
+
+The client chooses when to submit each signed change to each network. Use `config` for one classical change or `updateAndSpend` for 1–255 ordered classical blocks followed by a spend signed for the resulting configuration. Deliver reserve certificates in root order, 1–4 per `pqCert` call or 0–4 at the start of `MIGRA` ([Specification §7.4](spec/spec-part-03.md#74-key-replacement-and-deferred-delivery)).
+
 ### Deterministic deployment proxy
 
 A widely used contract that deploys code at addresses that depend only on the code and a salt, the same on every network ([Specification §5.1](spec/spec-part-02.md#51-components-and-addresses)).
 
 ## E
+
+### Eligible network
+
+An EVM network whose execution semantics and precompiles can support canonical glaux contracts once published there; contrast with [Qualified network](#qualified-network).
 
 ### EIP-712 envelope
 
@@ -120,13 +128,19 @@ The keccak256 hash of an SLH-DSA public key, committed into the account ([Specif
 
 ### Fourth key
 
-An optional key added to a three-key account with two current signatures and a possession proof ([Specification §7.6](spec/spec-part-03.md#76-fourth-key-addition-and-removal)).
+An optional classical key registered at creation (`n = 4`) or added later to a three-key account (`ADD`) with two current signatures and an incoming possession proof ([Specification §5.8](spec/spec-part-02.md#58-atomic-creation-with-full-proofs), [§7.6](spec/spec-part-03.md#76-fourth-key-addition-and-removal)).
 
 ## H
 
 ### Hash opening
 
 The data a transaction supplies to show that it matches the stored configuration commitment ([Specification §5.3](spec/spec-part-02.md#53-configuration-commitment), [Specification §5.6](spec/spec-part-02.md#56-compact-calldata-format)).
+
+## I
+
+### Independent exit pair
+
+Two distinct classical keys (`C+D`) kept outside the everyday phone and cloud sync domain and usable without relying on the original wallet vendor or a single fragile relying-party domain ([Client guidance](client-guidance.md#optional-independent-exit-profile-and-recovery-descriptor)).
 
 ## K
 
@@ -218,9 +232,13 @@ A network on which deployment, bytecode, precompiles, fees and end-to-end operat
 
 ## R
 
+### Recovery descriptor
+
+A non-secret, versioned public record (protocol version, deployment manifest reference, clone address, creation transaction coordinates, and references to `BirthSegment` and signed history) that helps another client locate and recover an account ([Client guidance](client-guidance.md#optional-independent-exit-profile-and-recovery-descriptor)).
+
 ### Reference implementation
 
-Code published to show and test the design; unaudited, running in the local test bench only at `v0.1.0` and not for real funds.
+Code published to show and test the design; unaudited, running in the local test bench only at `v0.1.1` (`v0.1.0` bytecode) and not for real funds.
 
 ### Relayer
 
@@ -257,6 +275,12 @@ Whoever sends the outer transaction on the target network. On the native path, a
 ### Threshold
 
 The number of distinct keys needed to act: two ([Specification §1.2](spec/spec-part-01.md#12-requirements), [Specification §5.2](spec/spec-part-02.md#52-key-types), [Specification §6.2](spec/spec-part-02.md#62-reserve-vector-and-epoch)).
+
+## U
+
+### Usable quorum
+
+Two distinct keys of the same group (classical or post-quantum reserve) whose private signing capability, credential availability, and domain access still function for the holder.
 
 ## W
 

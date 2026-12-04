@@ -39,7 +39,7 @@ Any negative proof or limitation established under explicit assumptions MUST rem
 ### 1.2 Requirements
 
 1. Two distinct valid keys out of 3 or 4 registered seats; no single key moves funds or changes keys; no privileged roles or waiting delays.
-2. 3 or 4 seats; the fourth seat is activated only with two valid current signatures.
+2. 3 or 4 seats, each registered at creation with its own creation proof; after creation, adding a fourth seat (`ADD`) requires two valid current signatures and an incoming possession proof.
 3. Same address on every EVM network by construction; a key change applies across every network, present and future.
 4. Creation: a single transaction inside the first asset-sending operation, with one signature per registered ordinary key, full proofs for every non-zero post-quantum fingerprint (designed for a single user confirmation; actual wallet prompt count unverified on real devices).
 5. Designed for a single user confirmation per operation regardless of the number of underlying signatures (actual wallet prompt count unverified on real devices).

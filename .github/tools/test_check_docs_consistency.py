@@ -1,0 +1,358 @@
+"""Unit and mutation tests for the documentation consistency gate."""
+
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+import check_docs_consistency as gate
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _write_clean_fixture(root: Path) -> None:
+    """Create a minimal repository fixture that passes every check cleanly."""
+    (root / "docs" / "spec").mkdir(parents=True)
+    (root / "CHANGELOG.md").write_text(
+        "# Changelog\n\n## [0.1.1] - 2026-12-03\n\n"
+        "Aligned [Specification §5.1](docs/spec/spec-part-01.md#12-requirements).\n",
+        encoding="utf-8",
+    )
+    (root / "codehash.lock").write_text(
+        json.dumps({"contracts": [{"name": "GlauxAccount", "canonical": False}]}),
+        encoding="utf-8",
+    )
+    for extra in ("BUILDING.md", "CONTRIBUTING.md"):
+        (root / extra).write_text(f"# {extra}\n", encoding="utf-8")
+
+    readme_lines = [
+        "# glaux",
+        "",
+        "## Status",
+        "",
+        "Release `v0.1.1` runs in the local test bench only (`COLD_HASH`/`CHECKS_HASH`); do not use real funds.",
+        "CI excludes 543 Prague and 618 Osaka methods.",
+        "",
+        "Everyday pair A+B and independent exit pair C+D share equal authority.",
+        "Two keys usable from one unlocked device form a single compromise domain.",
+        "Changes deliver immediately or deferred via `updateAndSpend`.",
+        "Given the account address or `BirthSegment`, recovery rebuilds state.",
+        "",
+        "- [BUILDING.md](BUILDING.md)",
+        "- [CONTRIBUTING.md](CONTRIBUTING.md)",
+        "- [SECURITY.md](SECURITY.md)",
+        "- [docs/licences.md](docs/licences.md)",
+        "- [docs/threat-model.md](docs/threat-model.md)",
+        "- [docs/recovery-walkthrough.md](docs/recovery-walkthrough.md)",
+        "- [docs/evidence.md](docs/evidence.md)",
+        "- [docs/client-guidance.md](docs/client-guidance.md)",
+        "- [docs/comparison.md](docs/comparison.md)",
+        "- [docs/milestones.md](docs/milestones.md)",
+        "- [docs/faq.md](docs/faq.md)",
+        "",
+        "Contact: bernalli@proton.me — Author: [@bernalli](https://github.com/bernalli)",
+        gate.ATTRIBUTION,
+    ]
+    (root / "README.md").write_text("\n".join(readme_lines) + "\n", encoding="utf-8")
+
+    status_header = (
+        "# Doc\n\n"
+        "Release `v0.1.1` runs in the local test bench only (`COLD_HASH`/`CHECKS_HASH`); do not use real funds.\n"
+    )
+    for rel in gate.STATUS_DOCS:
+        if rel == "README.md":
+            continue
+        (root / rel).write_text(status_header, encoding="utf-8")
+
+    for rel in ("README.md", "docs/overview.md", "docs/client-guidance.md", "docs/recovery-walkthrough.md"):
+        with (root / rel).open("a", encoding="utf-8") as page:
+            page.write("Without the account address or BirthSegment, discovery requires a full-chain topic0 scan.\n")
+    (root / "docs/licences.md").write_text(status_header + "\nMIT.\n", encoding="utf-8")
+    (root / "docs/glossary.md").write_text(
+        "# Glossary\n\n## R\n\n### Reference implementation\n\nLocal test bench only at `v0.1.1`.\n",
+        encoding="utf-8",
+    )
+    spec_lines = ["# Part 01", "", "### 1.2 Requirements", ""]
+    spec_lines.append(
+        "2. 3 or 4 seats at creation, each with a birth proof. Use `ADD` later with two signatures and incoming proof."
+    )
+    (root / "docs/spec/spec-part-01.md").write_text("\n".join(spec_lines) + "\n", encoding="utf-8")
+
+
+class DocsConsistencyGateTests(unittest.TestCase):
+    def test_clean_fixture_passes_with_zero_findings(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_clean_fixture(root)
+            self.assertEqual(gate.check_repo(root), [])
+
+    def test_rejects_stale_version_in_status_block(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_clean_fixture(root)
+            (root / "docs/faq.md").write_text(
+                "# FAQ\n\nRelease `v0.1.0` runs in the local test bench only; do not use real funds.\n",
+                encoding="utf-8",
+            )
+            codes = {f.code for f in gate.check_repo(root)}
+            self.assertIn("STATUS_VERSION_DRIFT", codes)
+
+    def test_rejects_missing_test_bench_disclosure_when_non_canonical(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_clean_fixture(root)
+            (root / "docs/overview.md").write_text(
+                "# Overview\n\nRelease `v0.1.1` is ready.\n",
+                encoding="utf-8",
+            )
+            codes = {f.code for f in gate.check_repo(root)}
+            self.assertIn("STATUS_BENCH_DISCLOSURE", codes)
+
+    def test_rejects_broken_relative_link_and_broken_anchor(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_clean_fixture(root)
+            (root / "docs/faq.md").write_text(
+                (root / "docs/faq.md").read_text(encoding="utf-8")
+                + "\nSee [missing](no-such-file.md) and [bad anchor](overview.md#nope).\n",
+                encoding="utf-8",
+            )
+            codes = {f.code for f in gate.check_repo(root)}
+            self.assertIn("BROKEN_LINK", codes)
+            self.assertIn("BROKEN_ANCHOR", codes)
+
+    def test_rejects_unlinked_spec_ref_outside_code_but_allows_code(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_clean_fixture(root)
+            (root / "docs/overview.md").write_text(
+                (root / "docs/overview.md").read_text(encoding="utf-8")
+                + "\nInline `§5.1` is ok.\n\n```text\n§5.2\n```\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(gate.check_repo(root), [])
+
+            (root / "docs/overview.md").write_text(
+                (root / "docs/overview.md").read_text(encoding="utf-8") + "\nSee §5.3 for details.\n",
+                encoding="utf-8",
+            )
+            codes = {f.code for f in gate.check_repo(root)}
+            self.assertIn("UNLINKED_SPEC_REF", codes)
+
+    def test_rejects_forbidden_app_name_and_internal_ids(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_clean_fixture(root)
+            leaked_name = "Min" + "erva"
+            leaked_id = "ADR-" + "0003"
+            (root / "docs/overview.md").write_text(
+                (root / "docs/overview.md").read_text(encoding="utf-8")
+                + f"\nHistory: {leaked_name} and {leaked_id}.\n",
+                encoding="utf-8",
+            )
+            leaks = [f for f in gate.check_repo(root) if f.code == "FORBIDDEN_INTERNAL_LEAK"]
+            self.assertGreaterEqual(len(leaks), 2)
+
+    def test_rejects_three_only_creation_regression(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_clean_fixture(root)
+            (root / "docs/faq.md").write_text(
+                (root / "docs/faq.md").read_text(encoding="utf-8") + "\n### How should I choose my three keys?\n",
+                encoding="utf-8",
+            )
+            codes = {f.code for f in gate.check_repo(root)}
+            self.assertIn("FACTUAL_REGRESSION", codes)
+
+    def test_rejects_unqualified_chain_data_alone_recovery(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_clean_fixture(root)
+            (root / "docs/multichain.md").write_text(
+                (root / "docs/multichain.md").read_text(encoding="utf-8")
+                + "\nAny client can recover the account state from chain data alone.\n",
+                encoding="utf-8",
+            )
+            codes = {f.code for f in gate.check_repo(root)}
+            self.assertIn("FACTUAL_REGRESSION", codes)
+
+    def test_rejects_missing_mandatory_readme_disclosure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_clean_fixture(root)
+            readme = (root / "README.md").read_text(encoding="utf-8").replace("COLD_HASH", "LOCAL_HASH")
+            (root / "README.md").write_text(readme, encoding="utf-8")
+            codes = {f.code for f in gate.check_repo(root)}
+            self.assertIn("README_MANDATORY_DISCLOSURE", codes)
+
+    def test_code_labels_are_links_but_examples_are_not(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            page = root / "example.md"
+            page.write_text(
+                "# A_heading\n[`anchor`](#a_heading) and [`bad`](#L1-L2)\n"
+                "[`path`](missing.md) and `[example](absent.md)`\n"
+            )
+            self.assertEqual(
+                [(f.code, f.line) for f in gate._check_links_and_spec_refs(root, [page])],
+                [("BROKEN_ANCHOR", 2), ("BROKEN_LINK", 3)],
+            )
+
+    def test_heading_ids_keep_code_underscores_and_avoid_slug_collisions(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            page = Path(tmp) / "anchors.md"
+            page.write_text("# _Text_ and `__init__`\n# X\n# X-1\n# X\n")
+            self.assertEqual(gate._collect_headings(page), {"text-and-__init__", "x", "x-1", "x-2"})
+
+    def test_rejects_each_internal_id_and_private_process_marker(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            page = root / "public.md"
+            for leak in (
+                "D-" + "1",
+                "F-" + "7",
+                "ADR-" + "42",
+                "F-SEC" + "3",
+                "review_" + "pack",
+                "/Users/" + "example/project",
+                "/home/" + "example/project",
+                f"{gate._AI_NAMES[2]} reviewed the release",
+            ):
+                with self.subTest(leak=leak):
+                    page.write_text(leak)
+                    self.assertTrue(gate._check_leaks(root, [page]))
+            workflow = root / ".github/workflows/ci.yml"
+            workflow.parent.mkdir(parents=True)
+            workflow.write_text(f"# {gate._AI_NAMES[3]} reviewed this job")
+            self.assertTrue(any(f.path.endswith("ci.yml") for f in gate._check_leaks(root, [])))
+
+    def test_leak_scan_covers_every_workflow_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            workflows = root / ".github/workflows"
+            workflows.mkdir(parents=True)
+            (workflows / "ci.yml").write_text("name: CI\n")
+            (workflows / "release.yaml").write_text("# " + "Clau" + "de drafted this job\n")
+            (workflows / "notes.txt").write_text("Co" + "dex\n")
+            self.assertEqual({f.path for f in gate._check_leaks(root, [])}, {".github/workflows/release.yaml"})
+
+    def test_recovery_entry_points_explain_unknown_address_scan(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_clean_fixture(root)
+            for rel in ("README.md", "docs/overview.md", "docs/client-guidance.md", "docs/recovery-walkthrough.md"):
+                page = root / rel
+                original = page.read_text()
+                for claim in ("indexed key lookup", "address-filtered topic0 scan"):
+                    with self.subTest(page=rel, claim=claim):
+                        page.write_text(original.replace("full-chain topic0 scan", claim))
+                        findings = gate._check_factual_regressions(root)
+                        self.assertEqual([(f.path, f.code) for f in findings], [(rel, "FACTUAL_REGRESSION")])
+                page.write_text(original)
+
+    def test_attribution_is_allowed_once_and_only_in_readme(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_clean_fixture(root)
+            readme = root / "README.md"
+            clean = readme.read_text()
+            credit = gate.ATTRIBUTION
+            for content in (clean + credit, clean.replace(credit, "")):
+                readme.write_text(content)
+                self.assertTrue(any(f.path == "README.md" for f in gate.check_repo(root)))
+            readme.write_text(clean)
+            other = root / "CHANGELOG.md"
+            other.write_text(other.read_text() + credit)
+            self.assertTrue(gate._check_leaks(root, [other]))
+
+    def test_glossary_requires_letter_sections_and_unique_matching_terms(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_clean_fixture(root)
+            page = root / "docs/glossary.md"
+            clean = page.read_text()
+            for extra in (
+                "## R",
+                "### I",
+                "## Key slot",
+                "### Reference implementation",
+                "### Key slot",
+                "#### Recovery",
+                "## K\n### Key slot\n### KEY SLOT",
+            ):
+                with self.subTest(extra=extra):
+                    page.write_text(clean + "\n" + extra + "\n")
+                    self.assertTrue(any(f.code == "GLOSSARY_STRUCTURE" for f in gate.check_repo(root)))
+
+    def test_fourth_key_rule_must_be_in_the_seat_requirement(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_clean_fixture(root)
+            page = root / "docs/spec/spec-part-01.md"
+            clean = page.read_text()
+            self.assertFalse(gate._check_factual_regressions(root))
+            page.write_text("\n" * 60 + clean.replace("2. 3 or 4", "4. 3 or 4").replace("Use `ADD`", "\n   Use `ADD`"))
+            self.assertFalse(gate._check_factual_regressions(root))
+            for bad in (
+                clean.replace("3 or 4", "3"),
+                clean.replace("`ADD`", "addition"),
+                clean.replace("two signatures", "one signature"),
+                clean.replace("incoming proof", "approval"),
+                clean.replace("birth proof", "vote"),
+                clean.replace("later", "at birth"),
+            ):
+                page.write_text(bad + "\n3. ADD after creation.\n")
+                self.assertTrue(any(f.path.endswith("spec-part-01.md") for f in gate.check_repo(root)))
+
+    def test_creation_and_add_claims_in_concepts_and_primitives(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_clean_fixture(root)
+            for name, claim in (
+                ("concepts", "An account starts with three keys and can add a fourth."),
+                ("primitives", "The fourth slot never activates without two valid current signatures."),
+            ):
+                page = root / f"docs/{name}.md"
+                page.write_text(page.read_text() + claim)
+                self.assertTrue(any(f.path == f"docs/{name}.md" for f in gate._check_factual_regressions(root)))
+
+    def test_missing_glossary(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_clean_fixture(root)
+            (root / "docs/glossary.md").unlink()
+            self.assertTrue(
+                any(f.path == "docs/glossary.md" and f.code == "MISSING_DOC" for f in gate.check_repo(root))
+            )
+
+    def test_status_warning_requires_a_prohibition(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_clean_fixture(root)
+            policy = root / "SECURITY.md"
+            policy.write_text(policy.read_text().replace("do not use real funds", "use real funds"))
+            self.assertTrue(any(f.code == "STATUS_BENCH_DISCLOSURE" for f in gate.check_repo(root)))
+
+    def test_security_banner_is_independent_of_supported_version_table(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_clean_fixture(root)
+            policy = root / "SECURITY.md"
+            policy.write_text(
+                "Release `v0.1.0` (same contracts) is ready.\n\n"
+                "| `v0.1.1` | local test bench only, do not use real funds | Yes |\n"
+            )
+            self.assertEqual(
+                {f.code for f in gate.check_repo(root) if f.path == "SECURITY.md"},
+                {"STATUS_VERSION_DRIFT", "STATUS_BENCH_DISCLOSURE"},
+            )
+
+    def test_live_repository_passes_docs_consistency_gate(self) -> None:
+        findings = gate.check_repo(REPO_ROOT)
+        self.assertEqual(findings, [], "\n".join(f.format() for f in findings))
+
+
+if __name__ == "__main__":
+    unittest.main()

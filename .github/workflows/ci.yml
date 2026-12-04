@@ -223,13 +223,27 @@ jobs:
             --shard-id "${{ matrix.shard }}" --num-shards 4 \
             scripts test/tools .github/tools -q -rs
 
+  docs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version-file: .python-version
+      - name: Check documentation consistency
+        run: python .github/tools/check_docs_consistency.py
+
   checks:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    needs: [solidity, python]
+    needs: [solidity, python, docs]
     if: always()
     steps:
       - name: Verify required CI jobs passed
         run: |
           test "${{ needs.solidity.result }}" = 'success'
+          test "${{ needs.docs.result }}" = 'success'
           test "${{ needs.python.result }}" = 'success'
