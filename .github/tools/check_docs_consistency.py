@@ -39,7 +39,7 @@ LEAK_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("internal requirement ID", re.compile(r"\bC-5\b")),
     ("internal revision ID", re.compile(r"\brev\.17\b", re.IGNORECASE)),
     ("internal scenario matrix", re.compile(r"15-year " + r"scenario matrix", re.IGNORECASE)),
-    ("internal compiler constraint ID", re.compile(r"\bSOLC-VIAIR-\d+\b")),
+    ("internal compiler constraint ID", re.compile(r"\bSOLC-" + r"VIAIR-\d+\b")),
     (
         "internal AI process leak",
         re.compile(r"three analysis " + r"passes|prior ai-assisted " + r"reviews", re.IGNORECASE),
