@@ -2,7 +2,21 @@
 
 glaux is **post-quantum ready from day one** (quantum protection built in from birth): fingerprints of hash-based post-quantum keys (SLH-DSA-SHA2-128s, FIPS 205) enter the account address at creation, and the account holder can later move the account with MIGRA to post-quantum keys only, with no server and no change of address ([Specification §1.1](spec/spec-part-01.md#11-intent), [§5.3](spec/spec-part-02.md#53-configuration-commitment), [§6.1](spec/spec-part-02.md#61-reserve-at-creation), [§6.4](spec/spec-part-02.md#64-migra)). This does **not** make the account quantum-resistant before MIGRA: until MIGRA takes effect on a network, ordinary spending uses classical elliptic-curve signatures, and whoever breaks those signatures first can spend the account's funds and rotate its classical keys ([Specification §6.7](spec/spec-part-02.md#67-consequences-of-broken-curves), [§10.4](spec/spec-part-04.md#104-limits-and-qualification-gates)).
 
-> **Status.** glaux is an unaudited reference implementation. Release `v0.1.0` runs in the local test bench only (`COLD_HASH`/`CHECKS_HASH` bind test-world addresses; no canonical deployments or published salts yet). Do not hold real funds in it. The release includes the SLH-DSA verifier, reserve handling, qualified account creation with post-quantum fingerprints, MIGRA, built-in post-quantum spending, integrated release verification, and independent client fixtures. Formal proofs, including quantum random oracle model (QROM) analysis, remain open. See [milestones](milestones.md#open-items-after-v010). An external security audit and a public demonstration on several test networks are planned, seeking funding, with no dates.
+> **Status.** glaux is an unaudited reference implementation. Release `v0.1.1` (identical `src/` bytecode to `v0.1.0`) runs in the local test bench only (`COLD_HASH`/`CHECKS_HASH` bind test-world addresses; no canonical deployments or published salts yet). Do not hold real funds in it. The release includes the SLH-DSA verifier, reserve handling, qualified account creation with post-quantum fingerprints, MIGRA, built-in post-quantum spending, integrated release verification, and independent client fixtures. Formal proofs, including quantum random oracle model (QROM) analysis, remain open. See [milestones](milestones.md#open-items-after-v010) and [evidence](evidence.md). An external security audit and a public demonstration on several test networks are planned, seeking funding, with no dates.
+
+```mermaid
+flowchart LR
+  A["Account creation"] --> B["Device replacement"]
+  B --> C["Wallet client replacement"]
+  C --> D["Access on a later eligible network"]
+  D --> E["Optional per-network MIGRA"]
+  F["Usable classical quorum and public history"] -.-> B
+  F -.-> C
+  F -.-> D
+  G["Usable PQ quorum and timely delivery"] -.-> E
+```
+
+*Each phase preserves the account address while depending on its stated availability and delivery conditions (`E10` in [evidence](evidence.md)).*
 
 ## What "post-quantum ready from day one" means — and does not mean
 
@@ -166,7 +180,7 @@ A post-quantum module executes via `DELEGATECALL` with **full power over the acc
 
 ### Post-MIGRA certificates and state recovery
 
-Post-quantum certificates continue to work after MIGRA to rotate reserve keys, using `PqOpening` and updating only the post-quantum root slot ([Specification §5.5](spec/spec-part-02.md#55-write-invariants), [§7.7](spec/spec-part-03.md#77-post-quantum-certificate-and-conservative-addition)).
+Post-quantum certificates continue to work after MIGRA to rotate reserve keys, using `PqOpening` and updating only the post-quantum root slot ([Specification §5.5](spec/spec-part-02.md#55-write-invariants), [§7.7](spec/spec-part-03.md#77-post-quantum-certificate-and-conservative-addition)). Different network copies of the same account can sit in different modes (some already switched to `MODE_PQ`, others still classical until `MIGRA` arrives there). Until an audited everyday post-quantum module exists, the built-in SLH-DSA spend (`pqSpend`) acts as an emergency escape hatch rather than a cheap daily payment path.
 
 Once a certificate is applied inside MIGRA or in post-quantum mode, the classical configuration commitment is no longer maintained and `publishConfig` reverts with `BadConfig` ([Specification §5.4](spec/spec-part-02.md#54-state-word), [§7.9](spec/spec-part-03.md#79-recovery)). To recover the current post-quantum reserve from the chain without a project server, a client reads `pqRoot()` at a fixed block, replays the account's initial `Configured` event and every `PqChanged` event up to that block in chain order, recomputes the root, and verifies that it matches `pqRoot()` ([Specification §7.9](spec/spec-part-03.md#79-recovery)).
 
@@ -176,9 +190,9 @@ The post-quantum module interface is designed so an account can adopt the cheape
 
 **Status:** planned, not implemented ([Milestones](milestones.md)). Today only SLH-DSA-SHA2-128s is accepted in the reserve, and no post-MIGRA everyday module is qualified or shipped. While the module path leaves room for future post-quantum schemes, the specification defines no path to add a new classical key type to an existing account ([Keys and signatures](keys-and-signatures.md)).
 
-### Code-update channel (specified, off in `v0.1.0`)
+### Code-update channel (specified, off in `v0.1.1`)
 
-The specification defines a separate code-update channel to replace the account's spending code without changing its address; that channel is **off in `v0.1.0`** and remains on the [public roadmap](milestones.md) ([Specification §5.4](spec/spec-part-02.md#54-state-word), [§8](spec/spec-part-03.md#8-code-upgrades)). Where enabled, an account with two or more fingerprints requires two post-quantum signatures to authorize an update, so classical keys cannot bypass the reserve through a code update ([Specification §8](spec/spec-part-03.md#8-code-upgrades), [§8.1](spec/spec-part-03.md#81-upgrade-requirements)).
+The specification defines a separate code-update channel to replace the account's spending code without changing its address; that channel is **off in `v0.1.1`** (`v0.1.0` bytecode) and remains on the [public roadmap](milestones.md) ([Specification §5.4](spec/spec-part-02.md#54-state-word), [§8](spec/spec-part-03.md#8-code-upgrades)). Where enabled, an account with two or more fingerprints requires two post-quantum signatures to authorize an update, so classical keys cannot bypass the reserve through a code update ([Specification §8](spec/spec-part-03.md#8-code-upgrades), [§8.1](spec/spec-part-03.md#81-upgrade-requirements)).
 
 ## Costs
 

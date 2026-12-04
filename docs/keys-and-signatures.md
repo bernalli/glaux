@@ -2,7 +2,7 @@
 
 A glaux account is controlled by three or four equal classical keys in any mix of four specified key types, with a fixed threshold of two distinct keys, no roles, no waiting periods, and no seed phrase ([Specification §1.2](spec/spec-part-01.md#12-requirements), [Specification §5.2](spec/spec-part-02.md#52-key-types)). Alongside the classical key slots, an account can commit up to four post-quantum SLH-DSA-SHA2-128s fingerprints into its address at creation ([Specification §5.3](spec/spec-part-02.md#53-configuration-commitment), [Specification §6.1](spec/spec-part-02.md#61-reserve-at-creation)).
 
-> **Status.** glaux is an unaudited reference implementation running in the local test bench only at release `v0.1.0` (`COLD_HASH`/`CHECKS_HASH` bind test-world addresses; no canonical deployments or published salts yet). Do not use it to hold real funds. Broad compatibility with specific hardware devices and wallets has not been verified yet; see [Milestones](milestones.md).
+> **Status.** glaux is an unaudited reference implementation running in the local test bench only at release `v0.1.1` (identical `src/` bytecode to `v0.1.0`; `COLD_HASH`/`CHECKS_HASH` bind test-world addresses; no canonical deployments or published salts yet). Do not use it to hold real funds. Broad compatibility with specific hardware devices and wallets has not been verified yet; see [Milestones](milestones.md).
 
 ## Key types and device classes
 
@@ -15,7 +15,7 @@ Each classical slot can hold any of the four supported key types ([Specification
 | `3` | `SECP256K1_RAW` | 20-byte address (non-zero) | `r ‖ vs` (64 bytes, EIP-2098 compact) | Software keys managed by a client (or raw secp256k1 signers) |
 | `4` | `SECP256K1_EIP712` | 20-byte address (non-zero) | `r ‖ vs` (64 bytes, EIP-2098 compact) | Software and hardware wallets that sign EIP-712 typed data |
 
-Any combination of the four types is allowed, including all slots of the same type ([Specification §9](spec/spec-part-03.md#9-device-compatibility)). A user can mix a phone secure element, a client-managed key, and a passkey; two hardware wallets and a passkey; three hardware wallets; or three FIDO2 security keys. Adding an optional fourth key follows the same type rules ([Specification §7.6](spec/spec-part-03.md#76-fourth-key-addition-and-removal)).
+Any combination of the four types is allowed across three or four slots from creation, including all slots of the same type ([Specification §5.8](spec/spec-part-02.md#58-atomic-creation-with-full-proofs), [§9](spec/spec-part-03.md#9-device-compatibility)). A user can mix a phone secure element, a client-managed key, and a passkey; two hardware wallets and a passkey; three hardware wallets; or three FIDO2 security keys. Adding an optional fourth key after creation follows the same type rules ([Specification §7.6](spec/spec-part-03.md#76-fourth-key-addition-and-removal)).
 
 **Compatibility caveat.** The device classes above reflect what the four key types are designed to cover. Compatibility of specific products — including YubiKey, password-manager passkeys, and specific software or hardware wallets — has not been verified yet ([Specification §3](spec/spec-part-01.md#3-assumptions), [Specification §9](spec/spec-part-03.md#9-device-compatibility)). In particular, real authenticators have not yet been tested against the WebAuthn `clientDataJSON` prefix rule, and real wallets have not yet been tested against an EIP-712 domain without `chainId`.
 

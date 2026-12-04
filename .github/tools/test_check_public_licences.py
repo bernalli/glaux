@@ -162,7 +162,7 @@ def test_rejects_toml_manifest_and_licensed_under_phrase(repo: Path) -> None:
     assert check(repo).returncode == 1
 
     subprocess.run(["git", "rm", "-qf", "pyproject.toml"], cwd=repo, check=True)
-    write(repo, "NOTICE.txt", "Licensed under the " "GNU General Public License.\n", tracked=True)
+    write(repo, "NOTICE.txt", "Licensed under the " + "GNU General Public License.\n", tracked=True)
     assert check(repo).returncode == 1
 
 
@@ -264,7 +264,7 @@ def test_rejects_malformed_git_streams(monkeypatch: pytest.MonkeyPatch, ls_outpu
     "data",
     [
         f"// {SPDX}: Unlicense\n",
-        "This is free and unencumbered software " "released into the public domain.\n",
+        "This is free and unencumbered software " + "released into the public domain.\n",
     ],
 )
 def test_exact_exception_oid_is_honored(repo: Path, monkeypatch: pytest.MonkeyPatch, data: str) -> None:

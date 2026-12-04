@@ -1,0 +1,576 @@
+"""Enforce documentation consistency, link integrity, and public boundary rules."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+STATUS_DOCS = (
+    "README.md",
+    "SECURITY.md",
+    "docs/licences.md",
+    "docs/overview.md",
+    "docs/concepts.md",
+    "docs/primitives.md",
+    "docs/keys-and-signatures.md",
+    "docs/multichain.md",
+    "docs/post-quantum.md",
+    "docs/threat-model.md",
+    "docs/client-guidance.md",
+    "docs/comparison.md",
+    "docs/whitepaper.md",
+    "docs/milestones.md",
+    "docs/faq.md",
+    "docs/recovery-walkthrough.md",
+    "docs/evidence.md",
+    "docs/spec/README.md",
+)
+
+LEAK_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("product reference", re.compile(r"\bminerva\b", re.IGNORECASE)),
+    ("internal decision ID", re.compile(r"\bD-\d+\b")),
+    ("internal finding ID", re.compile(r"\bF-\d+\b")),
+    ("internal security tag", re.compile(r"\bF-SEC\d+\b")),
+    ("internal ADR ID", re.compile(r"\bADR-\d+\b")),
+    ("internal requirement ID", re.compile(r"\bC-5\b")),
+    ("internal revision ID", re.compile(r"\brev\.17\b", re.IGNORECASE)),
+    ("internal scenario matrix", re.compile(r"15-year " + r"scenario matrix", re.IGNORECASE)),
+    ("internal compiler constraint ID", re.compile(r"\bSOLC-" + r"VIAIR-\d+\b")),
+    (
+        "internal AI process leak",
+        re.compile(r"three analysis " + r"passes|prior ai-assisted " + r"reviews", re.IGNORECASE),
+    ),
+    ("AI commit trailer", re.compile(r"Co-Authored-" + r"By:", re.IGNORECASE)),
+)
+
+_AI_NAMES = ("Ge" + "mini", "Open" + "Code", "Clau" + "de", "Co" + "dex")
+ATTRIBUTION = (
+    f"{_AI_NAMES[0]}, {_AI_NAMES[1]}, {_AI_NAMES[2]}, and {_AI_NAMES[3]} assisted with implementation and review."
+)
+PROSE_LEAK_RE = re.compile(
+    rf"\b(?:review_pack|{'|'.join(_AI_NAMES)})\b|(?<![\w/])(?:/Users/|/home/|~/)[\w.-]+/",
+    re.IGNORECASE,
+)
+CODE_SPAN_RE = re.compile(r"(?<!`)(`+)(?!`)(.*?)\1(?!`)")
+LINK_RE = re.compile(r"(?<!!)\[[^\]]+\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
+SPEC_REF_RE = re.compile(r"§\d+(?:\.\d+)?(?:-bis)?")
+HEADING_RE = re.compile(r"^(#{1,6})\s+(.*)$")
+CHANGELOG_VERSION_RE = re.compile(r"^##\s+\[(\d+\.\d+\.\d+)\]")
+STALE_STATUS_PHRASE_RE = re.compile(
+    r"(?:Release\s+`?v0\.1\.0`?\s+runs\s+in\s+the\s+local\s+test\s+bench\s+only"
+    r"|at\s+release\s+`?v0\.1\.0`?"
+    r"|glaux\s+`?v0\.1\.0`?\s+is\s+an\s+\*\*unaudited)",
+    re.IGNORECASE,
+)
+
+README_REQUIRED_TOKENS: tuple[str, ...] = (
+    "COLD_HASH",
+    "CHECKS_HASH",
+    "543",
+    "618",
+    "BUILDING.md",
+    "CONTRIBUTING.md",
+    "SECURITY.md",
+    "docs/licences.md",
+    "docs/threat-model.md",
+    "docs/recovery-walkthrough.md",
+    "docs/evidence.md",
+    "docs/client-guidance.md",
+    "docs/comparison.md",
+    "docs/milestones.md",
+    "docs/faq.md",
+    "bernalli@proton.me",
+    "[@bernalli](https://github.com/bernalli)",
+)
+
+
+@dataclass(frozen=True)
+class Finding:
+    code: str
+    path: str
+    line: int
+    message: str
+
+    def format(self) -> str:
+        return f"[{self.code}] {self.path}:{self.line}: {self.message}"
+
+
+def _strip_fences(lines: list[str]) -> list[tuple[int, str]]:
+    """Return 1-based (line_no, text) tuples outside fenced code blocks."""
+    out: list[tuple[int, str]] = []
+    fence: str | None = None
+    for idx, line in enumerate(lines, start=1):
+        stripped = line.lstrip()
+        if fence is None:
+            if stripped.startswith("```") or stripped.startswith("~~~"):
+                fence = stripped[:3]
+                continue
+            out.append((idx, line))
+        elif stripped.startswith(fence):
+            fence = None
+    return out
+
+
+def _strip_inline_code(line: str) -> str:
+    # Keep a nonempty link label while hiding literal Markdown in code spans.
+    return CODE_SPAN_RE.sub(" ", line)
+
+
+def _strip_links_for_spec_scan(line: str) -> str:
+    return re.sub(r"\[[^\]]*\]\([^)]*\)", "", line)
+
+
+def _slugify_heading(raw_heading: str) -> str:
+    text = raw_heading.strip()
+    text = re.sub(r"\s+#+\s*$", "", text)
+    text = re.sub(r"!\[([^\]]*)\]\([^)]*\)", r"\1", text)
+    text = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", text)
+
+    def strip_emphasis(prose: str) -> str:
+        return re.sub(r"(?<!\w)(_+)(.+?)\1(?!\w)", r"\2", prose)
+
+    parts = []
+    end = 0
+    for span in CODE_SPAN_RE.finditer(text):
+        parts.extend((strip_emphasis(text[end : span.start()]), span[2]))
+        end = span.end()
+    text = "".join(parts) + strip_emphasis(text[end:])
+    text = text.lower()
+    text = re.sub(r"[^\w\s-]", "", text)
+    text = re.sub(r"\s", "-", text)
+    return text
+
+
+def _collect_headings(path: Path) -> set[str]:
+    slugs: set[str] = set()
+    lines = path.read_text(encoding="utf-8").splitlines()
+    for _, line in _strip_fences(lines):
+        match = HEADING_RE.match(line)
+        if not match:
+            continue
+        base = _slugify_heading(match.group(2))
+        if not base:
+            continue
+        slug = base
+        count = 0
+        while slug in slugs:
+            count += 1
+            slug = f"{base}-{count}"
+        slugs.add(slug)
+    return slugs
+
+
+def _latest_changelog_version(repo_root: Path) -> str | None:
+    changelog = repo_root / "CHANGELOG.md"
+    if not changelog.is_file():
+        return None
+    for line in changelog.read_text(encoding="utf-8").splitlines():
+        match = CHANGELOG_VERSION_RE.match(line)
+        if match:
+            return match.group(1)
+    return None
+
+
+def _has_non_canonical_lock(repo_root: Path) -> bool:
+    lock_path = repo_root / "codehash.lock"
+    if not lock_path.is_file():
+        return False
+    data = json.loads(lock_path.read_text(encoding="utf-8"))
+    return any(entry.get("canonical") is False for entry in data.get("contracts", []))
+
+
+def _markdown_files(repo_root: Path) -> list[Path]:
+    files: list[Path] = []
+    for candidate in sorted(repo_root.glob("*.md")):
+        if candidate.is_file():
+            files.append(candidate)
+    docs_dir = repo_root / "docs"
+    if docs_dir.is_dir():
+        files.extend(sorted(p for p in docs_dir.rglob("*.md") if p.is_file()))
+    return files
+
+
+def _check_status_blocks(
+    repo_root: Path,
+    latest_version: str | None,
+    require_bench_disclosure: bool,
+) -> list[Finding]:
+    findings: list[Finding] = []
+    if latest_version is None:
+        findings.append(
+            Finding("STATUS_VERSION_DRIFT", "CHANGELOG.md", 1, "missing released version heading [X.Y.Z]"),
+        )
+        return findings
+
+    version_tag = f"v{latest_version}"
+    for rel in STATUS_DOCS:
+        path = repo_root / rel
+        if not path.is_file():
+            findings.append(Finding("MISSING_DOC", rel, 1, f"expected documentation file {rel} is missing"))
+            continue
+        lines = path.read_text(encoding="utf-8").splitlines()
+        # A supported-version table or a historical bytecode tag cannot satisfy the banner.
+        status_idx = next(
+            (
+                i
+                for i, line in enumerate(lines[:25], 1)
+                if re.search(r"\brelease\s+`?v\d|\*\*Network boundary", line, re.I)
+            ),
+            1,
+        )
+        end = next((i for i in range(status_idx, len(lines)) if not lines[i].strip()), len(lines))
+        head_block = " ".join(lines[status_idx - 1 : end])
+        version = re.search(r"\bv\d+\.\d+\.\d+\b", head_block)
+        if not version or version[0] != version_tag:
+            findings.append(
+                Finding(
+                    "STATUS_VERSION_DRIFT",
+                    rel,
+                    status_idx,
+                    f"status block does not reference latest release {version_tag}",
+                ),
+            )
+        if require_bench_disclosure:
+            lowered = head_block.lower()
+            warning = re.search(r"\b(?:do not|no mainnet use)\b[^.!?;]*\breal funds\b", lowered)
+            if "local test bench only" not in lowered or not warning:
+                findings.append(
+                    Finding(
+                        "STATUS_BENCH_DISCLOSURE",
+                        rel,
+                        status_idx,
+                        "status block must disclose 'local test bench only' and 'real funds' warning",
+                    ),
+                )
+
+    glossary = repo_root / "docs/glossary.md"
+    if glossary.is_file():
+        g_lines = glossary.read_text(encoding="utf-8").splitlines()
+        for idx, line in enumerate(g_lines, start=1):
+            if line.strip() == "### Reference implementation":
+                window = "\n".join(g_lines[idx - 1 : idx + 5])
+                if version_tag not in window:
+                    findings.append(
+                        Finding(
+                            "STATUS_VERSION_DRIFT",
+                            "docs/glossary.md",
+                            idx,
+                            f"Reference implementation entry does not reference {version_tag}",
+                        ),
+                    )
+                break
+
+    if latest_version != "0.1.0":
+        for rel in STATUS_DOCS:
+            path = repo_root / rel
+            if not path.is_file():
+                continue
+            for idx, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+                if STALE_STATUS_PHRASE_RE.search(line):
+                    findings.append(
+                        Finding(
+                            "STATUS_VERSION_DRIFT",
+                            rel,
+                            idx,
+                            f"stale v0.1.0 status statement found (expected {version_tag})",
+                        ),
+                    )
+
+    return findings
+
+
+def _check_links_and_spec_refs(repo_root: Path, md_files: list[Path]) -> list[Finding]:
+    findings: list[Finding] = []
+    heading_cache: dict[Path, set[str]] = {}
+    root_resolved = repo_root.resolve()
+
+    for path in md_files:
+        rel = path.relative_to(repo_root).as_posix()
+        lines = path.read_text(encoding="utf-8").splitlines()
+        for line_no, raw_line in _strip_fences(lines):
+            clean_line = _strip_inline_code(raw_line)
+            for match in LINK_RE.finditer(clean_line):
+                target = match.group(1)
+                if target.startswith(("http://", "https://", "mailto:")):
+                    continue
+                if target.startswith("#"):
+                    target_path = path
+                    anchor = target[1:]
+                else:
+                    file_part, _, anchor = target.partition("#")
+                    target_path = (path.parent / file_part).resolve()
+                    try:
+                        target_path.relative_to(root_resolved)
+                    except ValueError:
+                        findings.append(
+                            Finding("BROKEN_LINK", rel, line_no, f"link escapes repository root: {target}"),
+                        )
+                        continue
+                    if not target_path.exists():
+                        findings.append(Finding("BROKEN_LINK", rel, line_no, f"missing link target: {target}"))
+                        continue
+                if anchor and target_path.is_file() and target_path.suffix == ".md":
+                    if target_path not in heading_cache:
+                        heading_cache[target_path] = _collect_headings(target_path)
+                    if anchor not in heading_cache[target_path]:
+                        findings.append(
+                            Finding("BROKEN_ANCHOR", rel, line_no, f"missing anchor #{anchor} in {target}"),
+                        )
+
+            if not HEADING_RE.match(raw_line):
+                spec_scan_line = _strip_links_for_spec_scan(clean_line)
+                for spec_match in SPEC_REF_RE.finditer(spec_scan_line):
+                    findings.append(
+                        Finding(
+                            "UNLINKED_SPEC_REF",
+                            rel,
+                            line_no,
+                            f"unlinked specification reference {spec_match.group(0)}",
+                        ),
+                    )
+
+    return findings
+
+
+def _check_glossary(repo_root: Path) -> list[Finding]:
+    rel = "docs/glossary.md"
+    path = repo_root / rel
+    if not path.is_file():
+        return [Finding("MISSING_DOC", rel, 1, "expected glossary")]
+    findings: list[Finding] = []
+    letter = ""
+    seen: set[str] = set()
+    for line_no, line in _strip_fences(path.read_text(encoding="utf-8").splitlines()):
+        match = HEADING_RE.match(line)
+        if not match or (line_no == 1 and line == "# Glossary"):
+            continue
+        level, title = match.groups()
+        title = title.strip().casefold()
+        if level == "##" and re.fullmatch("[a-z]", title):
+            letter = title
+        elif level != "###" or len(title) < 2 or title[:1] != letter:
+            findings.append(Finding("GLOSSARY_STRUCTURE", rel, line_no, "expected a letter section or matching term"))
+        if title in seen:
+            findings.append(Finding("GLOSSARY_STRUCTURE", rel, line_no, "duplicate glossary heading"))
+        seen.add(title)
+    return findings
+
+
+def _check_leaks(repo_root: Path, md_files: list[Path]) -> list[Finding]:
+    findings: list[Finding] = []
+    scan_paths = list(md_files)
+    workflows_dir = repo_root / ".github/workflows"
+    if workflows_dir.is_dir():
+        workflows = (p for p in workflows_dir.iterdir() if p.is_file() and p.suffix in (".yml", ".yaml"))
+        scan_paths.extend(sorted(workflows))
+    tools_dir = repo_root / ".github/tools"
+    if tools_dir.is_dir():
+        for py_file in sorted(tools_dir.glob("*.py")):
+            if py_file.name != "test_check_docs_consistency.py":
+                scan_paths.append(py_file)
+
+    for path in scan_paths:
+        rel = path.relative_to(repo_root).as_posix()
+        for line_no, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+            if rel == "README.md" and line == ATTRIBUTION:
+                continue
+            if path.suffix in (".md", ".yml", ".yaml") and PROSE_LEAK_RE.search(line):
+                findings.append(Finding("FORBIDDEN_INTERNAL_LEAK", rel, line_no, "private path or review reference"))
+            for label, pattern in LEAK_PATTERNS:
+                if pattern.search(line):
+                    findings.append(
+                        Finding(
+                            "FORBIDDEN_INTERNAL_LEAK",
+                            rel,
+                            line_no,
+                            f"forbidden {label} matched ({pattern.pattern})",
+                        ),
+                    )
+    return findings
+
+
+def _check_factual_regressions(repo_root: Path) -> list[Finding]:
+    findings: list[Finding] = []
+
+    three_only_patterns: tuple[tuple[str, re.Pattern[str]], ...] = (
+        (
+            "fourth key presented only as post-creation addition",
+            re.compile(r"add a fourth key as a spare after creation", re.IGNORECASE),
+        ),
+        (
+            "fourth key presented only as post-creation addition",
+            re.compile(r"add a fourth classical key after creating", re.IGNORECASE),
+        ),
+        ("three-only creation instruction", re.compile(r"Choose three supported keys\.")),
+        ("three-only key choice heading", re.compile(r"How should I choose my three keys\?")),
+        ("three-only creation claim", re.compile(r"An account starts with three keys and can add", re.I)),
+        ("birth conflated with ADD", re.compile(r"fourth slot never activates without two valid current", re.I)),
+    )
+    for rel in ("README.md", "docs/overview.md", "docs/faq.md", "docs/concepts.md", "docs/primitives.md"):
+        path = repo_root / rel
+        if not path.is_file():
+            continue
+        for line_no, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+            for desc, pattern in three_only_patterns:
+                if pattern.search(line):
+                    findings.append(Finding("FACTUAL_REGRESSION", rel, line_no, desc))
+
+    spec_part_1 = repo_root / "docs/spec/spec-part-01.md"
+    if spec_part_1.is_file():
+        lines = spec_part_1.read_text(encoding="utf-8").splitlines()
+        in_requirements = False
+        section_lines = []
+        section_line = 1
+        for line_no, line in _strip_fences(lines):
+            if HEADING_RE.match(line):
+                if in_requirements:
+                    break
+                in_requirements = line.strip() == "### 1.2 Requirements"
+                if in_requirements:
+                    section_line = line_no
+            elif in_requirements:
+                section_lines.append(line)
+        items = re.split(r"^\d+\.\s+", "\n".join(section_lines), flags=re.M)[1:]
+        required = (
+            r"\b(?:3|three) or (?:4|four) seats?\b.*?\bat creation\b",
+            r"\b(?:creation|birth) proof\b",
+            r"(?:\bafter creation\b.*\bADD\b|\bADD\b.*\blater\b)",
+            r"\b(?:two|2) (?:valid |current |classical )*(?:votes|signatures)\b",
+            r"\bincoming (?:possession )?proof\b",
+        )
+        if not any(all(re.search(rule, " ".join(item.split())) for rule in required) for item in items):
+            findings.append(
+                Finding(
+                    "FACTUAL_REGRESSION",
+                    "docs/spec/spec-part-01.md",
+                    section_line,
+                    "§1.2 requirements must distinguish 4th key registration at creation vs ADD",
+                ),
+            )
+
+    readme = repo_root / "README.md"
+    if readme.is_file():
+        r_text = readme.read_text(encoding="utf-8")
+        r_lower = r_text.lower()
+        if r_text.splitlines().count(ATTRIBUTION) != 1:
+            findings.append(Finding("README_MANDATORY_DISCLOSURE", "README.md", 1, "expected one attribution line"))
+        if "immediately" not in r_lower or "updateandspend" not in r_lower:
+            findings.append(
+                Finding(
+                    "FACTUAL_REGRESSION",
+                    "README.md",
+                    1,
+                    "README must state both immediate and deferred (updateAndSpend) delivery choices",
+                ),
+            )
+        if "single compromise domain" not in r_lower and "one compromise domain" not in r_lower:
+            findings.append(
+                Finding(
+                    "FACTUAL_REGRESSION",
+                    "README.md",
+                    1,
+                    "README must state correlated daily keys on one device/sync account form one compromise domain",
+                ),
+            )
+        if "single device cannot drain" in r_lower:
+            findings.append(
+                Finding(
+                    "FACTUAL_REGRESSION",
+                    "README.md",
+                    1,
+                    "unqualified 'single device cannot drain' claim violates correlated-key boundary",
+                ),
+            )
+        if "a+b" not in r_lower or "c+d" not in r_lower:
+            findings.append(
+                Finding(
+                    "README_MANDATORY_DISCLOSURE",
+                    "README.md",
+                    1,
+                    "README must include the concrete A+B (daily) and C+D (independent exit) explanation",
+                ),
+            )
+        for token in README_REQUIRED_TOKENS:
+            if token not in r_text:
+                findings.append(
+                    Finding(
+                        "README_MANDATORY_DISCLOSURE",
+                        "README.md",
+                        1,
+                        f"README missing required disclosure or navigation token: {token}",
+                    ),
+                )
+
+    for rel in ("README.md", "docs/overview.md", "docs/client-guidance.md", "docs/recovery-walkthrough.md"):
+        page = repo_root / rel
+        if page.is_file():
+            lines = _strip_fences(page.read_text(encoding="utf-8").splitlines())
+            text = " ".join(line.lower() for _, line in lines)
+            full_chain_scan = re.search(r"\bfull[- ]chain\s+(?:`topic0`|topic0)\s+scan\b", text)
+            if "account address" not in text or "birthsegment" not in text or not full_chain_scan:
+                findings.append(
+                    Finding(
+                        "FACTUAL_REGRESSION",
+                        rel,
+                        1,
+                        "explain recovery with a known locator and full-chain topic0 discovery",
+                    )
+                )
+
+    for rel in ("README.md", "docs/multichain.md", "docs/faq.md"):
+        path = repo_root / rel
+        if not path.is_file():
+            continue
+        for line_no, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+            if "from chain data alone" in line.lower() and (
+                "address" not in line.lower() and "birthsegment" not in line.lower() and "creation" not in line.lower()
+            ):
+                findings.append(
+                    Finding(
+                        "FACTUAL_REGRESSION",
+                        rel,
+                        line_no,
+                        "unqualified 'from chain data alone' omits address/creation-data precondition",
+                    ),
+                )
+
+    return findings
+
+
+def check_repo(repo_root: Path) -> list[Finding]:
+    """Run all documentation consistency checks on repo_root."""
+    root = repo_root.resolve()
+    latest_version = _latest_changelog_version(root)
+    require_bench = _has_non_canonical_lock(root)
+    md_files = _markdown_files(root)
+
+    findings: list[Finding] = []
+    findings.extend(_check_status_blocks(root, latest_version, require_bench))
+    findings.extend(_check_glossary(root))
+    findings.extend(_check_links_and_spec_refs(root, md_files))
+    findings.extend(_check_leaks(root, md_files))
+    findings.extend(_check_factual_regressions(root))
+    return findings
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Verify public documentation consistency and boundaries.")
+    parser.add_argument(
+        "--root",
+        type=Path,
+        default=Path(__file__).resolve().parents[2],
+        help="Path to the repository root",
+    )
+    args = parser.parse_args(argv)
+    findings = check_repo(args.root)
+    for finding in findings:
+        print(finding.format(), file=sys.stderr)
+    return 1 if findings else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
