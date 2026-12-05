@@ -29,26 +29,49 @@ def _parse_hex(value: str, label: str, expected_len: int | None = None) -> bytes
     return raw
 
 
+_DEPLOYMENT_FIELDS = ("deployer", "implementation", "entry", "p256_soft", "slh_verifier", "checks", "cold", "init_hash")
+
+
+def _reject_duplicate_json_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    obj: dict[str, object] = {}
+    for key, value in pairs:
+        if key in obj:
+            raise descriptor.DescriptorError(f"duplicate JSON key {key!r}")
+        obj[key] = value
+    return obj
+
+
+def _deployment_hex(raw: dict[str, object], name: str, expected_len: int) -> bytes:
+    value = raw[name]
+    if type(value) is not str or not value.startswith(("0x", "0X")):
+        raise descriptor.DescriptorError(f"deployment.{name} must be a 0x-prefixed hex string")
+    return _parse_hex(value, f"deployment.{name}", expected_len)
+
+
 def _load_deployment_file(path: Path) -> descriptor.DeploymentRef:
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
+        raw = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_reject_duplicate_json_keys)
+    except descriptor.DescriptorError:
+        raise
+    except (OSError, ValueError, RecursionError) as exc:
         raise descriptor.DescriptorError(f"failed loading deployment JSON {path}: {exc}") from exc
     if type(raw) is not dict:
         raise descriptor.DescriptorError("deployment JSON must be an object")
-    required = ("deployer", "implementation", "entry", "p256_soft", "slh_verifier", "checks", "cold", "init_hash")
-    missing = [k for k in required if k not in raw]
+    missing = [k for k in _DEPLOYMENT_FIELDS if k not in raw]
     if missing:
         raise descriptor.DescriptorError(f"deployment JSON missing fields: {missing}")
+    unknown = sorted(set(raw) - set(_DEPLOYMENT_FIELDS))
+    if unknown:
+        raise descriptor.DescriptorError(f"deployment JSON contains unknown fields: {unknown}")
     dep = descriptor.DeploymentRef(
-        deployer=_parse_hex(str(raw["deployer"]), "deployer", crypto.ADDRESS_LEN),
-        implementation=_parse_hex(str(raw["implementation"]), "implementation", crypto.ADDRESS_LEN),
-        entry=_parse_hex(str(raw["entry"]), "entry", crypto.ADDRESS_LEN),
-        p256_soft=_parse_hex(str(raw["p256_soft"]), "p256_soft", crypto.ADDRESS_LEN),
-        slh_verifier=_parse_hex(str(raw["slh_verifier"]), "slh_verifier", crypto.ADDRESS_LEN),
-        checks=_parse_hex(str(raw["checks"]), "checks", crypto.ADDRESS_LEN),
-        cold=_parse_hex(str(raw["cold"]), "cold", crypto.ADDRESS_LEN),
-        init_hash=_parse_hex(str(raw["init_hash"]), "init_hash", crypto.WORD_LEN),
+        deployer=_deployment_hex(raw, "deployer", crypto.ADDRESS_LEN),
+        implementation=_deployment_hex(raw, "implementation", crypto.ADDRESS_LEN),
+        entry=_deployment_hex(raw, "entry", crypto.ADDRESS_LEN),
+        p256_soft=_deployment_hex(raw, "p256_soft", crypto.ADDRESS_LEN),
+        slh_verifier=_deployment_hex(raw, "slh_verifier", crypto.ADDRESS_LEN),
+        checks=_deployment_hex(raw, "checks", crypto.ADDRESS_LEN),
+        cold=_deployment_hex(raw, "cold", crypto.ADDRESS_LEN),
+        init_hash=_deployment_hex(raw, "init_hash", crypto.WORD_LEN),
     )
     descriptor.validate_deployment(dep)
     return dep
@@ -93,6 +116,8 @@ def _cmd_validate_descriptor(args: argparse.Namespace) -> int:
 
 
 def _cmd_inspect(args: argparse.Namespace, rpc_factory: RpcFactory) -> int:
+    if args.descriptor and (args.account or args.deployment):
+        raise ValueError("inspect takes either --descriptor or --account with --deployment, not both")
     rpc = rpc_factory(args.rpc)
     if args.descriptor:
         desc = _load_descriptor_file(Path(args.descriptor))
@@ -229,6 +254,8 @@ def _cmd_sign_update(args: argparse.Namespace) -> int:
     if op_code is None or op_code == crypto.OP_INIT_RESERVE:
         raise signers.SignerError(f"unsupported op {args.op!r}; choose REPLACE, ADD, or REMOVE")
     new_salt = _parse_hex(args.new_salt, "new_salt", crypto.WORD_LEN)
+    if op_code == crypto.OP_REMOVE and (args.new_kind is not None or args.new_key_env):
+        raise signers.SignerError("REMOVE takes no candidate key: drop --new-kind and --new-key-env")
 
     v0 = _signer_from_env(args.voter0_kind, args.voter0_env, rp_id=args.rp_id)
     v1 = _signer_from_env(args.voter1_kind, args.voter1_env, rp_id=args.rp_id)
@@ -326,13 +353,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_sign.add_argument("--op", required=True, choices=("REPLACE", "ADD", "REMOVE"))
     p_sign.add_argument("--index", type=int, required=True)
     p_sign.add_argument("--new-salt", required=True)
+    kinds = sorted(crypto.VALID_KINDS)
     p_sign.add_argument("--voter0-index", type=int, required=True)
-    p_sign.add_argument("--voter0-kind", type=int, required=True)
+    p_sign.add_argument("--voter0-kind", type=int, required=True, choices=kinds)
     p_sign.add_argument("--voter0-env", required=True)
     p_sign.add_argument("--voter1-index", type=int, required=True)
-    p_sign.add_argument("--voter1-kind", type=int, required=True)
+    p_sign.add_argument("--voter1-kind", type=int, required=True, choices=kinds)
     p_sign.add_argument("--voter1-env", required=True)
-    p_sign.add_argument("--new-kind", type=int, default=None)
+    p_sign.add_argument("--new-kind", type=int, default=None, choices=kinds)
     p_sign.add_argument("--new-key-env", default=None)
     p_sign.add_argument("--rp-id", default="glaux.local")
     return parser
@@ -363,6 +391,7 @@ def main(argv: Sequence[str] | None = None, *, rpc_factory: RpcFactory | None = 
         signers.SignerError,
         ValueError,
         TypeError,
+        OSError,
     ) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

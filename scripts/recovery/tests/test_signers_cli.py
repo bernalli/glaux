@@ -6,6 +6,7 @@ import dataclasses
 import json
 from pathlib import Path
 
+import eth_abi
 import pytest
 
 from scripts.oracle.glaux_oracle import encoding as oracle_encoding
@@ -13,10 +14,12 @@ from scripts.oracle.glaux_oracle import signatures as oracle_signatures
 from scripts.recovery import chain, cli, codec, crypto, descriptor, signers
 from scripts.recovery.tests.test_chain import (
     FakeRpcClient,
+    _build_three_step_account,
     _configured_log_data,
     _deployment,
     _key_changed_log_data,
     _pack_state_word,
+    _seed_three_step_rpc,
 )
 
 P256_SK_A = int.from_bytes(bytes.fromhex("11" * 32), "big")
@@ -494,3 +497,264 @@ def test_cli_validate_inspect_export_discover_plan_and_sign_update(
     rc = cli.main(["validate-descriptor", "--descriptor", str(bad_path)], rpc_factory=rpc_factory)
     assert rc == 2
     assert "error:" in capsys.readouterr().err
+
+
+CERT_KEY_IDS = (
+    crypto.key_id(bytes.fromhex("aa" * 32)),
+    crypto.key_id(bytes.fromhex("bb" * 32)),
+    crypto.ZERO_WORD,
+    crypto.ZERO_WORD,
+)
+CERT_ROOT = crypto.pq_root(1, CERT_KEY_IDS)
+
+
+def _pq_changed_log(account: bytes, block_number: int) -> chain.RpcLog:
+    return chain.RpcLog(
+        address=account,
+        topics=(crypto.TOPIC_PQ_CHANGED,),
+        data=eth_abi.encode(["uint32", "bytes32[4]"], [1, list(CERT_KEY_IDS)]),
+        block_number=block_number,
+        tx_hash=bytes.fromhex("ef" * 32),
+        log_index=0,
+    )
+
+
+def _three_step_descriptor(fx: dict[str, object]) -> descriptor.RecoveryDescriptor:
+    blocks: list[codec.UpdateBlock] = fx["blocks"]  # type: ignore[assignment]
+    opening0: codec.HashOpening = fx["opening0"]  # type: ignore[assignment]
+    return descriptor.RecoveryDescriptor(
+        schema=descriptor.DESCRIPTOR_SCHEMA,
+        protocol_version="0.1.1",
+        account=fx["account"],  # type: ignore[arg-type]
+        deployment=fx["deployment"],  # type: ignore[arg-type]
+        birth=descriptor.BirthRecord(commitment=opening0.c, segment_bytes=fx["birth_bytes"]),  # type: ignore[arg-type]
+        updates=tuple(
+            descriptor.UpdateRecord(
+                update_nonce=idx,
+                op=crypto.OP_NAMES[block.op],
+                block_bytes=codec.encode_update_block(block),
+            )
+            for idx, block in enumerate(blocks, start=1)
+        ),
+        snapshots=(),
+    )
+
+
+def _state_bytes(commitment: bytes, *, update_nonce: int, mode_pq: bool = False) -> bytes:
+    word = _pack_state_word(commitment, spend_nonce=1, update_nonce=update_nonce, mode_pq=mode_pq, rotated=True)
+    return word.to_bytes(32, "big")
+
+
+def test_export_descriptor_after_certificate_snapshots_the_live_pq_epoch() -> None:
+    fx = _build_three_step_account()
+    account: bytes = fx["account"]  # type: ignore[assignment]
+    dep: descriptor.DeploymentRef = fx["deployment"]  # type: ignore[assignment]
+    n3, hashes3, _, salt3, _ = fx["states"][3]  # type: ignore[index]
+
+    # MODE_PQ clear: a standalone certificate moves root and epoch and re-commits the same slots and salt.
+    rpc = FakeRpcClient(head_block=45)
+    _seed_three_step_rpc(rpc, fx)
+    rpc.logs.append(_pq_changed_log(account, 40))
+    recommitted = crypto.config_commitment(n3, hashes3, crypto.x_hash(CERT_ROOT, salt3))
+    rpc.calls[(account, crypto.ABI_STATE)] = _state_bytes(recommitted, update_nonce=3)
+    rpc.calls[(account, crypto.ABI_PQ_ROOT)] = CERT_ROOT
+    view = chain.reconstruct_chain_state(rpc, account, dep)
+    assert view.pq_epoch == 1
+
+    exported = signers.export_descriptor_from_view(view, deployment=dep)
+    (snap,) = exported.snapshots
+    assert (snap.update_nonce, snap.pq_epoch, snap.pq_root, snap.mode_pq) == (3, 1, CERT_ROOT, False)
+    assert snap.commitment == recommitted
+    reloaded = descriptor.load_descriptor_json(descriptor.dump_descriptor_json(exported))
+    assert descriptor.validate_descriptor(reloaded).update_nonce == 3
+
+    # A moved root without a verified live epoch must fail closed instead of writing a contradictory snapshot.
+    with pytest.raises(signers.SignerError, match="pq_epoch"):
+        signers.export_descriptor_from_view(dataclasses.replace(view, pq_epoch=None), deployment=dep)
+    with pytest.raises(signers.SignerError, match="uninitialized"):
+        signers.export_descriptor_from_view(dataclasses.replace(view, needs_birth=True), deployment=dep)
+
+    # MODE_PQ set: the curve commitment is no longer maintained; the snapshot still carries the live epoch.
+    rpc_pq = FakeRpcClient(head_block=45)
+    _seed_three_step_rpc(rpc_pq, fx)
+    rpc_pq.logs.append(_pq_changed_log(account, 40))
+    rpc_pq.calls[(account, crypto.ABI_STATE)] = _state_bytes(bytes.fromhex("77" * 32), update_nonce=3, mode_pq=True)
+    rpc_pq.calls[(account, crypto.ABI_PQ_ROOT)] = CERT_ROOT
+    view_pq = chain.reconstruct_chain_state(rpc_pq, account, dep)
+    exported_pq = signers.export_descriptor_from_view(view_pq, deployment=dep)
+    assert (exported_pq.snapshots[0].pq_epoch, exported_pq.snapshots[0].mode_pq) == (1, True)
+
+
+def test_catchup_plan_fails_closed_when_first_operation_cannot_open_target_state() -> None:
+    fx = _build_three_step_account()
+    account: bytes = fx["account"]  # type: ignore[assignment]
+    dep: descriptor.DeploymentRef = fx["deployment"]  # type: ignore[assignment]
+    _, hashes1, _, salt1, c1 = fx["states"][1]  # type: ignore[index]
+    desc = _three_step_descriptor(fx)
+
+    def lagging_rpc(state: bytes, pq_root: bytes) -> FakeRpcClient:
+        rpc = FakeRpcClient(chain_id=42161, head_block=80)
+        rpc.codes[account] = crypto.clone_runtime(dep.implementation)
+        rpc.calls[(account, crypto.ABI_STATE)] = state
+        rpc.calls[(account, crypto.ABI_PQ_ROOT)] = pq_root
+        return rpc
+
+    # Lagging copy at update_nonce=1: blocks 2 and 3 open its live state in order.
+    view = chain.reconstruct_with_descriptor(lagging_rpc(_state_bytes(c1, update_nonce=1), crypto.ZERO_WORD), desc)
+    pending = tuple(codec.parse_update_block(u.block_bytes, 0)[0] for u in view.pending_updates)
+    txs = signers.build_catchup_transactions(view, deployment=dep, updates=pending)
+    assert [tx.to for tx in txs] == [account, account]
+
+    # Skipping block 2 cannot open the live commitment.
+    with pytest.raises(signers.SignerError, match="live commitment"):
+        signers.build_catchup_transactions(view, deployment=dep, updates=pending[1:])
+
+    # A certificate on this copy moved the root: the stored openings are stale and would revert on delivery.
+    recommitted = crypto.config_commitment(4, hashes1, crypto.x_hash(CERT_ROOT, salt1))
+    rpc_cert = lagging_rpc(_state_bytes(recommitted, update_nonce=1), CERT_ROOT)
+    rpc_cert.logs.append(_pq_changed_log(account, 70))
+    view_cert = chain.reconstruct_with_descriptor(rpc_cert, desc)
+    assert view_cert.pq_epoch == 1
+    with pytest.raises(signers.SignerError, match="stale pqRoot"):
+        signers.build_catchup_transactions(view_cert, deployment=dep, updates=pending)
+
+    # MODE_PQ forbids every classical update and spend on this copy.
+    view_pq = chain.reconstruct_with_descriptor(
+        lagging_rpc(_state_bytes(c1, update_nonce=1, mode_pq=True), crypto.ZERO_WORD),
+        desc,
+    )
+    with pytest.raises(signers.SignerError, match="forbids"):
+        signers.build_catchup_transactions(view_pq, deployment=dep, updates=pending)
+
+    # Untouched copy: the first delivered block must open the birth configuration.
+    view_new = chain.reconstruct_with_descriptor(FakeRpcClient(chain_id=8453, head_block=10), desc)
+    all_blocks = tuple(codec.parse_update_block(u.block_bytes, 0)[0] for u in view_new.pending_updates)
+    assert len(signers.build_catchup_transactions(view_new, deployment=dep, updates=all_blocks)) == 3
+    with pytest.raises(signers.SignerError, match="birth configuration"):
+        signers.build_catchup_transactions(view_new, deployment=dep, updates=all_blocks[1:])
+
+
+def test_merge_rejects_conflicting_birth_anchor_and_snapshot_regression() -> None:
+    fx = _build_three_step_account()
+    desc = _three_step_descriptor(fx)
+
+    def with_anchor(anchor: descriptor.TxAnchor) -> descriptor.RecoveryDescriptor:
+        return dataclasses.replace(desc, birth=dataclasses.replace(desc.birth, anchor=anchor))
+
+    on_chain1 = with_anchor(descriptor.TxAnchor(1, 10, bytes.fromhex("aa" * 32)))
+    with pytest.raises(descriptor.DescriptorError, match="birth anchors"):
+        signers.merge_descriptors(on_chain1, with_anchor(descriptor.TxAnchor(1, 11, bytes.fromhex("ab" * 32))))
+    other_chain = with_anchor(descriptor.TxAnchor(8453, 5, bytes.fromhex("ac" * 32)))
+    assert signers.merge_descriptors(on_chain1, other_chain).birth.anchor == on_chain1.birth.anchor
+    assert signers.merge_descriptors(desc, other_chain).birth.anchor == other_chain.birth.anchor
+
+    snap3 = descriptor.NetworkSnapshot(
+        chain_id=1,
+        block_number=45,
+        block_hash=bytes.fromhex("99" * 32),
+        update_nonce=3,
+        pq_epoch=0,
+        commitment=fx["states"][3][4],  # type: ignore[index]
+        pq_root=crypto.ZERO_WORD,
+        mode_pq=False,
+    )
+    snap2 = dataclasses.replace(snap3, update_nonce=2, commitment=fx["states"][2][4])  # type: ignore[index]
+
+    # A later block cannot show a lower update_nonce on the same copy.
+    later_snap2 = dataclasses.replace(snap2, block_number=60)
+    with pytest.raises(descriptor.DescriptorError, match="regression"):
+        signers.merge_descriptors(
+            dataclasses.replace(desc, snapshots=(snap3,)),
+            dataclasses.replace(desc, snapshots=(later_snap2,)),
+        )
+
+    # Forward progression keeps the newest snapshot regardless of argument order.
+    earlier_snap2 = dataclasses.replace(snap2, block_number=30)
+    for base_snap, incoming_snap in ((snap3, earlier_snap2), (earlier_snap2, snap3)):
+        merged = signers.merge_descriptors(
+            dataclasses.replace(desc, snapshots=(base_snap,)),
+            dataclasses.replace(desc, snapshots=(incoming_snap,)),
+        )
+        assert merged.snapshots == (snap3,)
+
+
+def _deployment_json(dep: descriptor.DeploymentRef, *extra: tuple[str, object]) -> str:
+    items: list[tuple[str, object]] = [(name, "0x" + getattr(dep, name).hex()) for name in cli._DEPLOYMENT_FIELDS]
+    items.extend(extra)
+    return "{" + ", ".join(f"{json.dumps(key)}: {json.dumps(value)}" for key, value in items) + "}"
+
+
+def test_cli_rejects_ambiguous_deployment_files_and_conflicting_flags(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fx = _build_three_step_account()
+    dep: descriptor.DeploymentRef = fx["deployment"]  # type: ignore[assignment]
+
+    def rpc_factory(url: str) -> chain.RpcClient:
+        return FakeRpcClient(head_block=5)
+
+    def discover_with(text: str) -> tuple[int, str]:
+        path = tmp_path / "deployment.json"
+        path.write_text(text, encoding="utf-8")
+        rc = cli.main(["discover", "--rpc", "http://x", "--deployment", str(path)], rpc_factory=rpc_factory)
+        return rc, capsys.readouterr().err
+
+    assert discover_with(_deployment_json(dep))[0] == 0
+    capsys.readouterr()
+
+    # A duplicated key would silently keep the last `entry`, the address catch-up transactions are sent to.
+    rc, err = discover_with(_deployment_json(dep, ("entry", "0x" + "ab" * 20)))
+    assert rc == 2 and "duplicate JSON key 'entry'" in err
+    rc, err = discover_with(_deployment_json(dep, ("comment", "x")))
+    assert rc == 2 and "unknown fields" in err
+    as_int = json.loads(_deployment_json(dep))
+    as_int["cold"] = int.from_bytes(dep.cold, "big")
+    rc, err = discover_with(json.dumps(as_int))
+    assert rc == 2 and "deployment.cold" in err
+
+    desc = _three_step_descriptor(fx)
+    desc_path = tmp_path / "desc.json"
+    desc_path.write_text(descriptor.dump_descriptor_json(desc), encoding="utf-8")
+    rc = cli.main(
+        ["inspect", "--rpc", "http://x", "--descriptor", str(desc_path), "--account", "0x" + "12" * 20],
+        rpc_factory=rpc_factory,
+    )
+    assert rc == 2 and "not both" in capsys.readouterr().err
+
+    four_slot_path = tmp_path / "desc4.json"
+    four_slot_path.write_text(
+        descriptor.dump_descriptor_json(dataclasses.replace(desc, updates=desc.updates[:2])),
+        encoding="utf-8",
+    )
+    rc = cli.main(
+        [
+            "sign-update",
+            "--descriptor",
+            str(four_slot_path),
+            "--out",
+            str(tmp_path / "out.json"),
+            "--op",
+            "REMOVE",
+            "--index",
+            "3",
+            "--new-salt",
+            "0x" + SALT_3.hex(),
+            "--voter0-index",
+            "0",
+            "--voter0-kind",
+            "3",
+            "--voter0-env",
+            "GLAUX_TEST_UNSET_V0",
+            "--voter1-index",
+            "1",
+            "--voter1-kind",
+            "4",
+            "--voter1-env",
+            "GLAUX_TEST_UNSET_V1",
+            "--new-kind",
+            "1",
+        ],
+        rpc_factory=rpc_factory,
+    )
+    assert rc == 2 and "REMOVE takes no candidate key" in capsys.readouterr().err
+    assert not (tmp_path / "out.json").exists()

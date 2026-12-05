@@ -530,6 +530,36 @@ def build_spend_payload(
     )
 
 
+def _require_first_operation_opens(
+    view: chain.ChainAccountView,
+    deployment: descriptor.DeploymentRef,
+    birth_seg: codec.BirthSegment | None,
+    updates: Sequence[codec.UpdateBlock],
+    spend: codec.SpendPayload | None,
+) -> None:
+    """Fail closed when the first planned operation cannot open the state it meets on this chain (§7.4)."""
+    if updates:
+        opening_c = updates[0].opening.c
+    elif spend is not None:
+        opening_c = spend.opening.c
+    else:
+        return
+    first_root = updates[0].pq_root if updates else None
+    if birth_seg is not None:
+        if opening_c != birth_seg.opening.c or first_root not in (None, birth_seg.opening.pq_root):
+            raise SignerError("first operation does not open the birth configuration")
+        return
+    live = view.state
+    if live is None or not view.deployed or not live.anchored:
+        raise SignerError("view without a pending birth must carry live anchored state")
+    if live.mode_pq or live.lock or live.upgraded:
+        raise SignerError("live state forbids classical updates and spends (MODE_PQ, LOCK or UPGRADED set)")
+    if first_root is not None and first_root != live.pq_root:
+        raise SignerError("first update block opens a stale pqRoot; rebuild its opening (Specification §6.3)")
+    if not crypto.check_commitment(live.raw_word, opening_c, view.account, deployment.init_hash):
+        raise SignerError("first operation opening does not open the live commitment")
+
+
 def build_catchup_transactions(
     view: chain.ChainAccountView,
     *,
@@ -553,9 +583,10 @@ def build_catchup_transactions(
             raise SignerError("view.birth.segment_bytes contains trailing bytes")
         birth_c = view.birth.commitment
 
+    remaining = list(updates)
+    _require_first_operation_opens(view, deployment, birth_seg, remaining, spend)
     txs: list[PreparedTx] = []
     needs_birth = view.needs_birth
-    remaining = list(updates)
 
     def _emit_entry_or_direct(account_calldata: bytes, desc: str) -> None:
         nonlocal needs_birth
@@ -601,7 +632,7 @@ def export_descriptor_from_view(
 ) -> descriptor.RecoveryDescriptor:
     """Build and validate a non-secret `RecoveryDescriptor` from a reconstructed `ChainAccountView`."""
     descriptor.validate_deployment(deployment)
-    if view.birth is None or view.state is None:
+    if view.birth is None or view.state is None or view.needs_birth or not view.deployed or not view.state.anchored:
         raise SignerError("cannot export descriptor from an uninitialized ChainAccountView")
 
     base_desc = descriptor.RecoveryDescriptor(
@@ -614,6 +645,15 @@ def export_descriptor_from_view(
         snapshots=(),
     )
     derived = descriptor.validate_descriptor(base_desc)
+    if view.state.update_nonce != derived.update_nonce:
+        raise SignerError(
+            f"view live updateNonce={view.state.update_nonce} disagrees with its history ({derived.update_nonce})"
+        )
+    # A certificate moves the root and the epoch together (Specification §7.7, §7.9): the snapshot must carry the
+    # live epoch verified by the chain reader, not the epoch derived from classical history alone.
+    snap_pq_epoch = derived.pq_epoch if view.pq_epoch is None else view.pq_epoch
+    if view.state.pq_root != derived.pq_root and snap_pq_epoch <= derived.pq_epoch:
+        raise SignerError("live pqRoot moved but the view carries no verified live pq_epoch")
     snap_commitment = derived.commitment
     if not view.state.mode_pq and view.state.pq_root != derived.pq_root:
         snap_commitment = crypto.config_commitment(
@@ -624,7 +664,7 @@ def export_descriptor_from_view(
         block_number=view.block_number,
         block_hash=view.block_hash,
         update_nonce=view.state.update_nonce,
-        pq_epoch=derived.pq_epoch,
+        pq_epoch=snap_pq_epoch,
         commitment=snap_commitment,
         pq_root=view.state.pq_root,
         mode_pq=view.state.mode_pq,
@@ -654,7 +694,16 @@ def merge_descriptors(
     if base.birth.commitment != incoming.birth.commitment or base.birth.segment_bytes != incoming.birth.segment_bytes:
         raise descriptor.DescriptorError("cannot merge descriptors with conflicting birth records")
 
-    merged_anchor = base.birth.anchor or incoming.birth.anchor
+    base_anchor = base.birth.anchor
+    incoming_anchor = incoming.birth.anchor
+    if (
+        base_anchor is not None
+        and incoming_anchor is not None
+        and base_anchor.chain_id == incoming_anchor.chain_id
+        and base_anchor != incoming_anchor
+    ):
+        raise descriptor.DescriptorError(f"conflicting birth anchors on chain_id={base_anchor.chain_id}")
+    merged_anchor = base_anchor if base_anchor is not None else incoming_anchor
     merged_birth = descriptor.BirthRecord(
         commitment=base.birth.commitment,
         segment_bytes=base.birth.segment_bytes,
@@ -688,14 +737,25 @@ def merge_descriptors(
     snaps_by_chain: dict[int, descriptor.NetworkSnapshot] = {s.chain_id: s for s in base.snapshots}
     for snap in incoming.snapshots:
         prev = snaps_by_chain.get(snap.chain_id)
-        if prev is None:
+        if prev is None or prev == snap:
             snaps_by_chain[snap.chain_id] = snap
-        elif prev.block_number == snap.block_number and prev != snap:
+            continue
+        if prev.block_number == snap.block_number:
             raise descriptor.DescriptorError(
                 f"conflicting snapshot at chain_id={snap.chain_id} block={snap.block_number}"
             )
-        elif (snap.block_number, snap.update_nonce) > (prev.block_number, prev.update_nonce):
-            snaps_by_chain[snap.chain_id] = snap
+        older, newer = (prev, snap) if prev.block_number < snap.block_number else (snap, prev)
+        # Neither counter ever decreases on a copy and MODE_PQ never clears (Specification §5.4).
+        if (
+            newer.update_nonce < older.update_nonce
+            or newer.pq_epoch < older.pq_epoch
+            or (older.mode_pq and not newer.mode_pq)
+        ):
+            raise descriptor.DescriptorError(
+                f"snapshot regression at chain_id={snap.chain_id}: block {newer.block_number} is behind "
+                f"block {older.block_number}"
+            )
+        snaps_by_chain[snap.chain_id] = newer
 
     merged = descriptor.RecoveryDescriptor(
         schema=base.schema,

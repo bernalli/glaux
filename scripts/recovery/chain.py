@@ -135,6 +135,8 @@ class ChainAccountView:
     needs_birth: bool
     reconstructed_from_descriptor: bool
     published_configs: tuple[ConfiguredEvent, ...]
+    # Live `pqEpoch` verified against `pqRoot()` through `PqChanged` (Specification §7.9); `None` when not anchored.
+    pq_epoch: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -560,14 +562,15 @@ def _match_pq_changes(
     live: OnChainState,
     derived: descriptor.DerivedAccountState,
     pq_logs: Sequence[RpcLog],
-) -> None:
+) -> int:
+    """Verify the live root against the `PqChanged` chain and return the live `pqEpoch` it proves."""
     events = [decode_pq_changed_log(log) for log in pq_logs]
     if not events:
         if live.pq_root != derived.pq_root:
             raise StateMismatchError(
                 f"live pqRoot 0x{live.pq_root.hex()} disagrees with derived pqRoot 0x{derived.pq_root.hex()}"
             )
-        return
+        return derived.pq_epoch
 
     cur_epoch = derived.pq_epoch
     cur_root = derived.pq_root
@@ -587,6 +590,7 @@ def _match_pq_changes(
         raise StateMismatchError(
             f"live pqRoot 0x{live.pq_root.hex()} disagrees with PqChanged-derived pqRoot 0x{cur_root.hex()}"
         )
+    return cur_epoch
 
 
 def _verify_live_against_derived(
@@ -599,11 +603,13 @@ def _verify_live_against_derived(
     from_block: int,
     to_block: int,
     chunk_size: int,
-) -> None:
+) -> int:
+    """Check live state against `derived` and return the verified live `pqEpoch`."""
     if derived.update_nonce != live.update_nonce:
         raise StateMismatchError(
             f"live updateNonce={live.update_nonce} disagrees with derived updateNonce={derived.update_nonce}"
         )
+    live_pq_epoch = derived.pq_epoch
     if live.pq_root != derived.pq_root:
         try:
             pq_logs, _ = _query_logs_chunked(
@@ -618,10 +624,10 @@ def _verify_live_against_derived(
             raise StateMismatchError(
                 "live pqRoot differs from classical history and RPC history is too pruned to verify PqChanged"
             ) from exc
-        _match_pq_changes(live, derived, pq_logs)
+        live_pq_epoch = _match_pq_changes(live, derived, pq_logs)
     if live.mode_pq:
         # The curve commitment is not maintained under MODE_PQ (Specification §5.4).
-        return
+        return live_pq_epoch
     expected_commitment = derived.commitment
     if live.pq_root != derived.pq_root:
         # The root moved through the verified PqChanged chain. Certificates never change slots or salt: with
@@ -631,6 +637,7 @@ def _verify_live_against_derived(
         )
     if not crypto.check_commitment(live.raw_word, expected_commitment, account, deployment.init_hash):
         raise StateMismatchError("live commitment prefix disagrees with derived commitment")
+    return live_pq_epoch
 
 
 def _configured_matches_birth(evt: ConfiguredEvent, opening: codec.HashOpening) -> bool:
@@ -860,7 +867,7 @@ def reconstruct_chain_state(
         snapshots=(),
     )
     derived = descriptor.validate_descriptor(temp_desc)
-    _verify_live_against_derived(
+    live_pq_epoch = _verify_live_against_derived(
         rpc, account, live, derived, deployment, from_block=from_block, to_block=target_to, chunk_size=chunk_size
     )
 
@@ -877,6 +884,7 @@ def reconstruct_chain_state(
         needs_birth=False,
         reconstructed_from_descriptor=False,
         published_configs=published_configs,
+        pq_epoch=live_pq_epoch,
     )
 
 
@@ -927,7 +935,7 @@ def reconstruct_with_descriptor(
         snapshots=(),
     )
     derived = descriptor.validate_descriptor(prefix_desc)
-    _verify_live_against_derived(
+    live_pq_epoch = _verify_live_against_derived(
         rpc,
         desc.account,
         live,
@@ -951,6 +959,7 @@ def reconstruct_with_descriptor(
         needs_birth=False,
         reconstructed_from_descriptor=True,
         published_configs=(),
+        pq_epoch=live_pq_epoch,
     )
 
 
