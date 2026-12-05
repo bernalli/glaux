@@ -65,6 +65,11 @@ SEL_UPDATE_IMAGE_HASH = keccak(text="updateImageHash(bytes32)")[:4]
 SEL_IMAGE_HASH = keccak(text="imageHash()")[:4]
 TOPIC_IMAGE_HASH_UPDATED = keccak(text="ImageHashUpdated(bytes32)")
 
+# Calls.InvalidSignature(Payload.Decoded _payload, bytes _signature)
+_PAYLOAD_CALL_TUPLE = "(address,uint256,bytes,uint256,bool,bool,uint256)"
+_PAYLOAD_DECODED_TUPLE = f"(uint8,bool,{_PAYLOAD_CALL_TUPLE}[],uint256,uint256,bytes,bytes32,bytes32,address[])"
+ERR_INVALID_SIGNATURE = keccak(text=f"InvalidSignature({_PAYLOAD_DECODED_TUPLE},bytes)")[:4]
+
 
 @dataclass(frozen=True)
 class SeqCall:
@@ -458,6 +463,17 @@ def run_sequence_scenario(
             )
         )
 
+        # Pre-sync window (common to every stack): before catch-up, the retired birth pair A+B under cfg0 is still
+        # accepted on Chain B (eth_call only). This also proves the A+B signature encoding below is well-formed.
+        probe_calls = [SeqCall(to=RECIPIENT_B, value=1)]
+        presync_packed = pack_calls(probe_calls, nonce=0)
+        presync_hash = hash_calls_payload(probe_calls, wallet=wallet_b, chain_id=chain_b.chain_id, nonce=0)
+        presync_ab_sig = encode_single_signature(
+            cfg0, op_hash=presync_hash, signing_labels={"A", "B"}, no_chain_id=False
+        )
+        presync_rev = eth_call_revert_data(chain_b, to=wallet_b, data=_encode_execute(presync_packed, presync_ab_sig))
+        assert presync_rev is None, f"pre-sync A+B probe reverted: {decode_revert_reason(presync_rev)}"
+
         # 2) Execute atomic [updateImageHash(ih2), transfer 0.5 ETH to RECIPIENT_B] authorized by
         #    chained signature: [cfg2(tx on Chain B), link_c1_to_c2(noChainId), link_c0_to_c1(noChainId)].
         recover_calls = [
@@ -493,16 +509,19 @@ def run_sequence_scenario(
         )
 
         # Verify retired pair A+B (under birth cfg0) is now rejected on Chain B after Stage 2 updateImageHash.
-        probe_calls = [SeqCall(to=RECIPIENT_B, value=1)]
         probe_packed = pack_calls(probe_calls, nonce=1)
         probe_hash = hash_calls_payload(probe_calls, wallet=wallet_b, chain_id=chain_b.chain_id, nonce=1)
+        # Positive control: the identical probe (same nonce/payload) signed by the current cfg2 quorum is accepted,
+        # so the InvalidSignature below cannot come from a bad nonce, payload hash, or encoding.
+        control_sig = encode_single_signature(
+            cfg2, op_hash=probe_hash, signing_labels=spend_b_signers, no_chain_id=False
+        )
+        control_rev = eth_call_revert_data(chain_b, to=wallet_b, data=_encode_execute(probe_packed, control_sig))
+        assert control_rev is None, f"cfg2 control probe reverted: {decode_revert_reason(control_rev)}"
         stale_ab_sig = encode_single_signature(cfg0, op_hash=probe_hash, signing_labels={"A", "B"}, no_chain_id=False)
         rev_ab = eth_call_revert_data(chain_b, to=wallet_b, data=_encode_execute(probe_packed, stale_ab_sig))
         assert rev_ab is not None and len(rev_ab) >= 4
-        err_invalid_sig = keccak(
-            text="InvalidSignature((uint8,bool,(address,uint256,bytes,uint256,bool,bool,uint256)[],uint256,uint256,bytes,bytes32,bytes32,address[]),bytes)"
-        )[:4]
-        assert rev_ab[:4] == err_invalid_sig
+        assert rev_ab[:4] == ERR_INVALID_SIGNATURE
 
         archived_bytes = len(link_c0_to_c1) + len(link_c1_to_c2)
         total_b_gas = rc_deploy_b.gas_used + rc_b_recover.gas_used
@@ -536,6 +555,12 @@ def run_sequence_scenario(
                 f"noChainId ConfigUpdate links ({len(link_c0_to_c1)} B + {len(link_c1_to_c2)} B = {archived_bytes} B).",
                 "Verified Chain A ImageHashUpdated logs carry only 32-byte hashes (preimage and chained signatures "
                 "are not reconstructible from Chain A logs alone).",
-                f"Retired A+B signature rejected on Chain B with InvalidSignature ({decode_revert_reason(rev_ab)}).",
+                "Archive requirement is flow-dependent: this fixture rotates Chain A with chain-bound "
+                "updateImageHash txs; a Chain A flow that embeds the noChainId links in a chained signature would "
+                "publish them in Chain A calldata.",
+                "Pre-sync window: before catch-up, birth pair A+B under cfg0 was accepted on Chain B "
+                "(verified via eth_call), as on every stack.",
+                f"Retired A+B signature rejected on Chain B with InvalidSignature ({decode_revert_reason(rev_ab)}) "
+                "while the same probe signed by the current quorum is accepted.",
             ],
         )

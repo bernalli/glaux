@@ -16,6 +16,7 @@ from scripts.e8.adapters import (
     run_safe_scenario,
     run_sequence_scenario,
 )
+from scripts.e8.adapters.glaux import GLAUX_SUPPORT_ARTIFACTS, load_glaux_bytecode
 from scripts.e8.anvil_world import CHAIN_A_ID, CHAIN_B_ID, StackScenarioResult
 from scripts.e8.manifest import (
     ArtifactVerificationError,
@@ -52,7 +53,13 @@ def run_all_fixtures(
     if not selected_stacks or unknown_stacks:
         raise ValueError(f"Invalid stacks: {unknown_stacks or 'empty'} (valid: {list(ALL_STACKS)})")
 
-    verified_glaux = verify_glaux_artifacts(glaux_out_dir, manifest.glaux) if "glaux" in selected_stacks else None
+    resolved_glaux_out = glaux_out_dir.expanduser().resolve()
+    verified_glaux: dict[str, dict[str, Any]] | None = None
+    glaux_support: dict[str, dict[str, Any]] | None = None
+    if "glaux" in selected_stacks:
+        verified_glaux = verify_glaux_artifacts(resolved_glaux_out, manifest.glaux)
+        # Fail closed on the unpinned support artifacts before launching any chain.
+        glaux_support = load_glaux_bytecode(resolved_glaux_out, verified_glaux)
     verified_upstreams: dict[str, dict[str, Any]] = {}
     for key in ("sequence", "safe", "coinbase"):
         if key in selected_stacks:
@@ -64,7 +71,9 @@ def run_all_fixtures(
     for scenario in selected_scenarios:
         for stack in selected_stacks:
             if stack == "glaux":
-                res = run_glaux_scenario(scenario, glaux_out_dir=glaux_out_dir, anvil_bin=anvil_bin)
+                res = run_glaux_scenario(
+                    scenario, glaux_out_dir=resolved_glaux_out, anvil_bin=anvil_bin, glaux_verified=verified_glaux
+                )
             elif stack == "sequence":
                 res = run_sequence_scenario(
                     scenario, sequence_artifacts=verified_upstreams["sequence"]["artifacts"], anvil_bin=anvil_bin
@@ -86,6 +95,14 @@ def run_all_fixtures(
         pins["glaux"] = {
             k: {"creation_sha256": v["creation_sha256"], "deployed_sha256": v["deployed_sha256"]}
             for k, v in verified_glaux.items()
+        }
+    if glaux_support is not None:
+        pins["glaux_unpinned_support"] = {
+            k: {
+                "creation_sha256": glaux_support[k]["creation_sha256"],
+                "deployed_sha256": glaux_support[k]["deployed_sha256"],
+            }
+            for k in GLAUX_SUPPORT_ARTIFACTS
         }
     for key, v in verified_upstreams.items():
         pins[key] = {
@@ -175,10 +192,17 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     rendered_json = json.dumps(report, indent=2, sort_keys=True)
     rendered_md = render_markdown_report(report)
-    if args.json_out is not None:
-        args.json_out.write_text(rendered_json + "\n", encoding="utf-8")
-    if args.md_out is not None:
-        args.md_out.write_text(rendered_md + "\n", encoding="utf-8")
+    try:
+        for out_path, content in ((args.json_out, rendered_json), (args.md_out, rendered_md)):
+            if out_path is None:
+                continue
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(content + "\n", encoding="utf-8")
+    except OSError as exc:
+        # Still surface the completed run instead of losing it to a traceback.
+        print(rendered_md)
+        print(f"E8 runner error: cannot write report output: {exc}", file=sys.stderr)
+        return 1
     print(rendered_md)
     return 0
 

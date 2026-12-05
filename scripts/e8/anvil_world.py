@@ -5,6 +5,7 @@ from __future__ import annotations
 import shutil
 import socket
 import subprocess
+import sys
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -12,6 +13,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 
 import eth_abi
+from eth_abi.exceptions import DecodingError
 from eth_account import Account
 from eth_utils import to_checksum_address
 from web3 import Web3
@@ -123,9 +125,21 @@ def decode_revert_reason(revert_data: bytes | None) -> str | None:
         try:
             (message,) = eth_abi.decode(["string"], revert_data[4:])
             return str(message)
-        except (ValueError, OverflowError):
+        except (DecodingError, ValueError, OverflowError):
+            # eth_abi.DecodingError (e.g. InsufficientDataBytes) is NOT a ValueError subclass.
             return "0x" + revert_data.hex()
     return "0x" + revert_data[:4].hex()
+
+
+def require_assertions_enabled() -> None:
+    """Refuse to run live fixtures when ``assert`` statements are stripped (``python -O``).
+
+    The adapters back every reported boolean (for example ``retired_keys_rejected_on_b``)
+    with ``assert`` checks; under ``-O`` those checks vanish and the hard-coded result
+    fields would be emitted without any live evidence.
+    """
+    if sys.flags.optimize:
+        raise RuntimeError("E8 live fixtures rely on assert-based checks; refusing to run under python -O")
 
 
 def _free_port() -> int:
@@ -210,6 +224,7 @@ def launch_anvil(*, name: str, chain_id: int, anvil_bin: str | None = None) -> I
 @contextmanager
 def two_chain_world(anvil_bin: str | None = None) -> Iterator[tuple[AnvilChain, AnvilChain]]:
     """Launch two isolated Anvil chains: Chain A (31337) and Chain B (31338)."""
+    require_assertions_enabled()
     with (
         launch_anvil(name="chain_a", chain_id=CHAIN_A_ID, anvil_bin=anvil_bin) as chain_a,
         launch_anvil(name="chain_b", chain_id=CHAIN_B_ID, anvil_bin=anvil_bin) as chain_b,

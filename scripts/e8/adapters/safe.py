@@ -42,7 +42,6 @@ SEL_GET_TX_HASH = _selector(
 )
 SEL_EXEC_TX = _selector("execTransaction(address,uint256,bytes,uint8,uint256,uint256,uint256,address,address,bytes)")
 SEL_SWAP_OWNER = _selector("swapOwner(address,address,address)")
-SEL_CHECK_SIGS = _selector("checkSignatures(bytes32,bytes,bytes)")
 SEL_GET_OWNERS = _selector("getOwners()")
 
 
@@ -285,34 +284,52 @@ def run_safe_scenario(
             )
         )
 
-        # Attempt to replay Chain A's signed swapOwner tx on Chain B -> MUST revert with GS026!
-        # Even signing with nonce=0 for Chain A's chainId reverts on Chain B because domainSeparator binds chainid().
-        swap1_a_nonce0_cd, _ = _sign_safe_tx(
-            chain_a,
-            safe_a,
-            to=safe_a,
-            value=0,
-            data=swap1_inner,
-            nonce=0,
-            signer_labels=["B", "C"] if scenario == "three_key_sequential_retirement" else ["C", "D"],
-        )
-        replay_rev_raw = eth_call_revert_data(chain_b, to=safe_b, data=swap1_a_nonce0_cd)
+        rot1_labels = ["B", "C"] if scenario == "three_key_sequential_retirement" else ["C", "D"]
+
+        # (1) Literal replay: the exact calldata Chain A executed for rotation 1 (signed at Chain A nonce 1).
+        #     It differs from Chain B's context in BOTH chainId and nonce (Chain B Safe nonce is 0).
+        replay_rev_raw = eth_call_revert_data(chain_b, to=safe_b, data=swap1_a_cd)
         replay_reason = decode_revert_reason(replay_rev_raw)
-        assert replay_reason == "GS026", f"Expected GS026 on Safe cross-chain replay, got {replay_reason!r}"
+        assert replay_reason == "GS026", f"Expected GS026 on literal Safe cross-chain replay, got {replay_reason!r}"
+
+        # (2) Isolate chainId: same payload and signers under Chain A's domain but at Chain B's current nonce 0,
+        #     so the ONLY difference from a valid Chain B signature is chainid() in domainSeparator.
+        swap1_a_nonce0_cd, _ = _sign_safe_tx(
+            chain_a, safe_a, to=safe_a, value=0, data=swap1_inner, nonce=0, signer_labels=rot1_labels
+        )
+        isolated_reason = decode_revert_reason(eth_call_revert_data(chain_b, to=safe_b, data=swap1_a_nonce0_cd))
+        assert isolated_reason == "GS026", f"Expected GS026 with nonce isolated, got {isolated_reason!r}"
+
+        # (3) Positive control: identical payload/signers/nonce under Chain B's domain is accepted (eth_call only),
+        #     proving the GS026 above is caused by the chainId binding and not by encoding, ordering, or prevOwner.
+        swap1_b_control_cd, _ = _sign_safe_tx(
+            chain_b, safe_b, to=safe_b, value=0, data=swap1_inner, nonce=0, signer_labels=rot1_labels
+        )
+        control_rev = eth_call_revert_data(chain_b, to=safe_b, data=swap1_b_control_cd)
+        assert control_rev is None, f"Chain B control reverted: {decode_revert_reason(control_rev)}"
+
         steps.append(
             StepMeasurement(
                 label="chain_b_replay_chain_a_swap_attempt",
                 chain="chain_b",
                 tx_count=0,
                 gas_used=0,
-                calldata_bytes=len(swap1_a_nonce0_cd),
+                calldata_bytes=len(swap1_a_cd),
                 succeeded=False,
                 detail=(
-                    f"Replaying Chain A swapOwner tx reverts on Chain B with {replay_reason} "
-                    "(chainId bound in domainSeparator)"
+                    f"Literal replay of Chain A swapOwner calldata (nonce 1) reverts with {replay_reason}; "
+                    f"Chain A-domain re-sign at nonce 0 also reverts ({isolated_reason}); "
+                    "Chain B-domain control accepted (chainId bound in domainSeparator)"
                 ),
             )
         )
+
+        # Before any Chain B sync, the retired birth pair A+B is still a valid quorum on Chain B (eth_call only).
+        ab_probe_cd, _ = _sign_safe_tx(
+            chain_b, safe_b, to=RECIPIENT_B, value=1, data=b"", nonce=0, signer_labels=["A", "B"]
+        )
+        ab_probe_rev = eth_call_revert_data(chain_b, to=safe_b, data=ab_probe_cd)
+        assert ab_probe_rev is None, f"pre-sync A+B probe reverted: {decode_revert_reason(ab_probe_rev)}"
 
         if scenario == "three_key_sequential_retirement":
             # Only C survives from birth owners [A, B, C] with threshold 2: cannot sign a fresh Chain B swap or spend.
@@ -349,22 +366,16 @@ def run_safe_scenario(
                 chain_b_deploy_and_recovery_calldata_bytes=rc_deploy_b.calldata_bytes,
                 steps=steps,
                 notes=[
-                    f"Replaying Chain A swapOwner on Chain B reverts with {replay_reason}.",
+                    f"Replaying Chain A swapOwner on Chain B reverts with {replay_reason} (literal nonce-1 calldata "
+                    "and nonce-isolated Chain A-domain re-sign); the Chain B-domain control is accepted.",
                     f"Single surviving birth owner C cannot meet threshold 2 on Chain B (reverts with {single_c_rev}).",
                     "Funds (2.0 ETH) remain locked on Chain B without retired keys A or B; "
-                    "retired A+B remain valid on Chain B.",
+                    "retired A+B remain a valid quorum on Chain B (verified via eth_call).",
                 ],
             )
 
-        # Scenario 2 (2-of-4): honestly test that (a) before fresh Chain B swaps, compromised A+B ARE valid on Chain B,
-        # and (b) while both C and D remain alive, C+D CAN recover Chain B by signing two fresh Chain-B-specific swaps!
-        ab_probe_cd, ab_probe_sigs = _sign_safe_tx(
-            chain_b, safe_b, to=RECIPIENT_B, value=1, data=b"", nonce=0, signer_labels=["A", "B"]
-        )
-        assert (
-            eth_call_revert_data(chain_b, to=safe_b, data=ab_probe_cd) is None
-        )  # A+B still valid before Chain B sync!
-
+        # Scenario 2 (2-of-4): (a) the pre-sync A+B probe above already showed A+B are valid on Chain B before sync;
+        # (b) while both C and D remain alive, C+D CAN recover Chain B by signing two fresh Chain-B-specific swaps.
         owners_b = _get_owners(chain_b, safe_b)
         swap1_b_inner = SEL_SWAP_OWNER + eth_abi.encode(
             ["address", "address", "address"],
@@ -466,9 +477,12 @@ def run_safe_scenario(
             chain_b_deploy_and_recovery_calldata_bytes=total_b_cd,
             steps=steps,
             notes=[
-                f"Chain A swapOwner replay reverts on Chain B with {replay_reason}.",
+                f"Chain A swapOwner replay reverts on Chain B with {replay_reason} (literal nonce-1 calldata and "
+                "nonce-isolated Chain A-domain re-sign); the Chain B-domain control is accepted.",
                 "Before C+D land fresh Chain B swaps, lost/compromised A+B remain valid on Chain B "
-                "(verified via eth_call).",
+                "(verified via eth_call). This pre-sync window exists on every stack (an untouched network keeps "
+                "the birth keys until history is delivered); Safe differs in that Chain A rotations cannot be "
+                "replayed and must be re-signed by live owners.",
                 "Recovery succeeds ONLY while both C and D remain alive to re-sign fresh Chain B transactions; "
                 "if C or D is later retired before touching Chain B, funds lock (as in Scenario 1).",
                 f"After C+D execute both fresh Chain B swaps, A+B are rejected with {ab_after_rev}.",
