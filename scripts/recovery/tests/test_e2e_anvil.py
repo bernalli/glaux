@@ -10,7 +10,7 @@ import subprocess
 import time
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import eth_abi
@@ -51,6 +51,10 @@ P256_SK_F = int.from_bytes(bytes.fromhex("66" * 32), "big")
 SALT_1 = bytes.fromhex("a1" * 32)
 SALT_2 = bytes.fromhex("b2" * 32)
 
+# Custom error selectors from src/lib/GlauxConstants.sol.
+ERR_BAD_CONFIG = keccak(text="BadConfig()")[:4]
+ERR_BAD_AUTH = keccak(text="BadAuth()")[:4]
+
 REQUIRED_ARTIFACTS = (
     ("GlauxSlhVerifier.sol", "GlauxSlhVerifier.json"),
     ("P256Verifier.sol", "P256Verifier.json"),
@@ -72,12 +76,22 @@ class LiveAnvilChain:
     deployment: descriptor.DeploymentRef
 
 
+def _missing_artifacts(root: Path) -> list[str]:
+    return [
+        f"{subdir}/{filename}" for subdir, filename in REQUIRED_ARTIFACTS if not (root / subdir / filename).is_file()
+    ]
+
+
 def _locate_out_dir() -> Path | None:
+    """Return the artifact root; an explicit but incomplete `GLAUX_OUT_DIR` fails instead of skipping."""
     env_dir = os.environ.get("GLAUX_OUT_DIR")
-    candidates = [Path(env_dir)] if env_dir else []
-    candidates.extend([REPO_ROOT / "out", REPO_ROOT / "out-osaka"])
-    for root in candidates:
-        if all((root / subdir / filename).is_file() for subdir, filename in REQUIRED_ARTIFACTS):
+    if env_dir:
+        missing = _missing_artifacts(Path(env_dir))
+        if missing:
+            pytest.fail(f"GLAUX_OUT_DIR={env_dir} lacks compiled artifacts: {missing}")
+        return Path(env_dir)
+    for root in (REPO_ROOT / "out", REPO_ROOT / "out-osaka"):
+        if not _missing_artifacts(root):
             return root
     return None
 
@@ -95,10 +109,12 @@ def _free_port() -> int:
         return int(sock.getsockname()[1])
 
 
-def _wait_for_rpc(url: str, *, timeout_sec: float = 10.0) -> Web3:
+def _wait_for_rpc(url: str, proc: subprocess.Popen[bytes], *, timeout_sec: float = 10.0) -> Web3:
     w3 = Web3(Web3.HTTPProvider(url, request_kwargs={"timeout": 5.0}))
     deadline = time.monotonic() + timeout_sec
     while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            raise RuntimeError(f"anvil exited with code {proc.returncode} before {url} became ready")
         try:
             if w3.is_connected():
                 _ = w3.eth.chain_id
@@ -129,6 +145,19 @@ def _send_tx(
     tx_hash = w3.eth.send_transaction(tx)  # type: ignore[arg-type]
     receipt = w3.eth.wait_for_transaction_receipt(tx_hash)
     return dict(receipt)
+
+
+def _eth_call_revert_data(w3: Web3, to: bytes, data: bytes) -> bytes | None:
+    """Return the revert data of an `eth_call` at the latest block, or `None` when the call succeeds."""
+    response = w3.provider.make_request(
+        "eth_call", [{"to": to_checksum_address(to), "data": "0x" + data.hex()}, "latest"]
+    )
+    error = response.get("error")
+    if error is None:
+        return None
+    raw = error.get("data") if isinstance(error, dict) else None
+    assert isinstance(raw, str) and raw.startswith("0x"), f"eth_call reverted without hex revert data: {error!r}"
+    return bytes.fromhex(raw[2:])
 
 
 def _etch_constructed_at(w3: Web3, target: bytes, initcode: bytes) -> None:
@@ -217,17 +246,31 @@ def _anvil_world(anvil_bin: str, out_dir: Path, *, chain_id: int) -> Iterator[Li
         stderr=subprocess.PIPE,
     )
     try:
-        w3 = _wait_for_rpc(url)
+        w3 = _wait_for_rpc(url, proc)
+    except RuntimeError as exc:
+        diagnostics = _stop_anvil(proc)
+        raise RuntimeError(f"{exc}; anvil stderr: {diagnostics or '<empty>'}") from exc
+    except BaseException:
+        _stop_anvil(proc)
+        raise
+    try:
         funder = w3.eth.accounts[0]
         dep = _deploy_world(w3, funder, out_dir)
         yield LiveAnvilChain(rpc_url=url, chain_id=chain_id, web3=w3, funder=funder, deployment=dep)
     finally:
+        _stop_anvil(proc)
+
+
+def _stop_anvil(proc: subprocess.Popen[bytes]) -> str:
+    """Stop anvil, close its pipes, and return captured stderr for diagnostics."""
+    if proc.poll() is None:
         proc.terminate()
-        try:
-            proc.wait(timeout=5.0)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait(timeout=5.0)
+    try:
+        _, err = proc.communicate(timeout=5.0)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        _, err = proc.communicate(timeout=5.0)
+    return (err or b"").decode("utf-8", errors="replace").strip()
 
 
 class _PrunedLogsRpcProxy:
@@ -289,6 +332,8 @@ def test_e2e_two_chain_anvil_e2_exit_e3_untouched_receive_only_and_e4_discovery(
     """Prove E2 (A+B loss -> C+D exit), E3 (untouched receive-only), and E4 (topic0 + pruned RPC) live."""
     anvil_bin = shutil.which("anvil")
     out_dir = _locate_out_dir()
+    if anvil_bin is None and os.environ.get("GLAUX_OUT_DIR"):
+        pytest.fail("GLAUX_OUT_DIR requests the live Anvil E2E run, but no anvil binary is on PATH")
     if anvil_bin is None or out_dir is None:
         pytest.skip("live Anvil E2E requires anvil binary and compiled Foundry artifacts (out/ or GLAUX_OUT_DIR)")
 
@@ -318,6 +363,7 @@ def test_e2e_two_chain_anvil_e2_exit_e3_untouched_receive_only_and_e4_discovery(
         assert _send_tx(chain_a.web3, chain_a.funder, to=account, data=b"", value=10**18)["status"] == 1
         assert _send_tx(chain_b.web3, chain_b.funder, to=account, data=b"", value=2 * 10**18)["status"] == 1
         assert bytes(chain_b.web3.eth.get_code(to_checksum_address(account))) == b""
+        assert chain_b.web3.eth.get_balance(to_checksum_address(account)) == 2 * 10**18
 
         # Step 1 (Everyday A+B on Chain A): atomic creation + spend 0.1 ETH to Bob through GlauxEntry.
         state0 = descriptor.DerivedAccountState(
@@ -383,6 +429,7 @@ def test_e2e_two_chain_anvil_e2_exit_e3_untouched_receive_only_and_e4_discovery(
         assert disc_out["metrics"]["valid_clones"] == 1
         assert disc_out["metrics"]["rejected_non_clones"] == 1
         assert disc_out["metrics"]["matched_accounts"] == 1
+        assert len(disc_out["candidates"]) == 1
         discovered_account = disc_out["candidates"][0]["account"]
         assert discovered_account == "0x" + account.hex()
 
@@ -508,8 +555,26 @@ def test_e2e_two_chain_anvil_e2_exit_e3_untouched_receive_only_and_e4_discovery(
         assert len(txs_a) == 1
         assert _send_tx(chain_a.web3, chain_a.funder, to=txs_a[0].to, data=txs_a[0].calldata)["status"] == 1
         assert chain_a.web3.eth.get_balance(to_checksum_address(bob)) == 3 * 10**17
+        assert chain_a.web3.eth.get_balance(to_checksum_address(account)) == 7 * 10**17
 
-        # Verify retired pair A+B is now rejected on Chain A (reverts on-chain!).
+        # Verify retired pair A+B is now rejected on Chain A. Every attempt uses the live spend nonce and an unexpired
+        # validUntil, and a positive control with the same fields succeeds, so the only failure cause is authority.
+        _, live_a = chain.read_live_state(rpc_a, account, dep)
+        assert live_a is not None
+        assert (live_a.nonce, live_a.update_nonce) == (2, 2)
+        probe_calls = (crypto.CallSpec(to=bob, value=1, min_call_gas=30_000, data=b""),)
+        control_ef = signers.build_spend_payload(
+            state2,
+            chain_id=chain_a.chain_id,
+            spend_nonce=2,
+            valid_until=valid_until,
+            voter0=(0, s_e),
+            voter1=(1, s_f),
+            calls=probe_calls,
+        )
+        assert _eth_call_revert_data(chain_a.web3, account, codec.encode_spend_calldata(control_ef)) is None
+
+        # (a) A+B open the retired configuration, which no longer opens the live commitment: BadConfig().
         stale_spend_ab = signers.build_spend_payload(
             state0,
             chain_id=chain_a.chain_id,
@@ -517,15 +582,23 @@ def test_e2e_two_chain_anvil_e2_exit_e3_untouched_receive_only_and_e4_discovery(
             valid_until=valid_until,
             voter0=(0, s_a),
             voter1=(1, s_b),
-            calls=(crypto.CallSpec(to=bob, value=1, min_call_gas=30_000, data=b""),),
+            calls=probe_calls,
         )
-        rc_stale = _send_tx(
-            chain_a.web3,
-            chain_a.funder,
-            to=account,
-            data=codec.encode_spend_calldata(stale_spend_ab),
-        )
-        assert rc_stale["status"] == 0
+        stale_calldata = codec.encode_spend_calldata(stale_spend_ab)
+        assert _eth_call_revert_data(chain_a.web3, account, stale_calldata) == ERR_BAD_CONFIG
+        assert _send_tx(chain_a.web3, chain_a.funder, to=account, data=stale_calldata)["status"] == 0
+
+        # (b) Retired key A signing slot 1 (now F, same P-256 kind) under the live opening: BadAuth().
+        probe_digest = crypto.spend_digest(account, chain_a.chain_id, 2, valid_until, crypto.calls_hash(probe_calls))
+        forged_sig1 = s_a.sign_digest(account, crypto.vote_digest(account, probe_digest, 1, s_f.slot_hash))
+        forged_calldata = codec.encode_spend_calldata(replace(control_ef, sig1=forged_sig1))
+        assert _eth_call_revert_data(chain_a.web3, account, forged_calldata) == ERR_BAD_AUTH
+        assert _send_tx(chain_a.web3, chain_a.funder, to=account, data=forged_calldata)["status"] == 0
+
+        assert chain_a.web3.eth.get_balance(to_checksum_address(bob)) == 3 * 10**17
+        _, live_a_after = chain.read_live_state(rpc_a, account, dep)
+        assert live_a_after is not None
+        assert live_a_after.raw_word == live_a.raw_word
 
         # Step 4 (E3 untouched network receive-only recovery on Chain B WITHOUT keys A or B!):
         rpc_b = chain.Web3RpcClient(chain_b.web3)
@@ -554,6 +627,7 @@ def test_e2e_two_chain_anvil_e2_exit_e3_untouched_receive_only_and_e4_discovery(
 
         # Verify identical CREATE2 address on Chain B, Carol received 0.5 ETH, and full RPC reconstruction matches.
         assert chain_b.web3.eth.get_balance(to_checksum_address(carol)) == 5 * 10**17
+        assert chain_b.web3.eth.get_balance(to_checksum_address(account)) == 15 * 10**17
         assert bytes(chain_b.web3.eth.get_code(to_checksum_address(account))) == crypto.clone_runtime(
             dep.implementation
         )
@@ -563,6 +637,7 @@ def test_e2e_two_chain_anvil_e2_exit_e3_untouched_receive_only_and_e4_discovery(
         assert reconstructed_b.state.nonce == 1
         assert reconstructed_b.birth is not None
         assert reconstructed_b.birth.segment_bytes == birth_bytes
+        assert [u.block_bytes for u in reconstructed_b.updates] == [u.block_bytes for u in desc2.updates]
 
         # Step 5 (E4 pruned-RPC resilience): descriptor reconciles live Chain B even when eth_getLogs is pruned!
         pruned_rpc_b = _PrunedLogsRpcProxy(rpc_b)
@@ -572,4 +647,6 @@ def test_e2e_two_chain_anvil_e2_exit_e3_untouched_receive_only_and_e4_discovery(
         assert view_pruned.pending_updates == ()
         assert view_pruned.state is not None
         assert view_pruned.state.update_nonce == 2
-        assert keccak(reconstructed_b.birth.segment_bytes) == keccak(birth_bytes)
+        # The proxy genuinely refuses history: log-based reconstruction fails where the descriptor path succeeds.
+        with pytest.raises(chain.PrunedHistoryError):
+            chain.reconstruct_chain_state(pruned_rpc_b, account, dep)
