@@ -236,7 +236,7 @@ When comparing wallets, check which keys authorize a payment today and which key
 
 ## Choosing an account
 
-See the [wallet comparison](comparison.md) for signing and recovery requirements and the [untouched-network scenario](comparison.md#common-untouched-network-recovery-scenario-pending-reproduction) for the planned comparative test.
+See the [wallet comparison](comparison.md) for signing and recovery requirements, the [untouched-network scenario](comparison.md#common-untouched-network-recovery-scenario) summary, and [`e8-comparative-fixtures.md`](e8-comparative-fixtures.md) for the reproduced local Anvil comparative measurements.
 
 ### Can I convert an existing seed-phrase wallet (EOA) into glaux at the same address?
 
