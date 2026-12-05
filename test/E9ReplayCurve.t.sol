@@ -15,6 +15,8 @@ import {Acct, ConfigOp, SpendOp, CurveFixture, CurveModel, CurveOps} from "./spe
 contract E9ReplayCurveTest is CurveFixture {
     uint256 internal constant EIP7825_TX_GAS_CAP = 16_777_216;
     address internal constant DEST = address(uint160(0xB003));
+    /// @dev Empty account called after each measured call to detect `isolate = true`; no measured call touches it.
+    address internal constant ISOLATION_PROBE = address(uint160(0xB004));
 
     // Known-valid P-256 vector from GlauxVerify to distinguish active 0x100 precompile from software fallback.
     bytes32 private constant PV_H = 0x547c05d9093cf1004d4426a5d03202cf500c22777a87f05c18ac247e38fc572e;
@@ -49,6 +51,38 @@ contract E9ReplayCurveTest is CurveFixture {
         uint256 sumFloor;
         uint256 txCount;
         uint256 maxTxGas;
+        uint256 sumTxGas;
+    }
+
+    /// @dev Under `isolate = true` forge runs each top-level CALL as a separate transaction and charges the caller the
+    /// whole transaction gas, intrinsic cost included, so a value-free call to an empty account costs at least 21,000.
+    /// Without isolation the same call costs one cold account access (2,600) plus the call overhead.
+    function _callsAreIsolated() internal returns (bool) {
+        uint256 g0 = gasleft();
+        (bool ok,) = ISOLATION_PROBE.call("");
+        uint256 used = g0 - gasleft();
+        assertTrue(ok, "isolation probe failed");
+        return used >= 21_000;
+    }
+
+    /// @dev Splits the gas measured across one top-level call into execution gas (without the intrinsic cost) and the
+    /// transaction gas. Isolated: the measurement already is the transaction gas, so the intrinsic cost is subtracted.
+    /// Not isolated: the measurement is execution only, so the intrinsic cost is added. In both cases the transaction
+    /// gas is raised to the EIP-7623 floor if needed (the floor does not bind for any payload measured here).
+    function _splitGas(uint256 measured, ByteCounts memory bc, bool isolated)
+        internal
+        pure
+        returns (uint256 execGas, uint256 txGas)
+    {
+        uint256 intrinsic = 21_000 + 4 * bc.zeroBytes + 16 * bc.nonzeroBytes;
+        if (isolated) {
+            txGas = measured;
+            execGas = measured > intrinsic ? measured - intrinsic : 0;
+        } else {
+            execGas = measured;
+            txGas = measured + intrinsic;
+        }
+        if (bc.eip7623Floor > txGas) txGas = bc.eip7623Floor;
     }
 
     function _hasP256Precompile() internal view returns (bool) {
@@ -119,15 +153,13 @@ contract E9ReplayCurveTest is CurveFixture {
         assertEq(_nonce(liveAcct.addr), 1, "spend nonce after replay");
         assertEq(DEST.balance, destBefore + 1, "recipient balance after replay");
 
-        uint256 totalTxGasEst = m.execGas + 21_000 + 4 * m.bc.zeroBytes + 16 * m.bc.nonzeroBytes;
-        if (m.bc.eip7623Floor > totalTxGasEst) totalTxGasEst = m.bc.eip7623Floor;
-        m.totalTxGasEst = totalTxGasEst;
+        (m.execGas, m.totalTxGasEst) = _splitGas(m.execGas, m.bc, _callsAreIsolated());
 
         console.log(label);
         console.log("  k:", k, "bytes:", m.bc.totalBytes);
         console.log("  zeros:", m.bc.zeroBytes, "nonzeros:", m.bc.nonzeroBytes);
         console.log("  execGas:", m.execGas, "eip7623Floor:", m.bc.eip7623Floor);
-        console.log("  estTotalTxGas:", totalTxGasEst, "fits16_7M:", totalTxGasEst <= EIP7825_TX_GAS_CAP ? 1 : 0);
+        console.log("  estTotalTxGas:", m.totalTxGasEst, "fits16_7M:", m.totalTxGasEst <= EIP7825_TX_GAS_CAP ? 1 : 0);
     }
 
     function _buildChunkPayload(Acct memory sim, ChunkCfg memory cfg, uint256 startStep, uint256 take, uint64 txNonce)
@@ -164,9 +196,10 @@ contract E9ReplayCurveTest is CurveFixture {
         uint256 execGas = g0 - gasleft();
         assertTrue(ok, "chunked replay tx failed");
 
-        uint256 txEst = execGas + 21_000 + 4 * bc.zeroBytes + 16 * bc.nonzeroBytes;
-        if (bc.eip7623Floor > txEst) txEst = bc.eip7623Floor;
+        uint256 txEst;
+        (execGas, txEst) = _splitGas(execGas, bc, _callsAreIsolated());
         if (txEst > st.maxTxGas) st.maxTxGas = txEst;
+        st.sumTxGas += txEst;
         st.sumExecGas += execGas;
         st.sumBytes += bc.totalBytes;
         st.sumFloor += bc.eip7623Floor;
@@ -196,7 +229,7 @@ contract E9ReplayCurveTest is CurveFixture {
         console.log("  totalK:", cfg.totalK, "chunkSize:", cfg.chunkSize);
         console.log("  txCount:", st.txCount, "sumBytes:", st.sumBytes);
         console.log("  sumExecGas:", st.sumExecGas, "maxTxGasEst:", st.maxTxGas);
-        console.log("  sumFloor:", st.sumFloor);
+        console.log("  sumFloor:", st.sumFloor, "sumTxGasEst:", st.sumTxGas);
     }
 
     function test_e9_curve_p256_webauthn() public {
