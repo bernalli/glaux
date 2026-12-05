@@ -1,0 +1,132 @@
+{
+  "schema": "glaux.e8-manifest.v1",
+  "glaux": {
+    "artifacts": {
+      "cold": {
+        "path": "GlauxCold.sol/GlauxCold.json",
+        "creation_sha256": "e39518d6547575cc926258f3776d65bedfc079373b6d744492e3e7db2b256175",
+        "deployed_sha256": "39bc60960920b86ab22182db8ea99af9223329b6354943a78578fd3dd2718be7"
+      },
+      "entry": {
+        "path": "GlauxEntry.sol/GlauxEntry.json",
+        "creation_sha256": "c8d818d60a7924a0647d167b32d25c7ddc559066d587ee330b625ed9ff34dec8",
+        "deployed_sha256": "d82416c9f0a181235e93a48414f5460213ad83beb3b45466bb7c4d2e430a81b0"
+      },
+      "account": {
+        "path": "GlauxAccount.sol/GlauxAccount.json",
+        "creation_sha256": "c63ffac7a73d90bd73061c1ca84624d8c181e23d7b4a8c67da4e410bfcc3f67d",
+        "deployed_sha256": "ecac7b24e5d72f61b5fb894236dc989a1b27f5ea770a42032d810155189c3f04"
+      }
+    }
+  },
+  "upstreams": {
+    "coinbase": {
+      "name": "Coinbase Smart Wallet",
+      "repo_url": "https://github.com/coinbase/smart-wallet.git",
+      "ref": "v1.1.0",
+      "commit": "a8c6456f3a6d5d2dea08d6336b3be13395cacd42",
+      "submodules": true,
+      "dir_name": "coinbase-smart-wallet",
+      "solc": "0.8.23",
+      "build_args": [
+        "build",
+        "--use",
+        "0.8.23",
+        "--optimize",
+        "--optimizer-runs",
+        "999999",
+        "--via-ir",
+        "--evm-version",
+        "prague",
+        "src/CoinbaseSmartWallet.sol",
+        "src/CoinbaseSmartWalletFactory.sol"
+      ],
+      "artifacts": {
+        "wallet": {
+          "path": "out/CoinbaseSmartWallet.sol/CoinbaseSmartWallet.json",
+          "creation_sha256": "73d0721b7ba48fba0ad6704c986371024782652a709f61d27d8624c114868ee0",
+          "deployed_sha256": "39046a01164927c988f8b4b576c02bd0daa89514f944c344441fa741ae097ad2"
+        },
+        "factory": {
+          "path": "out/CoinbaseSmartWalletFactory.sol/CoinbaseSmartWalletFactory.json",
+          "creation_sha256": "730fda7dd9c33e330d8bfada5a757668849fe359fff7699800a8564a12fd6f64",
+          "deployed_sha256": "46483343c123d344ebf0d970b951cf06c9f36f5a7704628089c011a558e4301e"
+        }
+      },
+      "extra_blobs": {
+        "entrypoint_v06": {
+          "source_path": "test/CoinbaseSmartWallet/Static.sol",
+          "constant_name": "ENTRY_POINT_BYTES",
+          "address": "0x5FF137D4b0FDCD49DcA30c7CF57E578a026d2789",
+          "deployed_sha256": "009b0281380fb08973d2b8e55936c0d55f5a1d65ddc5713944420e119455620c"
+        }
+      }
+    },
+    "safe": {
+      "name": "Safe Smart Account",
+      "repo_url": "https://github.com/safe-global/safe-smart-account.git",
+      "ref": "v1.5.0",
+      "commit": "dc437e8fba8b4805d76bcbd1c668c9fd3d1e83be",
+      "submodules": false,
+      "dir_name": "safe-smart-account",
+      "solc": "0.7.6",
+      "build_args": [
+        "build",
+        "--contracts",
+        "contracts",
+        "--out",
+        "out",
+        "--use",
+        "0.7.6",
+        "contracts/Safe.sol",
+        "contracts/proxies/SafeProxyFactory.sol"
+      ],
+      "artifacts": {
+        "singleton": {
+          "path": "out/Safe.sol/Safe.json",
+          "creation_sha256": "23374f9ce89c50bf9208427cac71aa5da4693b236a9bf7b84b7a948a33f93c3a",
+          "deployed_sha256": "7f76fc5daa816991214a86d78a5877b604d087897f9315b95809a9f82ac9d3e8"
+        },
+        "factory": {
+          "path": "out/SafeProxyFactory.sol/SafeProxyFactory.json",
+          "creation_sha256": "224a67e5d12925e5180e6684b63eba593234f00c192d6535bb67b40b2357ad0b",
+          "deployed_sha256": "2effa8c4869b6d147150ddd492decbe65cb837d499e6dfe11f5809c5834fb8d0"
+        }
+      },
+      "extra_blobs": {}
+    },
+    "sequence": {
+      "name": "Sequence v3",
+      "repo_url": "https://github.com/0xsequence/wallet-contracts-v3.git",
+      "ref": "e20df65d993ddf4b12346a99a845fce8ff7b7c53",
+      "commit": "e20df65d993ddf4b12346a99a845fce8ff7b7c53",
+      "submodules": true,
+      "dir_name": "sequence-v3",
+      "solc": "0.8.28",
+      "build_args": [
+        "build",
+        "src/Factory.sol",
+        "src/Stage1Module.sol",
+        "src/Stage2Module.sol"
+      ],
+      "artifacts": {
+        "factory": {
+          "path": "out/Factory.sol/Factory.json",
+          "creation_sha256": "53eba01559f917cd24e861a1fa2389c80b2fab9cbab37485a7ca950bde2b2600",
+          "deployed_sha256": "8bafa443a1941eeb84e814c49a263b0199c48a8e946518a199c9e863776aac03"
+        },
+        "stage1": {
+          "path": "out/Stage1Module.sol/Stage1Module.json",
+          "creation_sha256": "0608d7ee6212b371208bc9a03a2a768c139cd5f09ebe34bae07628d5265c7a2a",
+          "deployed_sha256": "2d097191a6c8e4741f37d91549f8bc0dc765e424436192b66e79bd746cc716e0"
+        },
+        "stage2": {
+          "path": "out/Stage2Module.sol/Stage2Module.json",
+          "creation_sha256": "b1ae9c61cc8480aa72526cbc5cf60287061378f51050e9b792bfd21098f23c86",
+          "deployed_sha256": "fb77b6c0c638a3b9852180301de9fa9ecf9df92bbe0169e623b912bc7ad40de9"
+        }
+      },
+      "extra_blobs": {}
+    }
+  }
+}
