@@ -42,7 +42,7 @@ sequenceDiagram
   Note over U,G: Same address, new active keys (E, F, C, D)
 ```
 
-*Intended end-to-end exit workflow (`E2` in [evidence](evidence.md)). Independent-client recovery on real hardware signers remains pending qualification.*
+*Intended end-to-end exit workflow (`E2` in [evidence](evidence.md)). A local independent recovery CLI prototype (`scripts/recovery/cli.py`, schema `glaux.recovery-descriptor.v1`) exercises this flow and untouched-chain recovery across two local Anvil instances (`scripts/recovery/tests/test_e2e_anvil.py`); real hardware signers and public testnets remain pending qualification.*
 
 Step by step:
 
