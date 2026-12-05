@@ -10,7 +10,7 @@ import eth_abi
 from eth_abi.exceptions import DecodingError
 from eth_utils import to_checksum_address
 from web3 import Web3
-from web3.exceptions import Web3Exception
+from web3.exceptions import TransactionNotFound, Web3Exception
 
 from . import codec, crypto, descriptor
 
@@ -309,11 +309,12 @@ class Web3RpcClient:
         crypto.require_bytes("tx_hash", tx_hash, crypto.WORD_LEN)
         try:
             tx = self._w3.eth.get_transaction("0x" + tx_hash.hex())
-        except (Web3Exception, OSError, ValueError, TypeError) as exc:
-            err = _translate_rpc_error(exc, "eth_getTransactionByHash")
-            if isinstance(err, PrunedHistoryError):
-                raise err from exc
+        except TransactionNotFound:
+            # The node answered `null`: unknown or unindexed transaction. Callers report it as missing history.
             return None
+        except (Web3Exception, OSError, ValueError, TypeError) as exc:
+            # Transport and node failures are not a missing transaction: never collapse them into `None`.
+            raise _translate_rpc_error(exc, "eth_getTransactionByHash") from exc
         if tx is None:
             return None
         raw_to = tx.get("to")
@@ -603,10 +604,6 @@ def _verify_live_against_derived(
         raise StateMismatchError(
             f"live updateNonce={live.update_nonce} disagrees with derived updateNonce={derived.update_nonce}"
         )
-    if not live.mode_pq and not crypto.check_commitment(
-        live.raw_word, derived.commitment, account, deployment.init_hash
-    ):
-        raise StateMismatchError("live commitment prefix disagrees with derived commitment")
     if live.pq_root != derived.pq_root:
         try:
             pq_logs, _ = _query_logs_chunked(
@@ -622,6 +619,18 @@ def _verify_live_against_derived(
                 "live pqRoot differs from classical history and RPC history is too pruned to verify PqChanged"
             ) from exc
         _match_pq_changes(live, derived, pq_logs)
+    if live.mode_pq:
+        # The curve commitment is not maintained under MODE_PQ (Specification §5.4).
+        return
+    expected_commitment = derived.commitment
+    if live.pq_root != derived.pq_root:
+        # The root moved through the verified PqChanged chain. Certificates never change slots or salt: with
+        # MODE_PQ clear a certificate re-commits the current curve configuration under the new root (§7.7).
+        expected_commitment = crypto.config_commitment(
+            derived.n, derived.slot_hashes, crypto.x_hash(live.pq_root, derived.salt)
+        )
+    if not crypto.check_commitment(live.raw_word, expected_commitment, account, deployment.init_hash):
+        raise StateMismatchError("live commitment prefix disagrees with derived commitment")
 
 
 def _configured_matches_birth(evt: ConfiguredEvent, opening: codec.HashOpening) -> bool:
@@ -644,6 +653,10 @@ def _extract_birth_and_published(
 ) -> tuple[descriptor.BirthRecord, tuple[ConfiguredEvent, ...]]:
     birth_record: descriptor.BirthRecord | None = None
     published: list[ConfiguredEvent] = []
+    logs_per_tx: dict[bytes, int] = {}
+    for log in configured_logs:
+        logs_per_tx[log.tx_hash] = logs_per_tx.get(log.tx_hash, 0) + 1
+    seen_per_tx: dict[bytes, int] = {}
 
     for log in configured_logs:
         evt = decode_configured_log(log)
@@ -655,8 +668,25 @@ def _extract_birth_and_published(
             tx = fetched
             tx_cache[log.tx_hash] = tx
         birth_art, _, is_publish = extract_tx_artifacts(tx, account, deployment)
-        if birth_art is not None and not is_publish and _configured_matches_birth(evt, birth_art[1].opening):
+        if birth_art is None and not is_publish:
+            raise PrunedHistoryError(
+                f"Configured log in tx 0x{log.tx_hash.hex()} lacks birth calldata (indirect call or pruned)"
+            )
+        position = seen_per_tx.get(log.tx_hash, 0)
+        seen_per_tx[log.tx_hash] = position + 1
+        # GlauxEntry runs `initialize` only on an unanchored account, before the forwarded call, so a birth
+        # segment in calldata emitted Configured only when the transaction carries one more Configured log than
+        # its publication alone; that birth log comes first (Specification §5.8, §7.9).
+        log_count = logs_per_tx[log.tx_hash]
+        emits_birth = birth_art is not None and log_count == 1 + int(is_publish)
+        if log_count != int(emits_birth) + int(is_publish):
+            raise StateMismatchError(
+                f"tx 0x{log.tx_hash.hex()} carries {log_count} Configured logs, inconsistent with its calldata"
+            )
+        if emits_birth and position == 0 and birth_art is not None:
             seg_bytes, seg = birth_art
+            if not _configured_matches_birth(evt, seg.opening):
+                raise StateMismatchError(f"birth Configured log in tx 0x{log.tx_hash.hex()} disagrees with calldata")
             if birth_record is not None:
                 raise StateMismatchError("multiple birth Configured events found for account")
             birth_record = descriptor.BirthRecord(
@@ -664,12 +694,8 @@ def _extract_birth_and_published(
                 segment_bytes=seg_bytes,
                 anchor=descriptor.TxAnchor(chain_id=chain_id, block_number=log.block_number, tx_hash=log.tx_hash),
             )
-        elif is_publish:
-            published.append(evt)
         else:
-            raise PrunedHistoryError(
-                f"Configured log in tx 0x{log.tx_hash.hex()} lacks birth calldata (indirect call or pruned)"
-            )
+            published.append(evt)
 
     if birth_record is None:
         raise PrunedHistoryError(
@@ -689,6 +715,7 @@ def _extract_ordered_updates(
 ) -> tuple[descriptor.UpdateRecord, ...]:
     records_by_nonce: dict[int, descriptor.UpdateRecord] = {}
     parsed_cache: dict[bytes, tuple[tuple[bytes, codec.UpdateBlock], ...]] = {}
+    consumed_per_tx: dict[bytes, int] = {}
 
     for log in key_logs:
         evt = decode_key_changed_log(log)
@@ -704,30 +731,40 @@ def _extract_ordered_updates(
             parsed_cache[log.tx_hash] = updates_in_tx
 
         tx_updates = parsed_cache[log.tx_hash]
-        matched: tuple[bytes, codec.UpdateBlock] | None = None
-        for block_bytes, block in tx_updates:
-            if (
-                block.op == evt.op
-                and block.index == evt.index
-                and block.new_salt == evt.new_salt
-                and _expected_subject(block) == evt.subject
-            ):
-                matched = (block_bytes, block)
-                break
-        if matched is None:
+        # Every applied block emits exactly one KeyChanged, in calldata order: the k-th log of a transaction
+        # belongs to its k-th block. Field matching alone would bind two identical-looking blocks to one log.
+        position = consumed_per_tx.get(log.tx_hash, 0)
+        if position >= len(tx_updates):
             raise PrunedHistoryError(
                 f"no matching UpdateBlock found in tx 0x{log.tx_hash.hex()} for update_nonce={evt.update_nonce}"
+            )
+        consumed_per_tx[log.tx_hash] = position + 1
+        block_bytes, block = tx_updates[position]
+        if (
+            block.op != evt.op
+            or block.index != evt.index
+            or block.new_salt != evt.new_salt
+            or _expected_subject(block) != evt.subject
+        ):
+            raise StateMismatchError(
+                f"UpdateBlock {position} in tx 0x{log.tx_hash.hex()} disagrees with KeyChanged "
+                f"update_nonce={evt.update_nonce}"
             )
 
         candidate = descriptor.UpdateRecord(
             update_nonce=evt.update_nonce,
             op=crypto.OP_NAMES[evt.op],
-            block_bytes=matched[0],
+            block_bytes=block_bytes,
             published_on=(descriptor.TxAnchor(chain_id=chain_id, block_number=log.block_number, tx_hash=log.tx_hash),),
         )
         descriptor.check_no_equivocation(list(records_by_nonce.values()), candidate)
         if evt.update_nonce not in records_by_nonce:
             records_by_nonce[evt.update_nonce] = candidate
+
+    for tx_hash, consumed in consumed_per_tx.items():
+        total = len(parsed_cache[tx_hash])
+        if consumed != total:
+            raise StateMismatchError(f"tx 0x{tx_hash.hex()} carries {total} UpdateBlocks, {consumed} KeyChanged logs")
 
     ordered: list[descriptor.UpdateRecord] = []
     for nonce in range(1, live_update_nonce + 1):
@@ -753,6 +790,7 @@ def reconstruct_chain_state(
 ) -> ChainAccountView:
     """Reconstruct account state solely from RPC logs and transaction calldata."""
     crypto.require_bytes("account", account, crypto.ADDRESS_LEN)
+    descriptor.validate_deployment(deployment)
     chain_id = rpc.chain_id()
     head_num, head_hash = rpc.latest_block()
     target_to = head_num if to_block is None else to_block
@@ -927,6 +965,7 @@ def discover_accounts_by_topic0(
     min_matching_keys: int = 1,
 ) -> DiscoveryResult:
     """Scan chunked `Configured` logs, verify clone runtime bytecode, and filter candidate accounts."""
+    descriptor.validate_deployment(deployment)
     head_num, _ = rpc.latest_block()
     target_to = head_num if to_block is None else to_block
     wanted_set: set[bytes] | None = None

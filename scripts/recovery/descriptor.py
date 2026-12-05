@@ -363,10 +363,17 @@ def _validate_deployment(deployment: DeploymentRef) -> None:
         raise DescriptorError("deployment component addresses must be pairwise distinct")
 
 
-def _validate_birth(descriptor: RecoveryDescriptor) -> DerivedAccountState:
-    _validate_deployment(descriptor.deployment)
-    if crypto.init_hash(descriptor.deployment.implementation) != descriptor.deployment.init_hash:
+def validate_deployment(deployment: DeploymentRef) -> None:
+    """Validate the deployment factory, the component addresses, and the clone `initHash` (Specification §5.1)."""
+    if type(deployment) is not DeploymentRef:
+        raise TypeError(f"expected DeploymentRef, got {type(deployment).__name__}")
+    _validate_deployment(deployment)
+    if crypto.init_hash(deployment.implementation) != deployment.init_hash:
         raise DescriptorError("deployment.init_hash disagrees with deployment.implementation")
+
+
+def _validate_birth(descriptor: RecoveryDescriptor) -> DerivedAccountState:
+    validate_deployment(descriptor.deployment)
     expected_account = crypto.create2_address(
         descriptor.birth.commitment,
         descriptor.deployment.init_hash,

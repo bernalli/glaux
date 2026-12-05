@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import dataclasses
 from collections.abc import Sequence
 
 import eth_abi
 import pytest
+from web3.exceptions import TransactionNotFound
 
 from scripts.recovery import chain, codec, crypto, descriptor
 
@@ -730,3 +732,258 @@ def test_verify_live_mode_pq_and_pq_changed_events() -> None:
     rpc.calls[(fx["account"], crypto.ABI_PQ_ROOT)] = bytes.fromhex("12" * 32)
     with pytest.raises(chain.StateMismatchError, match="pqRoot"):
         chain.reconstruct_chain_state(rpc, fx["account"], fx["deployment"])
+
+
+def _configured_log(
+    account: bytes,
+    opening: codec.HashOpening,
+    *,
+    block_number: int,
+    tx_hash: bytes,
+    log_index: int,
+) -> chain.RpcLog:
+    return chain.RpcLog(
+        address=account,
+        topics=(crypto.TOPIC_CONFIGURED,),
+        data=_configured_log_data(opening.n, opening.slot_hashes, opening.pq_epoch, opening.key_ids, opening.salt),
+        block_number=block_number,
+        tx_hash=tx_hash,
+        log_index=log_index,
+    )
+
+
+def _seed_birth_state(rpc: FakeRpcClient, fx: dict[str, object]) -> None:
+    dep: descriptor.DeploymentRef = fx["deployment"]  # type: ignore[assignment]
+    account: bytes = fx["account"]  # type: ignore[assignment]
+    opening0: codec.HashOpening = fx["opening0"]  # type: ignore[assignment]
+    rpc.codes[account] = crypto.clone_runtime(dep.implementation)
+    state_word = _pack_state_word(opening0.c, rotated=True, anchored=True)
+    rpc.calls[(account, crypto.ABI_STATE)] = state_word.to_bytes(32, "big")
+    rpc.calls[(account, crypto.ABI_PQ_ROOT)] = crypto.ZERO_WORD
+
+
+def test_entry_birth_with_publish_config_in_same_tx_yields_birth_and_publication() -> None:
+    fx = _build_three_step_account()
+    dep = fx["deployment"]
+    account = fx["account"]
+    opening0 = fx["opening0"]
+    rpc = FakeRpcClient(head_block=30)
+    _seed_birth_state(rpc, fx)
+
+    # GlauxEntry runs initialize, then forwards publishConfig of the birth state: two identical Configured logs.
+    tx_hash = bytes.fromhex("a1" * 32)
+    publish = crypto.SEL_PUBLISH + codec.encode_hash_opening(opening0)
+    payload = codec.EntryPayload(c=opening0.c, birth=fx["birth_seg"], account_calldata=publish)
+    rpc.txs[tx_hash] = chain.RpcTx(
+        tx_hash=tx_hash, to=dep.entry, input_data=codec.encode_entry_payload(payload), block_number=12
+    )
+    rpc.logs.append(_configured_log(account, opening0, block_number=12, tx_hash=tx_hash, log_index=0))
+    rpc.logs.append(_configured_log(account, opening0, block_number=12, tx_hash=tx_hash, log_index=1))
+
+    view = chain.reconstruct_chain_state(rpc, account, dep)
+    assert view.birth is not None
+    assert view.birth.segment_bytes == fx["birth_bytes"]
+    assert view.birth.anchor == descriptor.TxAnchor(chain_id=11155111, block_number=12, tx_hash=tx_hash)
+    assert view.updates == ()
+    assert [(evt.tx_hash, evt.log_index) for evt in view.published_configs] == [(tx_hash, 1)]
+
+
+def test_entry_birth_skipped_on_anchored_account_counts_as_publication_only() -> None:
+    fx = _build_three_step_account()
+    dep = fx["deployment"]
+    account = fx["account"]
+    opening0 = fx["opening0"]
+    rpc = FakeRpcClient(head_block=30)
+    _seed_birth_state(rpc, fx)
+
+    init_tx = bytes.fromhex("a2" * 32)
+    rpc.txs[init_tx] = chain.RpcTx(
+        tx_hash=init_tx, to=account, input_data=crypto.SEL_INIT + fx["birth_bytes"], block_number=5
+    )
+    rpc.logs.append(_configured_log(account, opening0, block_number=5, tx_hash=init_tx, log_index=0))
+
+    # The account is already anchored: GlauxEntry skips initialize and only publishConfig emits Configured.
+    publish_tx = bytes.fromhex("a3" * 32)
+    publish = crypto.SEL_PUBLISH + codec.encode_hash_opening(opening0)
+    payload = codec.EntryPayload(c=opening0.c, birth=fx["birth_seg"], account_calldata=publish)
+    rpc.txs[publish_tx] = chain.RpcTx(
+        tx_hash=publish_tx, to=dep.entry, input_data=codec.encode_entry_payload(payload), block_number=8
+    )
+    rpc.logs.append(_configured_log(account, opening0, block_number=8, tx_hash=publish_tx, log_index=0))
+
+    view = chain.reconstruct_chain_state(rpc, account, dep)
+    assert view.birth is not None
+    assert view.birth.anchor is not None
+    assert view.birth.anchor.tx_hash == init_tx
+    assert [evt.tx_hash for evt in view.published_configs] == [publish_tx]
+
+
+def test_reconstruct_binds_identical_looking_blocks_of_one_tx_by_position() -> None:
+    fx = _build_three_step_account()
+    dep = fx["deployment"]
+    account = fx["account"]
+    opening0 = fx["opening0"]
+    hashes0 = opening0.slot_hashes
+    hash_e = crypto.slot_hash(crypto.KIND_SECP256K1_RAW, KEY_E)
+    hash_f = crypto.slot_hash(crypto.KIND_SECP256K1_EIP712, KEY_F)
+
+    def replace_slot0(
+        hashes: tuple[bytes, ...], old_salt: bytes, new_salt: bytes, new_kind: int, new_key: bytes, marker: int
+    ) -> codec.UpdateBlock:
+        x = crypto.x_hash(crypto.ZERO_WORD, old_salt)
+        c = crypto.config_commitment(4, hashes, x)
+        opening = codec.CurveOpening(
+            4, 2, 3, crypto.KIND_SECP256K1_RAW, KEY_C, crypto.KIND_SECP256K1_EIP712, KEY_D, hashes, x, c
+        )
+        return codec.UpdateBlock(
+            opening=opening,
+            sig0=_sig(opening.kind0, marker),
+            sig1=_sig(opening.kind1, marker + 1),
+            op=crypto.OP_REPLACE,
+            index=0,
+            pq_root=crypto.ZERO_WORD,
+            old_salt=old_salt,
+            new_salt=new_salt,
+            new_kind=new_kind,
+            new_key=new_key,
+            possession_sig=_sig(new_kind, marker + 2),
+        )
+
+    # Blocks 1 and 3 carry the same op, index, subject and newSalt; only their openings and signatures differ.
+    hashes1 = (hash_e, *hashes0[1:])
+    hashes2 = (hash_f, *hashes0[1:])
+    b1 = replace_slot0(hashes0, SALT_0, SALT_1, crypto.KIND_SECP256K1_RAW, KEY_E, 0x61)
+    b2 = replace_slot0(hashes1, SALT_1, SALT_2, crypto.KIND_SECP256K1_EIP712, KEY_F, 0x64)
+    b3 = replace_slot0(hashes2, SALT_2, SALT_1, crypto.KIND_SECP256K1_RAW, KEY_E, 0x67)
+    final_x = crypto.x_hash(crypto.ZERO_WORD, SALT_1)
+    final_c = crypto.config_commitment(4, hashes1, final_x)
+    spend = codec.SpendPayload(
+        valid_until=2_000_000_000,
+        opening=codec.CurveOpening(
+            4, 2, 3, crypto.KIND_SECP256K1_RAW, KEY_C, crypto.KIND_SECP256K1_EIP712, KEY_D, hashes1, final_x, final_c
+        ),
+        sig0=_sig(crypto.KIND_SECP256K1_RAW, 0x71),
+        sig1=_sig(crypto.KIND_SECP256K1_EIP712, 0x72),
+        calls=(crypto.CallSpec(to=KEY_C, value=1, min_call_gas=25_000, data=b""),),
+    )
+
+    def seeded_rpc(subjects: Sequence[bytes]) -> FakeRpcClient:
+        rpc = FakeRpcClient(head_block=30)
+        rpc.codes[account] = crypto.clone_runtime(dep.implementation)
+        state_word = _pack_state_word(final_c, spend_nonce=1, update_nonce=3, rotated=True, anchored=True)
+        rpc.calls[(account, crypto.ABI_STATE)] = state_word.to_bytes(32, "big")
+        rpc.calls[(account, crypto.ABI_PQ_ROOT)] = crypto.ZERO_WORD
+        init_tx = bytes.fromhex("b1" * 32)
+        rpc.txs[init_tx] = chain.RpcTx(
+            tx_hash=init_tx, to=account, input_data=crypto.SEL_INIT + fx["birth_bytes"], block_number=5
+        )
+        rpc.logs.append(_configured_log(account, opening0, block_number=5, tx_hash=init_tx, log_index=0))
+        update_tx = bytes.fromhex("b2" * 32)
+        payload = codec.UpdateAndSpendPayload(updates=(b1, b2, b3), spend=spend)
+        calldata = codec.encode_update_and_spend_calldata(payload)
+        rpc.txs[update_tx] = chain.RpcTx(tx_hash=update_tx, to=account, input_data=calldata, block_number=20)
+        for idx, (block, subject) in enumerate(zip((b1, b2, b3), subjects, strict=True)):
+            rpc.logs.append(
+                chain.RpcLog(
+                    address=account,
+                    topics=(crypto.TOPIC_KEY_CHANGED,),
+                    data=_key_changed_log_data(idx + 1, block.op, block.index, subject, block.new_salt),
+                    block_number=20,
+                    tx_hash=update_tx,
+                    log_index=idx,
+                )
+            )
+        return rpc
+
+    view = chain.reconstruct_chain_state(seeded_rpc((hash_e, hash_f, hash_e)), account, dep)
+    assert [u.update_nonce for u in view.updates] == [1, 2, 3]
+    assert [u.block_bytes for u in view.updates] == [codec.encode_update_block(b) for b in (b1, b2, b3)]
+
+    # A KeyChanged log that disagrees with the block at its own position fails closed.
+    with pytest.raises(chain.StateMismatchError, match="disagrees with KeyChanged"):
+        chain.reconstruct_chain_state(seeded_rpc((hash_e, hash_e, hash_e)), account, dep)
+
+
+def test_verify_live_classical_certificate_recommits_curve_configuration() -> None:
+    fx = _build_three_step_account()
+    account = fx["account"]
+    rpc = FakeRpcClient(head_block=45)
+    _seed_three_step_rpc(rpc, fx)
+    n3, hashes3, _, salt3, c3 = fx["states"][3]
+
+    new_ids = (
+        crypto.key_id(bytes.fromhex("aa" * 32)),
+        crypto.key_id(bytes.fromhex("bb" * 32)),
+        crypto.ZERO_WORD,
+        crypto.ZERO_WORD,
+    )
+    root1 = crypto.pq_root(1, new_ids)
+    rpc.logs.append(
+        chain.RpcLog(
+            address=account,
+            topics=(crypto.TOPIC_PQ_CHANGED,),
+            data=eth_abi.encode(["uint32", "bytes32[4]"], [1, list(new_ids)]),
+            block_number=40,
+            tx_hash=bytes.fromhex("ef" * 32),
+            log_index=0,
+        )
+    )
+    rpc.calls[(account, crypto.ABI_PQ_ROOT)] = root1
+
+    # With MODE_PQ clear a standalone certificate rewrites the commitment over the same slots and salt.
+    recommitted = crypto.config_commitment(n3, hashes3, crypto.x_hash(root1, salt3))
+    word = _pack_state_word(recommitted, spend_nonce=1, update_nonce=3, rotated=True, anchored=True)
+    rpc.calls[(account, crypto.ABI_STATE)] = word.to_bytes(32, "big")
+    view = chain.reconstruct_chain_state(rpc, account, fx["deployment"])
+    assert view.state is not None
+    assert view.state.mode_pq is False
+    assert view.state.pq_root == root1
+
+    # The pre-certificate commitment no longer opens once the root moved.
+    stale = _pack_state_word(c3, spend_nonce=1, update_nonce=3, rotated=True, anchored=True)
+    rpc.calls[(account, crypto.ABI_STATE)] = stale.to_bytes(32, "big")
+    with pytest.raises(chain.StateMismatchError, match="commitment"):
+        chain.reconstruct_chain_state(rpc, account, fx["deployment"])
+
+
+def test_reconstruct_and_discovery_reject_invalid_deployment_before_rpc_reads() -> None:
+    fx = _build_three_step_account()
+    dep = fx["deployment"]
+    rpc = FakeRpcClient()
+    bad_deployer = dataclasses.replace(dep, deployer=bytes.fromhex("12" * 20))
+    bad_init_hash = dataclasses.replace(dep, init_hash=bytes.fromhex("34" * 32))
+
+    with pytest.raises(descriptor.DescriptorError, match="NICK"):
+        chain.reconstruct_chain_state(rpc, fx["account"], bad_deployer)
+    with pytest.raises(descriptor.DescriptorError, match="init_hash"):
+        chain.discover_accounts_by_topic0(rpc, bad_init_hash)
+    assert rpc.recorded_log_ranges == []
+
+
+class _StubEth:
+    def __init__(self, error: Exception) -> None:
+        self._error = error
+
+    def get_transaction(self, tx_hash: str) -> object:
+        raise self._error
+
+
+class _StubWeb3:
+    def __init__(self, error: Exception) -> None:
+        self.eth = _StubEth(error)
+
+
+def test_web3_get_tx_separates_missing_transaction_from_transport_failure() -> None:
+    tx_hash = bytes.fromhex("ab" * 32)
+
+    missing = chain.Web3RpcClient(_StubWeb3(TransactionNotFound("not found")))  # type: ignore[arg-type]
+    assert missing.get_tx(tx_hash) is None
+
+    transport = chain.Web3RpcClient(_StubWeb3(OSError("connection reset by peer")))  # type: ignore[arg-type]
+    with pytest.raises(chain.ChainError, match="connection reset") as excinfo:
+        transport.get_tx(tx_hash)
+    assert not isinstance(excinfo.value, chain.PrunedHistoryError)
+
+    pruned = chain.Web3RpcClient(_StubWeb3(ValueError("missing trie node")))  # type: ignore[arg-type]
+    with pytest.raises(chain.PrunedHistoryError, match="missing trie node"):
+        pruned.get_tx(tx_hash)
