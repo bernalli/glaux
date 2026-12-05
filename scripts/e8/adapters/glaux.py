@@ -418,7 +418,7 @@ def run_glaux_scenario(
             portable_artifact_bytes=desc_json_bytes,
             offchain_artifact_note=(
                 f"0 B mandatory private archive: all replay data was reconstructed directly from Chain A public "
-                f"GlauxConfigured logs + tx calldata (optional portable descriptor JSON is {desc_json_bytes} B)."
+                f"Configured logs + tx calldata (optional portable descriptor JSON is {desc_json_bytes} B)."
             ),
             chain_b_deploy_and_recovery_txs=1,
             chain_b_deploy_and_recovery_gas=rc_b_recover.gas_used,
