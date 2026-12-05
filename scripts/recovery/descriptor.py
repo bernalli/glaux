@@ -11,7 +11,7 @@ from typing import Final
 from . import codec, crypto
 
 DESCRIPTOR_SCHEMA: Final = "glaux.recovery-descriptor.v1"
-_LOWER_HEX_RE: Final = re.compile(r"^0x[0-9a-f]*$")
+_LOWER_HEX_RE: Final = re.compile(r"0x[0-9a-f]*")
 
 _TOP_KEYS: Final = frozenset({"schema", "protocol_version", "account", "deployment", "birth", "updates", "snapshots"})
 _DEPLOYMENT_KEYS: Final = frozenset(
@@ -160,7 +160,7 @@ def _as_bool(value: object, label: str) -> bool:
 
 def _as_hex(value: object, label: str, *, exact_len: int | None = None, min_len: int = 0) -> bytes:
     text = _as_str(value, label)
-    if not _LOWER_HEX_RE.match(text) or len(text) % 2 != 0:
+    if _LOWER_HEX_RE.fullmatch(text) is None or len(text) % 2 != 0:
         raise DescriptorError(f"{label} must be lowercase even-length 0x-prefixed hex")
     raw = bytes.fromhex(text[2:])
     if exact_len is not None and len(raw) != exact_len:
@@ -197,8 +197,12 @@ def load_descriptor_json(raw_json: str) -> RecoveryDescriptor:
         raise DescriptorError("descriptor input must be a JSON string")
     try:
         loaded = json.loads(raw_json, object_pairs_hook=_reject_duplicate_keys)
+    except DescriptorError:
+        raise
     except json.JSONDecodeError as exc:
         raise DescriptorError(f"invalid JSON: {exc.msg}") from exc
+    except (ValueError, RecursionError) as exc:
+        raise DescriptorError(f"invalid JSON: {type(exc).__name__}") from exc
 
     top = _as_dict(loaded, _TOP_KEYS, "descriptor")
     schema = _as_str(top["schema"], "schema")
@@ -340,7 +344,27 @@ def check_no_equivocation(existing: Sequence[UpdateRecord], candidate: UpdateRec
                 )
 
 
+def _validate_deployment(deployment: DeploymentRef) -> None:
+    # The account address is CREATE2 from the fixed deployment factory only (Specification §5.1).
+    if deployment.deployer != crypto.NICK:
+        raise DescriptorError("deployment.deployer must be the deterministic deployment factory NICK")
+    components = (
+        ("implementation", deployment.implementation),
+        ("entry", deployment.entry),
+        ("p256_soft", deployment.p256_soft),
+        ("slh_verifier", deployment.slh_verifier),
+        ("checks", deployment.checks),
+        ("cold", deployment.cold),
+    )
+    for name, address in components:
+        if address in (crypto.ZERO_ADDRESS, crypto.NICK):
+            raise DescriptorError(f"deployment.{name} must be a non-zero component address")
+    if len({address for _, address in components}) != len(components):
+        raise DescriptorError("deployment component addresses must be pairwise distinct")
+
+
 def _validate_birth(descriptor: RecoveryDescriptor) -> DerivedAccountState:
+    _validate_deployment(descriptor.deployment)
     if crypto.init_hash(descriptor.deployment.implementation) != descriptor.deployment.init_hash:
         raise DescriptorError("deployment.init_hash disagrees with deployment.implementation")
     expected_account = crypto.create2_address(
@@ -509,7 +533,11 @@ def _validate_candidate_slot(
 
 
 def validate_descriptor(descriptor: RecoveryDescriptor) -> DerivedAccountState:
-    """Cryptographically validate birth, update chain, equivocation freedom, and snapshots."""
+    """Validate deployment, birth, update chain, equivocation freedom, and snapshots by recomputing commitments.
+
+    Curve and SLH-DSA signatures are not verified here: a descriptor that passes may still carry
+    signatures that the account rejects on delivery.
+    """
     if type(descriptor) is not RecoveryDescriptor:
         raise TypeError(f"expected RecoveryDescriptor, got {type(descriptor).__name__}")
     if descriptor.schema != DESCRIPTOR_SCHEMA:
@@ -523,6 +551,9 @@ def validate_descriptor(descriptor: RecoveryDescriptor) -> DerivedAccountState:
         check_no_equivocation(seen_updates, record)
         if record.update_nonce != expected_nonce:
             raise DescriptorError(f"non-contiguous update_nonce: expected {expected_nonce}, got {record.update_nonce}")
+        published_chains = [anchor.chain_id for anchor in record.published_on]
+        if len(set(published_chains)) != len(published_chains):
+            raise DescriptorError(f"update_nonce={record.update_nonce} lists the same chain_id twice in published_on")
         seen_updates.append(record)
         state = _apply_update_record(state, record)
         history_by_nonce[expected_nonce] = state
@@ -532,13 +563,23 @@ def validate_descriptor(descriptor: RecoveryDescriptor) -> DerivedAccountState:
         if snap.chain_id in seen_chains:
             raise DescriptorError(f"duplicate snapshot for chain_id={snap.chain_id}")
         seen_chains.add(snap.chain_id)
-        if not snap.mode_pq and snap.update_nonce in history_by_nonce:
-            ref = history_by_nonce[snap.update_nonce]
-            if snap.pq_epoch < ref.pq_epoch:
-                raise DescriptorError(
-                    f"snapshot chain_id={snap.chain_id} pq_epoch={snap.pq_epoch} < derived {ref.pq_epoch}"
-                )
-            if snap.pq_epoch == ref.pq_epoch and (snap.commitment != ref.commitment or snap.pq_root != ref.pq_root):
+        if snap.update_nonce not in history_by_nonce:
+            # The copy is ahead of the signed history held here: the derived state is not current.
+            raise DescriptorError(
+                f"snapshot chain_id={snap.chain_id} update_nonce={snap.update_nonce} is ahead of "
+                f"descriptor history ending at update_nonce={state.update_nonce}"
+            )
+        ref = history_by_nonce[snap.update_nonce]
+        if snap.pq_epoch < ref.pq_epoch:
+            raise DescriptorError(
+                f"snapshot chain_id={snap.chain_id} pq_epoch={snap.pq_epoch} < derived {ref.pq_epoch}"
+            )
+        if snap.pq_epoch == ref.pq_epoch:
+            # Same epoch at the same update_nonce means no certificate since: the root is fixed.
+            if snap.pq_root != ref.pq_root:
+                raise DescriptorError(f"snapshot chain_id={snap.chain_id} pq_root disagrees with derived state")
+            # The curve commitment is not maintained under MODE_PQ (Specification §5.4).
+            if not snap.mode_pq and snap.commitment != ref.commitment:
                 raise DescriptorError(f"snapshot chain_id={snap.chain_id} disagrees with derived state")
 
     return state

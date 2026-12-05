@@ -404,3 +404,87 @@ def test_descriptor_rejects_broken_chain_and_snapshot_mismatch() -> None:
     dup_chain["snapshots"][1]["chain_id"] = 11155111  # type: ignore[index]
     with pytest.raises(descriptor.DescriptorError):
         descriptor.validate_descriptor(descriptor.load_descriptor_json(json.dumps(dup_chain)))
+
+
+def _validate(payload: dict[str, object]) -> descriptor.DerivedAccountState:
+    return descriptor.validate_descriptor(descriptor.load_descriptor_json(json.dumps(payload)))
+
+
+def test_descriptor_rejects_snapshot_ahead_of_history_and_checks_mode_pq_root() -> None:
+    """A copy ahead of the held signed history fails; MODE_PQ snapshots still bind the PQ root."""
+    ahead = _build_fixture_descriptor(n=4, with_updates=True)
+    ahead["snapshots"][0]["update_nonce"] = 4  # type: ignore[index]
+    with pytest.raises(descriptor.DescriptorError):
+        _validate(ahead)
+
+    ahead_pq = _build_fixture_descriptor(n=4, with_updates=False)
+    ahead_pq["snapshots"][1]["update_nonce"] = 1  # type: ignore[index]
+    ahead_pq["snapshots"][1]["mode_pq"] = True  # type: ignore[index]
+    with pytest.raises(descriptor.DescriptorError):
+        _validate(ahead_pq)
+
+    wrong_root_pq = _build_fixture_descriptor(n=4, with_updates=True)
+    wrong_root_pq["snapshots"][1]["mode_pq"] = True  # type: ignore[index]
+    wrong_root_pq["snapshots"][1]["pq_root"] = "0x" + "ee" * 32  # type: ignore[index]
+    with pytest.raises(descriptor.DescriptorError):
+        _validate(wrong_root_pq)
+
+    # Control: under MODE_PQ the curve commitment is not maintained, so it is not compared.
+    stale_commit_pq = _build_fixture_descriptor(n=4, with_updates=True)
+    stale_commit_pq["snapshots"][1]["mode_pq"] = True  # type: ignore[index]
+    stale_commit_pq["snapshots"][1]["commitment"] = "0x" + "ee" * 32  # type: ignore[index]
+    assert _validate(stale_commit_pq).update_nonce == 3
+
+
+def test_descriptor_rejects_non_canonical_deployment() -> None:
+    """Only the fixed deployment factory and non-zero distinct components describe a glaux account."""
+    base = _build_fixture_descriptor(n=4, with_updates=False)
+    _validate(base)
+    commitment = bytes.fromhex(base["birth"]["commitment"][2:])  # type: ignore[index]
+
+    other_factory = bytes.fromhex("77" * 20)
+    foreign = _build_fixture_descriptor(n=4, with_updates=False)
+    foreign["deployment"]["deployer"] = "0x" + other_factory.hex()  # type: ignore[index]
+    foreign["account"] = "0x" + crypto.create2_address(commitment, crypto.init_hash(IMPL), other_factory).hex()
+    with pytest.raises(descriptor.DescriptorError):
+        _validate(foreign)
+
+    zero_impl = _build_fixture_descriptor(n=4, with_updates=False)
+    zero_init_hash = crypto.init_hash(crypto.ZERO_ADDRESS)
+    zero_impl["deployment"]["implementation"] = "0x" + crypto.ZERO_ADDRESS.hex()  # type: ignore[index]
+    zero_impl["deployment"]["init_hash"] = "0x" + zero_init_hash.hex()  # type: ignore[index]
+    zero_impl["account"] = "0x" + crypto.create2_address(commitment, zero_init_hash).hex()
+    with pytest.raises(descriptor.DescriptorError):
+        _validate(zero_impl)
+
+    zero_soft = _build_fixture_descriptor(n=4, with_updates=False)
+    zero_soft["deployment"]["p256_soft"] = "0x" + crypto.ZERO_ADDRESS.hex()  # type: ignore[index]
+    with pytest.raises(descriptor.DescriptorError):
+        _validate(zero_soft)
+
+    shared = _build_fixture_descriptor(n=4, with_updates=False)
+    shared["deployment"]["entry"] = "0x" + CHECKS.hex()  # type: ignore[index]
+    with pytest.raises(descriptor.DescriptorError):
+        _validate(shared)
+
+
+def test_descriptor_rejects_update_published_twice_on_one_chain() -> None:
+    """One update applies at most once per network copy, so published_on chain ids are distinct."""
+    twice = _build_fixture_descriptor(n=4, with_updates=True)
+    same_chain_again = {"chain_id": 11155111, "block_number": 150, "tx_hash": "0x" + "13" * 32}
+    twice["updates"][0]["published_on"].append(same_chain_again)  # type: ignore[index]
+    with pytest.raises(descriptor.DescriptorError):
+        _validate(twice)
+
+
+def test_descriptor_loader_raises_only_descriptor_error_on_malformed_text() -> None:
+    """Non-canonical hex with a trailing newline and JSON decoder limits fail as DescriptorError."""
+    newline_hex = _build_fixture_descriptor(n=4, with_updates=False)
+    newline_hex["account"] = newline_hex["account"][:-1] + "\n"  # type: ignore[index]
+    with pytest.raises(descriptor.DescriptorError):
+        descriptor.load_descriptor_json(json.dumps(newline_hex))
+
+    with pytest.raises(descriptor.DescriptorError):
+        descriptor.load_descriptor_json("[" * 100_000 + "]" * 100_000)
+    with pytest.raises(descriptor.DescriptorError):
+        descriptor.load_descriptor_json("1" * 5_000)

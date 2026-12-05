@@ -1,6 +1,7 @@
 """Parity and boundary tests for the independent recovery crypto and codec modules."""
 
 import ast
+import dataclasses
 from pathlib import Path
 
 import pytest
@@ -491,3 +492,75 @@ def test_negative_grammar_and_key_material_boundaries() -> None:
         codec.parse_update_block(bad_init_res, 0)
     with pytest.raises(OracleError):
         oracle_encoding.parse_update_block(bad_init_res, 0)
+
+
+def test_encoders_reject_signature_kind_differing_from_slot_kind() -> None:
+    """A CurveSig is encoded only for the slot kind the parser will read it with (no silent re-framing)."""
+    opening, _, root, _, _ = _make_opening_and_state(n=4, i0=0, i1=1, pq_epoch=0, salt=SALT_0)
+    assert (opening.kind0, opening.kind1) == (crypto.KIND_P256_RAW, crypto.KIND_P256_WEBAUTHN)
+    block = codec.UpdateBlock(
+        opening=opening,
+        sig0=_sig_fixed(crypto.KIND_P256_RAW, 1),
+        sig1=_sig_webauthn(2),
+        op=crypto.OP_REMOVE,
+        index=3,
+        pq_root=root,
+        old_salt=SALT_0,
+        new_salt=SALT_1,
+    )
+    raw = codec.encode_update_block(block)
+    assert codec.parse_update_block(raw, 0) == (block, len(raw))
+    # Same 64-byte frame but another kind, and a WebAuthn slot given a 64-byte signature.
+    for bad_block in (
+        dataclasses.replace(block, sig0=_sig_fixed(crypto.KIND_SECP256K1_RAW, 1)),
+        dataclasses.replace(block, sig1=_sig_fixed(crypto.KIND_P256_RAW, 2)),
+    ):
+        with pytest.raises(ValueError):
+            codec.encode_update_block(bad_block)
+        with pytest.raises(ValueError):
+            codec.encode_config_calldata(bad_block)
+
+    spend = codec.SpendPayload(
+        valid_until=1_900_000_000,
+        opening=opening,
+        sig0=_sig_fixed(crypto.KIND_P256_RAW, 3),
+        sig1=_sig_webauthn(4),
+        calls=(),
+    )
+    assert codec.parse_spend_calldata(codec.encode_spend_calldata(spend)) == spend
+    bad_spend = dataclasses.replace(spend, sig1=_sig_fixed(crypto.KIND_P256_RAW, 4))
+    with pytest.raises(ValueError):
+        codec.encode_spend_calldata(bad_spend)
+    with pytest.raises(ValueError):
+        codec.encode_update_and_spend_calldata(codec.UpdateAndSpendPayload(updates=(block,), spend=bad_spend))
+
+    keys = [
+        (crypto.KIND_P256_RAW, P256_KEY_0),
+        (crypto.KIND_P256_WEBAUTHN, P256_KEY_1),
+        (crypto.KIND_SECP256K1_RAW, ADDR_C),
+    ]
+    slot_hashes = tuple(crypto.slot_hash(kind, key) for kind, key in keys)
+    zero_ids = (b"\x00" * 32,) * 4
+    root0 = crypto.pq_root(0, zero_ids)
+    x0 = crypto.x_hash(root0, SALT_0)
+    hash_opening = codec.HashOpening(
+        n=3,
+        slot_hashes=slot_hashes,
+        pq_epoch=0,
+        key_ids=zero_ids,
+        salt=SALT_0,
+        pq_root=root0,
+        x=x0,
+        c=crypto.config_commitment(3, slot_hashes, x0),
+    )
+    sigs = (_sig_fixed(crypto.KIND_P256_RAW, 0x10), _sig_webauthn(0x20), _sig_fixed(crypto.KIND_SECP256K1_RAW, 0x30))
+    proofs = [
+        codec.BirthCurveProof(kind=kind, key=key, slot_hash=crypto.slot_hash(kind, key), sig=sig)
+        for (kind, key), sig in zip(keys, sigs, strict=True)
+    ]
+    segment = codec.BirthSegment(opening=hash_opening, curve_proofs=tuple(proofs), pq_proofs=())
+    seg_raw = codec.encode_birth_segment(segment)
+    assert codec.parse_birth_segment(seg_raw, 0) == (segment, len(seg_raw))
+    proofs[1] = dataclasses.replace(proofs[1], sig=_sig_fixed(crypto.KIND_P256_RAW, 0x20))
+    with pytest.raises(ValueError):
+        codec.encode_birth_segment(dataclasses.replace(segment, curve_proofs=tuple(proofs)))

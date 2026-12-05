@@ -309,6 +309,15 @@ def encode_curve_sig(sig: CurveSig) -> bytes:
     return prefix + sig.word0 + sig.word1
 
 
+def _encode_curve_sig_as(sig: object, kind: int, field: str) -> bytes:
+    """Encode `sig` only when its kind is the slot kind the parser will use to read it back."""
+    if type(sig) is not CurveSig:
+        raise TypeError(f"{field} must be CurveSig, got {type(sig).__name__}")
+    if sig.kind != kind:
+        raise ValueError(f"{field} kind {sig.kind} disagrees with slot kind {kind}")
+    return encode_curve_sig(sig)
+
+
 def _read_curve_opening(cur: _Cursor) -> CurveOpening:
     hdr = cur.uint(1, "hdr")
     if hdr >> 5:
@@ -524,7 +533,7 @@ def encode_birth_segment(segment: BirthSegment) -> bytes:
             raise TypeError(f"expected BirthCurveProof, got {type(proof).__name__}")
         if crypto.slot_hash(proof.kind, proof.key) != proof.slot_hash:
             raise ValueError("BirthCurveProof slot_hash disagrees with key")
-        parts.append(bytes([proof.kind]) + proof.key + encode_curve_sig(proof.sig))
+        parts.append(bytes([proof.kind]) + proof.key + _encode_curve_sig_as(proof.sig, proof.kind, "birth sig"))
     expected_positions = [idx for idx, word in enumerate(segment.opening.key_ids) if word != crypto.ZERO_WORD]
     if [proof.index for proof in segment.pq_proofs] != expected_positions:
         raise ValueError("pq_proofs indices disagree with non-zero key_ids")
@@ -633,8 +642,8 @@ def encode_update_block(block: UpdateBlock) -> bytes:
 
     parts = [
         encode_curve_opening(block.opening),
-        encode_curve_sig(block.sig0),
-        encode_curve_sig(block.sig1),
+        _encode_curve_sig_as(block.sig0, block.opening.kind0, "sig0"),
+        _encode_curve_sig_as(block.sig1, block.opening.kind1, "sig1"),
         bytes([block.op, block.index]),
         block.pq_root,
         block.old_salt,
@@ -750,8 +759,8 @@ def _encode_spend_body(payload: SpendPayload) -> bytes:
     return (
         _encode_uint(payload.valid_until, 5, "valid_until")
         + encode_curve_opening(payload.opening)
-        + encode_curve_sig(payload.sig0)
-        + encode_curve_sig(payload.sig1)
+        + _encode_curve_sig_as(payload.sig0, payload.opening.kind0, "sig0")
+        + _encode_curve_sig_as(payload.sig1, payload.opening.kind1, "sig1")
         + encode_calls(payload.calls)
     )
 
