@@ -56,8 +56,13 @@ def _git_head(repo_dir: Path) -> str | None:
     return proc.stdout.strip().lower()
 
 
-def _ensure_checkout(cache_dir: Path, upstream: UpstreamPin, *, offline: bool) -> Path:
+def _ensure_checkout(cache_dir: Path, upstream: UpstreamPin, *, offline: bool, repo_root: Path = REPO_ROOT) -> Path:
     repo_dir = cache_dir / upstream.dir_name
+    # A symlinked checkout could redirect clone/fetch/build writes anywhere (including
+    # the Glaux tree) before verification gets a chance to reject the path.
+    if repo_dir.is_symlink():
+        raise ArtifactVerificationError(f"Refusing symlinked upstream checkout at {repo_dir}")
+    ensure_outside_repo(repo_dir, repo_root=repo_root)
     if not repo_dir.exists():
         if offline:
             raise ArtifactVerificationError(
@@ -90,7 +95,9 @@ def _build_upstream(repo_dir: Path, upstream: UpstreamPin, *, offline: bool) -> 
     if offline:
         cmd.append("--offline")
     cmd.extend(upstream.build_args[1:])
-    _run(cmd)
+    # Run inside the checkout so relative CLI paths (e.g. ``--out out``) can never
+    # land in the caller's working directory, which is usually the Glaux tree.
+    _run(cmd, cwd=repo_dir)
 
 
 def prepare_upstreams(
@@ -107,7 +114,12 @@ def prepare_upstreams(
     resolved_cache = ensure_outside_repo(cache_dir, repo_root=repo_root)
     loaded = load_manifest() if manifest is None else manifest
 
-    selected_keys = list(loaded.upstreams.keys()) if only is None else list(only)
+    if only is None:
+        selected_keys = list(loaded.upstreams.keys())
+    else:
+        selected_keys = list(dict.fromkeys(only))
+        if not selected_keys:
+            raise ManifestError(f"--only selected no upstreams (valid: {sorted(loaded.upstreams)})")
     unknown = [k for k in selected_keys if k not in loaded.upstreams]
     if unknown:
         raise ManifestError(f"Unknown upstream key(s): {unknown} (valid: {sorted(loaded.upstreams)})")
@@ -122,7 +134,7 @@ def prepare_upstreams(
     for key in selected_keys:
         upstream = loaded.upstreams[key]
         if not verify_only:
-            repo_dir = _ensure_checkout(resolved_cache, upstream, offline=offline)
+            repo_dir = _ensure_checkout(resolved_cache, upstream, offline=offline, repo_root=repo_root)
             _build_upstream(repo_dir, upstream, offline=offline)
         verified = verify_upstream_artifacts(resolved_cache, upstream, verify_git=True)
         upstreams_report[key] = {
@@ -197,7 +209,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(list(argv) if argv is not None else None)
-    only = [part.strip() for part in args.only.split(",") if part.strip()] if args.only else None
+    # ``--only ""`` must not silently widen to "all upstreams": keep the empty
+    # selection and let prepare_upstreams reject it.
+    only = [part.strip() for part in args.only.split(",") if part.strip()] if args.only is not None else None
     try:
         report = prepare_upstreams(
             args.cache_dir,
@@ -206,7 +220,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             offline=args.offline,
             glaux_out=args.glaux_out,
         )
-    except (ManifestError, ArtifactVerificationError) as exc:
+    except (ManifestError, ArtifactVerificationError, OSError) as exc:
         print(f"E8 error: {exc}", file=sys.stderr)
         return 1
     print(json.dumps(report, indent=2, sort_keys=True))

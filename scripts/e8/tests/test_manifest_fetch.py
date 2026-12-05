@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from scripts.e8 import fetch_and_build
 from scripts.e8.fetch_and_build import main as cli_main
 from scripts.e8.fetch_and_build import prepare_upstreams
 from scripts.e8.manifest import (
@@ -18,7 +19,9 @@ from scripts.e8.manifest import (
     REPO_ROOT,
     ArtifactPin,
     ArtifactVerificationError,
+    ExtraBlobPin,
     ManifestError,
+    UpstreamPin,
     ensure_outside_repo,
     extract_solidity_hex_constant,
     load_manifest,
@@ -49,6 +52,47 @@ def _write_synthetic_artifact(path: Path, creation: bytes, deployed: bytes) -> t
     }
     path.write_text(json.dumps(payload), encoding="utf-8")
     return hashlib.sha256(creation).hexdigest(), hashlib.sha256(deployed).hexdigest()
+
+
+def _init_git_repo(repo_dir: Path) -> str:
+    repo_dir.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["git", "init", "-q", str(repo_dir)], check=True)
+    subprocess.run(["git", "-C", str(repo_dir), "config", "user.name", "test"], check=True)
+    subprocess.run(["git", "-C", str(repo_dir), "config", "user.email", "test@example.com"], check=True)
+    (repo_dir / "README.md").write_text("demo\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo_dir), "add", "README.md"], check=True)
+    subprocess.run(["git", "-C", str(repo_dir), "commit", "-q", "-m", "init"], check=True)
+    return subprocess.run(
+        ["git", "-C", str(repo_dir), "rev-parse", "HEAD"], check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+def _demo_upstream(commit: str, **overrides: Any) -> UpstreamPin:
+    fields: dict[str, Any] = {
+        "key": "demo",
+        "name": "Demo Wallet",
+        "repo_url": "https://github.com/example/demo.git",
+        "ref": "v0.0.1",
+        "commit": commit,
+        "submodules": False,
+        "dir_name": "demo-wallet",
+        "solc": "0.8.28",
+        "build_args": ("build", "src/Demo.sol"),
+        "artifacts": {},
+        "extra_blobs": {},
+    }
+    fields.update(overrides)
+    return UpstreamPin(**fields)
+
+
+def _live_env_path(name: str) -> Path | None:
+    """Return the configured path, ``None`` when unset, and fail loudly when set but blank."""
+    value = os.environ.get(name)
+    if value is None:
+        return None
+    if not value.strip():
+        pytest.fail(f"{name} is set but empty; unset it to skip or point it at a real directory")
+    return Path(value)
 
 
 def test_default_manifest_loads_and_contains_no_license_keys() -> None:
@@ -273,17 +317,142 @@ def test_prepare_upstreams_verify_only_with_synthetic_repo(tmp_path: Path) -> No
 
 def test_live_compiled_upstreams_match_manifest_when_configured() -> None:
     """When E8_UPSTREAM_DIR / GLAUX_OUT_DIR are set, verify real compiled artifacts."""
-    upstream_dir_env = os.environ.get("E8_UPSTREAM_DIR")
-    glaux_out_env = os.environ.get("GLAUX_OUT_DIR")
-    if not upstream_dir_env and not glaux_out_env:
+    upstream_dir_env = _live_env_path("E8_UPSTREAM_DIR")
+    glaux_out_env = _live_env_path("GLAUX_OUT_DIR")
+    if upstream_dir_env is None and glaux_out_env is None:
         pytest.skip("Set E8_UPSTREAM_DIR and/or GLAUX_OUT_DIR to verify real compiled E8 artifacts")
 
     manifest = load_manifest()
-    if upstream_dir_env:
-        cache_dir = ensure_outside_repo(Path(upstream_dir_env))
+    if upstream_dir_env is not None:
+        cache_dir = ensure_outside_repo(upstream_dir_env)
         for upstream in manifest.upstreams.values():
             verified = verify_upstream_artifacts(cache_dir, upstream, verify_git=True)
             assert verified["commit"] == upstream.commit
-    if glaux_out_env:
-        glaux_verified = verify_glaux_artifacts(Path(glaux_out_env), manifest.glaux)
+    if glaux_out_env is not None:
+        glaux_verified = verify_glaux_artifacts(glaux_out_env, manifest.glaux)
         assert set(glaux_verified.keys()) == {"cold", "entry", "account"}
+
+
+def test_live_env_set_but_empty_fails_loudly(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("E8_UPSTREAM_DIR", "  ")
+    with pytest.raises(pytest.fail.Exception, match="set but empty"):
+        _live_env_path("E8_UPSTREAM_DIR")
+    monkeypatch.delenv("E8_UPSTREAM_DIR")
+    assert _live_env_path("E8_UPSTREAM_DIR") is None
+    monkeypatch.setenv("E8_UPSTREAM_DIR", "/nonexistent/e8-upstream")
+    assert _live_env_path("E8_UPSTREAM_DIR") == Path("/nonexistent/e8-upstream")
+
+
+def test_load_manifest_rejects_duplicate_json_keys(tmp_path: Path) -> None:
+    dumped = json.dumps(json.loads(DEFAULT_MANIFEST_PATH.read_text(encoding="utf-8")))
+    assert dumped.startswith('{"schema": ')
+    # Without a duplicate-key guard the last "schema" silently wins and the file loads.
+    shadowed = '{"schema": "wrong.v0", ' + dumped[1:]
+    p = tmp_path / "dup.json"
+    p.write_text(shadowed, encoding="utf-8")
+    with pytest.raises(ManifestError, match="Duplicate JSON key"):
+        load_manifest(p)
+
+
+def test_ensure_outside_repo_blocks_case_alias(tmp_path: Path) -> None:
+    fake_repo = tmp_path / "GlauxRepo"
+    fake_repo.mkdir()
+    alias = tmp_path / "glauxrepo"
+    if not alias.exists():
+        pytest.skip("Case-sensitive filesystem: the repository root has no case alias")
+    with pytest.raises(ArtifactVerificationError, match="inside repository tree"):
+        ensure_outside_repo(alias / "cache", repo_root=fake_repo)
+
+
+def test_verify_upstream_artifacts_fails_closed_on_git_and_blob_mismatch(tmp_path: Path) -> None:
+    cache_dir = tmp_path / "cache"
+    repo_dir = cache_dir / "demo-wallet"
+    commit = _init_git_repo(repo_dir)
+    (repo_dir / "Static.sol").write_text('library S { bytes constant BLOB = hex"6001"; }\n', encoding="utf-8")
+    good_blob = ExtraBlobPin(
+        source_path="Static.sol",
+        constant_name="BLOB",
+        address="0x" + "11" * 20,
+        deployed_sha256=hashlib.sha256(b"\x60\x01").hexdigest(),
+    )
+    verified = verify_upstream_artifacts(cache_dir, _demo_upstream(commit, extra_blobs={"blob": good_blob}))
+    assert verified["extra_blobs"]["blob"]["deployed_bytecode"] == b"\x60\x01"
+
+    with pytest.raises(ArtifactVerificationError, match="Git commit mismatch"):
+        verify_upstream_artifacts(cache_dir, _demo_upstream("0" * 40))
+
+    bad_blob = ExtraBlobPin(
+        source_path="Static.sol",
+        constant_name="BLOB",
+        address="0x" + "11" * 20,
+        deployed_sha256="0" * 64,
+    )
+    with pytest.raises(ArtifactVerificationError, match="Extra blob SHA-256 mismatch"):
+        verify_upstream_artifacts(cache_dir, _demo_upstream(commit, extra_blobs={"blob": bad_blob}))
+
+    plain_cache = tmp_path / "plain-cache"
+    (plain_cache / "demo-wallet").mkdir(parents=True)
+    with pytest.raises(ArtifactVerificationError, match="Failed to read git HEAD|Git commit mismatch"):
+        verify_upstream_artifacts(plain_cache, _demo_upstream(commit))
+
+
+def test_cli_only_empty_selection_fails(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    cache_dir = tmp_path / "cache"
+    for value in ("", ",", " , "):
+        rc = cli_main(["--cache-dir", str(cache_dir), "--verify-only", "--only", value])
+        assert rc == 1, value
+        assert "selected no upstreams" in capsys.readouterr().err, value
+
+
+def test_prepare_upstreams_dedupes_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[str] = []
+
+    def fake_verify(cache_dir: Path, upstream: UpstreamPin, *, verify_git: bool = True) -> dict[str, Any]:
+        seen.append(upstream.key)
+        return {"artifacts": {}, "extra_blobs": {}}
+
+    monkeypatch.setattr(fetch_and_build, "verify_upstream_artifacts", fake_verify)
+    report = prepare_upstreams(
+        tmp_path / "cache",
+        only=["safe", "safe", "coinbase"],
+        verify_only=True,
+        repo_root=tmp_path / "repo",
+    )
+    assert seen == ["safe", "coinbase"]
+    assert list(report["upstreams"]) == ["safe", "coinbase"]  # type: ignore[call-overload]
+
+
+def test_ensure_checkout_refuses_symlinked_repo_dir(tmp_path: Path) -> None:
+    fake_repo = tmp_path / "glaux-repo"
+    inside = fake_repo / "vendored-demo"
+    inside.mkdir(parents=True)
+    cache_dir = tmp_path / "cache"
+    cache_dir.mkdir()
+    link = cache_dir / "demo-wallet"
+    upstream = _demo_upstream("0" * 40)
+
+    link.symlink_to(inside, target_is_directory=True)
+    with pytest.raises(ArtifactVerificationError, match="symlinked upstream checkout"):
+        fetch_and_build._ensure_checkout(cache_dir.resolve(), upstream, offline=True, repo_root=fake_repo)
+
+    link.unlink()
+    link.symlink_to(fake_repo / "missing", target_is_directory=True)
+    with pytest.raises(ArtifactVerificationError, match="symlinked upstream checkout"):
+        fetch_and_build._ensure_checkout(cache_dir.resolve(), upstream, offline=True, repo_root=fake_repo)
+    assert not (fake_repo / "missing").exists()
+
+
+def test_build_upstream_runs_forge_inside_checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[list[str], dict[str, Any]]] = []
+
+    def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        calls.append((cmd, kwargs))
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(fetch_and_build.subprocess, "run", fake_run)
+    fetch_and_build._build_upstream(tmp_path, _demo_upstream("0" * 40), offline=True)
+    assert len(calls) == 1
+    cmd, kwargs = calls[0]
+    assert cmd[:4] == ["forge", "build", "--root", str(tmp_path)]
+    assert "--offline" in cmd
+    assert kwargs.get("cwd") == str(tmp_path)

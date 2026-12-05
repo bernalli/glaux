@@ -127,11 +127,21 @@ def _parse_extra_blob_pin(raw: Any, label: str) -> ExtraBlobPin:
     )
 
 
+def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """``object_pairs_hook`` that refuses duplicated keys instead of keeping the last one."""
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ManifestError(f"Duplicate JSON key in E8 manifest: {key!r}")
+        result[key] = value
+    return result
+
+
 def load_manifest(path: Path | None = None) -> E8Manifest:
     """Load and strictly validate ``scripts/e8/manifest.json``."""
     manifest_path = DEFAULT_MANIFEST_PATH if path is None else path
     try:
-        raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+        raw = json.loads(manifest_path.read_text(encoding="utf-8"), object_pairs_hook=_reject_duplicate_keys)
     except (OSError, json.JSONDecodeError) as exc:
         raise ManifestError(f"Failed to read E8 manifest {manifest_path}: {exc}") from exc
 
@@ -227,6 +237,30 @@ def load_manifest(path: Path | None = None) -> E8Manifest:
     return E8Manifest(schema=schema, glaux=glaux_pin, upstreams=upstreams)
 
 
+def _is_within(candidate: Path, root: Path) -> bool:
+    """Return True if ``candidate`` is ``root`` or lies beneath it.
+
+    A lexical comparison of resolved paths misses aliases that ``Path.resolve``
+    does not canonicalise (for example case variants on case-insensitive APFS
+    volumes), so every existing ancestor is also compared by device and inode.
+    """
+    if candidate == root or root in candidate.parents:
+        return True
+    try:
+        root_stat = root.stat()
+    except OSError:
+        return False
+    root_id = (root_stat.st_dev, root_stat.st_ino)
+    for node in (candidate, *candidate.parents):
+        try:
+            node_stat = node.stat()
+        except OSError:
+            continue
+        if (node_stat.st_dev, node_stat.st_ino) == root_id:
+            return True
+    return False
+
+
 def ensure_outside_repo(cache_dir: Path, repo_root: Path = REPO_ROOT) -> Path:
     """Resolve ``cache_dir`` and refuse if it is inside ``repo_root``.
 
@@ -235,7 +269,7 @@ def ensure_outside_repo(cache_dir: Path, repo_root: Path = REPO_ROOT) -> Path:
     """
     resolved_cache = cache_dir.expanduser().resolve()
     resolved_root = repo_root.expanduser().resolve()
-    if resolved_cache == resolved_root or resolved_root in resolved_cache.parents:
+    if _is_within(resolved_cache, resolved_root):
         raise ArtifactVerificationError(
             f"Refusing to place E8 upstream cache inside repository tree: {resolved_cache} is within {resolved_root}"
         )
