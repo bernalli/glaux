@@ -172,7 +172,7 @@ No. In the specified design, each update replaces the current destination. Earli
 
 ### What happens on an untouched network after many key rotations?
 
-Each signed transition applies in strict `updateNonce` order without requiring retired private keys ([Specification §7.4](spec/spec-part-03.md#74-key-replacement-and-deferred-delivery), [§7.9](spec/spec-part-03.md#79-recovery)). `updateAndSpend` accepts up to `255` classical change blocks per transaction; larger backlogs split cleanly across multiple `config` or `updateAndSpend` transactions ([Specification §5.6](spec/spec-part-02.md#56-compact-calldata-format)). History cannot be compacted without trusting a checkpoint, and multi-rotation cost curves remain pending measurement (`E9` in [evidence](evidence.md)).
+Each signed transition applies in strict `updateNonce` order without requiring retired private keys ([Specification §7.4](spec/spec-part-03.md#74-key-replacement-and-deferred-delivery), [§7.9](spec/spec-part-03.md#79-recovery)). `updateAndSpend` accepts up to `255` classical change blocks per transaction; larger backlogs split cleanly across multiple `config` or `updateAndSpend` transactions ([Specification §5.6](spec/spec-part-02.md#56-compact-calldata-format)). History cannot be compacted without trusting a checkpoint. Local Foundry cost curves for `1` to `255` rotations on an already-anchored clone are published in the [replay cost curve](replay-cost-curve.md); birth cost on an untouched copy, live rollup L1 data fees, and public-network qualification remain open (`E9` in [evidence](evidence.md)).
 
 ## Networks and addresses
 
