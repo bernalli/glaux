@@ -121,7 +121,7 @@ These concrete scenarios illustrate how multi-chain delivery works in practice, 
 - **Organisation retiring a device.** An organisation keeps three or four equal keys on separate devices. When one device is retired, two current keys replace it once for every network and can combine the change with a payment batch in one transaction. *Limits:* the analysed threat model assumes one holder controlling all keys, so keys held by different people or supplied by others are outside the analysed model and signature independence for correlated or third-party keys remains open work ([Threat model](threat-model.md)); no roles, spending limits, or waiting periods exist in the contract; unaudited.
 - **Emergency post-quantum migration.** A long-term holder with three or more registered fingerprints (tolerating one lost post-quantum key) signs MIGRA once with two post-quantum keys; anyone can deliver it to every network, even where the holder has no gas, switching each copy to post-quantum-only authority at the same address. *Limits:* MIGRA is a race on each network with no automatic alarm; formal post-quantum proofs are deferred; MIGRA remains in qualification for `v0.1.1`.
 
-For alternatives and their recovery requirements, see the [untouched-network comparison](comparison.md#common-untouched-network-recovery-scenario-pending-reproduction).
+For alternatives and their recovery requirements, see the [untouched-network comparison](comparison.md#common-untouched-network-recovery-scenario) and the reproduced local Anvil fixtures in [`e8-comparative-fixtures.md`](e8-comparative-fixtures.md).
 
 ## Lagging networks and their risks
 
