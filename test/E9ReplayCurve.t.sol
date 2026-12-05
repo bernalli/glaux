@@ -309,4 +309,29 @@ contract E9ReplayCurveTest is CurveFixture {
             assertGt(st64.maxTxGas, EIP7825_TX_GAS_CAP, "chunk=64 exceeds EIP-7825 on P256Soft");
         }
     }
+
+    function test_e9_splitGas_isolated_accounting() public {
+        ByteCounts memory bc = ByteCounts({
+            totalBytes: 1_000, zeroBytes: 100, nonzeroBytes: 900, eip7623Floor: 21_000 + 10 * 100 + 40 * 900
+        });
+        uint256 intrinsic = 21_000 + 4 * bc.zeroBytes + 16 * bc.nonzeroBytes;
+        uint256 rawExec = 200_000;
+
+        // Isolated (`isolate = true`): measured already includes intrinsic; txGas must not double-count.
+        (uint256 execIso, uint256 txIso) = _splitGas(rawExec + intrinsic, bc, true);
+        assertEq(execIso, rawExec, "isolated execGas strips intrinsic once");
+        assertEq(txIso, rawExec + intrinsic, "isolated txGas does not double-count intrinsic");
+
+        // Non-isolated (`isolate = false`): measured is execution only; txGas adds intrinsic once.
+        (uint256 execNonIso, uint256 txNonIso) = _splitGas(rawExec, bc, false);
+        assertEq(execNonIso, rawExec, "non-isolated execGas unchanged");
+        assertEq(txNonIso, rawExec + intrinsic, "non-isolated txGas adds intrinsic once");
+
+        // EIP-7623 floor binds when measured tx gas is below floor.
+        (, uint256 txFloor) = _splitGas(intrinsic + 100, bc, true);
+        assertEq(txFloor, bc.eip7623Floor, "EIP-7623 floor binds");
+
+        // Active profile check: Osaka (`0x100` active in foundry.osaka.toml) runs with `isolate = true`.
+        assertEq(_callsAreIsolated(), _hasP256Precompile(), "isolation probe matches profile");
+    }
 }
