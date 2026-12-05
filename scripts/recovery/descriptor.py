@@ -1,0 +1,592 @@
+"""Versioned v1 non-secret Recovery Descriptor schema, strict parser, and validator."""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Final
+
+from . import codec, crypto
+
+DESCRIPTOR_SCHEMA: Final = "glaux.recovery-descriptor.v1"
+_LOWER_HEX_RE: Final = re.compile(r"0x[0-9a-f]*")
+
+_TOP_KEYS: Final = frozenset({"schema", "protocol_version", "account", "deployment", "birth", "updates", "snapshots"})
+_DEPLOYMENT_KEYS: Final = frozenset(
+    {"deployer", "implementation", "entry", "p256_soft", "slh_verifier", "checks", "cold", "init_hash"}
+)
+_ANCHOR_KEYS: Final = frozenset({"chain_id", "block_number", "tx_hash"})
+_BIRTH_KEYS: Final = frozenset({"commitment", "segment_bytes", "anchor"})
+_UPDATE_KEYS: Final = frozenset({"update_nonce", "op", "block_bytes", "published_on"})
+_SNAPSHOT_KEYS: Final = frozenset(
+    {"chain_id", "block_number", "block_hash", "update_nonce", "pq_epoch", "commitment", "pq_root", "mode_pq"}
+)
+
+
+class DescriptorError(ValueError):
+    """Raised when a Recovery Descriptor fails schema or cryptographic validation."""
+
+
+class EquivocationError(DescriptorError):
+    """Raised when two conflicting updates share the same `update_nonce`."""
+
+
+@dataclass(frozen=True, slots=True)
+class DeploymentRef:
+    """Canonical contract addresses and clone `initHash` for the descriptor."""
+
+    deployer: bytes
+    implementation: bytes
+    entry: bytes
+    p256_soft: bytes
+    slh_verifier: bytes
+    checks: bytes
+    cold: bytes
+    init_hash: bytes
+
+
+@dataclass(frozen=True, slots=True)
+class TxAnchor:
+    """On-chain transaction location reference (non-secret)."""
+
+    chain_id: int
+    block_number: int
+    tx_hash: bytes
+
+
+@dataclass(frozen=True, slots=True)
+class BirthRecord:
+    """Immutable account birth record."""
+
+    commitment: bytes
+    segment_bytes: bytes
+    anchor: TxAnchor | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class UpdateRecord:
+    """Signed configuration transition record ordered by `update_nonce`."""
+
+    update_nonce: int
+    op: str
+    block_bytes: bytes
+    published_on: tuple[TxAnchor, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class NetworkSnapshot:
+    """Pinned per-network account state snapshot."""
+
+    chain_id: int
+    block_number: int
+    block_hash: bytes
+    update_nonce: int
+    pq_epoch: int
+    commitment: bytes
+    pq_root: bytes
+    mode_pq: bool
+
+
+@dataclass(frozen=True, slots=True)
+class RecoveryDescriptor:
+    """Complete versioned v1 Recovery Descriptor."""
+
+    schema: str
+    protocol_version: str
+    account: bytes
+    deployment: DeploymentRef
+    birth: BirthRecord
+    updates: tuple[UpdateRecord, ...]
+    snapshots: tuple[NetworkSnapshot, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class DerivedAccountState:
+    """Expected deterministic state obtained by replaying birth + updates."""
+
+    account: bytes
+    n: int
+    slot_hashes: tuple[bytes, ...]
+    pq_epoch: int
+    key_ids: tuple[bytes, ...]
+    pq_root: bytes
+    salt: bytes
+    commitment: bytes
+    update_nonce: int
+
+
+def _reject_duplicate_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    obj: dict[str, object] = {}
+    for key, value in pairs:
+        if key in obj:
+            raise DescriptorError(f"duplicate JSON key {key!r}")
+        obj[key] = value
+    return obj
+
+
+def _as_dict(value: object, expected_keys: frozenset[str], label: str) -> dict[str, object]:
+    if type(value) is not dict:
+        raise DescriptorError(f"{label} must be an object")
+    unknown = set(value) - expected_keys
+    if unknown:
+        raise DescriptorError(f"{label} contains unknown fields: {sorted(unknown)}")
+    missing = expected_keys - set(value)
+    if missing:
+        raise DescriptorError(f"{label} missing required fields: {sorted(missing)}")
+    return value
+
+
+def _as_str(value: object, label: str) -> str:
+    if type(value) is not str or not value:
+        raise DescriptorError(f"{label} must be a non-empty string")
+    return value
+
+
+def _as_int(value: object, label: str, *, minimum: int = 0, bits: int = 256) -> int:
+    if type(value) is not int:
+        raise DescriptorError(f"{label} must be an integer, not {type(value).__name__}")
+    if value < minimum or value >= (1 << bits):
+        raise DescriptorError(f"{label} out of range: {value}")
+    return value
+
+
+def _as_bool(value: object, label: str) -> bool:
+    if type(value) is not bool:
+        raise DescriptorError(f"{label} must be a boolean")
+    return value
+
+
+def _as_hex(value: object, label: str, *, exact_len: int | None = None, min_len: int = 0) -> bytes:
+    text = _as_str(value, label)
+    if _LOWER_HEX_RE.fullmatch(text) is None or len(text) % 2 != 0:
+        raise DescriptorError(f"{label} must be lowercase even-length 0x-prefixed hex")
+    raw = bytes.fromhex(text[2:])
+    if exact_len is not None and len(raw) != exact_len:
+        raise DescriptorError(f"{label} must be {exact_len} bytes, got {len(raw)}")
+    if len(raw) < min_len:
+        raise DescriptorError(f"{label} must be at least {min_len} bytes")
+    return raw
+
+
+def _parse_anchor(obj: object, label: str) -> TxAnchor:
+    mapping = _as_dict(obj, _ANCHOR_KEYS, label)
+    return TxAnchor(
+        chain_id=_as_int(mapping["chain_id"], f"{label}.chain_id", minimum=1, bits=256),
+        block_number=_as_int(mapping["block_number"], f"{label}.block_number", minimum=0, bits=64),
+        tx_hash=_as_hex(mapping["tx_hash"], f"{label}.tx_hash", exact_len=crypto.WORD_LEN),
+    )
+
+
+def _format_anchor(anchor: TxAnchor) -> dict[str, object]:
+    return {
+        "chain_id": anchor.chain_id,
+        "block_number": anchor.block_number,
+        "tx_hash": "0x" + anchor.tx_hash.hex(),
+    }
+
+
+def _hex(raw: bytes) -> str:
+    return "0x" + raw.hex()
+
+
+def load_descriptor_json(raw_json: str) -> RecoveryDescriptor:
+    """Parse JSON text strictly into a `RecoveryDescriptor` without evaluating chain state."""
+    if type(raw_json) is not str:
+        raise DescriptorError("descriptor input must be a JSON string")
+    try:
+        loaded = json.loads(raw_json, object_pairs_hook=_reject_duplicate_keys)
+    except DescriptorError:
+        raise
+    except json.JSONDecodeError as exc:
+        raise DescriptorError(f"invalid JSON: {exc.msg}") from exc
+    except (ValueError, RecursionError) as exc:
+        raise DescriptorError(f"invalid JSON: {type(exc).__name__}") from exc
+
+    top = _as_dict(loaded, _TOP_KEYS, "descriptor")
+    schema = _as_str(top["schema"], "schema")
+    if schema != DESCRIPTOR_SCHEMA:
+        raise DescriptorError(f"unsupported schema {schema!r}")
+    protocol_version = _as_str(top["protocol_version"], "protocol_version")
+    account = _as_hex(top["account"], "account", exact_len=crypto.ADDRESS_LEN)
+
+    dep_map = _as_dict(top["deployment"], _DEPLOYMENT_KEYS, "deployment")
+    deployment = DeploymentRef(
+        deployer=_as_hex(dep_map["deployer"], "deployment.deployer", exact_len=crypto.ADDRESS_LEN),
+        implementation=_as_hex(dep_map["implementation"], "deployment.implementation", exact_len=crypto.ADDRESS_LEN),
+        entry=_as_hex(dep_map["entry"], "deployment.entry", exact_len=crypto.ADDRESS_LEN),
+        p256_soft=_as_hex(dep_map["p256_soft"], "deployment.p256_soft", exact_len=crypto.ADDRESS_LEN),
+        slh_verifier=_as_hex(dep_map["slh_verifier"], "deployment.slh_verifier", exact_len=crypto.ADDRESS_LEN),
+        checks=_as_hex(dep_map["checks"], "deployment.checks", exact_len=crypto.ADDRESS_LEN),
+        cold=_as_hex(dep_map["cold"], "deployment.cold", exact_len=crypto.ADDRESS_LEN),
+        init_hash=_as_hex(dep_map["init_hash"], "deployment.init_hash", exact_len=crypto.WORD_LEN),
+    )
+
+    birth_map = _as_dict(top["birth"], _BIRTH_KEYS, "birth")
+    anchor_val = birth_map["anchor"]
+    birth_anchor = None if anchor_val is None else _parse_anchor(anchor_val, "birth.anchor")
+    birth = BirthRecord(
+        commitment=_as_hex(birth_map["commitment"], "birth.commitment", exact_len=crypto.WORD_LEN),
+        segment_bytes=_as_hex(birth_map["segment_bytes"], "birth.segment_bytes", min_len=1),
+        anchor=birth_anchor,
+    )
+
+    raw_updates = top["updates"]
+    if type(raw_updates) is not list:
+        raise DescriptorError("updates must be a list")
+    updates: list[UpdateRecord] = []
+    for idx, item in enumerate(raw_updates):
+        u_map = _as_dict(item, _UPDATE_KEYS, f"updates[{idx}]")
+        op_name = _as_str(u_map["op"], f"updates[{idx}].op")
+        if op_name not in crypto.NAME_TO_OP:
+            raise DescriptorError(f"updates[{idx}].op unsupported: {op_name!r}")
+        raw_pub = u_map["published_on"]
+        if type(raw_pub) is not list:
+            raise DescriptorError(f"updates[{idx}].published_on must be a list")
+        published = tuple(_parse_anchor(entry, f"updates[{idx}].published_on[{j}]") for j, entry in enumerate(raw_pub))
+        updates.append(
+            UpdateRecord(
+                update_nonce=_as_int(u_map["update_nonce"], f"updates[{idx}].update_nonce", minimum=1, bits=16),
+                op=op_name,
+                block_bytes=_as_hex(u_map["block_bytes"], f"updates[{idx}].block_bytes", min_len=1),
+                published_on=published,
+            )
+        )
+
+    raw_snaps = top["snapshots"]
+    if type(raw_snaps) is not list:
+        raise DescriptorError("snapshots must be a list")
+    snapshots: list[NetworkSnapshot] = []
+    for idx, item in enumerate(raw_snaps):
+        s_map = _as_dict(item, _SNAPSHOT_KEYS, f"snapshots[{idx}]")
+        snapshots.append(
+            NetworkSnapshot(
+                chain_id=_as_int(s_map["chain_id"], f"snapshots[{idx}].chain_id", minimum=1, bits=256),
+                block_number=_as_int(s_map["block_number"], f"snapshots[{idx}].block_number", minimum=0, bits=64),
+                block_hash=_as_hex(s_map["block_hash"], f"snapshots[{idx}].block_hash", exact_len=crypto.WORD_LEN),
+                update_nonce=_as_int(s_map["update_nonce"], f"snapshots[{idx}].update_nonce", minimum=0, bits=16),
+                pq_epoch=_as_int(s_map["pq_epoch"], f"snapshots[{idx}].pq_epoch", minimum=0, bits=32),
+                commitment=_as_hex(s_map["commitment"], f"snapshots[{idx}].commitment", exact_len=crypto.WORD_LEN),
+                pq_root=_as_hex(s_map["pq_root"], f"snapshots[{idx}].pq_root", exact_len=crypto.WORD_LEN),
+                mode_pq=_as_bool(s_map["mode_pq"], f"snapshots[{idx}].mode_pq"),
+            )
+        )
+
+    return RecoveryDescriptor(
+        schema=schema,
+        protocol_version=protocol_version,
+        account=account,
+        deployment=deployment,
+        birth=birth,
+        updates=tuple(updates),
+        snapshots=tuple(snapshots),
+    )
+
+
+def dump_descriptor_json(descriptor: RecoveryDescriptor) -> str:
+    """Serialize `descriptor` to deterministic formatted JSON."""
+    if type(descriptor) is not RecoveryDescriptor:
+        raise TypeError(f"expected RecoveryDescriptor, got {type(descriptor).__name__}")
+    payload = {
+        "schema": descriptor.schema,
+        "protocol_version": descriptor.protocol_version,
+        "account": _hex(descriptor.account),
+        "deployment": {
+            "deployer": _hex(descriptor.deployment.deployer),
+            "implementation": _hex(descriptor.deployment.implementation),
+            "entry": _hex(descriptor.deployment.entry),
+            "p256_soft": _hex(descriptor.deployment.p256_soft),
+            "slh_verifier": _hex(descriptor.deployment.slh_verifier),
+            "checks": _hex(descriptor.deployment.checks),
+            "cold": _hex(descriptor.deployment.cold),
+            "init_hash": _hex(descriptor.deployment.init_hash),
+        },
+        "birth": {
+            "commitment": _hex(descriptor.birth.commitment),
+            "segment_bytes": _hex(descriptor.birth.segment_bytes),
+            "anchor": None if descriptor.birth.anchor is None else _format_anchor(descriptor.birth.anchor),
+        },
+        "updates": [
+            {
+                "update_nonce": item.update_nonce,
+                "op": item.op,
+                "block_bytes": _hex(item.block_bytes),
+                "published_on": [_format_anchor(anchor) for anchor in item.published_on],
+            }
+            for item in descriptor.updates
+        ],
+        "snapshots": [
+            {
+                "chain_id": snap.chain_id,
+                "block_number": snap.block_number,
+                "block_hash": _hex(snap.block_hash),
+                "update_nonce": snap.update_nonce,
+                "pq_epoch": snap.pq_epoch,
+                "commitment": _hex(snap.commitment),
+                "pq_root": _hex(snap.pq_root),
+                "mode_pq": snap.mode_pq,
+            }
+            for snap in descriptor.snapshots
+        ],
+    }
+    return json.dumps(payload, indent=2) + "\n"
+
+
+def check_no_equivocation(existing: Sequence[UpdateRecord], candidate: UpdateRecord) -> None:
+    """Reject a conflicting update sharing `candidate.update_nonce`."""
+    for item in existing:
+        if item.update_nonce == candidate.update_nonce:
+            if item.op != candidate.op or item.block_bytes != candidate.block_bytes:
+                raise EquivocationError(
+                    f"conflicting update at update_nonce={candidate.update_nonce}: "
+                    f"existing op={item.op}, candidate op={candidate.op}"
+                )
+
+
+def _validate_deployment(deployment: DeploymentRef) -> None:
+    # The account address is CREATE2 from the fixed deployment factory only (Specification §5.1).
+    if deployment.deployer != crypto.NICK:
+        raise DescriptorError("deployment.deployer must be the deterministic deployment factory NICK")
+    components = (
+        ("implementation", deployment.implementation),
+        ("entry", deployment.entry),
+        ("p256_soft", deployment.p256_soft),
+        ("slh_verifier", deployment.slh_verifier),
+        ("checks", deployment.checks),
+        ("cold", deployment.cold),
+    )
+    for name, address in components:
+        if address in (crypto.ZERO_ADDRESS, crypto.NICK):
+            raise DescriptorError(f"deployment.{name} must be a non-zero component address")
+    if len({address for _, address in components}) != len(components):
+        raise DescriptorError("deployment component addresses must be pairwise distinct")
+
+
+def validate_deployment(deployment: DeploymentRef) -> None:
+    """Validate the deployment factory, the component addresses, and the clone `initHash` (Specification §5.1)."""
+    if type(deployment) is not DeploymentRef:
+        raise TypeError(f"expected DeploymentRef, got {type(deployment).__name__}")
+    _validate_deployment(deployment)
+    if crypto.init_hash(deployment.implementation) != deployment.init_hash:
+        raise DescriptorError("deployment.init_hash disagrees with deployment.implementation")
+
+
+def _validate_birth(descriptor: RecoveryDescriptor) -> DerivedAccountState:
+    validate_deployment(descriptor.deployment)
+    expected_account = crypto.create2_address(
+        descriptor.birth.commitment,
+        descriptor.deployment.init_hash,
+        descriptor.deployment.deployer,
+    )
+    if expected_account != descriptor.account:
+        raise DescriptorError("account address disagrees with CREATE2(birth.commitment, init_hash, deployer)")
+
+    try:
+        birth_seg, consumed = codec.parse_birth_segment(descriptor.birth.segment_bytes, 0)
+    except codec.CodecError as exc:
+        raise DescriptorError(f"invalid BirthSegment: {exc}") from exc
+    if consumed != len(descriptor.birth.segment_bytes):
+        raise DescriptorError("BirthSegment contains trailing bytes")
+
+    opening = birth_seg.opening
+    if opening.c != descriptor.birth.commitment:
+        raise DescriptorError("birth.commitment disagrees with parsed BirthSegment.opening.c")
+    if opening.salt != crypto.ZERO_WORD:
+        raise DescriptorError("birth salt must be zero")
+    nonzero_ids = [word for word in opening.key_ids if word != crypto.ZERO_WORD]
+    if opening.pq_epoch != (1 if nonzero_ids else 0):
+        raise DescriptorError("birth pq_epoch must be 1 when fingerprints exist and 0 otherwise")
+    if len(set(nonzero_ids)) != len(nonzero_ids):
+        raise DescriptorError("birth PQ fingerprints must be distinct")
+    for proof in birth_seg.pq_proofs:
+        if crypto.key_id(proof.pk) != opening.key_ids[proof.index]:
+            raise DescriptorError(f"birth PQ proof {proof.index} key_id mismatch")
+
+    for idx, proof in enumerate(birth_seg.curve_proofs):
+        if proof.kind in (crypto.KIND_SECP256K1_RAW, crypto.KIND_SECP256K1_EIP712) and proof.key == crypto.ZERO_ADDRESS:
+            raise DescriptorError(f"birth classical slot {idx} has zero address")
+        if proof.slot_hash != opening.slot_hashes[idx]:
+            raise DescriptorError(f"birth classical slot {idx} hash mismatch")
+    for first in range(len(birth_seg.curve_proofs)):
+        for second in range(first + 1, len(birth_seg.curve_proofs)):
+            p_a = birth_seg.curve_proofs[first]
+            p_b = birth_seg.curve_proofs[second]
+            if crypto.same_key_material(p_a.kind, p_a.key, p_b.kind, p_b.key):
+                raise DescriptorError(f"duplicate classical key material in birth slots {first} and {second}")
+
+    return DerivedAccountState(
+        account=descriptor.account,
+        n=opening.n,
+        slot_hashes=opening.slot_hashes,
+        pq_epoch=opening.pq_epoch,
+        key_ids=opening.key_ids,
+        pq_root=opening.pq_root,
+        salt=opening.salt,
+        commitment=opening.c,
+        update_nonce=0,
+    )
+
+
+def _apply_update_record(state: DerivedAccountState, record: UpdateRecord) -> DerivedAccountState:
+    try:
+        block, consumed = codec.parse_update_block(record.block_bytes, 0)
+    except codec.CodecError as exc:
+        raise DescriptorError(f"invalid UpdateBlock at update_nonce={record.update_nonce}: {exc}") from exc
+    if consumed != len(record.block_bytes):
+        raise DescriptorError(f"UpdateBlock at update_nonce={record.update_nonce} has trailing bytes")
+    if crypto.OP_NAMES.get(block.op) != record.op:
+        raise DescriptorError(f"update_nonce={record.update_nonce} op label disagrees with block_bytes")
+    if block.opening.c != state.commitment:
+        raise DescriptorError(f"update_nonce={record.update_nonce} CurveOpening commitment mismatch")
+    if block.opening.n != state.n or block.opening.slot_hashes != state.slot_hashes:
+        raise DescriptorError(f"update_nonce={record.update_nonce} CurveOpening slots mismatch")
+    if block.pq_root != state.pq_root or block.old_salt != state.salt:
+        raise DescriptorError(f"update_nonce={record.update_nonce} pq_root or old_salt mismatch")
+    if crypto.same_key_material(block.opening.kind0, block.opening.key0, block.opening.kind1, block.opening.key1):
+        raise DescriptorError(f"update_nonce={record.update_nonce} revealed voters have identical key material")
+
+    new_n = state.n
+    new_hashes = list(state.slot_hashes)
+    new_pq_epoch = state.pq_epoch
+    new_key_ids = state.key_ids
+    new_pq_root = state.pq_root
+
+    if block.op == crypto.OP_REPLACE:
+        if block.index >= state.n:
+            raise DescriptorError(f"REPLACE index {block.index} out of range for n={state.n}")
+        _validate_candidate_slot(block, new_hashes, new_n, block.index, record.update_nonce)
+        new_hashes[block.index] = crypto.slot_hash(block.new_kind, block.new_key)
+    elif block.op == crypto.OP_ADD:
+        if state.n != 3 or block.index != 3:
+            raise DescriptorError(f"ADD requires n=3 and index=3 at update_nonce={record.update_nonce}")
+        new_n = 4
+        _validate_candidate_slot(block, new_hashes, state.n, 3, record.update_nonce)
+        new_hashes.append(crypto.slot_hash(block.new_kind, block.new_key))
+    elif block.op == crypto.OP_REMOVE:
+        if state.n != 4 or block.index != 3:
+            raise DescriptorError(f"REMOVE requires n=4 and index=3 at update_nonce={record.update_nonce}")
+        new_n = 3
+        new_hashes = new_hashes[:3]
+    else:
+        if block.old_pq_opening is None:
+            raise DescriptorError("INIT_RESERVE missing old_pq_opening")
+        if (block.old_pq_opening.pq_epoch, block.old_pq_opening.key_ids, block.old_pq_opening.pq_root) != (
+            state.pq_epoch,
+            state.key_ids,
+            state.pq_root,
+        ):
+            raise DescriptorError(f"update_nonce={record.update_nonce} old_pq_opening disagrees with state")
+        old_nonzero = [word for word in state.key_ids if word != crypto.ZERO_WORD]
+        if len(old_nonzero) >= 2:
+            raise DescriptorError(f"update_nonce={record.update_nonce} INIT_RESERVE forbidden when m >= 2")
+        for pos, (old_id, new_id) in enumerate(zip(state.key_ids, block.new_key_ids, strict=True)):
+            if old_id != crypto.ZERO_WORD and new_id != old_id:
+                raise DescriptorError(f"update_nonce={record.update_nonce} INIT_RESERVE altered existing slot {pos}")
+        new_nonzero = [word for word in block.new_key_ids if word != crypto.ZERO_WORD]
+        if len(set(new_nonzero)) != len(new_nonzero):
+            raise DescriptorError(f"update_nonce={record.update_nonce} INIT_RESERVE duplicate fingerprints")
+        additions = [
+            pos
+            for pos, (old_id, new_id) in enumerate(zip(state.key_ids, block.new_key_ids, strict=True))
+            if old_id == crypto.ZERO_WORD and new_id != crypto.ZERO_WORD
+        ]
+        if not additions:
+            raise DescriptorError(f"update_nonce={record.update_nonce} INIT_RESERVE adds zero fingerprints")
+        if len(block.reserve_proofs) != len(additions):
+            raise DescriptorError(f"update_nonce={record.update_nonce} INIT_RESERVE proof count mismatch")
+        for proof in block.reserve_proofs:
+            if crypto.key_id(proof.pk) != block.new_key_ids[proof.index]:
+                raise DescriptorError(f"update_nonce={record.update_nonce} reserve proof key_id mismatch")
+        if state.pq_epoch >= crypto.MAX_PQ_EPOCH:
+            raise DescriptorError("pq_epoch overflow")
+        new_pq_epoch = state.pq_epoch + 1
+        new_key_ids = block.new_key_ids
+        new_pq_root = crypto.pq_root(new_pq_epoch, new_key_ids)
+
+    new_x = crypto.x_hash(new_pq_root, block.new_salt)
+    new_c = crypto.config_commitment(new_n, new_hashes, new_x)
+    return DerivedAccountState(
+        account=state.account,
+        n=new_n,
+        slot_hashes=tuple(new_hashes),
+        pq_epoch=new_pq_epoch,
+        key_ids=new_key_ids,
+        pq_root=new_pq_root,
+        salt=block.new_salt,
+        commitment=new_c,
+        update_nonce=record.update_nonce,
+    )
+
+
+def _validate_candidate_slot(
+    block: codec.UpdateBlock,
+    existing_hashes: Sequence[bytes],
+    existing_n: int,
+    target_index: int,
+    update_nonce: int,
+) -> None:
+    if block.new_kind in (crypto.KIND_SECP256K1_RAW, crypto.KIND_SECP256K1_EIP712) and (
+        block.new_key == crypto.ZERO_ADDRESS
+    ):
+        raise DescriptorError(f"update_nonce={update_nonce} candidate secp256k1 address cannot be zero")
+    cand_hash = crypto.slot_hash(block.new_kind, block.new_key)
+    twin_hash = crypto.slot_hash(crypto.sibling_kind(block.new_kind), block.new_key)
+    for pos in range(existing_n):
+        if pos == target_index:
+            continue
+        if existing_hashes[pos] in (cand_hash, twin_hash):
+            raise DescriptorError(f"update_nonce={update_nonce} duplicate key material against slot {pos}")
+
+
+def validate_descriptor(descriptor: RecoveryDescriptor) -> DerivedAccountState:
+    """Validate deployment, birth, update chain, equivocation freedom, and snapshots by recomputing commitments.
+
+    Curve and SLH-DSA signatures are not verified here: a descriptor that passes may still carry
+    signatures that the account rejects on delivery.
+    """
+    if type(descriptor) is not RecoveryDescriptor:
+        raise TypeError(f"expected RecoveryDescriptor, got {type(descriptor).__name__}")
+    if descriptor.schema != DESCRIPTOR_SCHEMA:
+        raise DescriptorError(f"unsupported schema {descriptor.schema!r}")
+
+    state = _validate_birth(descriptor)
+    history_by_nonce: dict[int, DerivedAccountState] = {0: state}
+    seen_updates: list[UpdateRecord] = []
+
+    for expected_nonce, record in enumerate(descriptor.updates, start=1):
+        check_no_equivocation(seen_updates, record)
+        if record.update_nonce != expected_nonce:
+            raise DescriptorError(f"non-contiguous update_nonce: expected {expected_nonce}, got {record.update_nonce}")
+        published_chains = [anchor.chain_id for anchor in record.published_on]
+        if len(set(published_chains)) != len(published_chains):
+            raise DescriptorError(f"update_nonce={record.update_nonce} lists the same chain_id twice in published_on")
+        seen_updates.append(record)
+        state = _apply_update_record(state, record)
+        history_by_nonce[expected_nonce] = state
+
+    seen_chains: set[int] = set()
+    for snap in descriptor.snapshots:
+        if snap.chain_id in seen_chains:
+            raise DescriptorError(f"duplicate snapshot for chain_id={snap.chain_id}")
+        seen_chains.add(snap.chain_id)
+        if snap.update_nonce not in history_by_nonce:
+            # The copy is ahead of the signed history held here: the derived state is not current.
+            raise DescriptorError(
+                f"snapshot chain_id={snap.chain_id} update_nonce={snap.update_nonce} is ahead of "
+                f"descriptor history ending at update_nonce={state.update_nonce}"
+            )
+        ref = history_by_nonce[snap.update_nonce]
+        if snap.pq_epoch < ref.pq_epoch:
+            raise DescriptorError(
+                f"snapshot chain_id={snap.chain_id} pq_epoch={snap.pq_epoch} < derived {ref.pq_epoch}"
+            )
+        if snap.pq_epoch == ref.pq_epoch:
+            # Same epoch at the same update_nonce means no certificate since: the root is fixed.
+            if snap.pq_root != ref.pq_root:
+                raise DescriptorError(f"snapshot chain_id={snap.chain_id} pq_root disagrees with derived state")
+            # The curve commitment is not maintained under MODE_PQ (Specification §5.4).
+            if not snap.mode_pq and snap.commitment != ref.commitment:
+                raise DescriptorError(f"snapshot chain_id={snap.chain_id} disagrees with derived state")
+
+    return state
