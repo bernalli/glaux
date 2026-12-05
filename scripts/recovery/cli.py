@@ -1,0 +1,373 @@
+"""Command-line interface for independent glaux recovery (`E2–E4` prototype)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from collections.abc import Callable, Sequence
+from pathlib import Path
+
+from . import chain, codec, crypto, descriptor, signers
+
+RpcFactory = Callable[[str], chain.RpcClient]
+
+
+def _parse_hex(value: str, label: str, expected_len: int | None = None) -> bytes:
+    text = value.strip()
+    if text.startswith(("0x", "0X")):
+        text = text[2:]
+    if len(text) % 2:
+        raise ValueError(f"{label} must have even hex length")
+    try:
+        raw = bytes.fromhex(text)
+    except ValueError as exc:
+        raise ValueError(f"{label} is not valid hex") from exc
+    if expected_len is not None and len(raw) != expected_len:
+        raise ValueError(f"{label} must be {expected_len} bytes, got {len(raw)}")
+    return raw
+
+
+def _load_deployment_file(path: Path) -> descriptor.DeploymentRef:
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise descriptor.DescriptorError(f"failed loading deployment JSON {path}: {exc}") from exc
+    if type(raw) is not dict:
+        raise descriptor.DescriptorError("deployment JSON must be an object")
+    required = ("deployer", "implementation", "entry", "p256_soft", "slh_verifier", "checks", "cold", "init_hash")
+    missing = [k for k in required if k not in raw]
+    if missing:
+        raise descriptor.DescriptorError(f"deployment JSON missing fields: {missing}")
+    dep = descriptor.DeploymentRef(
+        deployer=_parse_hex(str(raw["deployer"]), "deployer", crypto.ADDRESS_LEN),
+        implementation=_parse_hex(str(raw["implementation"]), "implementation", crypto.ADDRESS_LEN),
+        entry=_parse_hex(str(raw["entry"]), "entry", crypto.ADDRESS_LEN),
+        p256_soft=_parse_hex(str(raw["p256_soft"]), "p256_soft", crypto.ADDRESS_LEN),
+        slh_verifier=_parse_hex(str(raw["slh_verifier"]), "slh_verifier", crypto.ADDRESS_LEN),
+        checks=_parse_hex(str(raw["checks"]), "checks", crypto.ADDRESS_LEN),
+        cold=_parse_hex(str(raw["cold"]), "cold", crypto.ADDRESS_LEN),
+        init_hash=_parse_hex(str(raw["init_hash"]), "init_hash", crypto.WORD_LEN),
+    )
+    descriptor.validate_deployment(dep)
+    return dep
+
+
+def _load_descriptor_file(path: Path) -> descriptor.RecoveryDescriptor:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise descriptor.DescriptorError(f"failed reading descriptor {path}: {exc}") from exc
+    return descriptor.load_descriptor_json(text)
+
+
+def _signer_from_env(kind: int, env_var: str, *, rp_id: str = "glaux.local") -> signers.CurveSigner:
+    secret = os.environ.get(env_var)
+    if not secret:
+        raise signers.SignerError(f"environment variable {env_var!r} is unset or empty")
+    return signers.signer_from_secret_hex(kind, secret, rp_id=rp_id)
+
+
+def _emit_json(payload: dict[str, object]) -> None:
+    print(json.dumps(payload, indent=2))
+
+
+def _cmd_validate_descriptor(args: argparse.Namespace) -> int:
+    desc = _load_descriptor_file(Path(args.descriptor))
+    derived = descriptor.validate_descriptor(desc)
+    _emit_json(
+        {
+            "schema": desc.schema,
+            "account": "0x" + derived.account.hex(),
+            "n": derived.n,
+            "update_nonce": derived.update_nonce,
+            "pq_epoch": derived.pq_epoch,
+            "commitment": "0x" + derived.commitment.hex(),
+            "pq_root": "0x" + derived.pq_root.hex(),
+            "updates_count": len(desc.updates),
+            "snapshots_count": len(desc.snapshots),
+        }
+    )
+    return 0
+
+
+def _cmd_inspect(args: argparse.Namespace, rpc_factory: RpcFactory) -> int:
+    rpc = rpc_factory(args.rpc)
+    if args.descriptor:
+        desc = _load_descriptor_file(Path(args.descriptor))
+        view = chain.reconstruct_with_descriptor(
+            rpc, desc, from_block=args.from_block, to_block=args.to_block, chunk_size=args.chunk_size
+        )
+    else:
+        if not args.account or not args.deployment:
+            raise ValueError("inspect requires either --descriptor or both --account and --deployment")
+        account = _parse_hex(args.account, "account", crypto.ADDRESS_LEN)
+        dep = _load_deployment_file(Path(args.deployment))
+        view = chain.reconstruct_chain_state(
+            rpc, account, dep, from_block=args.from_block, to_block=args.to_block, chunk_size=args.chunk_size
+        )
+    _emit_json(
+        {
+            "chain_id": view.chain_id,
+            "account": "0x" + view.account.hex(),
+            "block_number": view.block_number,
+            "deployed": view.deployed,
+            "anchored": False if view.state is None else view.state.anchored,
+            "spend_nonce": 0 if view.state is None else view.state.nonce,
+            "update_nonce": 0 if view.state is None else view.state.update_nonce,
+            "mode_pq": False if view.state is None else view.state.mode_pq,
+            "needs_birth": view.needs_birth,
+            "applied_updates_count": len(view.updates),
+            "pending_updates_count": len(view.pending_updates),
+            "reconstructed_from_descriptor": view.reconstructed_from_descriptor,
+        }
+    )
+    return 0
+
+
+def _cmd_export_descriptor(args: argparse.Namespace, rpc_factory: RpcFactory) -> int:
+    rpc = rpc_factory(args.rpc)
+    account = _parse_hex(args.account, "account", crypto.ADDRESS_LEN)
+    dep = _load_deployment_file(Path(args.deployment))
+    view = chain.reconstruct_chain_state(
+        rpc, account, dep, from_block=args.from_block, to_block=args.to_block, chunk_size=args.chunk_size
+    )
+    desc = signers.export_descriptor_from_view(view, deployment=dep, protocol_version=args.protocol_version)
+    out_path = Path(args.out)
+    out_path.write_text(descriptor.dump_descriptor_json(desc), encoding="utf-8")
+    _emit_json(
+        {
+            "written": str(out_path),
+            "account": "0x" + desc.account.hex(),
+            "update_nonce": len(desc.updates),
+            "snapshots_count": len(desc.snapshots),
+        }
+    )
+    return 0
+
+
+def _cmd_discover(args: argparse.Namespace, rpc_factory: RpcFactory) -> int:
+    rpc = rpc_factory(args.rpc)
+    dep = _load_deployment_file(Path(args.deployment))
+    slot_hashes = (
+        [_parse_hex(item, "slot_hash", crypto.WORD_LEN) for item in args.slot_hash] if args.slot_hash else None
+    )
+    res = chain.discover_accounts_by_topic0(
+        rpc,
+        dep,
+        from_block=args.from_block,
+        to_block=args.to_block,
+        chunk_size=args.chunk_size,
+        candidate_slot_hashes=slot_hashes,
+        min_matching_keys=args.min_matching_keys,
+    )
+    _emit_json(
+        {
+            "candidates": [
+                {
+                    "account": "0x" + cand.account.hex(),
+                    "n": cand.n,
+                    "pq_epoch": cand.pq_epoch,
+                    "is_birth_event": cand.is_birth_event,
+                    "matching_slot_indices": list(cand.matching_slot_indices),
+                    "block_number": cand.block_number,
+                    "tx_hash": "0x" + cand.tx_hash.hex(),
+                }
+                for cand in res.candidates
+            ],
+            "metrics": {
+                "from_block": res.metrics.from_block,
+                "to_block": res.metrics.to_block,
+                "blocks_scanned": res.metrics.blocks_scanned,
+                "rpc_chunks": res.metrics.rpc_chunks,
+                "total_configured_logs": res.metrics.total_configured_logs,
+                "unique_emitters": res.metrics.unique_emitters,
+                "valid_clones": res.metrics.valid_clones,
+                "rejected_non_clones": res.metrics.rejected_non_clones,
+                "rejected_malformed_logs": res.metrics.rejected_malformed_logs,
+                "matched_accounts": res.metrics.matched_accounts,
+            },
+        }
+    )
+    return 0
+
+
+def _cmd_plan_exit(args: argparse.Namespace, rpc_factory: RpcFactory) -> int:
+    rpc = rpc_factory(args.rpc)
+    desc = _load_descriptor_file(Path(args.descriptor))
+    view = chain.reconstruct_with_descriptor(rpc, desc, chunk_size=args.log_chunk_size)
+    pending_blocks = tuple(codec.parse_update_block(u.block_bytes, 0)[0] for u in view.pending_updates)
+    txs = signers.build_catchup_transactions(
+        view, deployment=desc.deployment, updates=pending_blocks, spend=None, chunk_size=args.chunk_size
+    )
+    _emit_json(
+        {
+            "chain_id": view.chain_id,
+            "account": "0x" + view.account.hex(),
+            "deployed": view.deployed,
+            "needs_birth": view.needs_birth,
+            "pending_update_nonces": [u.update_nonce for u in view.pending_updates],
+            "tx_count": len(txs),
+            "transactions": [
+                {
+                    "to": "0x" + tx.to.hex(),
+                    "calldata_bytes": len(tx.calldata),
+                    "description": tx.description,
+                }
+                for tx in txs
+            ],
+        }
+    )
+    return 0
+
+
+def _cmd_sign_update(args: argparse.Namespace) -> int:
+    desc = _load_descriptor_file(Path(args.descriptor))
+    state = descriptor.validate_descriptor(desc)
+    op_code = crypto.NAME_TO_OP.get(args.op.upper())
+    if op_code is None or op_code == crypto.OP_INIT_RESERVE:
+        raise signers.SignerError(f"unsupported op {args.op!r}; choose REPLACE, ADD, or REMOVE")
+    new_salt = _parse_hex(args.new_salt, "new_salt", crypto.WORD_LEN)
+
+    v0 = _signer_from_env(args.voter0_kind, args.voter0_env, rp_id=args.rp_id)
+    v1 = _signer_from_env(args.voter1_kind, args.voter1_env, rp_id=args.rp_id)
+    new_signer: signers.CurveSigner | None = None
+    if op_code in (crypto.OP_REPLACE, crypto.OP_ADD):
+        if args.new_kind is None or not args.new_key_env:
+            raise signers.SignerError("REPLACE and ADD require --new-kind and --new-key-env")
+        new_signer = _signer_from_env(args.new_kind, args.new_key_env, rp_id=args.rp_id)
+
+    block, next_state = signers.build_update_block(
+        state,
+        voter0=(args.voter0_index, v0),
+        voter1=(args.voter1_index, v1),
+        op=op_code,
+        index=args.index,
+        new_salt=new_salt,
+        new_signer=new_signer,
+    )
+    new_rec = descriptor.UpdateRecord(
+        update_nonce=next_state.update_nonce,
+        op=crypto.OP_NAMES[op_code],
+        block_bytes=codec.encode_update_block(block),
+        published_on=(),
+    )
+    updated_desc = descriptor.RecoveryDescriptor(
+        schema=desc.schema,
+        protocol_version=desc.protocol_version,
+        account=desc.account,
+        deployment=desc.deployment,
+        birth=desc.birth,
+        updates=desc.updates + (new_rec,),
+        snapshots=desc.snapshots,
+    )
+    descriptor.validate_descriptor(updated_desc)
+    out_path = Path(args.out)
+    out_path.write_text(descriptor.dump_descriptor_json(updated_desc), encoding="utf-8")
+    _emit_json(
+        {
+            "written": str(out_path),
+            "account": "0x" + next_state.account.hex(),
+            "update_nonce": next_state.update_nonce,
+            "op": new_rec.op,
+            "commitment": "0x" + next_state.commitment.hex(),
+            "calldata_bytes": len(codec.encode_config_calldata(block)),
+        }
+    )
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Create the top-level recovery CLI argument parser."""
+    parser = argparse.ArgumentParser(prog="glaux-recovery", description="Independent recovery CLI prototype for glaux.")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_val = sub.add_parser("validate-descriptor", help="Validate a versioned non-secret Recovery Descriptor.")
+    p_val.add_argument("--descriptor", required=True)
+
+    p_ins = sub.add_parser("inspect", help="Inspect account state via RPC (with or without a descriptor).")
+    p_ins.add_argument("--rpc", required=True)
+    p_ins.add_argument("--descriptor")
+    p_ins.add_argument("--account")
+    p_ins.add_argument("--deployment")
+    p_ins.add_argument("--from-block", type=int, default=0)
+    p_ins.add_argument("--to-block", type=int, default=None)
+    p_ins.add_argument("--chunk-size", type=int, default=2000)
+
+    p_exp = sub.add_parser("export-descriptor", help="Reconstruct account history from RPC and write a descriptor.")
+    p_exp.add_argument("--rpc", required=True)
+    p_exp.add_argument("--account", required=True)
+    p_exp.add_argument("--deployment", required=True)
+    p_exp.add_argument("--out", required=True)
+    p_exp.add_argument("--protocol-version", default="0.1.1")
+    p_exp.add_argument("--from-block", type=int, default=0)
+    p_exp.add_argument("--to-block", type=int, default=None)
+    p_exp.add_argument("--chunk-size", type=int, default=2000)
+
+    p_disc = sub.add_parser("discover", help="Scan Configured topic0 logs and validate glaux clones.")
+    p_disc.add_argument("--rpc", required=True)
+    p_disc.add_argument("--deployment", required=True)
+    p_disc.add_argument("--from-block", type=int, default=0)
+    p_disc.add_argument("--to-block", type=int, default=None)
+    p_disc.add_argument("--chunk-size", type=int, default=2000)
+    p_disc.add_argument("--slot-hash", action="append", default=[])
+    p_disc.add_argument("--min-matching-keys", type=int, default=1)
+
+    p_plan = sub.add_parser("plan-exit", help="Reconcile a descriptor against a target chain and plan catch-up txs.")
+    p_plan.add_argument("--rpc", required=True)
+    p_plan.add_argument("--descriptor", required=True)
+    p_plan.add_argument("--chunk-size", type=int, default=14)
+    p_plan.add_argument("--log-chunk-size", type=int, default=2000)
+
+    p_sign = sub.add_parser("sign-update", help="Sign a REPLACE/ADD/REMOVE update using env-var keys.")
+    p_sign.add_argument("--descriptor", required=True)
+    p_sign.add_argument("--out", required=True)
+    p_sign.add_argument("--op", required=True, choices=("REPLACE", "ADD", "REMOVE"))
+    p_sign.add_argument("--index", type=int, required=True)
+    p_sign.add_argument("--new-salt", required=True)
+    p_sign.add_argument("--voter0-index", type=int, required=True)
+    p_sign.add_argument("--voter0-kind", type=int, required=True)
+    p_sign.add_argument("--voter0-env", required=True)
+    p_sign.add_argument("--voter1-index", type=int, required=True)
+    p_sign.add_argument("--voter1-kind", type=int, required=True)
+    p_sign.add_argument("--voter1-env", required=True)
+    p_sign.add_argument("--new-kind", type=int, default=None)
+    p_sign.add_argument("--new-key-env", default=None)
+    p_sign.add_argument("--rp-id", default="glaux.local")
+    return parser
+
+
+def main(argv: Sequence[str] | None = None, *, rpc_factory: RpcFactory | None = None) -> int:
+    """Entry point for the independent recovery CLI."""
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    factory: RpcFactory = chain.Web3RpcClient.from_rpc_url if rpc_factory is None else rpc_factory
+    try:
+        if args.command == "validate-descriptor":
+            return _cmd_validate_descriptor(args)
+        if args.command == "inspect":
+            return _cmd_inspect(args, factory)
+        if args.command == "export-descriptor":
+            return _cmd_export_descriptor(args, factory)
+        if args.command == "discover":
+            return _cmd_discover(args, factory)
+        if args.command == "plan-exit":
+            return _cmd_plan_exit(args, factory)
+        if args.command == "sign-update":
+            return _cmd_sign_update(args)
+    except (
+        descriptor.DescriptorError,
+        chain.ChainError,
+        codec.CodecError,
+        signers.SignerError,
+        ValueError,
+        TypeError,
+    ) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
