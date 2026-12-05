@@ -1,0 +1,795 @@
+"""Strict compact calldata codec for glaux account operations (Specification §5.6)."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+from . import crypto
+
+
+class CodecError(ValueError):
+    """Raised when compact calldata violates the normative §5.6 grammar."""
+
+
+@dataclass(frozen=True, slots=True)
+class CurveSig:
+    """Classical signature payload for kinds 1–4."""
+
+    kind: int
+    word0: bytes
+    word1: bytes
+    authenticator_data: bytes = b""
+    client_data_fields: bytes = b""
+
+    def __post_init__(self) -> None:
+        crypto.require_uint("kind", self.kind, 8)
+        if self.kind not in crypto.VALID_KINDS:
+            raise CodecError(f"unsupported signature kind {self.kind}")
+        crypto.require_bytes("word0", self.word0, crypto.WORD_LEN)
+        crypto.require_bytes("word1", self.word1, crypto.WORD_LEN)
+        crypto.require_bytes("authenticator_data", self.authenticator_data)
+        crypto.require_bytes("client_data_fields", self.client_data_fields)
+        if self.kind == crypto.KIND_P256_WEBAUTHN:
+            if not crypto.MIN_AD_LEN <= len(self.authenticator_data) <= crypto.MAX_AD_LEN:
+                raise CodecError("authenticator_data length out of [37, 255]")
+            if len(self.client_data_fields) > crypto.MAX_CF_LEN:
+                raise CodecError("client_data_fields exceeds 1966 bytes")
+        elif self.authenticator_data or self.client_data_fields:
+            raise CodecError("non-WebAuthn signature cannot carry WebAuthn fields")
+
+
+@dataclass(frozen=True, slots=True)
+class CurveOpening:
+    """Opened two-of-n classical slot header and commitment verification envelope."""
+
+    n: int
+    i0: int
+    i1: int
+    kind0: int
+    key0: bytes
+    kind1: int
+    key1: bytes
+    slot_hashes: tuple[bytes, ...]
+    x: bytes
+    c: bytes
+
+    def __post_init__(self) -> None:
+        crypto.require_uint("n", self.n, 8)
+        crypto.require_uint("i0", self.i0, 8)
+        crypto.require_uint("i1", self.i1, 8)
+        if self.n not in (3, 4) or not (0 <= self.i0 < self.i1 < self.n):
+            raise CodecError("invalid curve opening indices")
+        crypto.require_bytes("key0", self.key0, crypto.key_length(self.kind0))
+        crypto.require_bytes("key1", self.key1, crypto.key_length(self.kind1))
+        if len(self.slot_hashes) != self.n:
+            raise CodecError("slot_hashes length mismatch")
+        for item in self.slot_hashes:
+            crypto.require_bytes("slot_hash", item, crypto.WORD_LEN)
+        crypto.require_bytes("x", self.x, crypto.WORD_LEN)
+        crypto.require_bytes("c", self.c, crypto.WORD_LEN)
+
+
+@dataclass(frozen=True, slots=True)
+class HashOpening:
+    """Full commitment opening carrying slot hashes, PQ vector, epoch, and salt."""
+
+    n: int
+    slot_hashes: tuple[bytes, ...]
+    pq_epoch: int
+    key_ids: tuple[bytes, ...]
+    salt: bytes
+    pq_root: bytes
+    x: bytes
+    c: bytes
+
+
+@dataclass(frozen=True, slots=True)
+class PqOpening:
+    """Post-quantum reserve opening (`pqEpoch || keyId[0..3]`)."""
+
+    pq_epoch: int
+    key_ids: tuple[bytes, ...]
+    pq_root: bytes
+
+
+@dataclass(frozen=True, slots=True)
+class PqSig:
+    """One SLH-DSA signature leg (`index(1) || pk(32) || sig(7856)`)."""
+
+    index: int
+    pk: bytes
+    sig: bytes
+
+    def __post_init__(self) -> None:
+        crypto.require_uint("index", self.index, 8)
+        if self.index >= crypto.PQ_SLOTS:
+            raise CodecError(f"PqSig index out of range: {self.index}")
+        crypto.require_bytes("pk", self.pk, crypto.SLH_PK_LEN)
+        crypto.require_bytes("sig", self.sig, crypto.SLH_SIG_LEN)
+
+
+@dataclass(frozen=True, slots=True)
+class BirthCurveProof:
+    """Classical key material, computed slot hash, and creation proof."""
+
+    kind: int
+    key: bytes
+    slot_hash: bytes
+    sig: CurveSig
+
+
+@dataclass(frozen=True, slots=True)
+class BirthSegment:
+    """Full atomic creation payload (`HashOpening || BirthCurveProofs || BirthPqProofs`)."""
+
+    opening: HashOpening
+    curve_proofs: tuple[BirthCurveProof, ...]
+    pq_proofs: tuple[PqSig, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class UpdateBlock:
+    """One chain-agnostic classical configuration update block."""
+
+    opening: CurveOpening
+    sig0: CurveSig
+    sig1: CurveSig
+    op: int
+    index: int
+    pq_root: bytes
+    old_salt: bytes
+    new_salt: bytes
+    new_kind: int = 0
+    new_key: bytes = b""
+    possession_sig: CurveSig | None = None
+    new_key_ids: tuple[bytes, ...] = ()
+    old_pq_opening: PqOpening | None = None
+    reserve_proofs: tuple[PqSig, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class EntryPayload:
+    """Full `GlauxEntry` payload (`c(32) || birthLen(2) || BirthSegment? || accountCalldata`)."""
+
+    c: bytes
+    birth: BirthSegment | None
+    account_calldata: bytes
+
+
+@dataclass(frozen=True, slots=True)
+class SpendPayload:
+    """Decoded `glaux.spend` body."""
+
+    valid_until: int
+    opening: CurveOpening
+    sig0: CurveSig
+    sig1: CurveSig
+    calls: tuple[crypto.CallSpec, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class UpdateAndSpendPayload:
+    """Decoded `glaux.updateAndSpend` body."""
+
+    updates: tuple[UpdateBlock, ...]
+    spend: SpendPayload
+
+
+class _Cursor:
+    """Bounds-checked forward byte reader raising `CodecError` on truncation."""
+
+    def __init__(self, data: bytes, pos: int = 0) -> None:
+        crypto.require_bytes("data", data)
+        crypto.require_uint("offset", pos, 64)
+        if pos > len(data):
+            raise CodecError("offset beyond end of buffer")
+        self.data = data
+        self.pos = pos
+
+    def take(self, size: int, field: str) -> bytes:
+        if size < 0 or self.pos + size > len(self.data):
+            raise CodecError(f"truncated field {field}")
+        chunk = self.data[self.pos : self.pos + size]
+        self.pos += size
+        return chunk
+
+    def uint(self, size: int, field: str) -> int:
+        return int.from_bytes(self.take(size, field), "big")
+
+
+def _encode_uint(value: int, width: int, field: str) -> bytes:
+    crypto.require_uint(field, value, width * 8)
+    return value.to_bytes(width, "big")
+
+
+def _read_kind(cur: _Cursor, field: str) -> int:
+    kind = cur.uint(1, field)
+    if kind not in crypto.VALID_KINDS:
+        raise CodecError(f"invalid kind {kind} in {field}")
+    return kind
+
+
+def _read_pq_vector(cur: _Cursor) -> tuple[int, tuple[bytes, ...]]:
+    pq_epoch = cur.uint(4, "pqEpoch")
+    key_ids = tuple(cur.take(crypto.WORD_LEN, f"keyId{idx}") for idx in range(crypto.PQ_SLOTS))
+    all_zero = all(word == crypto.ZERO_WORD for word in key_ids)
+    if all_zero != (pq_epoch == 0):
+        raise CodecError("pqEpoch zero state disagrees with keyIds vector")
+    return pq_epoch, key_ids
+
+
+def _read_pq_proofs(cur: _Cursor, mask: int) -> tuple[PqSig, ...]:
+    proofs: list[PqSig] = []
+    for position in range(crypto.PQ_SLOTS):
+        if mask & (1 << position):
+            sig = parse_pq_sig_cursor(cur)
+            if sig.index != position:
+                raise CodecError(f"expected PQ proof for index {position}, got {sig.index}")
+            proofs.append(sig)
+    return tuple(proofs)
+
+
+def _reserve_mask(old_ids: Sequence[bytes], new_ids: Sequence[bytes]) -> int:
+    mask = 0
+    for idx, (old_id, new_id) in enumerate(zip(old_ids, new_ids, strict=True)):
+        if old_id == crypto.ZERO_WORD and new_id != crypto.ZERO_WORD:
+            mask |= 1 << idx
+    return mask
+
+
+def parse_pq_sig_cursor(cur: _Cursor) -> PqSig:
+    """Parse one 7,889-byte `PqSig` from `cur`."""
+    index = cur.uint(1, "pq.index")
+    if index >= crypto.PQ_SLOTS:
+        raise CodecError(f"PqSig index out of range: {index}")
+    pk = cur.take(crypto.SLH_PK_LEN, "pq.pk")
+    sig = cur.take(crypto.SLH_SIG_LEN, "pq.sig")
+    return PqSig(index=index, pk=pk, sig=sig)
+
+
+def parse_pq_sig(data: bytes, offset: int = 0) -> tuple[PqSig, int]:
+    """Parse one `PqSig` at `offset`."""
+    cur = _Cursor(data, offset)
+    return parse_pq_sig_cursor(cur), cur.pos
+
+
+def encode_pq_sig(sig: PqSig) -> bytes:
+    """Encode a `PqSig`."""
+    if type(sig) is not PqSig:
+        raise TypeError(f"expected PqSig, got {type(sig).__name__}")
+    return _encode_uint(sig.index, 1, "index") + sig.pk + sig.sig
+
+
+def _read_curve_sig(cur: _Cursor, kind: int) -> CurveSig:
+    if kind not in crypto.VALID_KINDS:
+        raise CodecError(f"invalid signature kind {kind}")
+    auth_data = b""
+    client_fields = b""
+    if kind == crypto.KIND_P256_WEBAUTHN:
+        ad_len = cur.uint(1, "adLen")
+        if not crypto.MIN_AD_LEN <= ad_len <= crypto.MAX_AD_LEN:
+            raise CodecError(f"adLen {ad_len} out of bounds")
+        auth_data = cur.take(ad_len, "authenticatorData")
+        cf_len = cur.uint(2, "cfLen")
+        if cf_len > crypto.MAX_CF_LEN:
+            raise CodecError(f"cfLen {cf_len} out of bounds")
+        client_fields = cur.take(cf_len, "clientDataFields")
+    word0 = cur.take(crypto.WORD_LEN, "word0")
+    word1 = cur.take(crypto.WORD_LEN, "word1")
+    return CurveSig(
+        kind=kind,
+        word0=word0,
+        word1=word1,
+        authenticator_data=auth_data,
+        client_data_fields=client_fields,
+    )
+
+
+def parse_curve_sig(data: bytes, offset: int, kind: int) -> tuple[CurveSig, int]:
+    """Parse a `CurveSig(kind)` starting at `offset`."""
+    crypto.require_uint("kind", kind, 8)
+    cur = _Cursor(data, offset)
+    return _read_curve_sig(cur, kind), cur.pos
+
+
+def encode_curve_sig(sig: CurveSig) -> bytes:
+    """Encode a `CurveSig`."""
+    if type(sig) is not CurveSig:
+        raise TypeError(f"expected CurveSig, got {type(sig).__name__}")
+    if sig.kind == crypto.KIND_P256_WEBAUTHN:
+        prefix = (
+            _encode_uint(len(sig.authenticator_data), 1, "adLen")
+            + sig.authenticator_data
+            + _encode_uint(len(sig.client_data_fields), 2, "cfLen")
+            + sig.client_data_fields
+        )
+    else:
+        prefix = b""
+    return prefix + sig.word0 + sig.word1
+
+
+def _read_curve_opening(cur: _Cursor) -> CurveOpening:
+    hdr = cur.uint(1, "hdr")
+    if hdr >> 5:
+        raise CodecError("reserved hdr bits must be zero")
+    i0 = hdr & 0x03
+    i1 = (hdr >> 2) & 0x03
+    n = 4 if (hdr & 0x10) else 3
+    if not (i0 < i1 < n):
+        raise CodecError(f"invalid hdr indices i0={i0}, i1={i1}, n={n}")
+    revealed: list[tuple[int, bytes]] = []
+    slot_hashes: list[bytes] = []
+    for pos in range(n):
+        if pos in (i0, i1):
+            kind = _read_kind(cur, f"slot{pos}.kind")
+            key = cur.take(crypto.key_length(kind), f"slot{pos}.key")
+            revealed.append((kind, key))
+            slot_hashes.append(crypto.slot_hash(kind, key))
+        else:
+            slot_hashes.append(cur.take(crypto.WORD_LEN, f"slot{pos}.hash"))
+    x = cur.take(crypto.WORD_LEN, "X")
+    c = crypto.config_commitment(n, slot_hashes, x)
+    (kind0, key0), (kind1, key1) = revealed
+    return CurveOpening(
+        n=n,
+        i0=i0,
+        i1=i1,
+        kind0=kind0,
+        key0=key0,
+        kind1=kind1,
+        key1=key1,
+        slot_hashes=tuple(slot_hashes),
+        x=x,
+        c=c,
+    )
+
+
+def parse_curve_opening(data: bytes, offset: int = 0) -> tuple[CurveOpening, int]:
+    """Parse a `CurveOpening` starting at `offset`."""
+    cur = _Cursor(data, offset)
+    return _read_curve_opening(cur), cur.pos
+
+
+def encode_curve_opening(opening: CurveOpening) -> bytes:
+    """Encode a `CurveOpening` deterministically."""
+    if type(opening) is not CurveOpening:
+        raise TypeError(f"expected CurveOpening, got {type(opening).__name__}")
+    hdr = opening.i0 | (opening.i1 << 2) | (0x10 if opening.n == 4 else 0)
+    parts = [bytes([hdr])]
+    for pos in range(opening.n):
+        if pos == opening.i0:
+            if crypto.slot_hash(opening.kind0, opening.key0) != opening.slot_hashes[pos]:
+                raise ValueError("slot_hashes[i0] disagrees with key0")
+            parts.append(bytes([opening.kind0]) + opening.key0)
+        elif pos == opening.i1:
+            if crypto.slot_hash(opening.kind1, opening.key1) != opening.slot_hashes[pos]:
+                raise ValueError("slot_hashes[i1] disagrees with key1")
+            parts.append(bytes([opening.kind1]) + opening.key1)
+        else:
+            parts.append(opening.slot_hashes[pos])
+    if crypto.config_commitment(opening.n, opening.slot_hashes, opening.x) != opening.c:
+        raise ValueError("CurveOpening commitment disagrees with fields")
+    parts.append(opening.x)
+    return b"".join(parts)
+
+
+def _read_calls(cur: _Cursor) -> tuple[crypto.CallSpec, ...]:
+    count = cur.uint(1, "calls.count")
+    items: list[crypto.CallSpec] = []
+    for idx in range(count):
+        to = cur.take(crypto.ADDRESS_LEN, f"call{idx}.to")
+        vlen = cur.uint(1, f"call{idx}.vlen")
+        if vlen > 32:
+            raise CodecError(f"call{idx}.vlen {vlen} > 32")
+        raw_val = cur.take(vlen, f"call{idx}.value")
+        if vlen and raw_val[0] == 0:
+            raise CodecError(f"call{idx}.value has leading zero")
+        min_call_gas = cur.uint(4, f"call{idx}.minCallGas")
+        if min_call_gas == 0:
+            raise CodecError(f"call{idx}.minCallGas must be non-zero")
+        dlen = cur.uint(3, f"call{idx}.dlen")
+        data = cur.take(dlen, f"call{idx}.data")
+        items.append(crypto.CallSpec(to=to, value=int.from_bytes(raw_val, "big"), min_call_gas=min_call_gas, data=data))
+    return tuple(items)
+
+
+def parse_calls(data: bytes, offset: int = 0) -> tuple[tuple[crypto.CallSpec, ...], int]:
+    """Parse `Calls` starting at `offset`."""
+    cur = _Cursor(data, offset)
+    return _read_calls(cur), cur.pos
+
+
+def encode_calls(calls: Sequence[crypto.CallSpec]) -> bytes:
+    """Encode `Calls` canonically."""
+    if len(calls) > 255:
+        raise ValueError("at most 255 calls allowed")
+    parts = [bytes([len(calls)])]
+    for item in calls:
+        if type(item) is not crypto.CallSpec:
+            raise TypeError(f"expected CallSpec, got {type(item).__name__}")
+        val_bytes = b"" if item.value == 0 else item.value.to_bytes((item.value.bit_length() + 7) // 8, "big")
+        if len(item.data) >= (1 << 24):
+            raise ValueError("call data exceeds 2^24 - 1 bytes")
+        parts.append(
+            item.to
+            + bytes([len(val_bytes)])
+            + val_bytes
+            + item.min_call_gas.to_bytes(4, "big")
+            + len(item.data).to_bytes(3, "big")
+            + item.data
+        )
+    return b"".join(parts)
+
+
+def _read_hash_opening(cur: _Cursor) -> HashOpening:
+    n = cur.uint(1, "n")
+    if n not in (3, 4):
+        raise CodecError(f"invalid n={n}")
+    slot_hashes = tuple(cur.take(crypto.WORD_LEN, f"slotHash{idx}") for idx in range(n))
+    pq_epoch, key_ids = _read_pq_vector(cur)
+    salt = cur.take(crypto.WORD_LEN, "salt")
+    root = crypto.pq_root(pq_epoch, key_ids)
+    x = crypto.x_hash(root, salt)
+    c = crypto.config_commitment(n, slot_hashes, x)
+    return HashOpening(
+        n=n, slot_hashes=slot_hashes, pq_epoch=pq_epoch, key_ids=key_ids, salt=salt, pq_root=root, x=x, c=c
+    )
+
+
+def parse_hash_opening(data: bytes, offset: int = 0) -> tuple[HashOpening, int]:
+    """Parse a `HashOpening` starting at `offset`."""
+    cur = _Cursor(data, offset)
+    return _read_hash_opening(cur), cur.pos
+
+
+def encode_hash_opening(opening: HashOpening) -> bytes:
+    """Encode a `HashOpening` canonically."""
+    if type(opening) is not HashOpening:
+        raise TypeError(f"expected HashOpening, got {type(opening).__name__}")
+    if opening.n not in (3, 4) or len(opening.slot_hashes) != opening.n:
+        raise ValueError("invalid HashOpening slot count")
+    if len(opening.key_ids) != crypto.PQ_SLOTS:
+        raise ValueError("HashOpening must carry 4 PQ key_ids")
+    all_zero = all(word == crypto.ZERO_WORD for word in opening.key_ids)
+    if all_zero != (opening.pq_epoch == 0):
+        raise ValueError("HashOpening pq_epoch disagrees with key_ids")
+    root = crypto.pq_root(opening.pq_epoch, opening.key_ids)
+    x = crypto.x_hash(root, opening.salt)
+    c = crypto.config_commitment(opening.n, opening.slot_hashes, x)
+    if (root, x, c) != (opening.pq_root, opening.x, opening.c):
+        raise ValueError("HashOpening derived hashes disagree with fields")
+    return (
+        bytes([opening.n])
+        + b"".join(opening.slot_hashes)
+        + _encode_uint(opening.pq_epoch, 4, "pq_epoch")
+        + b"".join(opening.key_ids)
+        + opening.salt
+    )
+
+
+def _read_pq_opening(cur: _Cursor) -> PqOpening:
+    pq_epoch, key_ids = _read_pq_vector(cur)
+    return PqOpening(pq_epoch=pq_epoch, key_ids=key_ids, pq_root=crypto.pq_root(pq_epoch, key_ids))
+
+
+def parse_pq_opening(data: bytes, offset: int = 0) -> tuple[PqOpening, int]:
+    """Parse a 132-byte `PqOpening` starting at `offset`."""
+    cur = _Cursor(data, offset)
+    return _read_pq_opening(cur), cur.pos
+
+
+def encode_pq_opening(opening: PqOpening) -> bytes:
+    """Encode a `PqOpening`."""
+    if type(opening) is not PqOpening:
+        raise TypeError(f"expected PqOpening, got {type(opening).__name__}")
+    if len(opening.key_ids) != crypto.PQ_SLOTS:
+        raise ValueError("PqOpening must carry 4 key_ids")
+    all_zero = all(word == crypto.ZERO_WORD for word in opening.key_ids)
+    if all_zero != (opening.pq_epoch == 0):
+        raise ValueError("PqOpening pq_epoch disagrees with key_ids")
+    if crypto.pq_root(opening.pq_epoch, opening.key_ids) != opening.pq_root:
+        raise ValueError("PqOpening pq_root disagrees with fields")
+    return _encode_uint(opening.pq_epoch, 4, "pq_epoch") + b"".join(opening.key_ids)
+
+
+def _read_birth_segment(cur: _Cursor) -> BirthSegment:
+    opening = _read_hash_opening(cur)
+    curve_proofs: list[BirthCurveProof] = []
+    for idx in range(opening.n):
+        kind = _read_kind(cur, f"birth{idx}.kind")
+        key = cur.take(crypto.key_length(kind), f"birth{idx}.key")
+        sig = _read_curve_sig(cur, kind)
+        curve_proofs.append(BirthCurveProof(kind=kind, key=key, slot_hash=crypto.slot_hash(kind, key), sig=sig))
+    pq_mask = sum(1 << idx for idx, word in enumerate(opening.key_ids) if word != crypto.ZERO_WORD)
+    pq_proofs = _read_pq_proofs(cur, pq_mask)
+    return BirthSegment(opening=opening, curve_proofs=tuple(curve_proofs), pq_proofs=pq_proofs)
+
+
+def parse_birth_segment(data: bytes, offset: int = 0) -> tuple[BirthSegment, int]:
+    """Parse a `BirthSegment` starting at `offset`."""
+    cur = _Cursor(data, offset)
+    return _read_birth_segment(cur), cur.pos
+
+
+def encode_birth_segment(segment: BirthSegment) -> bytes:
+    """Encode a `BirthSegment` canonically."""
+    if type(segment) is not BirthSegment:
+        raise TypeError(f"expected BirthSegment, got {type(segment).__name__}")
+    if len(segment.curve_proofs) != segment.opening.n:
+        raise ValueError("curve_proofs count disagrees with opening.n")
+    parts = [encode_hash_opening(segment.opening)]
+    for proof in segment.curve_proofs:
+        if type(proof) is not BirthCurveProof:
+            raise TypeError(f"expected BirthCurveProof, got {type(proof).__name__}")
+        if crypto.slot_hash(proof.kind, proof.key) != proof.slot_hash:
+            raise ValueError("BirthCurveProof slot_hash disagrees with key")
+        parts.append(bytes([proof.kind]) + proof.key + encode_curve_sig(proof.sig))
+    expected_positions = [idx for idx, word in enumerate(segment.opening.key_ids) if word != crypto.ZERO_WORD]
+    if [proof.index for proof in segment.pq_proofs] != expected_positions:
+        raise ValueError("pq_proofs indices disagree with non-zero key_ids")
+    for proof in segment.pq_proofs:
+        parts.append(encode_pq_sig(proof))
+    return b"".join(parts)
+
+
+def parse_entry_payload(data: bytes) -> EntryPayload:
+    """Parse a full `GlauxEntry` payload."""
+    cur = _Cursor(data, 0)
+    c = cur.take(crypto.WORD_LEN, "c")
+    birth_len = cur.uint(2, "birthLen")
+    if cur.pos + birth_len > len(data):
+        raise CodecError("birthLen exceeds calldata length")
+    birth: BirthSegment | None = None
+    if birth_len:
+        segment_end = cur.pos + birth_len
+        inner = _Cursor(data[:segment_end], cur.pos)
+        birth = _read_birth_segment(inner)
+        if inner.pos != segment_end:
+            raise CodecError("unconsumed trailing bytes inside BirthSegment")
+        cur.pos = segment_end
+    return EntryPayload(c=c, birth=birth, account_calldata=data[cur.pos :])
+
+
+def encode_entry_payload(payload: EntryPayload) -> bytes:
+    """Encode a full `GlauxEntry` payload."""
+    if type(payload) is not EntryPayload:
+        raise TypeError(f"expected EntryPayload, got {type(payload).__name__}")
+    crypto.require_bytes("c", payload.c, crypto.WORD_LEN)
+    crypto.require_bytes("account_calldata", payload.account_calldata)
+    birth_bytes = b"" if payload.birth is None else encode_birth_segment(payload.birth)
+    if len(birth_bytes) >= (1 << 16):
+        raise ValueError("BirthSegment exceeds uint16 birthLen")
+    return payload.c + len(birth_bytes).to_bytes(2, "big") + birth_bytes + payload.account_calldata
+
+
+def _read_update_block(cur: _Cursor) -> UpdateBlock:
+    opening = _read_curve_opening(cur)
+    sig0 = _read_curve_sig(cur, opening.kind0)
+    sig1 = _read_curve_sig(cur, opening.kind1)
+    op = cur.uint(1, "op")
+    if op not in crypto.VALID_OPS:
+        raise CodecError(f"invalid op {op}")
+    index = cur.uint(1, "index")
+    if op == crypto.OP_INIT_RESERVE and index != 0:
+        raise CodecError(f"INIT_RESERVE requires index 0, got {index}")
+    pq_root_word = cur.take(crypto.WORD_LEN, "pqRoot")
+    old_salt = cur.take(crypto.WORD_LEN, "oldSalt")
+    new_salt = cur.take(crypto.WORD_LEN, "newSalt")
+
+    new_kind = 0
+    new_key = b""
+    possession_sig: CurveSig | None = None
+    new_key_ids: tuple[bytes, ...] = ()
+    old_pq_opening: PqOpening | None = None
+    reserve_proofs: tuple[PqSig, ...] = ()
+
+    if op in (crypto.OP_REPLACE, crypto.OP_ADD):
+        new_kind = _read_kind(cur, "newKind")
+        new_key = cur.take(crypto.key_length(new_kind), "newKey")
+        possession_sig = _read_curve_sig(cur, new_kind)
+    elif op == crypto.OP_INIT_RESERVE:
+        old_pq_opening = _read_pq_opening(cur)
+        new_key_ids = tuple(cur.take(crypto.WORD_LEN, f"newKeyId{idx}") for idx in range(crypto.PQ_SLOTS))
+        mask = _reserve_mask(old_pq_opening.key_ids, new_key_ids)
+        reserve_proofs = _read_pq_proofs(cur, mask)
+
+    return UpdateBlock(
+        opening=opening,
+        sig0=sig0,
+        sig1=sig1,
+        op=op,
+        index=index,
+        pq_root=pq_root_word,
+        old_salt=old_salt,
+        new_salt=new_salt,
+        new_kind=new_kind,
+        new_key=new_key,
+        possession_sig=possession_sig,
+        new_key_ids=new_key_ids,
+        old_pq_opening=old_pq_opening,
+        reserve_proofs=reserve_proofs,
+    )
+
+
+def parse_update_block(data: bytes, offset: int = 0) -> tuple[UpdateBlock, int]:
+    """Parse one `UpdateBlock` starting at `offset`."""
+    cur = _Cursor(data, offset)
+    return _read_update_block(cur), cur.pos
+
+
+def encode_update_block(block: UpdateBlock) -> bytes:
+    """Encode an `UpdateBlock` canonically."""
+    if type(block) is not UpdateBlock:
+        raise TypeError(f"expected UpdateBlock, got {type(block).__name__}")
+    if block.op not in crypto.VALID_OPS:
+        raise ValueError(f"invalid op {block.op}")
+    if block.op == crypto.OP_INIT_RESERVE and block.index != 0:
+        raise ValueError("INIT_RESERVE requires index 0")
+    crypto.require_uint("index", block.index, 8)
+    crypto.require_bytes("pq_root", block.pq_root, crypto.WORD_LEN)
+    crypto.require_bytes("old_salt", block.old_salt, crypto.WORD_LEN)
+    crypto.require_bytes("new_salt", block.new_salt, crypto.WORD_LEN)
+
+    parts = [
+        encode_curve_opening(block.opening),
+        encode_curve_sig(block.sig0),
+        encode_curve_sig(block.sig1),
+        bytes([block.op, block.index]),
+        block.pq_root,
+        block.old_salt,
+        block.new_salt,
+    ]
+    if block.op in (crypto.OP_REPLACE, crypto.OP_ADD):
+        if block.possession_sig is None or block.possession_sig.kind != block.new_kind:
+            raise ValueError("REPLACE/ADD requires matching possession_sig")
+        crypto.require_bytes("new_key", block.new_key, crypto.key_length(block.new_kind))
+        if block.new_key_ids or block.old_pq_opening is not None or block.reserve_proofs:
+            raise ValueError("REPLACE/ADD cannot carry reserve tail fields")
+        parts.append(bytes([block.new_kind]) + block.new_key + encode_curve_sig(block.possession_sig))
+    elif block.op == crypto.OP_REMOVE:
+        if (
+            block.new_kind != 0
+            or block.new_key
+            or block.possession_sig is not None
+            or block.new_key_ids
+            or block.old_pq_opening is not None
+            or block.reserve_proofs
+        ):
+            raise ValueError("REMOVE cannot carry tail fields")
+    else:
+        if block.new_kind != 0 or block.new_key or block.possession_sig is not None:
+            raise ValueError("INIT_RESERVE cannot carry curve tail fields")
+        if block.old_pq_opening is None or len(block.new_key_ids) != crypto.PQ_SLOTS:
+            raise ValueError("INIT_RESERVE requires old_pq_opening and 4 new_key_ids")
+        for idx, word in enumerate(block.new_key_ids):
+            crypto.require_bytes(f"new_key_ids[{idx}]", word, crypto.WORD_LEN)
+        mask = _reserve_mask(block.old_pq_opening.key_ids, block.new_key_ids)
+        expected_positions = [pos for pos in range(crypto.PQ_SLOTS) if mask & (1 << pos)]
+        if [proof.index for proof in block.reserve_proofs] != expected_positions:
+            raise ValueError("INIT_RESERVE reserve_proofs disagree with additions mask")
+        parts.append(encode_pq_opening(block.old_pq_opening) + b"".join(block.new_key_ids))
+        for proof in block.reserve_proofs:
+            parts.append(encode_pq_sig(proof))
+    return b"".join(parts)
+
+
+def rebuild_update_block_opening(
+    block: UpdateBlock,
+    *,
+    new_opening: CurveOpening,
+    new_pq_root: bytes,
+    new_old_salt: bytes,
+) -> UpdateBlock:
+    """Rebuild transport opening fields of `REPLACE`/`ADD`/`REMOVE` without touching signed fields."""
+    if block.op == crypto.OP_INIT_RESERVE:
+        raise CodecError("INIT_RESERVE transport openings must not be rewritten")
+    if new_opening.i0 != block.opening.i0 or new_opening.i1 != block.opening.i1:
+        raise CodecError("voter slot indices cannot change when rebuilding opening")
+    if (new_opening.kind0, new_opening.key0, new_opening.kind1, new_opening.key1) != (
+        block.opening.kind0,
+        block.opening.key0,
+        block.opening.kind1,
+        block.opening.key1,
+    ):
+        raise CodecError("revealed voters cannot change when rebuilding opening")
+    if crypto.x_hash(new_pq_root, new_old_salt) != new_opening.x:
+        raise CodecError("new_opening.x disagrees with new_pq_root and new_old_salt")
+    return UpdateBlock(
+        opening=new_opening,
+        sig0=block.sig0,
+        sig1=block.sig1,
+        op=block.op,
+        index=block.index,
+        pq_root=new_pq_root,
+        old_salt=new_old_salt,
+        new_salt=block.new_salt,
+        new_kind=block.new_kind,
+        new_key=block.new_key,
+        possession_sig=block.possession_sig,
+    )
+
+
+def _require_selector(calldata: bytes, expected: bytes) -> _Cursor:
+    crypto.require_bytes("calldata", calldata)
+    if calldata[: crypto.SELECTOR_LEN] != expected:
+        raise CodecError(f"unexpected selector: expected 0x{expected.hex()}")
+    return _Cursor(calldata, crypto.SELECTOR_LEN)
+
+
+def _require_eof(cur: _Cursor) -> None:
+    if cur.pos != len(cur.data):
+        raise CodecError(f"{len(cur.data) - cur.pos} trailing bytes")
+
+
+def parse_config_calldata(calldata: bytes) -> UpdateBlock:
+    """Parse `glaux.config` calldata and require exact EOF."""
+    cur = _require_selector(calldata, crypto.SEL_CONFIG)
+    block = _read_update_block(cur)
+    _require_eof(cur)
+    return block
+
+
+def encode_config_calldata(block: UpdateBlock) -> bytes:
+    """Encode `glaux.config` calldata."""
+    return crypto.SEL_CONFIG + encode_update_block(block)
+
+
+def _read_spend_body(cur: _Cursor) -> SpendPayload:
+    valid_until = cur.uint(5, "validUntil")
+    opening = _read_curve_opening(cur)
+    sig0 = _read_curve_sig(cur, opening.kind0)
+    sig1 = _read_curve_sig(cur, opening.kind1)
+    calls = _read_calls(cur)
+    return SpendPayload(valid_until=valid_until, opening=opening, sig0=sig0, sig1=sig1, calls=calls)
+
+
+def _encode_spend_body(payload: SpendPayload) -> bytes:
+    if type(payload) is not SpendPayload:
+        raise TypeError(f"expected SpendPayload, got {type(payload).__name__}")
+    return (
+        _encode_uint(payload.valid_until, 5, "valid_until")
+        + encode_curve_opening(payload.opening)
+        + encode_curve_sig(payload.sig0)
+        + encode_curve_sig(payload.sig1)
+        + encode_calls(payload.calls)
+    )
+
+
+def parse_spend_calldata(calldata: bytes) -> SpendPayload:
+    """Parse `glaux.spend` calldata and require exact EOF."""
+    cur = _require_selector(calldata, crypto.SEL_SPEND)
+    body = _read_spend_body(cur)
+    _require_eof(cur)
+    return body
+
+
+def encode_spend_calldata(payload: SpendPayload) -> bytes:
+    """Encode `glaux.spend` calldata."""
+    return crypto.SEL_SPEND + _encode_spend_body(payload)
+
+
+def parse_update_and_spend_calldata(calldata: bytes) -> UpdateAndSpendPayload:
+    """Parse `glaux.updateAndSpend` calldata and require exact EOF."""
+    cur = _require_selector(calldata, crypto.SEL_UPDATE_SPEND)
+    k = cur.uint(1, "k")
+    if not 1 <= k <= 255:
+        raise CodecError(f"updateAndSpend count k={k} out of [1, 255]")
+    updates = tuple(_read_update_block(cur) for _ in range(k))
+    spend = _read_spend_body(cur)
+    _require_eof(cur)
+    return UpdateAndSpendPayload(updates=updates, spend=spend)
+
+
+def encode_update_and_spend_calldata(payload: UpdateAndSpendPayload) -> bytes:
+    """Encode `glaux.updateAndSpend` calldata."""
+    if type(payload) is not UpdateAndSpendPayload:
+        raise TypeError(f"expected UpdateAndSpendPayload, got {type(payload).__name__}")
+    if not 1 <= len(payload.updates) <= 255:
+        raise ValueError("updates count must be in [1, 255]")
+    return (
+        crypto.SEL_UPDATE_SPEND
+        + bytes([len(payload.updates)])
+        + b"".join(encode_update_block(block) for block in payload.updates)
+        + _encode_spend_body(payload.spend)
+    )
