@@ -406,6 +406,15 @@ class DocsConsistencyGateTests(unittest.TestCase):
             findings = [f for f in gate.check_repo(root) if f.path == "docs/faq.md"]
             self.assertTrue(any(f.code == "STATUS_VERSION_DRIFT" and "v0.1.1" in f.message for f in findings))
 
+            comparison = root / "docs/comparison.md"
+            comparison.write_text(
+                comparison.read_text(encoding="utf-8")
+                + "\n| **glaux** | Unaudited reference implementation (`v0.1.1`, local test bench only) |\n",
+                encoding="utf-8",
+            )
+            findings = [f for f in gate.check_repo(root) if f.path == "docs/comparison.md"]
+            self.assertTrue(any(f.code == "STATUS_VERSION_DRIFT" and "v0.1.1" in f.message for f in findings))
+
     def test_live_repository_passes_docs_consistency_gate(self) -> None:
         findings = gate.check_repo(REPO_ROOT)
         self.assertEqual(findings, [], "\n".join(f.format() for f in findings))

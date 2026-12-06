@@ -63,7 +63,8 @@ CHANGELOG_VERSION_RE = re.compile(r"^##\s+\[(\d+\.\d+\.\d+)\]")
 STATUS_PHRASE_VERSION_RE = re.compile(
     r"(?:Release\s+`?v(\d+\.\d+\.\d+)`?\s+runs\s+in\s+the\s+local\s+test\s+bench\s+only"
     r"|at\s+release\s+`?v(\d+\.\d+\.\d+)`?"
-    r"|glaux\s+`?v(\d+\.\d+\.\d+)`?\s+is\s+an\s+\*\*unaudited)",
+    r"|glaux\s+`?v(\d+\.\d+\.\d+)`?\s+is\s+an\s+\*\*unaudited"
+    r"|`?v(\d+\.\d+\.\d+)`?,\s+local\s+test\s+bench\s+only)",
     re.IGNORECASE,
 )
 AUTHOR_VOICE_RE = re.compile(r"\b(?:we|our|ours|ourselves)\b", re.IGNORECASE)
