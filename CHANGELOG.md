@@ -6,25 +6,33 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
-### Added
-
-- Added [docs/recovery-walkthrough.md](docs/recovery-walkthrough.md) (chronological creation, phone/cloud loss, independent recovery via two sequential `REPLACE` transitions, untouched-network recovery, and failure boundaries) and [docs/evidence.md](docs/evidence.md) (public verification matrix `E1`–`E12`, CI exclusions, and open empirical questions).
-- Added the optional Independent Exit Profile and versioned recovery descriptor guidance in [docs/client-guidance.md](docs/client-guidance.md#optional-independent-exit-profile-and-recovery-descriptor), the untouched-network comparative scenario (Sequence v3, standard Safe, Coinbase Smart Wallet) in [docs/comparison.md](docs/comparison.md#common-untouched-network-recovery-scenario), and expanded recovery/ownership answers in [docs/faq.md](docs/faq.md).
-- Added reproducible out-of-tree comparative untouched-network recovery fixtures (`E8`, [Issue #14](https://github.com/bernalli/glaux/issues/14)) in [`scripts/e8/`](scripts/e8/) and live two-chain local Anvil results in [docs/e8-comparative-fixtures.md](docs/e8-comparative-fixtures.md) across pinned Glaux `v0.1.1`, Sequence v3 (`e20df65d`), Safe `v1.5.0`, and Coinbase Smart Wallet `v1.1.0`.
-- Added [`.github/tools/check_docs_consistency.py`](.github/tools/check_docs_consistency.py) and its unit/negative test suite in [`.github/tools/test_check_docs_consistency.py`](.github/tools/test_check_docs_consistency.py), wired into [`.github/workflows/ci.yml`](.github/workflows/ci.yml), to enforce single-source status versions (`CHANGELOG.md`), local test-bench disclosures, markdown link and anchor integrity, hyperlinked specification references, zero internal leaks, and factual regression guards.
-
-### Changed
-
-- Reordered [`README.md`](README.md) and [docs/overview.md](docs/overview.md) around personal independent ownership (`A+B` everyday vs `C+D` disjoint exit pair, single-device correlation caveat, immediate vs deferred delivery, and recovery preconditions including address/`BirthSegment`), clarified 3-or-4 seat registration at creation vs post-creation `ADD` in [Specification §1.2](docs/spec/spec-part-01.md#12-requirements), aligned remaining `v0.1.1` status banners across `docs/`, and added glossary terms in [docs/glossary.md](docs/glossary.md).
-- Hyperlinked all specification section references (`§...`) across root and `docs/` markdown documents directly to their target sections in [docs/spec/](docs/spec/README.md), aligned residual `v0.1.1` status notes in [docs/whitepaper.md](docs/whitepaper.md), [docs/milestones.md](docs/milestones.md), and [docs/spec/README.md](docs/spec/README.md), and added explicit PR references and repository path links below.
-
-### Fixed
-
-- Excluded the Osaka EIP-7951 `P256VERIFY` precompile address (`0x0100`) in `PqbWorldCollisionTest.testFuzz_freeAddressesRecordNoCollision` (`> 0x100` instead of `> 0xff`) so isolated Osaka fuzz runs do not fail on `vm.etch`.
-
 ### Planned (public roadmap)
 
 - See the [cost comparison](docs/comparison.md#cost-comparison) for comparable-operation measurements (pending publication) and the [public roadmap](docs/milestones.md#open-items-after-v010) for planned work.
+
+## [0.1.2] - 2026-12-06
+
+Documentation, independent recovery tooling, comparative evidence, and CI maintenance pre-release (`src/` bytecode tree and `codehash.lock` identical to `v0.1.0` and `v0.1.1`). **Unaudited; runs in the local test bench only (`COLD_HASH`/`CHECKS_HASH` bind test-world addresses); do not use with real funds.**
+
+### Added
+
+- Added [docs/recovery-walkthrough.md](docs/recovery-walkthrough.md) (chronological creation, phone/cloud loss, independent recovery via two sequential `REPLACE` transitions, untouched-network recovery, and failure boundaries) and [docs/evidence.md](docs/evidence.md) (public verification matrix `E1`–`E12`, CI exclusions, and open empirical questions) (#12, #13).
+- Added the optional Independent Exit Profile and versioned recovery descriptor guidance in [docs/client-guidance.md](docs/client-guidance.md#optional-independent-exit-profile-and-recovery-descriptor), the untouched-network comparative scenario (Sequence v3, standard Safe, Coinbase Smart Wallet) in [docs/comparison.md](docs/comparison.md#common-untouched-network-recovery-scenario), and expanded recovery/ownership answers in [docs/faq.md](docs/faq.md) (#13).
+- Added an independent recovery CLI prototype (`E2`–`E4`) and v1 recovery descriptor tooling in [`scripts/recovery/`](scripts/recovery/) (#15).
+- Added theme-aware flared vector GLAUX wordmark and hero assets in [`docs/assets/`](docs/assets/) (#16, #18).
+- Added long-history replay cost curve benchmarks (`E9`) in [`test/E9ReplayCurve.t.sol`](test/E9ReplayCurve.t.sol) and [docs/replay-cost-curve.md](docs/replay-cost-curve.md) (#17).
+- Added reproducible out-of-tree comparative untouched-network recovery fixtures (`E8`, [Issue #14](https://github.com/bernalli/glaux/issues/14)) in [`scripts/e8/`](scripts/e8/) and live two-chain local Anvil results in [docs/e8-comparative-fixtures.md](docs/e8-comparative-fixtures.md) across pinned Glaux `v0.1.1`, Sequence v3 (`e20df65d`), Safe `v1.5.0`, and Coinbase Smart Wallet `v1.1.0` (#19).
+- Added [`.github/tools/check_docs_consistency.py`](.github/tools/check_docs_consistency.py) and its unit/negative test suite in [`.github/tools/test_check_docs_consistency.py`](.github/tools/test_check_docs_consistency.py), wired into [`.github/workflows/ci.yml`](.github/workflows/ci.yml), to enforce single-source status versions (`CHANGELOG.md`), local test-bench disclosures, markdown link and anchor integrity, hyperlinked specification references, zero internal leaks, impersonal third-person documentation voice (`AUTHOR_VOICE`), dynamic stale-version detection, and factual regression guards (#13).
+
+### Changed
+
+- Reordered [`README.md`](README.md) and [docs/overview.md](docs/overview.md) around personal independent ownership (`A+B` everyday vs `C+D` disjoint exit pair, single-device correlation caveat, immediate vs deferred delivery, and recovery preconditions including address/`BirthSegment`), clarified 3-or-4 seat registration at creation vs post-creation `ADD` in [Specification §1.2](docs/spec/spec-part-01.md#12-requirements), and added glossary terms in [docs/glossary.md](docs/glossary.md) (#13).
+- Hyperlinked all specification section references (`§...`) across root and `docs/` markdown documents directly to their target sections in [docs/spec/](docs/spec/README.md) and standardized impersonal third-person voice across [docs/whitepaper.md](docs/whitepaper.md) and [docs/comparison.md](docs/comparison.md).
+- Updated current pre-release status banners and supported-version notices to `v0.1.2` across public documentation (`src/` and `codehash.lock` unchanged).
+
+### Fixed
+
+- Excluded the Osaka EIP-7951 `P256VERIFY` precompile address (`0x0100`) in `PqbWorldCollisionTest.testFuzz_freeAddressesRecordNoCollision` (`> 0x100` instead of `> 0xff`) so isolated Osaka fuzz runs do not fail on `vm.etch` (#12).
 
 ## [0.1.1] - 2026-12-03
 
@@ -66,6 +74,7 @@ First pre-release of the glaux reference implementation. **Unaudited; runs in th
 - Specific device compatibility, runtime ERC-4337 bundler acceptance of P-256 validation, and end-to-end ERC-6492 checks are not yet verified.
 - Formal post-quantum proofs and quorum-independence proof obligations for correlated or third-party keys remain declared work in [docs/milestones.md](docs/milestones.md).
 
-[Unreleased]: https://github.com/bernalli/glaux/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/bernalli/glaux/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/bernalli/glaux/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/bernalli/glaux/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/bernalli/glaux/releases/tag/v0.1.0
