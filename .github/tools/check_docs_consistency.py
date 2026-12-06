@@ -61,7 +61,8 @@ SPEC_REF_RE = re.compile(r"§\d+(?:\.\d+)?(?:-bis)?")
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.*)$")
 CHANGELOG_VERSION_RE = re.compile(r"^##\s+\[(\d+\.\d+\.\d+)\]")
 STATUS_PHRASE_VERSION_RE = re.compile(
-    r"(?:Release\s+`?v(\d+\.\d+\.\d+)`?\s+runs\s+in\s+the\s+local\s+test\s+bench\s+only"
+    r"(?:Release\s+`?v(\d+\.\d+\.\d+)`?(?:\s*\([^)]*\))?"
+    r"\s+(?:is\s+unaudited\s+and\s+)?runs\s+in\s+the\s+local\s+test\s+bench\s+only"
     r"|at\s+release\s+`?v(\d+\.\d+\.\d+)`?"
     r"|glaux\s+`?v(\d+\.\d+\.\d+)`?\s+is\s+an\s+\*\*unaudited"
     r"|`?v(\d+\.\d+\.\d+)`?,\s+local\s+test\s+bench\s+only)",

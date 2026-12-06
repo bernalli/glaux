@@ -415,6 +415,26 @@ class DocsConsistencyGateTests(unittest.TestCase):
             findings = [f for f in gate.check_repo(root) if f.path == "docs/comparison.md"]
             self.assertTrue(any(f.code == "STATUS_VERSION_DRIFT" and "v0.1.1" in f.message for f in findings))
 
+            for rel, line in (
+                (
+                    "docs/overview.md",
+                    "Release `v0.1.1` (identical `src/` bytecode to `v0.1.0`) runs in the local test bench only.",
+                ),
+                (
+                    "docs/client-guidance.md",
+                    "Release `v0.1.1` (identical `src/` bytecode to `v0.1.0`) is unaudited and "
+                    "runs in the local test bench only.",
+                ),
+            ):
+                with self.subTest(rel=rel):
+                    page = root / rel
+                    page.write_text(page.read_text(encoding="utf-8") + "\n" + line + "\n", encoding="utf-8")
+                    findings = [f for f in gate.check_repo(root) if f.path == rel]
+                    self.assertTrue(
+                        any(f.code == "STATUS_VERSION_DRIFT" and "v0.1.1" in f.message for f in findings),
+                        f"expected STATUS_VERSION_DRIFT for {rel}",
+                    )
+
     def test_live_repository_passes_docs_consistency_gate(self) -> None:
         findings = gate.check_repo(REPO_ROOT)
         self.assertEqual(findings, [], "\n".join(f.format() for f in findings))
