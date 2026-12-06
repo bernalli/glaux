@@ -2,7 +2,7 @@
 
 This page tracks what is specified, what has been exercised in the local test bench, and which real-world demonstrations and measurements are still required before claiming production readiness.
 
-> **Status:** glaux is an unaudited reference implementation. Release `v0.1.1` (identical `src/` bytecode to `v0.1.0`) runs in the local test bench only (`COLD_HASH`/`CHECKS_HASH` bind local test-world addresses; `codehash.lock` records `canonical: false`); do not use it to hold real funds. A green CI check on the local test bench is not proof of real-device compatibility, independent recovery, or mainnet security.
+> **Status:** glaux is an unaudited reference implementation. Release `v0.1.2` (identical `src/` bytecode to `v0.1.0`) runs in the local test bench only (`COLD_HASH`/`CHECKS_HASH` bind local test-world addresses; `codehash.lock` records `canonical: false`); do not use it to hold real funds. A green CI check on the local test bench is not proof of real-device compatibility, independent recovery, or mainnet security.
 
 ## Evidence levels
 
@@ -15,9 +15,9 @@ This page tracks what is specified, what has been exercised in the local test be
 
 ## Verification matrix
 
-Every acceptance item below states a core protocol or ownership claim, the test required to prove it, and its status at `v0.1.1`. Failed or partial configurations will be recorded openly alongside passing ones.
+Every acceptance item below states a core protocol or ownership claim, the test required to prove it, and its status at `v0.1.2`. Failed or partial configurations will be recorded openly alongside passing ones.
 
-| ID | Claim to establish | Required test protocol and preconditions | Status at `v0.1.1` |
+| ID | Claim to establish | Required test protocol and preconditions | Status at `v0.1.2` |
 |---|---|---|---|
 | `E1` | Daily mobile convenience and real prompts | Enroll a device-bound P-256 key and a synchronized passkey; record actual OS prompts, confirmation counts, supported OS versions, and observed failure modes. | Open (unverified on real devices) |
 | `E2` | Reversible dependency (`A+B` to `C+D` exit) | Create a 4-key account, spend with `A+B`, lose access to `A`, `B`, and the original app, recover with `C+D` in a separately written client, execute two sequential `REPLACE` transitions, and spend from the same address. | Independent local CLI prototype (`scripts/recovery/`, zero oracle imports) exercised on two local Anvil instances; real-device and multi-testnet exit pending ([Issue #5](https://github.com/bernalli/glaux/issues/5)) |

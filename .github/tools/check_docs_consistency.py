@@ -60,12 +60,17 @@ LINK_RE = re.compile(r"(?<!!)\[[^\]]+\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
 SPEC_REF_RE = re.compile(r"§\d+(?:\.\d+)?(?:-bis)?")
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.*)$")
 CHANGELOG_VERSION_RE = re.compile(r"^##\s+\[(\d+\.\d+\.\d+)\]")
-STALE_STATUS_PHRASE_RE = re.compile(
-    r"(?:Release\s+`?v0\.1\.0`?\s+runs\s+in\s+the\s+local\s+test\s+bench\s+only"
-    r"|at\s+release\s+`?v0\.1\.0`?"
-    r"|glaux\s+`?v0\.1\.0`?\s+is\s+an\s+\*\*unaudited)",
+STATUS_PHRASE_VERSION_RE = re.compile(
+    r"(?:Release\s+`?v(\d+\.\d+\.\d+)`?(?:\s*\([^)]*\))?"
+    r"\s+(?:is\s+unaudited\s+and\s+)?runs\s+in\s+the\s+local\s+test\s+bench\s+only"
+    r"|at\s+release\s+`?v(\d+\.\d+\.\d+)`?"
+    r"|glaux\s+`?v(\d+\.\d+\.\d+)`?\s+is\s+an\s+\*\*unaudited"
+    r"|`?v(\d+\.\d+\.\d+)`?,\s+local\s+test\s+bench\s+only)",
     re.IGNORECASE,
 )
+AUTHOR_VOICE_RE = re.compile(r"\b(?:we|our|ours|ourselves)\b", re.IGNORECASE)
+URL_RE = re.compile(r"https?://\S+")
+MARKDOWN_LINK_TEXT_RE = re.compile(r"\[([^\]]*)\]\([^)]*\)")
 
 README_REQUIRED_TOKENS: tuple[str, ...] = (
     "COLD_HASH",
@@ -264,19 +269,20 @@ def _check_status_blocks(
                     )
                 break
 
-    if latest_version != "0.1.0":
-        for rel in STATUS_DOCS:
-            path = repo_root / rel
-            if not path.is_file():
-                continue
-            for idx, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
-                if STALE_STATUS_PHRASE_RE.search(line):
+    for rel in STATUS_DOCS:
+        path = repo_root / rel
+        if not path.is_file():
+            continue
+        for idx, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+            for match in STATUS_PHRASE_VERSION_RE.finditer(line):
+                found_version = next(group for group in match.groups() if group is not None)
+                if found_version != latest_version:
                     findings.append(
                         Finding(
                             "STATUS_VERSION_DRIFT",
                             rel,
                             idx,
-                            f"stale v0.1.0 status statement found (expected {version_tag})",
+                            f"stale v{found_version} status statement found (expected {version_tag})",
                         ),
                     )
 
@@ -541,6 +547,28 @@ def _check_factual_regressions(repo_root: Path) -> list[Finding]:
     return findings
 
 
+def _check_author_voice(repo_root: Path, md_files: list[Path]) -> list[Finding]:
+    """Enforce impersonal third-person voice across public markdown prose."""
+    findings: list[Finding] = []
+    for path in md_files:
+        rel = path.relative_to(repo_root).as_posix()
+        lines = path.read_text(encoding="utf-8").splitlines()
+        for line_no, raw_line in _strip_fences(lines):
+            clean = _strip_inline_code(raw_line)
+            clean = MARKDOWN_LINK_TEXT_RE.sub(r"\1", clean)
+            clean = URL_RE.sub(" ", clean)
+            for match in AUTHOR_VOICE_RE.finditer(clean):
+                findings.append(
+                    Finding(
+                        "AUTHOR_VOICE",
+                        rel,
+                        line_no,
+                        f"first-person plural voice '{match.group(0)}' violates impersonal documentation style",
+                    ),
+                )
+    return findings
+
+
 def check_repo(repo_root: Path) -> list[Finding]:
     """Run all documentation consistency checks on repo_root."""
     root = repo_root.resolve()
@@ -553,6 +581,7 @@ def check_repo(repo_root: Path) -> list[Finding]:
     findings.extend(_check_glossary(root))
     findings.extend(_check_links_and_spec_refs(root, md_files))
     findings.extend(_check_leaks(root, md_files))
+    findings.extend(_check_author_voice(root, md_files))
     findings.extend(_check_factual_regressions(root))
     return findings
 

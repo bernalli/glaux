@@ -2,7 +2,7 @@
 
 This page records live two-chain local Anvil comparative measurements for four pinned smart-account stacks executing two untouched-network recovery scenarios: three-key sequential key retirement and four-key simultaneous loss of two initial keys ([comparison](comparison.md#common-untouched-network-recovery-scenario), [evidence](evidence.md)).
 
-> **Status:** glaux is an unaudited reference implementation. Release `v0.1.1` (identical `src/` bytecode to `v0.1.0`) runs in the local test bench only (`COLD_HASH`/`CHECKS_HASH` bind local test-world addresses; `codehash.lock` records `canonical: false`); do not use it to hold real funds. These measurements run on local Anvil chains and do not include live rollup L1 data fees, public-network inclusion tests, passkey/hardware comparators, or third-party Safe cross-chain modules.
+> **Status:** glaux is an unaudited reference implementation. Release `v0.1.2` (identical `src/` bytecode to `v0.1.0`) runs in the local test bench only (`COLD_HASH`/`CHECKS_HASH` bind local test-world addresses; `codehash.lock` records `canonical: false`); do not use it to hold real funds. These measurements run on local Anvil chains and do not include live rollup L1 data fees, public-network inclusion tests, passkey/hardware comparators, or third-party Safe cross-chain modules.
 
 ## Pinned configurations and out-of-tree build boundary
 

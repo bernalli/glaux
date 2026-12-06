@@ -238,7 +238,7 @@ A non-secret, versioned public record (protocol version, deployment manifest ref
 
 ### Reference implementation
 
-Code published to show and test the design; unaudited, running in the local test bench only at `v0.1.1` (`v0.1.0` bytecode) and not for real funds.
+Code published to show and test the design; unaudited, running in the local test bench only at `v0.1.2` (`v0.1.0` bytecode) and not for real funds.
 
 ### Relayer
 

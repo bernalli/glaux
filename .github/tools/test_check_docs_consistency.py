@@ -349,6 +349,92 @@ class DocsConsistencyGateTests(unittest.TestCase):
                 {"STATUS_VERSION_DRIFT", "STATUS_BENCH_DISCLOSURE"},
             )
 
+    def test_rejects_first_person_plural_author_voice_in_prose(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_clean_fixture(root)
+            for phrase in (
+                "We designed glaux.",
+                "To our knowledge, no other account.",
+                "The choice is ours.",
+                "We do this ourselves.",
+            ):
+                with self.subTest(phrase=phrase):
+                    page = root / "docs/whitepaper.md"
+                    base = (
+                        "# Whitepaper\n\n"
+                        "Release `v0.1.1` runs in the local test bench only (`COLD_HASH`/`CHECKS_HASH`); "
+                        "do not use real funds.\n"
+                    )
+                    page.write_text(base + "\n" + phrase + "\n", encoding="utf-8")
+                    codes = {f.code for f in gate.check_repo(root) if f.path == "docs/whitepaper.md"}
+                    self.assertIn("AUTHOR_VOICE", codes)
+
+    def test_allows_author_voice_tokens_inside_code_and_urls(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_clean_fixture(root)
+            page = root / "docs/whitepaper.md"
+            page.write_text(
+                page.read_text(encoding="utf-8")
+                + "\nInline `we` and `our` are allowed, as is [guide](https://example.com/our-we-page) "
+                + "and https://example.com/ourselves.\n\n```text\nWe and our inside a code fence.\n```\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(gate.check_repo(root), [])
+
+    def test_rejects_stale_prior_release_phrase_dynamically(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_clean_fixture(root)
+            (root / "CHANGELOG.md").write_text(
+                "# Changelog\n\n## [0.1.2] - 2026-12-06\n\nRelease notes.\n",
+                encoding="utf-8",
+            )
+            for rel in gate.STATUS_DOCS:
+                p = root / rel
+                p.write_text(p.read_text(encoding="utf-8").replace("v0.1.1", "v0.1.2"), encoding="utf-8")
+            glossary = root / "docs/glossary.md"
+            glossary.write_text(glossary.read_text(encoding="utf-8").replace("v0.1.1", "v0.1.2"), encoding="utf-8")
+            self.assertEqual(gate.check_repo(root), [])
+
+            faq = root / "docs/faq.md"
+            faq.write_text(
+                faq.read_text(encoding="utf-8") + "\nRelease `v0.1.1` runs in the local test bench only.\n",
+                encoding="utf-8",
+            )
+            findings = [f for f in gate.check_repo(root) if f.path == "docs/faq.md"]
+            self.assertTrue(any(f.code == "STATUS_VERSION_DRIFT" and "v0.1.1" in f.message for f in findings))
+
+            comparison = root / "docs/comparison.md"
+            comparison.write_text(
+                comparison.read_text(encoding="utf-8")
+                + "\n| **glaux** | Unaudited reference implementation (`v0.1.1`, local test bench only) |\n",
+                encoding="utf-8",
+            )
+            findings = [f for f in gate.check_repo(root) if f.path == "docs/comparison.md"]
+            self.assertTrue(any(f.code == "STATUS_VERSION_DRIFT" and "v0.1.1" in f.message for f in findings))
+
+            for rel, line in (
+                (
+                    "docs/overview.md",
+                    "Release `v0.1.1` (identical `src/` bytecode to `v0.1.0`) runs in the local test bench only.",
+                ),
+                (
+                    "docs/client-guidance.md",
+                    "Release `v0.1.1` (identical `src/` bytecode to `v0.1.0`) is unaudited and "
+                    "runs in the local test bench only.",
+                ),
+            ):
+                with self.subTest(rel=rel):
+                    page = root / rel
+                    page.write_text(page.read_text(encoding="utf-8") + "\n" + line + "\n", encoding="utf-8")
+                    findings = [f for f in gate.check_repo(root) if f.path == rel]
+                    self.assertTrue(
+                        any(f.code == "STATUS_VERSION_DRIFT" and "v0.1.1" in f.message for f in findings),
+                        f"expected STATUS_VERSION_DRIFT for {rel}",
+                    )
+
     def test_live_repository_passes_docs_consistency_gate(self) -> None:
         findings = gate.check_repo(REPO_ROOT)
         self.assertEqual(findings, [], "\n".join(f.format() for f in findings))

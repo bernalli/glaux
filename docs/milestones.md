@@ -1,10 +1,10 @@
 # Milestones and Public Roadmap
 
-This page describes what glaux delivers at `v0.1.1` (sharing the unchanged `v0.1.0` contract tree), lists every temporary gap that remains after the release, and states what must close before mainnet use. Unfinished items are declared work, not promises or dates. Acceptance criteria for each claim live in [docs/evidence.md](evidence.md).
+This page describes what glaux delivers at `v0.1.2` (sharing the unchanged `v0.1.0` contract tree), lists every temporary gap that remains after the release, and states what must close before mainnet use. Unfinished items are declared work, not promises or dates. Acceptance criteria for each claim live in [docs/evidence.md](evidence.md).
 
 ## Status
 
-**Unaudited reference implementation. Release `v0.1.1` (sharing the unchanged `v0.1.0` contract tree) runs in the local test bench only (`COLD_HASH`/`CHECKS_HASH` bind local test-world addresses); do not use it to hold real funds.** No external audit has been performed, no canonical deployment or published salts exist, no network is qualified yet, and no bug bounty exists. An external security audit and a public demonstration across several test networks are planned, seeking funding, with no dates.
+**Unaudited reference implementation. Release `v0.1.2` (sharing the unchanged `v0.1.0` contract tree) runs in the local test bench only (`COLD_HASH`/`CHECKS_HASH` bind local test-world addresses); do not use it to hold real funds.** No external audit has been performed, no canonical deployment or published salts exist, no network is qualified yet, and no bug bounty exists. An external security audit and a public demonstration across several test networks are planned, seeking funding, with no dates.
 
 ## What v0.1.0 delivers
 
@@ -63,7 +63,7 @@ Every temporary gap outside `v0.1.0` is tracked in the table below.
 
 ## Before any mainnet use
 
-Release `v0.1.1` (identical `src/` bytecode to `v0.1.0`) runs in the local test bench only (`COLD_HASH`/`CHECKS_HASH` bind local test-world addresses). No mainnet use of real funds is permitted until all pre-mainnet items in [Open items after v0.1.0](#open-items-after-v010) and [evidence](evidence.md) are closed:
+Release `v0.1.2` (identical `src/` bytecode to `v0.1.0`) runs in the local test bench only (`COLD_HASH`/`CHECKS_HASH` bind local test-world addresses). No mainnet use of real funds is permitted until all pre-mainnet items in [Open items after v0.1.0](#open-items-after-v010) and [evidence](evidence.md) are closed:
 
 1. Residual quorum assurance for correlated or third-party keys.
 2. Remaining fault injection, mutation testing, and long fuzzing campaigns recorded per commit.

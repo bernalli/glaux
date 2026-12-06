@@ -1,11 +1,12 @@
 # Security Policy
 
-**glaux is an unaudited reference implementation. Release `v0.1.1` (sharing the identical `v0.1.0` contract tree) runs in the local test bench only (`COLD_HASH` / `CHECKS_HASH` constructor literals bind local test-world addresses, and no canonical deployment salts or manifests ship yet); do not deploy with real funds.**
+**glaux is an unaudited reference implementation. Release `v0.1.2` (sharing the identical `v0.1.0` contract tree) runs in the local test bench only (`COLD_HASH` / `CHECKS_HASH` constructor literals bind local test-world addresses, and no canonical deployment salts or manifests ship yet); do not deploy with real funds.**
 
 ## Supported versions
 
 | Version | Status | Supported for security reports |
 |---|---|---|
+| `v0.1.2` | Unaudited reference implementation, local test bench only (recovery tooling, `E8`/`E9` evidence, doc & CI gates over `v0.1.0` bytecode) | Yes |
 | `v0.1.1` | Unaudited reference implementation, local test bench only (doc & CI errata over `v0.1.0`) | Yes |
 | `v0.1.0` | Unaudited reference implementation, local test bench only | Yes |
 | Earlier snapshots or branches | Pre-release development | No |
