@@ -1573,16 +1573,24 @@ abstract contract PqbReader is GlauxTestBase {
         if (st & ANCHORED == 0 || st & LOCK != 0 || st & (MODE_PQ | UPGRADED) == 0) {
             return ("NoModule", errorOf("NoModule"));
         }
+        if (!_admissible(before, w)) return ("NoModule", errorOf("NoModule"));
+        return ("success", data);
+    }
+
+    /// @dev Spec §5.10: the module slot names an admissible module when it is non-zero, holds code and its code
+    /// hash equals the stored hash. The only admissible module of the corpus is the echo, which returns its
+    /// calldata; a delegation to any other one is outside the corpus domain.
+    function _admissible(bytes32[5] memory before, PqbWorld memory w) private pure returns (bool) {
         address module = address(uint160(uint256(before[2])));
         bytes32 codeHash;
-        if (module == address(0)) return ("NoModule", errorOf("NoModule"));
+        if (module == address(0)) return false;
         if (module == w.echoModule) codeHash = keccak256(ECHO_RUNTIME);
         else if (isInfrastructure(module)) codeHash = _modelHash(module);
         else if (module == w.account) codeHash = keccak256(cloneRuntime(IMPL_ADDR));
-        else return ("NoModule", errorOf("NoModule"));
-        if (before[3] != codeHash) return ("NoModule", errorOf("NoModule"));
+        else return false;
+        if (before[3] != codeHash) return false;
         _req(module == w.echoModule, "world.module: delegation outside the corpus domain");
-        return ("success", data);
+        return true;
     }
 
     function _wireCalls(bytes memory data) internal pure returns (Settle memory x) {
@@ -2719,6 +2727,29 @@ abstract contract PqbReader is GlauxTestBase {
         return abi.encode(sel);
     }
 
+    /// @dev isValidSignature (spec §7.3). With MODE_PQ or UPGRADED on, the core verifies no curve signature: an
+    /// upgraded account, and an anchored one after MIGRA, LOCK included, forwards to its admissible module, which
+    /// in the corpus returns the calldata; without one, or unanchored, the answer is 0xffffffff (spec §6.5).
+    function _replayMessage(bytes memory wire, bytes memory body, PqbWorld memory w, Replay memory r) private view {
+        _abiTuple(body, 0, "wb");
+        (bytes32 message, bytes memory sig) = abi.decode(body, (bytes32, bytes));
+        _canonical(body, abi.encode(message, sig));
+        uint256 st = uint256(r.slots[0]);
+        if (st & (MODE_PQ | UPGRADED) != 0) {
+            bool forwarded = st & (UPGRADED | ANCHORED) != 0 && _admissible(r.slots, w);
+            r.ret = forwarded ? wire : abi.encode(bytes4(0xffffffff));
+            return;
+        }
+        try this.messageVote(sig, message, w, r) {
+            r.ret = abi.encode(SEL_IS_VALID_SIGNATURE);
+        } catch (bytes memory err) {
+            if (bytes4(err) != ReplayFailure.selector) {
+                assembly ("memory-safe") { revert(add(err, 32), mload(err)) }
+            }
+            r.ret = abi.encode(bytes4(0xffffffff));
+        }
+    }
+
     function _replayAbi(bytes memory wire, PqbWorld memory w, Replay memory r, uint256 value) private view {
         bytes4 sel = bytes4(wire);
         bool hook =
@@ -2751,17 +2782,7 @@ abstract contract PqbReader is GlauxTestBase {
             // The sender is distinct from the entry point in every declared world.
             r.ret = abi.encode(uint256(1));
         } else if (sel == SEL_IS_VALID_SIGNATURE) {
-            _abiTuple(body, 0, "wb");
-            (bytes32 message, bytes memory sig) = abi.decode(body, (bytes32, bytes));
-            _canonical(body, abi.encode(message, sig));
-            try this.messageVote(sig, message, w, r) {
-                r.ret = abi.encode(SEL_IS_VALID_SIGNATURE);
-            } catch (bytes memory err) {
-                if (bytes4(err) != ReplayFailure.selector) {
-                    assembly ("memory-safe") { revert(add(err, 32), mload(err)) }
-                }
-                r.ret = abi.encode(bytes4(0xffffffff));
-            }
+            _replayMessage(wire, body, w, r);
         } else if (sel == SEL_DECODE_VALIDATION) {
             _abiTuple(body, 0, "ubbw");
             ValidationInput memory v;

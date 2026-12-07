@@ -21,6 +21,12 @@ the plan in the frame of the account. The wrappers `validateUserOp` and
 `isValidSignature` call the account itself (`decodeValidation`, `SEL_INIT`): those
 self-calls are frames of their own (account to account, depth + 1), so their rows run
 in `validate_call` and `erc1271_call` with the call engine.
+
+After MIGRA the ERC-4337 and ERC-1271 ports are served by the admissible module only
+(spec §6.5): `SEL_EXEC4337` and `validateUserOp` from the EntryPoint on an anchored
+account with LOCK clear, `isValidSignature` on an anchored account, LOCK included. The
+core then issues no self-call and reads no body; without an admissible module the
+answers are NoModule, 1 and 0xffffffff.
 """
 
 from __future__ import annotations
@@ -133,7 +139,11 @@ class EntryPlan:
 
 @dataclass(frozen=True)
 class ValidatePlan:
-    """VALIDATE steps 1-2: `result` is the early validation data, or None when steps 3-8 run."""
+    """VALIDATE steps 1-2: `result` is the early validation data, or None when steps 3-8 run.
+
+    `forward` is the delegation to the admissible module that serves the entry in place of the core: its raw
+    result is the frame output, and `result` is the answer when no admissible module is installed.
+    """
 
     result: int | None
     signature: bytes
@@ -141,14 +151,21 @@ class ValidatePlan:
     op_hash: bytes
     missing: int
     st: int
+    forward: Delegate | None = None
 
 
 @dataclass(frozen=True)
 class MessagePlan:
-    """EIP-1271 inputs: the message hash and the signature passed to `decodeValidation` mode 2."""
+    """EIP-1271 inputs: the message hash and the signature passed to `decodeValidation` mode 2.
+
+    `closed` marks a state in which the core never verifies a curve signature (`MODE_PQ` or `UPGRADED`): the
+    answer is then the raw result of `forward`, the delegation to the admissible module, or 0xffffffff without one.
+    """
 
     hash_value: bytes
     signature: bytes
+    closed: bool = False
+    forward: Delegate | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -577,12 +594,24 @@ def check_publish(
 def check_exec4337(
     world: WorldState, ctx: WorldContext, account: bytes, calldata: bytes, value: int, sender: bytes
 ) -> Plan:
-    """EXEC4337 (`SEL_EXEC4337`): calls without LOCK, the state is never rewritten after them."""
+    """EXEC4337 (`SEL_EXEC4337`): calls without LOCK, the state is never rewritten after them.
+
+    An upgraded account selects its module before any other step. After MIGRA the port is served by the
+    admissible module only, for the EntryPoint, on an anchored account with LOCK clear (spec §6.5): the sender,
+    ANCHORED and LOCK guards answer BadState before the module is examined, and NoModule follows without an
+    admissible module. The core never reads the body in `MODE_PQ`.
+    """
+    st = _sload(world, account, consts.STATE_SLOT)
+    if st & consts.UPGRADED:
+        return Plan((_module_delegate(world, account),))
     if sender != consts.ENTRYPOINT:
         raise fail(ErrorCode.BAD_STATE, "EXEC4337 1: sender")
-    st = _sload(world, account, consts.STATE_SLOT)
-    if not st & consts.ANCHORED or st & _GUARD_FLAGS:
-        raise fail(ErrorCode.BAD_STATE, "EXEC4337 2")
+    if not st & consts.ANCHORED:
+        raise fail(ErrorCode.BAD_STATE, "EXEC4337 2: not anchored")
+    if st & consts.LOCK:
+        raise fail(ErrorCode.BAD_STATE, "EXEC4337 2: LOCK")
+    if st & consts.MODE_PQ:
+        return Plan((_module_delegate(world, account),))
     reader = _reader(calldata)
     body = _read_execute4337(reader)
     _require_end(reader)
@@ -699,19 +728,32 @@ def _decoded_words(output: bytes) -> tuple[int, int, int]:
 def check_validate(
     world: WorldState, ctx: WorldContext, account: bytes, calldata: bytes, value: int, sender: bytes
 ) -> ValidatePlan:
-    """VALIDATE steps 1-2 (`validateUserOp`): the early result 1 for a foreign caller or a forbidden state."""
+    """VALIDATE steps 1-2 (`validateUserOp`): the early result 1 for a foreign caller or a forbidden state.
+
+    An upgraded account forwards to its admissible module before the sender is examined. After MIGRA the
+    EntryPoint reaches the admissible module on an anchored account with LOCK clear; in every other closed state,
+    and without an admissible module, the answer is 1 and no prefund is paid.
+    """
     raw_op, op_hash, missing = abi_args(calldata, (consts.PACKED_USER_OPERATION, "bytes32", "uint256"))
     call_data, signature = raw_op[3], raw_op[8]
     st = _sload(world, account, consts.STATE_SLOT)
-    early = None
-    if sender != consts.ENTRYPOINT or st & _GUARD_FLAGS:
+    early, forward = None, None
+    if st & consts.UPGRADED:
+        early, forward = VALIDATION_FAILED, _admissible_delegate(world, account)
+    elif sender != consts.ENTRYPOINT:
         early = VALIDATION_FAILED
-    return ValidatePlan(early, signature, call_data, op_hash, missing, st)
+    elif st & (consts.LOCK | consts.MODE_PQ):
+        early = VALIDATION_FAILED
+        if st & (consts.LOCK | consts.ANCHORED) == consts.ANCHORED:
+            forward = _admissible_delegate(world, account)
+    return ValidatePlan(early, signature, call_data, op_hash, missing, st, forward)
 
 
 def validate_call(ex: Execution, ctx: CallContext) -> bytes:
     """VALIDATE steps 3-8: split, optional birth, verification, prefund outside the self-calls."""
     plan = check_validate(ex.state, ex.ctx, ctx.address, ctx.data, ctx.value, ctx.sender)
+    if plan.forward is not None:
+        return execute_plan(ex, ctx, Plan((plan.forward,)))
     if plan.result is not None:
         return word(plan.result)
     account, signature = ctx.address, plan.signature
@@ -740,14 +782,29 @@ def validate_call(ex: Execution, ctx: CallContext) -> bytes:
 def check_1271(
     world: WorldState, ctx: WorldContext, account: bytes, calldata: bytes, value: int, sender: bytes
 ) -> MessagePlan:
-    """EIP-1271 inputs (`isValidSignature`); the verdict is `decodeValidation` mode 2 in a self-STATICCALL."""
+    """EIP-1271 inputs (`isValidSignature`); the verdict is `decodeValidation` mode 2 in a self-STATICCALL.
+
+    In `MODE_PQ` or `UPGRADED` the core issues no self-call: an upgraded account, and an anchored account after
+    MIGRA (LOCK included), forwards to its admissible module; otherwise the answer is 0xffffffff.
+    """
     hash_value, signature = abi_args(calldata, ("bytes32", "bytes"))
-    return MessagePlan(hash_value, signature)
+    st = _sload(world, account, consts.STATE_SLOT)
+    if not st & (consts.MODE_PQ | consts.UPGRADED):
+        return MessagePlan(hash_value, signature)
+    forward = _admissible_delegate(world, account) if st & (consts.UPGRADED | consts.ANCHORED) else None
+    return MessagePlan(hash_value, signature, True, forward)
 
 
 def erc1271_call(ex: Execution, ctx: CallContext) -> bytes:
-    """EIP-1271: the magic value when the self-call succeeds with `a == 1`, otherwise 0xffffffff; never a revert."""
+    """EIP-1271: the magic value when the self-call succeeds with `a == 1`, otherwise 0xffffffff.
+
+    The core path never reverts; a forwarded call returns or reverts with the raw result of the module.
+    """
     plan = check_1271(ex.state, ex.ctx, ctx.address, ctx.data, ctx.value, ctx.sender)
+    if plan.forward is not None:
+        return execute_plan(ex, ctx, Plan((plan.forward,)))
+    if plan.closed:
+        return abi_encode(["bytes4"], [ERC1271_FAIL])
     data = decode_input(MODE_MESSAGE, b"", plan.signature, plan.hash_value)
     outcome = ex.call("STATICCALL", ctx.address, ctx.address, 0, data)
     magic = outcome.success and _decoded_words(outcome.output)[0] == 1
@@ -831,6 +888,16 @@ def _module_delegate(
     if entry.code_hash != expected_hash:
         raise fail(ErrorCode.NO_MODULE)
     return Delegate(module, calldata)
+
+
+def _admissible_delegate(world: WorldState, account: bytes) -> Delegate | None:
+    """The delegation to the installed module, or None when no admissible module is installed."""
+    try:
+        return _module_delegate(world, account)
+    except GlauxError as exc:
+        if exc.code != ErrorCode.NO_MODULE:
+            raise
+        return None
 
 
 def _upgrade_authority(world: WorldState, account: bytes, st: int, body: bytes) -> tuple[bytes, bytes]:

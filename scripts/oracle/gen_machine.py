@@ -1333,7 +1333,8 @@ def row_exec4337() -> list[Group]:
     g.value_of(9, "success")
     g.sender_of(ORIGIN, "BadState", "n1-sender")
     g.storage(account, STATE, st | consts.LOCK, "BadState", "n2-lock")
-    g.storage(account, STATE, st | consts.MODE_PQ, "BadState", "n2-mode-pq")
+    # After MIGRA the port selects the module; this world installs none.
+    g.storage(account, STATE, st | consts.MODE_PQ, "NoModule", "n2-mode-pq")
     g.storage(account, STATE, 0, "BadState", "n2-not-anchored")
     g.calldata("n3-truncated", data[:-1], "BadEncoding")
     g.calldata("n4-update-nonce", put(data, 4 + W, b"\x00\x01"), "BadConfig")
@@ -2332,11 +2333,12 @@ def seq_pq() -> list[Run]:
     _require(rejected.returndata == VALIDATION_FAILED.to_bytes(W, "big"), "s-11: validateUserOp after MIGRA")
     rejected = run11.step("A", m_account, m_1271, "success")
     _require(rejected.returndata == abi_encode(["bytes4"], [b"\xff\xff\xff\xff"]), "s-11: 1271 after MIGRA")
+    # The migration installed no module: the execution port selects it and finds none.
     run11.step(
         "A",
         m_account,
         exec4337(m, consts.ANCHORED),
-        "BadState",
+        "NoModule",
         sender=EP,
     )
     run11.step(

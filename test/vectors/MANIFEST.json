@@ -430,7 +430,7 @@
     },
     {
       "path": "machine/machine-tx-10.json",
-      "sha256": "0xefb30bdae40c74c4fa629f25f70e7af23c01016706663884d8f952151a26027e",
+      "sha256": "0x4f346c269e2fec3f1b30f8e28ca8a63c7382ffb893848363e6fb9d8c47c1aade",
       "seed": "0x8fd1e4b33e19dbe9",
       "op": "machine.tx",
       "count": "0x1d"
@@ -444,7 +444,7 @@
     },
     {
       "path": "machine/machine-tx-2.json",
-      "sha256": "0xaefb0bf3a4d424f103e9c56a71410c2c29ade4de24002588c754f06f2c6676af",
+      "sha256": "0x79cd6f4b9227946223d6739652b5e971b66f3202e198d872f4fce1e292e75f6e",
       "seed": "0x8fd1e4b33e19dbe9",
       "op": "machine.tx",
       "count": "0x3e"

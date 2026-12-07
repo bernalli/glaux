@@ -18581,8 +18581,8 @@
       },
       "expected": {
         "status": "revert",
-        "returndata": "0x8523b62a",
-        "error": "BadState",
+        "returndata": "0xf9505712",
+        "error": "NoModule",
         "post": {
           "components": {
             "impl": "0x000000000000000000000000000000000000a001",
@@ -18726,7 +18726,7 @@
             "value": "0x0",
             "input": "0x6249eb4ff4bb328876fc357d2547400fbf03632df062d2a02ce4ba37b397c7e226c77b39000001000000000000000000000000000000000000b00301060001d4c0000000",
             "status": "revert",
-            "output": "0x8523b62a",
+            "output": "0xf9505712",
             "unmodelledInputWords": []
           }
         ],
