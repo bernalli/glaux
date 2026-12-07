@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final
 
-from . import codec, crypto
+from . import codec, crypto, signatures
 
 DESCRIPTOR_SCHEMA: Final = "glaux.recovery-descriptor.v1"
 _LOWER_HEX_RE: Final = re.compile(r"0x[0-9a-f]*")
@@ -372,7 +372,110 @@ def validate_deployment(deployment: DeploymentRef) -> None:
         raise DescriptorError("deployment.init_hash disagrees with deployment.implementation")
 
 
-def _validate_birth(descriptor: RecoveryDescriptor) -> DerivedAccountState:
+def _require_curve_sig(
+    account: bytes,
+    kind: int,
+    key: bytes,
+    wrapped_digest: bytes,
+    struct_hash: bytes,
+    sig: codec.CurveSig,
+    label: str,
+) -> None:
+    """Reject `sig` unless `key` signed the EIP-712 struct (kind 4) or the EIP-191 wrapped digest (kinds 1–3)."""
+    signed = struct_hash if kind == crypto.KIND_SECP256K1_EIP712 else wrapped_digest
+    if not signatures.verify_curve_sig(account, kind, key, signed, sig):
+        raise DescriptorError(f"{label} is not a valid kind {kind} signature")
+
+
+def _require_slh_sig(public_key: bytes, digest: bytes, sig: bytes, label: str) -> None:
+    if not signatures.verify_slh_sig(public_key, digest, sig):
+        raise DescriptorError(f"{label} is not a valid SLH-DSA signature")
+
+
+def _verify_birth_signatures(account: bytes, segment: codec.BirthSegment) -> None:
+    """Check the `GlauxBirth` proof of every seat and the `GlauxBirthPq` proof of every reserve key (§5.8)."""
+    opening = segment.opening
+    for idx, proof in enumerate(segment.curve_proofs):
+        struct_hash, digest = crypto.birth_digest(account, opening.c, idx, opening.slot_hashes[idx])
+        _require_curve_sig(
+            account, proof.kind, proof.key, digest, struct_hash, proof.sig, f"birth proof of classical slot {idx}"
+        )
+    for pq_proof in segment.pq_proofs:
+        pq_digest = crypto.birth_pq_digest(account, opening.c, pq_proof.index, opening.key_ids[pq_proof.index])
+        _require_slh_sig(pq_proof.pk, pq_digest, pq_proof.sig, f"birth proof of PQ key {pq_proof.index}")
+
+
+def _verify_update_signatures(
+    state: DerivedAccountState,
+    block: codec.UpdateBlock,
+    update_nonce: int,
+    new_pq_epoch: int,
+    new_pq_root: bytes,
+) -> None:
+    """Check both votes of an update block, then its candidate possession proof or its reserve proofs (§6.3).
+
+    `state` is the configuration the block opens. A voter of kinds 1–3 signs the `GlauxVote` of the `GlauxConfig`
+    digest; a kind 4 voter signs the readable `GlauxConfigVote`, or `GlauxReserveConfigVote` for `INIT_RESERVE`.
+    """
+    account = state.account
+    opening = block.opening
+    label = f"update_nonce={update_nonce}"
+    is_reserve = block.op == crypto.OP_INIT_RESERVE
+    if is_reserve:
+        subject = new_pq_root
+    elif block.op == crypto.OP_REMOVE:
+        subject = crypto.ZERO_WORD
+    else:
+        subject = crypto.slot_hash(block.new_kind, block.new_key)
+    op_digest = crypto.config_digest(account, update_nonce, block.op, block.index, subject, block.new_salt)
+
+    voters = (
+        (opening.i0, opening.kind0, opening.key0, block.sig0),
+        (opening.i1, opening.kind1, opening.key1, block.sig1),
+    )
+    for voter_index, kind, key, sig in voters:
+        voter_slot_hash = opening.slot_hashes[voter_index]
+        if is_reserve:
+            vote_struct = crypto.reserve_config_vote_struct_hash(
+                update_nonce,
+                state.pq_root,
+                new_pq_epoch,
+                block.new_key_ids,
+                block.new_salt,
+                voter_index,
+                voter_slot_hash,
+            )
+        else:
+            vote_struct = crypto.config_vote_struct_hash(
+                update_nonce, block.op, block.index, subject, block.new_salt, voter_index, voter_slot_hash
+            )
+        vote = crypto.vote_digest(account, op_digest, voter_index, voter_slot_hash)
+        _require_curve_sig(account, kind, key, vote, vote_struct, sig, f"{label} vote of slot {voter_index}")
+
+    if block.op in (crypto.OP_REPLACE, crypto.OP_ADD):
+        if block.possession_sig is None:
+            raise DescriptorError(f"{label} lacks the possession proof of the incoming key")
+        # The candidate signs the change itself: the operation digest, or `GlauxConfig` as typed data for kind 4.
+        change_struct = crypto.config_struct_hash(update_nonce, block.op, block.index, subject, block.new_salt)
+        _require_curve_sig(
+            account,
+            block.new_kind,
+            block.new_key,
+            op_digest,
+            change_struct,
+            block.possession_sig,
+            f"{label} possession proof of the incoming key",
+        )
+    if is_reserve:
+        for proof in block.reserve_proofs:
+            reserve_digest = crypto.pq_reserve_key_digest(
+                account, op_digest, state.pq_root, new_pq_root, proof.index, block.new_key_ids[proof.index]
+            )
+            proof_label = f"{label} possession proof of PQ key {proof.index}"
+            _require_slh_sig(proof.pk, reserve_digest, proof.sig, proof_label)
+
+
+def _validate_birth(descriptor: RecoveryDescriptor, *, verify_signatures: bool) -> DerivedAccountState:
     validate_deployment(descriptor.deployment)
     expected_account = crypto.create2_address(
         descriptor.birth.commitment,
@@ -414,6 +517,8 @@ def _validate_birth(descriptor: RecoveryDescriptor) -> DerivedAccountState:
             p_b = birth_seg.curve_proofs[second]
             if crypto.same_key_material(p_a.kind, p_a.key, p_b.kind, p_b.key):
                 raise DescriptorError(f"duplicate classical key material in birth slots {first} and {second}")
+    if verify_signatures:
+        _verify_birth_signatures(descriptor.account, birth_seg)
 
     return DerivedAccountState(
         account=descriptor.account,
@@ -428,7 +533,9 @@ def _validate_birth(descriptor: RecoveryDescriptor) -> DerivedAccountState:
     )
 
 
-def _apply_update_record(state: DerivedAccountState, record: UpdateRecord) -> DerivedAccountState:
+def _apply_update_record(
+    state: DerivedAccountState, record: UpdateRecord, *, verify_signatures: bool
+) -> DerivedAccountState:
     try:
         block, consumed = codec.parse_update_block(record.block_bytes, 0)
     except codec.CodecError as exc:
@@ -504,6 +611,9 @@ def _apply_update_record(state: DerivedAccountState, record: UpdateRecord) -> De
         new_key_ids = block.new_key_ids
         new_pq_root = crypto.pq_root(new_pq_epoch, new_key_ids)
 
+    if verify_signatures:
+        _verify_update_signatures(state, block, record.update_nonce, new_pq_epoch, new_pq_root)
+
     new_x = crypto.x_hash(new_pq_root, block.new_salt)
     new_c = crypto.config_commitment(new_n, new_hashes, new_x)
     return DerivedAccountState(
@@ -539,18 +649,26 @@ def _validate_candidate_slot(
             raise DescriptorError(f"update_nonce={update_nonce} duplicate key material against slot {pos}")
 
 
-def validate_descriptor(descriptor: RecoveryDescriptor) -> DerivedAccountState:
+def validate_descriptor(descriptor: RecoveryDescriptor, *, verify_signatures: bool = True) -> DerivedAccountState:
     """Validate deployment, birth, update chain, equivocation freedom, and snapshots by recomputing commitments.
 
-    Curve and SLH-DSA signatures are not verified here: a descriptor that passes may still carry
-    signatures that the account rejects on delivery.
+    With `verify_signatures` (the default) every signature the descriptor carries is also verified offline under
+    the rules of the account: the birth proof of each classical seat and of each reserve key, both votes of each
+    update block, the possession proof of each incoming classical key, and the possession proof of each reserve
+    key an `INIT_RESERVE` adds. An invalid signature raises `DescriptorError`.
+
+    `verify_signatures=False` checks structure and commitments only. A descriptor that passes it may still carry
+    signatures that the account rejects on delivery: it is meant for records whose signatures were verified
+    already, and for commitment-only test material.
     """
     if type(descriptor) is not RecoveryDescriptor:
         raise TypeError(f"expected RecoveryDescriptor, got {type(descriptor).__name__}")
+    if type(verify_signatures) is not bool:
+        raise TypeError(f"verify_signatures must be bool, not {type(verify_signatures).__name__}")
     if descriptor.schema != DESCRIPTOR_SCHEMA:
         raise DescriptorError(f"unsupported schema {descriptor.schema!r}")
 
-    state = _validate_birth(descriptor)
+    state = _validate_birth(descriptor, verify_signatures=verify_signatures)
     history_by_nonce: dict[int, DerivedAccountState] = {0: state}
     seen_updates: list[UpdateRecord] = []
 
@@ -562,7 +680,7 @@ def validate_descriptor(descriptor: RecoveryDescriptor) -> DerivedAccountState:
         if len(set(published_chains)) != len(published_chains):
             raise DescriptorError(f"update_nonce={record.update_nonce} lists the same chain_id twice in published_on")
         seen_updates.append(record)
-        state = _apply_update_record(state, record)
+        state = _apply_update_record(state, record, verify_signatures=verify_signatures)
         history_by_nonce[expected_nonce] = state
 
     seen_chains: set[int] = set()

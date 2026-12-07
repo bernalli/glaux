@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Protocol, runtime_checkable
+from typing import Final, Protocol, runtime_checkable
 
 import eth_abi
 from eth_abi.exceptions import DecodingError
@@ -46,6 +46,14 @@ class MalformedLogError(ChainError):
 
     The log content is chosen by its emitter, so this error is a verdict on that emitter alone. Transport and node
     failures stay plain `ChainError`s.
+    """
+
+
+class MalformedCalldataError(ChainError):
+    """Raised when the calldata of a transaction cannot be parsed as the account operation its selector names.
+
+    The calldata is chosen by the sender of the transaction, so this error is a verdict on the account whose logs
+    that transaction carries, never on the RPC. Transport and node failures stay plain `ChainError`s.
     """
 
 
@@ -548,6 +556,47 @@ def decode_pq_changed_log(log: RpcLog) -> PqChangedEvent:
     )
 
 
+def decode_user_op_event_success(log: RpcLog, expected_sender: bytes) -> bool:
+    """Decode strictly the `success` flag of an EntryPoint v0.7 `UserOperationEvent` log of `expected_sender`.
+
+    The log must come from the EntryPoint, carry the event topic and its three indexed arguments with
+    `expected_sender` as the second, and hold exactly the four static words `nonce`, `success`, `actualGasCost`
+    and `actualGasUsed`. `success` is false when the `callData` of the operation reverted.
+    """
+    crypto.require_bytes("expected_sender", expected_sender, crypto.ADDRESS_LEN)
+    if log.address != crypto.ENTRYPOINT:
+        raise MalformedLogError("UserOperationEvent log is not emitted by the EntryPoint")
+    if len(log.topics) != 4 or log.topics[0] != crypto.TOPIC_USER_OP_EVENT:
+        raise MalformedLogError("log is not a UserOperationEvent with three indexed arguments")
+    if log.topics[2] != b"\x00" * 12 + expected_sender:
+        raise MalformedLogError(f"UserOperationEvent log sender is not 0x{expected_sender.hex()}")
+    if len(log.data) != 4 * crypto.WORD_LEN:
+        raise MalformedLogError(f"UserOperationEvent log data is {len(log.data)} bytes, expected 4 words")
+    success = int.from_bytes(log.data[crypto.WORD_LEN : 2 * crypto.WORD_LEN], "big")
+    if success not in (0, 1):
+        raise MalformedLogError("UserOperationEvent log success word is not a bool")
+    return success == 1
+
+
+# Birth segment (encoded, decoded), update blocks (encoded, decoded) in execution order, publishConfig call count.
+_TxArtifacts = tuple[
+    tuple[bytes, codec.BirthSegment] | None,
+    tuple[tuple[bytes, codec.UpdateBlock], ...],
+    int,
+]
+_NO_ARTIFACTS: Final[_TxArtifacts] = (None, (), 0)
+
+
+@dataclass(frozen=True, slots=True)
+class _UserOp:
+    """The fields of an ERC-4337 v0.7 `PackedUserOperation` that can carry artifacts of an account."""
+
+    sender: bytes
+    init_code: bytes
+    call_data: bytes
+    signature: bytes
+
+
 def _expected_subject(block: codec.UpdateBlock) -> bytes:
     if block.op in (crypto.OP_REPLACE, crypto.OP_ADD):
         return crypto.slot_hash(block.new_kind, block.new_key)
@@ -564,29 +613,207 @@ def _parse_account_calldata(
     deployment: descriptor.DeploymentRef,
     *,
     allow_init: bool,
-) -> tuple[tuple[bytes, codec.BirthSegment] | None, tuple[tuple[bytes, codec.UpdateBlock], ...], bool]:
+) -> _TxArtifacts:
     if len(data) < crypto.SELECTOR_LEN:
-        return None, (), False
+        return _NO_ARTIFACTS
     sel = data[: crypto.SELECTOR_LEN]
     try:
         if allow_init and sel == crypto.SEL_INIT:
             seg, consumed = codec.parse_birth_segment(data, crypto.SELECTOR_LEN)
             if consumed != len(data):
-                raise ChainError("SEL_INIT calldata has trailing bytes")
+                raise MalformedCalldataError("SEL_INIT calldata has trailing bytes")
             if crypto.create2_address(seg.opening.c, deployment.init_hash, deployment.deployer) != account:
-                return None, (), False
-            return (codec.encode_birth_segment(seg), seg), (), False
+                return _NO_ARTIFACTS
+            return (codec.encode_birth_segment(seg), seg), (), 0
         if sel == crypto.SEL_CONFIG:
             block = codec.parse_config_calldata(data)
-            return None, ((codec.encode_update_block(block), block),), False
+            return None, ((codec.encode_update_block(block), block),), 0
         if sel == crypto.SEL_UPDATE_SPEND:
             uas = codec.parse_update_and_spend_calldata(data)
-            return None, tuple((codec.encode_update_block(blk), blk) for blk in uas.updates), False
+            return None, tuple((codec.encode_update_block(blk), blk) for blk in uas.updates), 0
         if sel == crypto.SEL_PUBLISH:
-            return None, (), True
+            return None, (), 1
     except (codec.CodecError, ValueError, TypeError) as exc:
-        raise ChainError(f"failed parsing account calldata: {exc}") from exc
-    return None, (), False
+        raise MalformedCalldataError(f"failed parsing account calldata: {exc}") from exc
+    return _NO_ARTIFACTS
+
+
+def _merge_artifacts(parts: Sequence[_TxArtifacts]) -> _TxArtifacts:
+    """Join artifacts listed in execution order: the first birth, every update block, the count of publications."""
+    birth = next((part[0] for part in parts if part[0] is not None), None)
+    updates = tuple(update for part in parts for update in part[1])
+    return birth, updates, sum(part[2] for part in parts)
+
+
+def _entry_payload_artifacts(
+    payload: bytes,
+    account: bytes,
+    deployment: descriptor.DeploymentRef,
+    tx: RpcTx,
+) -> _TxArtifacts:
+    """Extract the birth and the forwarded account call of a `GlauxEntry` payload, when it targets `account`."""
+    try:
+        entry_payload = codec.parse_entry_payload(payload)
+    except (codec.CodecError, ValueError, TypeError) as exc:
+        raise MalformedCalldataError(
+            f"failed parsing GlauxEntry calldata in tx 0x{tx.tx_hash.hex()}: {exc}"
+        ) from exc
+    if crypto.create2_address(entry_payload.c, deployment.init_hash, deployment.deployer) != account:
+        return _NO_ARTIFACTS
+    birth_out: tuple[bytes, codec.BirthSegment] | None = None
+    birth = entry_payload.birth
+    if birth is not None:
+        if crypto.create2_address(birth.opening.c, deployment.init_hash, deployment.deployer) != account:
+            return _NO_ARTIFACTS
+        birth_out = (codec.encode_birth_segment(birth), birth)
+    _, updates, publish_count = _parse_account_calldata(
+        entry_payload.account_calldata, account, deployment, allow_init=False
+    )
+    return birth_out, updates, publish_count
+
+
+def _decode_entrypoint_user_ops(tx: RpcTx) -> tuple[_UserOp, ...] | None:
+    """Decode the user operations of an EntryPoint v0.7 bundle in execution order; `None` for any other call.
+
+    `handleAggregatedOps` runs its aggregator groups in order and the operations of each group in order, so the
+    groups are flattened. Calldata that carries a bundle selector and does not decode raises
+    `MalformedCalldataError`.
+    """
+    selector = tx.input_data[: crypto.SELECTOR_LEN]
+    body = tx.input_data[crypto.SELECTOR_LEN :]
+    try:
+        if selector == crypto.SEL_HANDLE_OPS:
+            raw_ops, _ = eth_abi.decode(crypto.HANDLE_OPS_ABI, body)
+        elif selector == crypto.SEL_HANDLE_AGGREGATED_OPS:
+            groups, _ = eth_abi.decode(crypto.HANDLE_AGGREGATED_OPS_ABI, body)
+            raw_ops = tuple(op for group in groups for op in group[0])
+        else:
+            return None
+    except (DecodingError, ValueError, TypeError, OverflowError) as exc:
+        raise MalformedCalldataError(f"malformed EntryPoint calldata in tx 0x{tx.tx_hash.hex()}: {exc}") from exc
+    # PackedUserOperation: sender, nonce, initCode, callData, accountGasLimits, preVerificationGas, gasFees,
+    # paymasterAndData, signature.
+    return tuple(
+        _UserOp(
+            sender=_to_bytes(op[0], "userOp.sender", crypto.ADDRESS_LEN),
+            init_code=bytes(op[2]),
+            call_data=bytes(op[3]),
+            signature=bytes(op[8]),
+        )
+        for op in raw_ops
+    )
+
+
+def _userop_signature_birth(
+    signature: bytes,
+    account: bytes,
+    deployment: descriptor.DeploymentRef,
+) -> tuple[bytes, codec.BirthSegment] | None:
+    """Return the `BirthSegment` appended to a `userOp.signature`, when it creates `account`.
+
+    `validateUserOp` passes that segment to `glaux.initialize` on an untouched account. A signature outside this
+    grammar, or a segment of another address, never reaches `glaux.initialize`: the account rejects it, and after
+    MIGRA its module reads the signature under rules of its own. Such a signature carries no birth and is skipped.
+    """
+    try:
+        parsed = codec.parse_userop_signature(signature)
+    except (codec.CodecError, ValueError, TypeError):
+        return None
+    birth = parsed.birth
+    if birth is None:
+        return None
+    if crypto.create2_address(birth.opening.c, deployment.init_hash, deployment.deployer) != account:
+        return None
+    return codec.encode_birth_segment(birth), birth
+
+
+def _execute4337_artifacts(
+    call_data: bytes,
+    account: bytes,
+    deployment: descriptor.DeploymentRef,
+    tx: RpcTx,
+) -> _TxArtifacts:
+    """Extract the artifacts of the calls that a `glaux.execute4337WithCallGas` batch sends to `account` itself.
+
+    The batch runs only on an anchored account and `glaux.initialize` only on an untouched one, so an
+    initialization inside a batch always reverts: it is never read as a birth.
+    """
+    if call_data[: crypto.SELECTOR_LEN] != crypto.SEL_EXEC4337:
+        return _NO_ARTIFACTS
+    try:
+        payload = codec.parse_execute4337_calldata(call_data)
+    except (codec.CodecError, ValueError, TypeError) as exc:
+        raise MalformedCalldataError(
+            f"failed parsing execute4337WithCallGas calldata in tx 0x{tx.tx_hash.hex()}: {exc}"
+        ) from exc
+    return _merge_artifacts(
+        [
+            _parse_account_calldata(call.data, account, deployment, allow_init=False)
+            for call in payload.calls
+            if call.to == account and len(call.data) >= crypto.SELECTOR_LEN
+        ]
+    )
+
+
+def _entrypoint_artifacts(
+    tx: RpcTx,
+    account: bytes,
+    deployment: descriptor.DeploymentRef,
+    *,
+    op_success: Sequence[bool] | None = None,
+) -> _TxArtifacts:
+    """Extract the artifacts of `account` from an ERC-4337 EntryPoint v0.7 bundle.
+
+    The EntryPoint validates every user operation in order, then executes every one in the same order. Validation
+    runs `initCode` (a `GlauxEntry` payload creates and initializes the account, then forwards its account call)
+    and `validateUserOp`, which initializes an untouched account from the `BirthSegment` appended to the
+    signature. Execution runs `callData`. The artifacts are returned in that order, the order of the logs the
+    account emitted. User operations of other senders are ignored.
+
+    A bundle succeeds even when the `callData` of an operation reverts: the validation of that operation stays
+    committed and its execution leaves no log. `op_success` carries the `success` flag of the `UserOperationEvent`
+    of each operation of `account`, in bundle order: the `callData` of an operation that reverted is not read.
+    A count of flags other than the count of those operations raises `StateMismatchError`. Without `op_success`
+    the outcome is unknown and every `callData` is read.
+    """
+    user_ops = _decode_entrypoint_user_ops(tx)
+    if user_ops is None:
+        return _NO_ARTIFACTS
+    own_ops = [op for op in user_ops if op.sender == account]
+    if op_success is not None and len(op_success) != len(own_ops):
+        raise StateMismatchError(
+            f"tx 0x{tx.tx_hash.hex()} carries {len(own_ops)} user operations of the account, "
+            f"{len(op_success)} UserOperationEvent logs"
+        )
+    parts: list[_TxArtifacts] = []
+    for op in own_ops:
+        if op.init_code[: crypto.ADDRESS_LEN] == deployment.entry:
+            parts.append(_entry_payload_artifacts(op.init_code[crypto.ADDRESS_LEN :], account, deployment, tx))
+        parts.append((_userop_signature_birth(op.signature, account, deployment), (), 0))
+    for position, op in enumerate(own_ops):
+        if op_success is None or op_success[position] is True:
+            parts.append(_execute4337_artifacts(op.call_data, account, deployment, tx))
+    return _merge_artifacts(parts)
+
+
+def _extract_tx_artifacts(
+    tx: RpcTx,
+    account: bytes,
+    deployment: descriptor.DeploymentRef,
+    *,
+    op_success: Sequence[bool] | None = None,
+) -> _TxArtifacts:
+    """Extract the birth segment, the update blocks and the exact count of publishConfig calls of `account`."""
+    crypto.require_bytes("account", account, crypto.ADDRESS_LEN)
+    if tx.to is None:
+        return _NO_ARTIFACTS
+    if tx.to == deployment.entry:
+        return _entry_payload_artifacts(tx.input_data, account, deployment, tx)
+    if tx.to == account:
+        return _parse_account_calldata(tx.input_data, account, deployment, allow_init=True)
+    if tx.to == crypto.ENTRYPOINT:
+        return _entrypoint_artifacts(tx, account, deployment, op_success=op_success)
+    return _NO_ARTIFACTS
 
 
 def extract_tx_artifacts(
@@ -594,32 +821,18 @@ def extract_tx_artifacts(
     account: bytes,
     deployment: descriptor.DeploymentRef,
 ) -> tuple[tuple[bytes, codec.BirthSegment] | None, tuple[tuple[bytes, codec.UpdateBlock], ...], bool]:
-    """Extract birth segment, update blocks, and publishConfig flag for `account` from `tx`."""
-    crypto.require_bytes("account", account, crypto.ADDRESS_LEN)
-    if tx.to is None:
-        return None, (), False
-    if tx.to == deployment.entry:
-        try:
-            entry_payload = codec.parse_entry_payload(tx.input_data)
-        except (codec.CodecError, ValueError, TypeError) as exc:
-            raise ChainError(f"failed parsing GlauxEntry calldata in tx 0x{tx.tx_hash.hex()}: {exc}") from exc
-        if crypto.create2_address(entry_payload.c, deployment.init_hash, deployment.deployer) != account:
-            return None, (), False
-        birth_out: tuple[bytes, codec.BirthSegment] | None = None
-        if entry_payload.birth is not None:
-            if (
-                crypto.create2_address(entry_payload.birth.opening.c, deployment.init_hash, deployment.deployer)
-                != account
-            ):
-                return None, (), False
-            birth_out = (codec.encode_birth_segment(entry_payload.birth), entry_payload.birth)
-        _, updates, is_publish = _parse_account_calldata(
-            entry_payload.account_calldata, account, deployment, allow_init=False
-        )
-        return birth_out, updates, is_publish
-    if tx.to == account:
-        return _parse_account_calldata(tx.input_data, account, deployment, allow_init=True)
-    return None, (), False
+    """Extract birth segment, update blocks, and publishConfig flag for `account` from `tx`.
+
+    Three delivery paths are read: a call to `GlauxEntry`, a direct call to the account, and an ERC-4337
+    EntryPoint v0.7 bundle (`handleOps` or `handleAggregatedOps`) holding user operations of the account. A
+    transaction that reaches the account through any other contract yields no artifact.
+
+    The transaction alone does not tell whether the `callData` of a user operation reverted inside a bundle that
+    succeeded, so every `callData` is read here. `reconstruct_chain_state` reads the outcome of each operation
+    from the logs of the EntryPoint and skips the ones that reverted.
+    """
+    birth, updates, publish_count = _extract_tx_artifacts(tx, account, deployment)
+    return birth, updates, publish_count > 0
 
 
 def read_live_state(
@@ -743,9 +956,46 @@ def _configured_matches_birth(evt: ConfiguredEvent, opening: codec.HashOpening) 
     )
 
 
+def _read_user_op_success(rpc: RpcClient, tx: RpcTx, account: bytes) -> tuple[bool, ...]:
+    """Return the `success` flag of each user operation of `account` in EntryPoint bundle `tx`, in bundle order.
+
+    The EntryPoint emits one `UserOperationEvent` per operation, right after the execution phase of that
+    operation, so the log order is the bundle order. The node filter is not trusted: every log is decoded strictly.
+    """
+    logs = rpc.get_logs(
+        address=crypto.ENTRYPOINT,
+        topics=(crypto.TOPIC_USER_OP_EVENT, None, b"\x00" * 12 + account),
+        from_block=tx.block_number,
+        to_block=tx.block_number,
+    )
+    own_logs = sorted((log for log in logs if log.tx_hash == tx.tx_hash), key=lambda item: item.log_index)
+    return tuple(decode_user_op_event_success(log, account) for log in own_logs)
+
+
+def _extract_log_tx_artifacts(
+    rpc: RpcClient,
+    op_success_cache: dict[bytes, tuple[bool, ...]],
+    tx: RpcTx,
+    account: bytes,
+    deployment: descriptor.DeploymentRef,
+) -> _TxArtifacts:
+    """Extract the artifacts of `account` from `tx`, a transaction that carries a log of the account.
+
+    For an EntryPoint bundle the outcome of each user operation of the account is read once from the
+    `UserOperationEvent` logs of the transaction, so the `callData` of an operation that reverted is not read.
+    """
+    op_success: tuple[bool, ...] | None = None
+    if tx.to == crypto.ENTRYPOINT:
+        if tx.tx_hash not in op_success_cache:
+            op_success_cache[tx.tx_hash] = _read_user_op_success(rpc, tx, account)
+        op_success = op_success_cache[tx.tx_hash]
+    return _extract_tx_artifacts(tx, account, deployment, op_success=op_success)
+
+
 def _extract_birth_and_published(
     rpc: RpcClient,
     tx_cache: dict[bytes, RpcTx],
+    op_success_cache: dict[bytes, tuple[bool, ...]],
     configured_logs: Sequence[RpcLog],
     chain_id: int,
     account: bytes,
@@ -767,8 +1017,8 @@ def _extract_birth_and_published(
                 raise PrunedHistoryError(f"missing transaction 0x{log.tx_hash.hex()} for Configured log")
             tx = fetched
             tx_cache[log.tx_hash] = tx
-        birth_art, _, is_publish = extract_tx_artifacts(tx, account, deployment)
-        if birth_art is None and not is_publish:
+        birth_art, _, publish_count = _extract_log_tx_artifacts(rpc, op_success_cache, tx, account, deployment)
+        if birth_art is None and publish_count == 0:
             raise PrunedHistoryError(
                 f"Configured log in tx 0x{log.tx_hash.hex()} lacks birth calldata (indirect call or pruned)"
             )
@@ -776,10 +1026,11 @@ def _extract_birth_and_published(
         seen_per_tx[log.tx_hash] = position + 1
         # GlauxEntry runs `initialize` only on an unanchored account, before the forwarded call, so a birth
         # segment in calldata emitted Configured only when the transaction carries one more Configured log than
-        # its publication alone; that birth log comes first (Specification §5.8, §7.9).
+        # its publications alone; that birth log comes first (Specification §5.8, §7.9). A batch or a bundle can
+        # publish more than once, so every publishConfig call is counted.
         log_count = logs_per_tx[log.tx_hash]
-        emits_birth = birth_art is not None and log_count == 1 + int(is_publish)
-        if log_count != int(emits_birth) + int(is_publish):
+        emits_birth = birth_art is not None and log_count == 1 + publish_count
+        if log_count != int(emits_birth) + publish_count:
             raise StateMismatchError(
                 f"tx 0x{log.tx_hash.hex()} carries {log_count} Configured logs, inconsistent with its calldata"
             )
@@ -807,6 +1058,7 @@ def _extract_birth_and_published(
 def _extract_ordered_updates(
     rpc: RpcClient,
     tx_cache: dict[bytes, RpcTx],
+    op_success_cache: dict[bytes, tuple[bool, ...]],
     key_logs: Sequence[RpcLog],
     chain_id: int,
     account: bytes,
@@ -827,7 +1079,7 @@ def _extract_ordered_updates(
                     raise PrunedHistoryError(f"missing transaction 0x{log.tx_hash.hex()} for KeyChanged log")
                 tx = fetched
                 tx_cache[log.tx_hash] = tx
-            _, updates_in_tx, _ = extract_tx_artifacts(tx, account, deployment)
+            _, updates_in_tx, _ = _extract_log_tx_artifacts(rpc, op_success_cache, tx, account, deployment)
             parsed_cache[log.tx_hash] = updates_in_tx
 
         tx_updates = parsed_cache[log.tx_hash]
@@ -887,12 +1139,16 @@ def reconstruct_chain_state(
     from_block: int = 0,
     to_block: int | None = None,
     chunk_size: int = 2000,
+    verify_signatures: bool = True,
 ) -> ChainAccountView:
     """Reconstruct account state solely from RPC logs and transaction calldata.
 
     Code, `state()` and `pqRoot()` are read at the same fixed block as the upper bound of the log scan: `to_block`,
     or the head block when it is `None` (Specification §7.9). The view carries the number and the hash of that
     block. A `to_block` beyond the head raises `ValueError`.
+
+    The signatures of the reconstructed birth and update blocks are verified offline unless `verify_signatures`
+    is False: calldata bound to a log by its position is not trusted to be the calldata the account accepted.
     """
     crypto.require_bytes("account", account, crypto.ADDRESS_LEN)
     descriptor.validate_deployment(deployment)
@@ -949,10 +1205,14 @@ def reconstruct_chain_state(
     )
 
     tx_cache: dict[bytes, RpcTx] = {}
+    # `success` flags of the user operations of the account, per EntryPoint bundle, read once per transaction.
+    op_success_cache: dict[bytes, tuple[bool, ...]] = {}
     birth_record, published_configs = _extract_birth_and_published(
-        rpc, tx_cache, configured_logs, chain_id, account, deployment
+        rpc, tx_cache, op_success_cache, configured_logs, chain_id, account, deployment
     )
-    updates = _extract_ordered_updates(rpc, tx_cache, key_logs, chain_id, account, deployment, live.update_nonce)
+    updates = _extract_ordered_updates(
+        rpc, tx_cache, op_success_cache, key_logs, chain_id, account, deployment, live.update_nonce
+    )
 
     temp_desc = descriptor.RecoveryDescriptor(
         schema=descriptor.DESCRIPTOR_SCHEMA,
@@ -963,7 +1223,7 @@ def reconstruct_chain_state(
         updates=updates,
         snapshots=(),
     )
-    derived = descriptor.validate_descriptor(temp_desc)
+    derived = descriptor.validate_descriptor(temp_desc, verify_signatures=verify_signatures)
     live_pq_epoch = _verify_live_against_derived(
         rpc, account, live, derived, deployment, from_block=from_block, to_block=target_to, chunk_size=chunk_size
     )
@@ -992,14 +1252,18 @@ def reconstruct_with_descriptor(
     from_block: int = 0,
     to_block: int | None = None,
     chunk_size: int = 2000,
+    verify_signatures: bool = True,
 ) -> ChainAccountView:
     """Reconcile a validated `RecoveryDescriptor` against live RPC state, computing pending updates.
 
     Code, `state()` and `pqRoot()` are read at the same fixed block as the upper bound of the log scan: `to_block`,
     or the head block when it is `None` (Specification §7.9). The view carries the number and the hash of that
     block. A `to_block` beyond the head raises `ValueError`.
+
+    Every signature of the descriptor is verified offline unless `verify_signatures` is False: the pending
+    updates it returns were never checked by this network.
     """
-    descriptor.validate_descriptor(desc)
+    descriptor.validate_descriptor(desc, verify_signatures=verify_signatures)
     chain_id = rpc.chain_id()
     target_to, target_hash = _resolve_target_block(rpc, to_block)
 
@@ -1035,7 +1299,8 @@ def reconstruct_with_descriptor(
         updates=applied,
         snapshots=(),
     )
-    derived = descriptor.validate_descriptor(prefix_desc)
+    # The applied prefix is part of the descriptor validated above: its signatures are not verified twice.
+    derived = descriptor.validate_descriptor(prefix_desc, verify_signatures=False)
     live_pq_epoch = _verify_live_against_derived(
         rpc,
         desc.account,
@@ -1080,9 +1345,9 @@ def _authenticated_curve_seats(
     at `to_block` (Specification §7.9). The state word is read before any of the account's logs: an unanchored or
     `MODE_PQ` emitter is rejected without fetching or decoding its history.
 
-    An emitter whose code, state, logs or history fail verification, or whose history the node no longer serves,
-    is rejected here, so it cannot abort the discovery of the other accounts. Any other RPC failure still
-    propagates: it is not a verdict on the emitter.
+    An emitter whose code, state, logs or history fail verification, whose transactions carry calldata that
+    cannot be parsed, or whose history the node no longer serves, is rejected here, so it cannot abort the
+    discovery of the other accounts. Any other RPC failure still propagates: it is not a verdict on the emitter.
     """
     try:
         deployed, live = read_live_state(rpc, account, deployment, block_number=to_block)
@@ -1097,6 +1362,7 @@ def _authenticated_curve_seats(
         # The reconstruction reads the state again at the same block: it must agree with the first read.
         if view.state is None or not view.state.anchored or view.state.mode_pq or view.birth is None:
             return None
+        # The reconstruction above verified the signatures of this history: here it is replayed for its seats.
         derived = descriptor.validate_descriptor(
             descriptor.RecoveryDescriptor(
                 schema=descriptor.DESCRIPTOR_SCHEMA,
@@ -1106,9 +1372,17 @@ def _authenticated_curve_seats(
                 birth=view.birth,
                 updates=view.updates,
                 snapshots=(),
-            )
+            ),
+            verify_signatures=False,
         )
-    except (InvalidCloneError, StateMismatchError, PrunedHistoryError, MalformedLogError, descriptor.DescriptorError):
+    except (
+        InvalidCloneError,
+        StateMismatchError,
+        PrunedHistoryError,
+        MalformedLogError,
+        MalformedCalldataError,
+        descriptor.DescriptorError,
+    ):
         return None
     return derived.slot_hashes[: derived.n]
 

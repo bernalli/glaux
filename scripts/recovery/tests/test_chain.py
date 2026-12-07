@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import dataclasses
+import functools
 from collections.abc import Sequence
 
 import eth_abi
 import pytest
 from web3.exceptions import TransactionNotFound
 
-from scripts.recovery import chain, codec, crypto, descriptor
+from scripts.recovery import chain, codec, crypto, descriptor, signers
 
 DEPLOYER = crypto.NICK
 IMPL = bytes.fromhex("f1" * 20)
@@ -19,12 +20,22 @@ SLH_VERIFIER = bytes.fromhex("a4" * 20)
 CHECKS = bytes.fromhex("a5" * 20)
 COLD = bytes.fromhex("a6" * 20)
 
-KEY_A = bytes.fromhex("01" * 64)
-KEY_B = bytes.fromhex("02" * 64)
-KEY_C = bytes.fromhex("11" * 20)
-KEY_D = bytes.fromhex("22" * 20)
-KEY_E = bytes.fromhex("33" * 20)
-KEY_F = bytes.fromhex("44" * 20)
+# Signers of fixed public test scalars, one per key kind in the birth configuration. The chain readers verify
+# every birth and update signature offline, so the fixtures below are signed for real.
+SIGNER_A = signers.LocalP256Signer(int.from_bytes(bytes.fromhex("a1" * 32), "big"))
+SIGNER_B = signers.LocalWebAuthnP256Signer(int.from_bytes(bytes.fromhex("b2" * 32), "big"))
+SIGNER_C = signers.LocalSecp256k1Signer(bytes.fromhex("c3" * 32), kind=crypto.KIND_SECP256K1_RAW)
+SIGNER_D = signers.LocalSecp256k1Signer(bytes.fromhex("d4" * 32), kind=crypto.KIND_SECP256K1_EIP712)
+SIGNER_E = signers.LocalSecp256k1Signer(bytes.fromhex("e5" * 32), kind=crypto.KIND_SECP256K1_RAW)
+SIGNER_F = signers.LocalSecp256k1Signer(bytes.fromhex("f6" * 32), kind=crypto.KIND_SECP256K1_EIP712)
+SIGNER_G = signers.LocalP256Signer(int.from_bytes(bytes.fromhex("67" * 32), "big"))
+
+KEY_A = SIGNER_A.public_key
+KEY_B = SIGNER_B.public_key
+KEY_C = SIGNER_C.public_key
+KEY_D = SIGNER_D.public_key
+KEY_E = SIGNER_E.public_key
+KEY_F = SIGNER_F.public_key
 
 SALT_0 = crypto.ZERO_WORD
 SALT_1 = bytes.fromhex("10" * 32)
@@ -35,6 +46,7 @@ BLOCK_HASH_HEAD = bytes.fromhex("99" * 32)
 
 
 def _sig(kind: int, marker: int) -> codec.CurveSig:
+    """Return a placeholder signature for spends and user operations, whose votes no reader here verifies."""
     if kind == crypto.KIND_P256_WEBAUTHN:
         return codec.CurveSig(
             kind=kind,
@@ -201,97 +213,78 @@ class FakeRpcClient:
         return self.txs.get(tx_hash)
 
 
-def _build_three_step_account():
-    dep = _deployment()
-    keys = [
-        (crypto.KIND_P256_RAW, KEY_A),
-        (crypto.KIND_P256_WEBAUTHN, KEY_B),
-        (crypto.KIND_SECP256K1_RAW, KEY_C),
-        (crypto.KIND_SECP256K1_EIP712, KEY_D),
-    ]
-    hashes0 = tuple(crypto.slot_hash(k, m) for k, m in keys)
-    key_ids0 = (crypto.ZERO_WORD,) * 4
-    pq_root0 = crypto.ZERO_WORD
-    x0 = crypto.x_hash(pq_root0, SALT_0)
-    c0 = crypto.config_commitment(4, hashes0, x0)
-    opening0 = codec.HashOpening(4, hashes0, 0, key_ids0, SALT_0, pq_root0, x0, c0)
-    birth_proofs = tuple(
-        codec.BirthCurveProof(kind=k, key=m, slot_hash=crypto.slot_hash(k, m), sig=_sig(k, 0x10 + idx))
-        for idx, (k, m) in enumerate(keys)
+def _birth_state(account: bytes, birth_seg: codec.BirthSegment) -> descriptor.DerivedAccountState:
+    """Return the state a freshly born account holds: the birth opening at `update_nonce` 0."""
+    opening = birth_seg.opening
+    return descriptor.DerivedAccountState(
+        account=account,
+        n=opening.n,
+        slot_hashes=opening.slot_hashes,
+        pq_epoch=opening.pq_epoch,
+        key_ids=opening.key_ids,
+        pq_root=opening.pq_root,
+        salt=opening.salt,
+        commitment=opening.c,
+        update_nonce=0,
     )
-    birth_seg = codec.BirthSegment(opening0, birth_proofs, ())
-    birth_bytes = codec.encode_birth_segment(birth_seg)
-    account = crypto.create2_address(c0, dep.init_hash, dep.deployer)
 
-    # Update 1: REPLACE slot 0 (KEY_A -> KEY_E), salt SALT_1
-    co1 = codec.CurveOpening(4, 2, 3, keys[2][0], keys[2][1], keys[3][0], keys[3][1], hashes0, x0, c0)
-    b1 = codec.UpdateBlock(
-        opening=co1,
-        sig0=_sig(co1.kind0, 0x21),
-        sig1=_sig(co1.kind1, 0x22),
+
+@functools.cache
+def _signed_three_step_history() -> tuple[
+    bytes,
+    codec.BirthSegment,
+    tuple[descriptor.DerivedAccountState, ...],
+    tuple[codec.UpdateBlock, ...],
+]:
+    """Sign the three-step history once per run: P-256 signing is randomized and secp256k1 signing is slow."""
+    birth_signers = (SIGNER_A, SIGNER_B, SIGNER_C, SIGNER_D)
+    account, _, birth_seg = signers.build_birth_segment(birth_signers, deployment=_deployment())
+    state0 = _birth_state(account, birth_seg)
+
+    # Update 1: C and D REPLACE slot 0 (A -> E), salt SALT_1
+    b1, state1 = signers.build_update_block(
+        state0,
+        voter0=(2, SIGNER_C),
+        voter1=(3, SIGNER_D),
         op=crypto.OP_REPLACE,
         index=0,
-        pq_root=pq_root0,
-        old_salt=SALT_0,
         new_salt=SALT_1,
-        new_kind=crypto.KIND_SECP256K1_RAW,
-        new_key=KEY_E,
-        possession_sig=_sig(crypto.KIND_SECP256K1_RAW, 0x23),
+        new_signer=SIGNER_E,
     )
-    hashes1 = (crypto.slot_hash(crypto.KIND_SECP256K1_RAW, KEY_E), hashes0[1], hashes0[2], hashes0[3])
-    x1 = crypto.x_hash(pq_root0, SALT_1)
-    c1 = crypto.config_commitment(4, hashes1, x1)
-
-    # Update 2: REPLACE slot 1 (KEY_B -> KEY_F), salt SALT_2
-    co2 = codec.CurveOpening(4, 2, 3, keys[2][0], keys[2][1], keys[3][0], keys[3][1], hashes1, x1, c1)
-    b2 = codec.UpdateBlock(
-        opening=co2,
-        sig0=_sig(co2.kind0, 0x31),
-        sig1=_sig(co2.kind1, 0x32),
+    # Update 2: C and D REPLACE slot 1 (B -> F), salt SALT_2
+    b2, state2 = signers.build_update_block(
+        state1,
+        voter0=(2, SIGNER_C),
+        voter1=(3, SIGNER_D),
         op=crypto.OP_REPLACE,
         index=1,
-        pq_root=pq_root0,
-        old_salt=SALT_1,
         new_salt=SALT_2,
-        new_kind=crypto.KIND_SECP256K1_EIP712,
-        new_key=KEY_F,
-        possession_sig=_sig(crypto.KIND_SECP256K1_EIP712, 0x33),
+        new_signer=SIGNER_F,
     )
-    hashes2 = (hashes1[0], crypto.slot_hash(crypto.KIND_SECP256K1_EIP712, KEY_F), hashes1[2], hashes1[3])
-    x2 = crypto.x_hash(pq_root0, SALT_2)
-    c2 = crypto.config_commitment(4, hashes2, x2)
-
-    # Update 3: REMOVE slot 3, salt SALT_3
-    co3 = codec.CurveOpening(
-        4, 0, 1, crypto.KIND_SECP256K1_RAW, KEY_E, crypto.KIND_SECP256K1_EIP712, KEY_F, hashes2, x2, c2
-    )
-    b3 = codec.UpdateBlock(
-        opening=co3,
-        sig0=_sig(co3.kind0, 0x41),
-        sig1=_sig(co3.kind1, 0x42),
+    # Update 3: E and F REMOVE slot 3, salt SALT_3
+    b3, state3 = signers.build_update_block(
+        state2,
+        voter0=(0, SIGNER_E),
+        voter1=(1, SIGNER_F),
         op=crypto.OP_REMOVE,
         index=3,
-        pq_root=pq_root0,
-        old_salt=SALT_2,
         new_salt=SALT_3,
     )
-    hashes3 = hashes2[:3]
-    x3 = crypto.x_hash(pq_root0, SALT_3)
-    c3 = crypto.config_commitment(3, hashes3, x3)
+    return account, birth_seg, (state0, state1, state2, state3), (b1, b2, b3)
 
+
+def _build_three_step_account():
+    account, birth_seg, derived, blocks = _signed_three_step_history()
     return {
-        "deployment": dep,
+        "deployment": _deployment(),
         "account": account,
         "birth_seg": birth_seg,
-        "birth_bytes": birth_bytes,
-        "opening0": opening0,
-        "states": [
-            (4, hashes0, pq_root0, SALT_0, c0),
-            (4, hashes1, pq_root0, SALT_1, c1),
-            (4, hashes2, pq_root0, SALT_2, c2),
-            (3, hashes3, pq_root0, SALT_3, c3),
-        ],
-        "blocks": [b1, b2, b3],
+        "birth_bytes": codec.encode_birth_segment(birth_seg),
+        "opening0": birth_seg.opening,
+        # (n, slot hashes, pqRoot, salt, commitment) after the birth and after each of the three updates.
+        "states": [(state.n, state.slot_hashes, state.pq_root, state.salt, state.commitment) for state in derived],
+        "derived": list(derived),
+        "blocks": list(blocks),
     }
 
 
@@ -474,12 +467,29 @@ def _seed_born_account(
     x = crypto.x_hash(crypto.ZERO_WORD, SALT_0)
     c = crypto.config_commitment(len(keys), hashes, x)
     opening = codec.HashOpening(len(keys), hashes, 0, (crypto.ZERO_WORD,) * 4, SALT_0, crypto.ZERO_WORD, x, c)
-    proofs = tuple(
-        codec.BirthCurveProof(kind=kind, key=key, slot_hash=crypto.slot_hash(kind, key), sig=_sig(kind, 0x70 + idx))
-        for idx, (kind, key) in enumerate(keys)
-    )
-    segment_bytes = codec.encode_birth_segment(codec.BirthSegment(opening, proofs, ()))
     account = crypto.create2_address(c, dep.init_hash, dep.deployer)
+    known_signers: tuple[signers.CurveSigner, ...] = (
+        SIGNER_A,
+        SIGNER_B,
+        SIGNER_C,
+        SIGNER_D,
+        SIGNER_E,
+        SIGNER_F,
+        SIGNER_G,
+    )
+    signer_by_key = {(s.kind, s.public_key): s for s in known_signers}
+    birth_proofs: list[codec.BirthCurveProof] = []
+    for idx, (kind, key) in enumerate(keys):
+        signer = signer_by_key.get((kind, key))
+        if signer is None:
+            sig = _sig(kind, 0x70 + idx)
+        else:
+            # Kind 4 signs the readable EIP-712 struct hash; kinds 1-3 sign the EIP-191 wrapped digest.
+            struct_hash, digest = crypto.birth_digest(account, c, idx, hashes[idx])
+            sig = signer.sign_digest(account, struct_hash if kind == crypto.KIND_SECP256K1_EIP712 else digest)
+        birth_proofs.append(codec.BirthCurveProof(kind=kind, key=key, slot_hash=hashes[idx], sig=sig))
+    proofs = tuple(birth_proofs)
+    segment_bytes = codec.encode_birth_segment(codec.BirthSegment(opening, proofs, ()))
     _seed_bare_clone(rpc, account, dep, _pack_state_word(c, rotated=True, anchored=True))
     rpc.txs[tx_hash] = chain.RpcTx(
         tx_hash=tx_hash, to=account, input_data=crypto.SEL_INIT + segment_bytes, block_number=block_number
@@ -778,7 +788,7 @@ def test_discover_accounts_by_topic0_chunked_rejects_spoofers_and_malformed_logs
     other_keys = (
         (crypto.KIND_SECP256K1_RAW, KEY_E),
         (crypto.KIND_SECP256K1_EIP712, KEY_F),
-        (crypto.KIND_P256_RAW, bytes.fromhex("77" * 64)),
+        (crypto.KIND_P256_RAW, SIGNER_G.public_key),
     )
     other_acc, _ = _seed_born_account(rpc, dep, other_keys, block_number=25, tx_hash=bytes.fromhex("12" * 32))
 
@@ -1274,6 +1284,95 @@ def test_discovery_isolates_hostile_clones_emitting_malformed_logs() -> None:
     assert not isinstance(scan_excinfo.value, chain.MalformedLogError)
 
 
+def test_discover_ignores_attacker_clone_with_malformed_inner_calldata() -> None:
+    fx = _build_three_step_account()
+    dep: descriptor.DeploymentRef = fx["deployment"]  # type: ignore[assignment]
+    account: bytes = fx["account"]  # type: ignore[assignment]
+    rpc, txs = _seeded_three_step_rpc(fx)
+    genuine = chain.SlotHashCandidate(
+        account=account, slot_hash=HASH_E, block_number=10, tx_hash=txs["tx1"], log_index=6
+    )
+
+    # Two anchored curve clones emit a well-formed Configured log and Discover for the wanted key, both ahead of the
+    # logs of the genuine account. MODE_PQ is clear, so the state word ends neither authentication: the transaction
+    # of each log is read, and it carries `glaux.config` calldata that cannot be parsed.
+    malformed_config = crypto.SEL_CONFIG + b"\xff"
+    forged_commitment = bytes.fromhex("5a" * 32)
+    curve_word = _pack_state_word(forged_commitment, rotated=True, anchored=True)
+    forged_seats = _configured_log_data(3, (HASH_E, HASH_F, HASH_C), 0, (crypto.ZERO_WORD,) * 4, SALT_0)
+
+    def seed_attacker(attacker: bytes, tx: chain.RpcTx) -> None:
+        _seed_bare_clone(rpc, attacker, dep, curve_word)
+        rpc.txs[tx.tx_hash] = tx
+        rpc.logs.append(
+            chain.RpcLog(
+                address=attacker,
+                topics=(crypto.TOPIC_CONFIGURED,),
+                data=forged_seats,
+                block_number=tx.block_number,
+                tx_hash=tx.tx_hash,
+                log_index=0,
+            )
+        )
+        rpc.logs.append(
+            _discover_log(attacker, tx.block_number, 1, (crypto.TOPIC_DISCOVER, HASH_E), tx_hash=tx.tx_hash)
+        )
+
+    # The first attacker is called directly: `tx.to` is the clone and the calldata is the malformed `glaux.config`.
+    direct = bytes.fromhex("94" * 20)
+    direct_tx = chain.RpcTx(tx_hash=bytes.fromhex("f5" * 32), to=direct, input_data=malformed_config, block_number=5)
+    seed_attacker(direct, direct_tx)
+
+    # The second attacker is reached through an EntryPoint bundle: its user operation runs an
+    # `execute4337WithCallGas` batch that parses, and the batch sends the malformed `glaux.config` to the clone.
+    bundled = bytes.fromhex("95" * 20)
+    self_call = crypto.CallSpec(to=bundled, value=0, min_call_gas=100_000, data=malformed_config)
+    batch = codec.encode_execute4337_calldata(
+        codec.Execute4337Payload(expected_config=forged_commitment, expected_update_nonce=0, calls=(self_call,))
+    )
+    # A v0.7 `PackedUserOperation`: sender, nonce, initCode, callData, accountGasLimits, preVerificationGas,
+    # gasFees, paymasterAndData, signature.
+    user_op = ("0x" + bundled.hex(), 7, b"", batch, b"\x11" * 32, 21_000, b"\x22" * 32, b"", b"")
+    bundle = crypto.SEL_HANDLE_OPS + eth_abi.encode(crypto.HANDLE_OPS_ABI, [[user_op], "0x" + "be" * 20])
+    bundled_tx = chain.RpcTx(tx_hash=bytes.fromhex("f6" * 32), to=crypto.ENTRYPOINT, input_data=bundle, block_number=6)
+    seed_attacker(bundled, bundled_tx)
+    # The EntryPoint reports the operation as executed, so its `callData` is read and not skipped as reverted.
+    rpc.logs.append(
+        chain.RpcLog(
+            address=crypto.ENTRYPOINT,
+            topics=(crypto.TOPIC_USER_OP_EVENT, b"\xaa" * 32, b"\x00" * 12 + bundled, crypto.ZERO_WORD),
+            data=eth_abi.encode(["uint256", "bool", "uint256", "uint256"], [7, True, 0, 0]),
+            block_number=bundled_tx.block_number,
+            tx_hash=bundled_tx.tx_hash,
+            log_index=2,
+        )
+    )
+
+    # Read alone, each attacker fails on the calldata of its own transaction with the dedicated error: neither is
+    # rejected earlier on its code, its state word or its logs.
+    for attacker in (direct, bundled):
+        with pytest.raises(chain.MalformedCalldataError, match="failed parsing account calldata"):
+            chain.reconstruct_chain_state(rpc, attacker, dep)
+    rpc.recorded_log_addresses.clear()
+
+    # That error is a verdict on the emitter alone: the Discover scan drops both attackers without raising and
+    # still returns the genuine account, although its log comes last.
+    by_slot = chain.discover_accounts_by_slot_hash(rpc, dep, HASH_E)
+    assert by_slot.candidates == (genuine,)
+    assert _slot_hash_counts(by_slot.metrics) == (3, 3, 3, 0, 0, 2, 1)
+
+    # The Configured scan does the same, with and without a filter on the key both attackers claim to hold.
+    wanted_sets: tuple[list[bytes] | None, ...] = (None, [HASH_E])
+    for wanted in wanted_sets:
+        by_topic = chain.discover_accounts_by_topic0(rpc, dep, candidate_slot_hashes=wanted)
+        assert [(cand.account, cand.block_number) for cand in by_topic.candidates] == [(account, 10), (account, 20)]
+        assert _topic0_counts(by_topic.metrics) == (4, 3, 3, 0, 0, 2, 1)
+    # Each of the three scans fetched the Configured and KeyChanged logs of each attacker: the rejection came from
+    # the calldata behind those logs, never from an earlier step that leaves the history unread.
+    for attacker in (direct, bundled):
+        assert rpc.recorded_log_addresses.count(attacker) == 3 * 2
+
+
 def test_log_decoders_raise_malformed_log_error_for_undecodable_topics_and_data() -> None:
     four_slots = (HASH_A, HASH_B, HASH_C, HASH_D)
     no_ids = (crypto.ZERO_WORD,) * 4
@@ -1525,29 +1624,30 @@ def test_reconstruct_binds_identical_looking_blocks_of_one_tx_by_position() -> N
     ) -> codec.UpdateBlock:
         x = crypto.x_hash(crypto.ZERO_WORD, old_salt)
         c = crypto.config_commitment(4, hashes, x)
-        opening = codec.CurveOpening(
-            4, 2, 3, crypto.KIND_SECP256K1_RAW, KEY_C, crypto.KIND_SECP256K1_EIP712, KEY_D, hashes, x, c
+        # The reader verifies every update signature offline, so C and D vote and the incoming signer proves
+        # possession for real. `marker` is the update nonce the block is signed at: the operation digest binds it.
+        new_signer = {KEY_E: SIGNER_E, KEY_F: SIGNER_F}[new_key]
+        assert new_signer.kind == new_kind
+        state = dataclasses.replace(
+            fx["derived"][0], slot_hashes=tuple(hashes), salt=old_salt, commitment=c, update_nonce=marker
         )
-        return codec.UpdateBlock(
-            opening=opening,
-            sig0=_sig(opening.kind0, marker),
-            sig1=_sig(opening.kind1, marker + 1),
+        block, _ = signers.build_update_block(
+            state,
+            voter0=(2, SIGNER_C),
+            voter1=(3, SIGNER_D),
             op=crypto.OP_REPLACE,
             index=0,
-            pq_root=crypto.ZERO_WORD,
-            old_salt=old_salt,
             new_salt=new_salt,
-            new_kind=new_kind,
-            new_key=new_key,
-            possession_sig=_sig(new_kind, marker + 2),
+            new_signer=new_signer,
         )
+        return block
 
     # Blocks 1 and 3 carry the same op, index, subject and newSalt; only their openings and signatures differ.
     hashes1 = (hash_e, *hashes0[1:])
     hashes2 = (hash_f, *hashes0[1:])
-    b1 = replace_slot0(hashes0, SALT_0, SALT_1, crypto.KIND_SECP256K1_RAW, KEY_E, 0x61)
-    b2 = replace_slot0(hashes1, SALT_1, SALT_2, crypto.KIND_SECP256K1_EIP712, KEY_F, 0x64)
-    b3 = replace_slot0(hashes2, SALT_2, SALT_1, crypto.KIND_SECP256K1_RAW, KEY_E, 0x67)
+    b1 = replace_slot0(hashes0, SALT_0, SALT_1, crypto.KIND_SECP256K1_RAW, KEY_E, 0)
+    b2 = replace_slot0(hashes1, SALT_1, SALT_2, crypto.KIND_SECP256K1_EIP712, KEY_F, 1)
+    b3 = replace_slot0(hashes2, SALT_2, SALT_1, crypto.KIND_SECP256K1_RAW, KEY_E, 2)
     final_x = crypto.x_hash(crypto.ZERO_WORD, SALT_1)
     final_c = crypto.config_commitment(4, hashes1, final_x)
     spend = codec.SpendPayload(

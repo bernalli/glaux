@@ -176,6 +176,29 @@ class UpdateAndSpendPayload:
     spend: SpendPayload
 
 
+@dataclass(frozen=True, slots=True)
+class UserOpSignature:
+    """Decoded ERC-4337 `userOp.signature` (`validUntil(5) || CurveOpening || CurveSig || CurveSig || BirthSegment?`).
+
+    The trailing `BirthSegment` is the one `validateUserOp` passes to `glaux.initialize` on an untouched account.
+    """
+
+    valid_until: int
+    opening: CurveOpening
+    sig0: CurveSig
+    sig1: CurveSig
+    birth: BirthSegment | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Execute4337Payload:
+    """Decoded `glaux.execute4337WithCallGas` body (`expectedConfig(32) || expectedUpdateNonce(2) || Calls`)."""
+
+    expected_config: bytes
+    expected_update_nonce: int
+    calls: tuple[crypto.CallSpec, ...]
+
+
 class _Cursor:
     """Bounds-checked forward byte reader raising `CodecError` on truncation."""
 
@@ -801,4 +824,56 @@ def encode_update_and_spend_calldata(payload: UpdateAndSpendPayload) -> bytes:
         + bytes([len(payload.updates)])
         + b"".join(encode_update_block(block) for block in payload.updates)
         + _encode_spend_body(payload.spend)
+    )
+
+
+def parse_userop_signature(signature: bytes) -> UserOpSignature:
+    """Parse an ERC-4337 `userOp.signature`: the curve prefix, then an optional `BirthSegment` up to exact EOF."""
+    cur = _Cursor(signature, 0)
+    valid_until = cur.uint(5, "validUntil")
+    opening = _read_curve_opening(cur)
+    sig0 = _read_curve_sig(cur, opening.kind0)
+    sig1 = _read_curve_sig(cur, opening.kind1)
+    birth: BirthSegment | None = None
+    if cur.pos != len(signature):
+        birth = _read_birth_segment(cur)
+        _require_eof(cur)
+    return UserOpSignature(valid_until=valid_until, opening=opening, sig0=sig0, sig1=sig1, birth=birth)
+
+
+def encode_userop_signature(payload: UserOpSignature) -> bytes:
+    """Encode an ERC-4337 `userOp.signature`."""
+    if type(payload) is not UserOpSignature:
+        raise TypeError(f"expected UserOpSignature, got {type(payload).__name__}")
+    return (
+        _encode_uint(payload.valid_until, 5, "valid_until")
+        + encode_curve_opening(payload.opening)
+        + _encode_curve_sig_as(payload.sig0, payload.opening.kind0, "sig0")
+        + _encode_curve_sig_as(payload.sig1, payload.opening.kind1, "sig1")
+        + (b"" if payload.birth is None else encode_birth_segment(payload.birth))
+    )
+
+
+def parse_execute4337_calldata(calldata: bytes) -> Execute4337Payload:
+    """Parse `glaux.execute4337WithCallGas` calldata and require exact EOF."""
+    cur = _require_selector(calldata, crypto.SEL_EXEC4337)
+    expected_config = cur.take(crypto.WORD_LEN, "expectedConfig")
+    expected_update_nonce = cur.uint(2, "expectedUpdateNonce")
+    calls = _read_calls(cur)
+    _require_eof(cur)
+    return Execute4337Payload(
+        expected_config=expected_config, expected_update_nonce=expected_update_nonce, calls=calls
+    )
+
+
+def encode_execute4337_calldata(payload: Execute4337Payload) -> bytes:
+    """Encode `glaux.execute4337WithCallGas` calldata."""
+    if type(payload) is not Execute4337Payload:
+        raise TypeError(f"expected Execute4337Payload, got {type(payload).__name__}")
+    crypto.require_bytes("expected_config", payload.expected_config, crypto.WORD_LEN)
+    return (
+        crypto.SEL_EXEC4337
+        + payload.expected_config
+        + _encode_uint(payload.expected_update_nonce, 2, "expected_update_nonce")
+        + encode_calls(payload.calls)
     )
