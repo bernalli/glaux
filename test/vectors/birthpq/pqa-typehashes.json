@@ -1,6 +1,6 @@
 {
  "format": "glaux.pqa.typehashes/1",
- "count": 14,
+ "count": 18,
  "typehashes": [
   {
    "name": "SPEND",
@@ -48,9 +48,29 @@
    "typehash": "0xdf8a64349e1702f364cf72dc6082e1dc50a515bdd9cec3fb770035584a8200bc"
   },
   {
-   "name": "AUTHORIZE",
-   "string": "GlauxAuthorize(bytes32 digest)",
-   "typehash": "0xfc88fd8f213faa0b22aceb654503206d9d044ca669f3825c874a4d694e1aeaf5"
+   "name": "CONFIG_VOTE",
+   "string": "GlauxConfigVote(uint16 updateNonce,uint8 op,uint8 index,bytes32 subject,bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)",
+   "typehash": "0x308c1621ac6540424bbe0556029e17580e7a5f79d7b14db51c7a46135b7b1124"
+  },
+  {
+   "name": "RESERVE_CONFIG_VOTE",
+   "string": "GlauxReserveConfigVote(uint16 updateNonce,bytes32 oldPqRoot,uint32 newPqEpoch,bytes32[4] newKeyIds,bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)",
+   "typehash": "0x82f8d2031ba97f8480e5af73ca9ea65f12ecc3e63de16a7afd24079b1e35feec"
+  },
+  {
+   "name": "SPEND_VOTE",
+   "string": "GlauxSpendVote(uint256 chainId,uint64 nonce,uint40 validUntil,bytes32 callsHash,uint8 voterIndex,bytes32 voterSlotHash)",
+   "typehash": "0xbe80396576c65f0a937fdfdac0e06170da3e306fc77396d31d3e1d0f062d9d7d"
+  },
+  {
+   "name": "USEROP_VOTE",
+   "string": "GlauxUserOpVote(bytes32 userOpHash,uint40 validUntil,uint8 voterIndex,bytes32 voterSlotHash)",
+   "typehash": "0xdf352cc7244650c110b9fe21b48637320f5a54d1541285ff930496f5e246793e"
+  },
+  {
+   "name": "MESSAGE_VOTE",
+   "string": "GlauxMessageVote(uint256 chainId,bytes32 hash,uint40 validUntil,uint8 voterIndex,bytes32 voterSlotHash)",
+   "typehash": "0xbb91af2333443f3569fc28555ab5ca159836087bd70251b24d74dce3cd4f406e"
   },
   {
    "name": "BIRTH",

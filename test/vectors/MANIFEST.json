@@ -318,7 +318,7 @@
     },
     {
       "path": "digest/digest-authorize.json",
-      "sha256": "0x2f7def5e79c565b74db135101e43d051c92f681ac09ca1b1ea867b527ccacb28",
+      "sha256": "0xb9770b444f7d965497ffdbdfd9463bbe54393afa6b3d4201aaefee1730d62baf",
       "seed": "0xa932c9b2a27b6434",
       "op": "digest.authorize",
       "count": "0x12"
@@ -423,14 +423,14 @@
     },
     {
       "path": "machine/machine-tx-1.json",
-      "sha256": "0xd4e2e4df8c2d34b3e004a3b883bf1321e053ed088d3f980fb431e91e4bec7bb5",
+      "sha256": "0x60dacfa87d477248337df0363d836c36a91174cea110d416ad4e74a1c8790b05",
       "seed": "0x8fd1e4b33e19dbe9",
       "op": "machine.tx",
       "count": "0x60"
     },
     {
       "path": "machine/machine-tx-10.json",
-      "sha256": "0x4f346c269e2fec3f1b30f8e28ca8a63c7382ffb893848363e6fb9d8c47c1aade",
+      "sha256": "0x1a02131a5dc7f4c955f051ad9d6784a0443cd682bf2a5f61e7f94fdf77cf7991",
       "seed": "0x8fd1e4b33e19dbe9",
       "op": "machine.tx",
       "count": "0x1d"
@@ -444,14 +444,14 @@
     },
     {
       "path": "machine/machine-tx-2.json",
-      "sha256": "0x79cd6f4b9227946223d6739652b5e971b66f3202e198d872f4fce1e292e75f6e",
+      "sha256": "0xa7e5ebb2e887d6f587a63c1631a2417b3a3026e5288e218a3293570e978110e9",
       "seed": "0x8fd1e4b33e19dbe9",
       "op": "machine.tx",
       "count": "0x3e"
     },
     {
       "path": "machine/machine-tx-3.json",
-      "sha256": "0x8689cfb8c9450b3cec0793532151eea9e95e21c03f38f34fc0c61bb1ab8d2a41",
+      "sha256": "0xede71ebe9582d405374b6c92799d224b24f3263db8113d35ca718b895900351b",
       "seed": "0x8fd1e4b33e19dbe9",
       "op": "machine.tx",
       "count": "0x57"
@@ -500,7 +500,7 @@
     },
     {
       "path": "sig/sig-verify.json",
-      "sha256": "0xc58c555a6d3eabf8bfb33294ec6223565548a77367c1e1750189233510cec7ba",
+      "sha256": "0x9d1ab920cf077f7b3ff42dbe320bf7e94414d84e8b525d863136ab2743fed7b0",
       "seed": "0xfc74fc1d8c42c5ab",
       "op": "sig.verify",
       "count": "0x7d"

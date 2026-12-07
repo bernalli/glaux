@@ -716,14 +716,23 @@ contract GlauxInitializeTest is BirthKit {
         }
     }
 
-    /// @notice INIT step 6: the bare structHash signed without the EIP-191 0x19 0x00 wrap is BadAuth (spec
-    /// §5.7, line 1161).
+    /// @notice INIT step 6: the bare structHash signed without the EIP-191 0x19 0x00 wrap (kinds 1 to 3) or without
+    /// the EIP-712 domain envelope (kind 4) is BadAuth (spec §5.2, §5.7).
     function test_INIT_6_unwrappedStructHash_badAuth() public {
         BBirth memory b = makeBirth(4, [uint8(1), 2, 3, 4], 0x6008);
         _clone(b);
         for (uint8 j = 0; j < 4; j++) {
             bytes32 structHash = keccak256(abi.encode(INIT_T_BIRTH_TYPEHASH, b.c, j, b.h.slotHashes[j]));
-            _expectResigned(b, j, structHash, b.acct);
+            if (b.keys[j].kind == 4) {
+                // Kind 4 signs EIP-712 over structHash directly: signing the raw structHash without EIP-712, or
+                // wrapping structHash in EIP-191 before EIP-712, must both fail with BadAuth.
+                BKey memory rawSecp = BKey({kind: 3, sk: b.keys[j].sk, key: b.keys[j].key});
+                bytes memory rawProof = curveProof(b.keys[j], signCurve(rawSecp, b.acct, structHash));
+                _expectInitRevert(b.acct, initCalldata(_segWith(b, j, rawProof)), errBadAuth());
+                _expectResigned(b, j, _wrapBirth(b.acct, INIT_T_BIRTH_TYPEHASH, b.c, j, b.h.slotHashes[j]), b.acct);
+            } else {
+                _expectResigned(b, j, structHash, b.acct);
+            }
         }
     }
 

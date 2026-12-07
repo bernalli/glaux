@@ -217,7 +217,7 @@ contract GlauxInitializeProofTrailTest is TrailKit {
     function _breakSignatures(BBirth memory b) private pure {
         for (uint8 j = 0; j < b.n; j++) {
             uint8 next = (j + 1) % b.n;
-            b.proofs[j] = curveProof(b.keys[j], signCurve(b.keys[j], b.acct, birthDigest(b.c, next, b.h.slotHashes[j])));
+            b.proofs[j] = curveProof(b.keys[j], signBirth(b.keys[j], b.c, next, b.h.slotHashes[j]));
         }
         b.segment = rebuildSegment(b);
     }

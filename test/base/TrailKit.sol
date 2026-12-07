@@ -53,8 +53,7 @@ abstract contract TrailKit is BirthKit {
         b.c = commitmentOf(b.h);
         b.acct = cloneAddress(b.c);
         for (uint8 j = 0; j < b.n; j++) {
-            bytes32 d = birthDigest(b.c, j, b.h.slotHashes[j]);
-            b.proofs[j] = curveProof(b.keys[j], signCurve(b.keys[j], b.acct, d));
+            b.proofs[j] = curveProof(b.keys[j], signBirth(b.keys[j], b.c, j, b.h.slotHashes[j]));
         }
         b.segment = bytes.concat(rebuildSegment(b), pqProofBytes(pq));
     }

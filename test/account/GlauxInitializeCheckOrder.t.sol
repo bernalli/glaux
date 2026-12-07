@@ -237,8 +237,7 @@ contract GlauxInitializeCheckOrderTest is InitMatrixKit {
         for (uint256 j = 0; j < 4; j++) {
             uint8 index = j == 0 && defects & D_CURVE_AUTH != 0 ? uint8(1) : uint8(j);
             bytes32 structHash = keccak256(abi.encode(BIRTH_TYPEHASH, b.c, index, b.h.slotHashes[j]));
-            bytes32 d = wrapFor(target, structHash);
-            b.proofs[j] = curveProof(b.keys[j], signCurve(b.keys[j], target, d));
+            b.proofs[j] = curveProof(b.keys[j], signStruct(b.keys[j], target, structHash));
         }
     }
 }

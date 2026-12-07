@@ -41,8 +41,7 @@ abstract contract InitMatrixKit is BirthKit {
         b.acct = cloneAddress(b.c);
         for (uint256 j = 0; j < b.n; j++) {
             if (b.keys[j].sk == 0) continue;
-            bytes32 d = birthDigest(b.c, uint8(j), b.h.slotHashes[j]);
-            b.proofs[j] = curveProof(b.keys[j], signCurve(b.keys[j], b.acct, d));
+            b.proofs[j] = curveProof(b.keys[j], signBirth(b.keys[j], b.c, uint8(j), b.h.slotHashes[j]));
         }
         b.segment = rebuildSegment(b);
     }

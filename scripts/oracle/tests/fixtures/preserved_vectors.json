@@ -129,7 +129,7 @@
     },
     {
       "path": "digest/digest-authorize.json",
-      "sha256": "0x2f7def5e79c565b74db135101e43d051c92f681ac09ca1b1ea867b527ccacb28",
+      "sha256": "0xb9770b444f7d965497ffdbdfd9463bbe54393afa6b3d4201aaefee1730d62baf",
       "seed": "0xa932c9b2a27b6434",
       "op": "digest.authorize",
       "count": "0x12"
@@ -227,7 +227,7 @@
     },
     {
       "path": "sig/sig-verify.json",
-      "sha256": "0xc58c555a6d3eabf8bfb33294ec6223565548a77367c1e1750189233510cec7ba",
+      "sha256": "0x9d1ab920cf077f7b3ff42dbe320bf7e94414d84e8b525d863136ab2743fed7b0",
       "seed": "0xfc74fc1d8c42c5ab",
       "op": "sig.verify",
       "count": "0x7d"
@@ -258,7 +258,7 @@
     "path": "sig/sig-verify.json",
     "historicalCount": 119,
     "prefixBytes": 105732,
-    "historicalSha256": "0x4f6fab6ff02aaa200ade13448e3590d53f15bb98136a0d0eb0ba787f0a8fa84f",
+    "historicalSha256": "0xc309a8c481711eeb4a9c156fb37da655a2b0ce5f13abdd9cf1dcef40d540409f",
     "appended": [
       {
         "id": "sig-verify/kind1/forged-digest-zero",
@@ -282,7 +282,7 @@
       },
       {
         "id": "sig-verify/kind4/zero-account-digest",
-        "sha256": "0x4ff345a1962316df08e3fe3140256619a52b8bbd9403a3e59f7e883442400e5c"
+        "sha256": "0x994920136e8be0e8c1789f13b73cf5f14b6e04d0f33625c6996f949cb392c8a5"
       }
     ]
   }

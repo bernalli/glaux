@@ -295,7 +295,7 @@ abstract contract PqaKit is InitMatrixKit, TrailKit {
         b.acct = cloneAddress(b.c);
         for (uint8 j = 0; j < b.n; j++) {
             if (b.keys[j].sk == 0) continue;
-            b.proofs[j] = curveProof(b.keys[j], signCurve(b.keys[j], b.acct, birthDigest(b.c, j, b.h.slotHashes[j])));
+            b.proofs[j] = curveProof(b.keys[j], signBirth(b.keys[j], b.c, j, b.h.slotHashes[j]));
         }
         b.segment = rebuildSegment(b);
     }
