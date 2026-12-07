@@ -435,6 +435,65 @@ class DocsConsistencyGateTests(unittest.TestCase):
                         f"expected STATUS_VERSION_DRIFT for {rel}",
                     )
 
+    def test_auto_discovers_new_docs_status_banner_and_stale_phrase(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_clean_fixture(root)
+            extra = root / "docs/new-benchmark.md"
+            extra.write_text(
+                "# New benchmark\n\nRelease `v0.1.0` runs in the local test bench only; do not use real funds.\n",
+                encoding="utf-8",
+            )
+            findings = [f for f in gate.check_repo(root) if f.path == "docs/new-benchmark.md"]
+            self.assertTrue(any(f.code == "STATUS_VERSION_DRIFT" for f in findings))
+
+            extra.write_text(
+                "# New benchmark\n\nRelease `v0.1.1` runs in the local test bench only; do not use real funds.\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(gate.check_repo(root), [])
+
+    def test_rejects_broken_backticked_repo_code_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_clean_fixture(root)
+            (root / "scripts/oracle").mkdir(parents=True)
+            (root / "scripts/oracle/gen_vectors.py").write_text("# ok\n", encoding="utf-8")
+            (root / "BUILDING.md").write_text(
+                "# Building\n\nValid `scripts/oracle/gen_vectors.py`.\n"
+                "Broken `scripts/oracle/parity_gate.py`.\n"
+                "Inline command `pytest scripts/oracle/missing_inline.py`.\n\n"
+                "```sh\n# `scripts/oracle/ignored_in_fence.py`\n```\n",
+                encoding="utf-8",
+            )
+            findings = [f for f in gate.check_repo(root) if f.code == "BROKEN_CODE_PATH"]
+            self.assertEqual([(f.path, f.line) for f in findings], [("BUILDING.md", 4), ("BUILDING.md", 5)])
+
+    def test_rejects_building_ci_filter_drift(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_clean_fixture(root)
+            wf = root / ".github/workflows"
+            wf.mkdir(parents=True)
+            (wf / "ci.yml").write_text(
+                'name: CI\n# --no-match-path \'commented/out/*\'\n'
+                'run: forge test --no-match-path="test/pqb/*" --no-match-contract \'^(A|B)$\'\n',
+                encoding="utf-8",
+            )
+            (root / "BUILDING.md").write_text(
+                "# Building\nProse mentions --no-match-test 'ignored'\n"
+                "```sh\nforge test --no-match-path 'test/pqb/*' --no-match-contract '^(A|B)$'\n```\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(gate.check_repo(root), [])
+            (root / "BUILDING.md").write_text(
+                "# Building\n```sh\nforge test --no-match-path 'test/pqb/*' --no-match-contract '^(A)$'\n```\n",
+                encoding="utf-8",
+            )
+            self.assertIn("CI_DOC_DRIFT", {f.code for f in gate.check_repo(root)})
+            (wf / "ci.yml").write_text("name: CI\nrun: forge test\n", encoding="utf-8")
+            self.assertIn("CI_DOC_DRIFT", {f.code for f in gate.check_repo(root)})
+
     def test_live_repository_passes_docs_consistency_gate(self) -> None:
         findings = gate.check_repo(REPO_ROOT)
         self.assertEqual(findings, [], "\n".join(f.format() for f in findings))
