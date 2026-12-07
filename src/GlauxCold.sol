@@ -115,6 +115,9 @@ contract GlauxCold is GlauxChecksBridge {
 
     /// @dev SEL_UPDATE_SPEND: apply the k blocks to the staged state and root without writing. The account
     /// verifies and executes the final spend from the returned cursor (spec §5.1).
+    /// Memory stays constant across the k blocks: the stage is allocated before the loop and holds three value
+    /// words, so nothing a block allocates is referenced after it and its memory is released for the next one.
+    /// Without the release the memory-expansion cost would grow quadratically with k.
     function _updateBlocks() private returns (Stage memory s) {
         s.st = GlauxState.loadState();
         _requireUpdateState(s.st);
@@ -123,7 +126,10 @@ contract GlauxCold is GlauxChecksBridge {
         s.root = GlauxState.loadPqRoot();
         s.p = 5;
         for (uint256 i; i < k; ++i) {
+            uint256 freePtr;
+            assembly ("memory-safe") { freePtr := mload(0x40) }
             _applyUpdate(s, creationHash);
+            assembly ("memory-safe") { mstore(0x40, freePtr) }
         }
     }
 
@@ -138,6 +144,9 @@ contract GlauxCold is GlauxChecksBridge {
     /// @dev Apply the block at the cursor to the staged state and root, in place. The checks contract evaluates
     /// the predicate; every value staged or emitted here is recomputed from the calldata and compared with its
     /// reply (spec §5.6). The caller commits the final result.
+    /// Recomputing every written or emitted field from the signed calldata after GlauxChecks returns is deliberate
+    /// defense-in-depth across the EIP-170 contract split, not redundancy: no word that reaches the account's
+    /// storage or a log is taken on trust from the reply of another contract.
     function _applyUpdate(Stage memory s, bytes32 creationHash) private {
         _requireUpdateState(s.st);
         bytes32[7] memory reply = _checkChange(s, creationHash);

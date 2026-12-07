@@ -14,7 +14,7 @@ import {GlauxVerify} from "./lib/GlauxVerify.sol";
 import {GlauxState} from "./lib/GlauxState.sol";
 
 // Runtime hash of GlauxCold with the test-world addresses. Recompute at release.
-bytes32 constant COLD_HASH = 0x3276a531791a6d70ec3fcc6d6f95d32509fa4983b24b3a621f974936ae07e274;
+bytes32 constant COLD_HASH = 0x06d8a60ba6d09557f82596deaf3d9401a9a797bdac26e9b25608560f5aa04f8c;
 
 /// @notice Account implementation for deterministic clones.
 contract GlauxAccount is GlauxChecksBridge {
@@ -256,6 +256,9 @@ contract GlauxAccount is GlauxChecksBridge {
     }
 
     /// @dev The signed list was fully parsed before taking the lock. Ignore successful return data.
+    /// The signed `minCallGas` is the exact gas budget of its call. The EIP-150 63/64 threshold checked before
+    /// the call guarantees that the whole budget is available, so a relayer cannot starve a subcall with a low gas
+    /// limit, and `call(m, ...)` forwards that budget and no more, so a target fallback cannot drain unbounded gas.
     function _runCalls(uint256 p) internal {
         uint256 limit = msg.data.length;
         uint256 count = GlauxCodec.u8(p, limit);
@@ -407,6 +410,9 @@ contract GlauxAccount is GlauxChecksBridge {
 
     /// @dev `_baseState` has already routed an upgraded account to its module. After MIGRA the port is served
     /// by the admissible module only for the EntryPoint, on an anchored account with LOCK clear (spec §6.5).
+    /// `G.LOCK` is intentionally not acquired here, so a UserOperation batch may call the account itself on
+    /// `SEL_CONFIG` or `SEL_SPEND`. Stale execution is prevented instead by re-checking the signed `expectedConfig`
+    /// and `expectedUpdateNonce` against the current state before the first call (spec §7.2).
     function _execute4337(uint256 st) private {
         if (msg.sender != G.ENTRYPOINT) revert G.BadState();
         GlauxState.requireAnchored(st);
@@ -475,6 +481,9 @@ contract GlauxAccount is GlauxChecksBridge {
     }
 
     /// @notice Return the ERC-1271 magic value for a valid message signature.
+    /// @dev Declared `nonpayable` rather than `view`: Solidity allows the `DELEGATECALL` that forwards to the module
+    /// of a `MODE_PQ` or upgraded account only in a non-view function. External callers still invoke selector
+    /// `0x1626ba7e` via `STATICCALL`.
     function isValidSignature(bytes32 hash, bytes calldata signature) external returns (bytes4) {
         uint256 st = GlauxState.loadState();
         if (st & (G.MODE_PQ | G.UPGRADED) != 0) {

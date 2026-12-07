@@ -145,8 +145,12 @@ contract E9ReplayCurveTest is CurveFixture {
         bytes memory payload = _buildReplayPayload(liveAcct, seed, newKind, k);
         m.bc = _countCalldataBytes(payload);
 
+        address target = liveAcct.addr;
+        bool ok;
         uint256 g0 = gasleft();
-        (bool ok,) = liveAcct.addr.call(payload);
+        assembly ("memory-safe") {
+            ok := call(gas(), target, 0, add(payload, 32), mload(payload), 0, 0)
+        }
         m.execGas = g0 - gasleft();
         assertTrue(ok, "replay call failed");
         assertEq(_updateNonce(liveAcct.addr), k, "updateNonce after replay");
@@ -191,8 +195,12 @@ contract E9ReplayCurveTest is CurveFixture {
         (payload, nextSim) = _buildChunkPayload(sim, cfg, step, take, uint64(st.txCount));
         ByteCounts memory bc = _countCalldataBytes(payload);
 
+        address target = liveAcct.addr;
+        bool ok;
         uint256 g0 = gasleft();
-        (bool ok,) = liveAcct.addr.call(payload);
+        assembly ("memory-safe") {
+            ok := call(gas(), target, 0, add(payload, 32), mload(payload), 0, 0)
+        }
         uint256 execGas = g0 - gasleft();
         assertTrue(ok, "chunked replay tx failed");
 
