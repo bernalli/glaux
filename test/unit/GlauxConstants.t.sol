@@ -754,33 +754,37 @@ contract GlauxConstantsExtTest is ExtHarnessTest {
     /// @dev Every operation typehash differs from the others, the domain, and the third-party typehashes.
     function test_V14_libraryTypehashesDistinct() public pure {
         bytes32[19] memory v = _libraryTypehashes();
-        bytes32[5] memory t = [
-            // EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)
-            bytes32(0x8b73c3c69bb8fe3d512ecc4cf759cc79239f7b179b0ffacaa9a75d522b39400f),
-            // EIP712Domain(string name,string version,address verifyingContract)
-            0x91ab3d17e3a50a9d89e63fd30b92be7f5336b03b287bb946787a83a9d62a2766,
-            // Permit(address owner,address spender,uint256 value,uint256 nonce,uint256 deadline)
-            0x6e71edae12b1b97f4d1f60370fef10105fa2faae0126114a169c64845d6126c9,
-            // SafeTx(address to,uint256 value,bytes data,uint8 operation,uint256 safeTxGas,uint256 baseGas,
-            //        uint256 gasPrice,address gasToken,address refundReceiver,uint256 nonce)
-            0xbb8310d486368db6bd6f849402fdd73ad53d316b5a4b2644ad6efe0f941286d8,
-            // SafeMessage(bytes message)
-            0x60b3cbf8b4a223d68d641b3b6ddf9a298e7f33710cf3d3a9d1146b5a6150fbca
+        bytes32 upgrade =
+            keccak256("GlauxUpgrade(address destination,bytes32 codeHash,uint32 n,bytes32 pqRoot,bytes32 curveConfig)");
+        bytes32[9] memory t = [
+            keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)"),
+            keccak256("EIP712Domain(string name,string version,address verifyingContract)"),
+            keccak256("EIP712Domain(uint256 chainId,address verifyingContract)"),
+            keccak256("EIP712Domain(string name,uint256 chainId,address verifyingContract)"),
+            keccak256("Permit(address owner,address spender,uint256 value,uint256 nonce,uint256 deadline)"),
+            keccak256(
+                "SafeTx(address to,uint256 value,bytes data,uint8 operation,uint256 safeTxGas,uint256 baseGas,uint256 gasPrice,address gasToken,address refundReceiver,uint256 nonce)"
+            ),
+            keccak256("SafeMessage(bytes message)"),
+            keccak256("Delegation(address delegatee,uint256 nonce,uint256 expiry)"),
+            keccak256(
+                "PackedUserOperation(address sender,uint256 nonce,bytes initCode,bytes callData,bytes32 accountGasLimits,uint256 preVerificationGas,bytes32 gasFees,bytes paymasterAndData)"
+            )
         ];
         for (uint256 i = 0; i < v.length; i++) {
             for (uint256 j = i + 1; j < v.length; j++) {
                 assertTrue(v[i] != v[j], "typehashes collide");
             }
-            for (uint256 j = 0; j < 5; j++) {
+            assertTrue(v[i] != upgrade, "typehash equals UPGRADE_TYPEHASH");
+            for (uint256 j = 0; j < t.length; j++) {
                 assertTrue(v[i] != t[j], "typehash equals a third-party typehash");
             }
             assertTrue(v[i] != DOMAIN_TYPEHASH, "typehash equals the domain typehash");
         }
-        // The three pending families have no constant here (interface 12.2): only their strings are distinct.
-        assertTrue(
-            GlauxRef.BIRTH_TYPEHASH != keccak256("GlauxBirthPq(bytes32 config,uint8 index,bytes32 subject)"),
-            "Birth and BirthPq strings"
-        );
+        for (uint256 j = 0; j < t.length; j++) {
+            assertTrue(upgrade != t[j], "UPGRADE_TYPEHASH equals a third-party typehash");
+        }
+        assertTrue(upgrade != DOMAIN_TYPEHASH, "UPGRADE_TYPEHASH equals the domain typehash");
     }
 
     /// @dev Spec 5.10: the twelve ABI functions of the account, decodeValidation the twelfth (r.1398).

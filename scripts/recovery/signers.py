@@ -163,8 +163,6 @@ class LocalWebAuthnP256Signer:
     def sign_digest(self, account: bytes, digest: bytes) -> codec.CurveSig:
         crypto.require_bytes("account", account, crypto.ADDRESS_LEN)
         crypto.require_bytes("digest", digest, crypto.WORD_LEN)
-        if int.from_bytes(digest, "big") in (0, P256_N):
-            raise SignerError("WebAuthn challenge digest cannot be 0 or N_P256")
         msg_hash = _webauthn_message_hash(digest, self._ad, self._fields)
         r_bytes, s_bytes = _p256_sign_prehashed(self._priv, msg_hash)
         return codec.CurveSig(
@@ -211,7 +209,7 @@ class LocalSecp256k1Signer:
         crypto.require_bytes("account", account, crypto.ADDRESS_LEN)
         crypto.require_bytes("digest", digest, crypto.WORD_LEN)
         target = crypto.eip712_typed_digest(account, digest) if self._kind == crypto.KIND_SECP256K1_EIP712 else digest
-        if int.from_bytes(digest, "big") in (0, SECP256K1_N) or int.from_bytes(target, "big") in (0, SECP256K1_N):
+        if int.from_bytes(target, "big") in (0, SECP256K1_N):
             raise SignerError("secp256k1 digest cannot be 0 or SECP256K1_N")
         sig = self._priv.sign_msg_hash(target)
         r_val = sig.r

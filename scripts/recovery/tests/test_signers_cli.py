@@ -117,9 +117,26 @@ def test_all_four_signers_match_local_and_oracle_verifiers_and_enforce_boundarie
             assert signers.verify_curve_sig(account, raw_kind, signer.public_key, digest, as_raw) is False
             assert signers.verify_curve_sig(other_account, signer.kind, signer.public_key, digest, sig) is False
 
-        # Zero digest and curve-order digest are rejected by GlauxVerify.
-        with pytest.raises(signers.SignerError, match="digest"):
-            signer.sign_digest(account, crypto.ZERO_WORD)
+        # GlauxVerify rejects a zero or curve-order ECDSA message digest. For the raw kinds that message is the
+        # supplied digest itself; for the rehashed kinds it is the WebAuthn message hash (kind 2) or the EIP-712 typed
+        # digest (kind 4), so a zero or curve-order word before the rehash is an ordinary signable input.
+        p256_order = signers.P256_N.to_bytes(32, "big")
+        secp256k1_order = signers.SECP256K1_N.to_bytes(32, "big")
+        if signer.kind in (crypto.KIND_P256_RAW, crypto.KIND_SECP256K1_RAW):
+            own_order = p256_order if signer.kind == crypto.KIND_P256_RAW else secp256k1_order
+            for word in (crypto.ZERO_WORD, own_order):
+                with pytest.raises(signers.SignerError, match="digest"):
+                    signer.sign_digest(account, word)
+        else:
+            assert signer.kind in (crypto.KIND_P256_WEBAUTHN, crypto.KIND_SECP256K1_EIP712)
+            for word in (crypto.ZERO_WORD, p256_order, secp256k1_order):
+                word_sig = signer.sign_digest(account, word)
+                assert word_sig.kind == signer.kind
+                assert signers.verify_curve_sig(account, signer.kind, signer.public_key, word, word_sig) is True
+                assert (
+                    oracle_signatures.verify(signer.kind, signer.public_key, word, _to_oracle_sig(word_sig), account)
+                    is True
+                )
 
     # Reject invalid secp256k1 high-s in verify_curve_sig even if mathematically valid.
     s_raw = signers.LocalSecp256k1Signer(SECP_SK_C, kind=crypto.KIND_SECP256K1_RAW)
