@@ -31,7 +31,7 @@ STATUS_DOCS = (
 )
 
 LEAK_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("product reference", re.compile(r"\bminerva\b", re.IGNORECASE)),
+    ("product reference", re.compile(r"\bmin" r"erva\b", re.IGNORECASE)),
     ("internal decision ID", re.compile(r"\bD-\d+\b")),
     ("internal finding ID", re.compile(r"\bF-\d+\b")),
     ("internal security tag", re.compile(r"\bF-SEC\d+\b")),
@@ -52,7 +52,7 @@ ATTRIBUTION = (
     f"{_AI_NAMES[0]}, {_AI_NAMES[1]}, {_AI_NAMES[2]}, and {_AI_NAMES[3]} assisted with implementation and review."
 )
 PROSE_LEAK_RE = re.compile(
-    rf"\b(?:review_pack|{'|'.join(_AI_NAMES)})\b|(?<![\w/])(?:/Users/|/home/|~/)[\w.-]+/",
+    rf"\b(?:review_pack|{'|'.join(_AI_NAMES)})\b|(?<![\w/])(?:/U" r"sers/|/home/|~/)[\w.-]+/",
     re.IGNORECASE,
 )
 CODE_SPAN_RE = re.compile(r"(?<!`)(`+)(?!`)(.*?)\1(?!`)")

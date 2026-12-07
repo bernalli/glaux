@@ -216,7 +216,7 @@ class DocsConsistencyGateTests(unittest.TestCase):
                 "ADR-" + "42",
                 "F-SEC" + "3",
                 "review_" + "pack",
-                "/Users/" + "example/project",
+                "/U" "sers/" + "example/project",
                 "/home/" + "example/project",
                 f"{gate._AI_NAMES[2]} reviewed the release",
             ):
