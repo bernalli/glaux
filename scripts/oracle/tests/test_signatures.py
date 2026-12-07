@@ -27,13 +27,14 @@ from scripts.oracle.tests.support import (
     K1_N,
     P256_N,
     P256_P,
-    authorize,
+    blind_authorize,
     client_json,
     flip,
     k1_sign,
     p256_sign,
     slh_acvp,
     slh_case,
+    typed,
     uint,
     webauthn_sign,
 )
@@ -62,8 +63,18 @@ def fixed_input(vector_id: str) -> tuple[int, bytes, bytes, encoding.CurveSig, b
 
 @pytest.mark.parametrize("vector_id", FIXED_SIG_INPUTS)
 def test_fixed_signature_verdict(vector_id: str) -> None:
+    """Only the WebAuthn input stays valid: the kind-4 input signs the retired blind envelope of its digest."""
     args = fixed_input(vector_id)
-    assert signatures.verify(*args) is (args[0] in (2, 4))
+    assert signatures.verify(*args) is (args[0] == 2)
+
+
+def test_fixed_kind4_input_is_a_blind_envelope_signature() -> None:
+    """The historical kind-4 signature is genuine over `GlauxAuthorize(digest)` and is no longer accepted."""
+    kind, key, d, sig, account = fixed_input("sig-verify/kind4/zero-account-digest")
+    assert kind == 4
+    assert k1.verify(key, blind_authorize(d, account), sig.word0, sig.word1) is True
+    assert k1.verify(key, typed(d, account), sig.word0, sig.word1) is False
+    assert signatures.verify(kind, key, d, sig, account) is False
 
 
 @pytest.mark.parametrize("kind", [1, 3])
@@ -94,25 +105,27 @@ def test_fixed_inputs_match_historical_vector_bytes() -> None:
 
 
 def test_signature_corpus_appends_only_fixed_inputs() -> None:
-    """The historical 119 rows keep their exact encoding and the six added rows keep their inputs."""
+    """The 119 generated rows keep the encoding pinned by the lock and the six added rows keep their inputs."""
     path = Path(__file__).resolve().parents[3] / "test/vectors/sig/sig-verify.json"
+    lock = json.loads((Path(__file__).parent / "fixtures" / "preserved_vectors.json").read_text())["signatureAppend"]
     document = json.loads(path.read_bytes())
     rows = document["vectors"]
     original_count = 119
+    assert lock["historicalCount"] == original_count
     document["vectors"] = rows[:original_count]
     original = (json.dumps(document, indent=2) + "\n").encode("ascii")
-    assert hashlib.sha256(original).hexdigest() == "4f6fab6ff02aaa200ade13448e3590d53f15bb98136a0d0eb0ba787f0a8fa84f"
+    assert "0x" + hashlib.sha256(original).hexdigest() == lock["historicalSha256"]
     additions = rows[original_count:]
     assert [row["id"] for row in additions] == list(FIXED_SIG_INPUTS)
     for row in additions:
         assert row["pre"] == FIXED_SIG_INPUTS[row["id"]]
-        assert row["expected"] == {"valid": row["pre"]["kind"] in ("0x2", "0x4")}
+        assert row["expected"] == {"valid": row["pre"]["kind"] == "0x2"}
 
 
 @pytest.mark.parametrize("kind", [2, 4])
 @pytest.mark.parametrize("d", [0, P256_N, K1_N], ids=["zero", "p256-order", "k1-order"])
 def test_signature_rehashed_zero_residue_account_digest_valid(kind: int, d: int) -> None:
-    """Rejecting the account digest before rehashing would discard genuine signatures."""
+    """Rejecting the received word before rehashing would discard genuine signatures."""
     key, sig = signed(kind, uint(d))
     assert signatures.verify(kind, key, uint(d), sig, ACCOUNT) is True
 
@@ -128,7 +141,7 @@ def test_signature_zero_residue_never_calls_backend(kind: int, at_order: bool, m
     if kind == 2:
         monkeypatch.setattr(webauthn, "webauthn_message_hash", lambda *args: message)
     elif kind == 4:
-        monkeypatch.setattr(digest, "authorize_digest", lambda *args: message)
+        monkeypatch.setattr(digest, "eip712_typed_digest", lambda *args: message)
 
     def forbidden_backend(*args):
         raise AssertionError("zero-residue hash reached the curve backend")
@@ -175,7 +188,7 @@ def test_signature_forced_rehash_outside_excluded_pair_reaches_backend(
     if kind == 2:
         monkeypatch.setattr(webauthn, "webauthn_message_hash", lambda *args: message)
     else:
-        monkeypatch.setattr(digest, "authorize_digest", lambda *args: message)
+        monkeypatch.setattr(digest, "eip712_typed_digest", lambda *args: message)
     monkeypatch.setattr(backend, "verify", lambda *args: seen.append(args) or verdict)
     assert signatures.verify(kind, key, D, sig, ACCOUNT) is verdict
     assert seen == [(key, message, sig.word0, sig.word1)]
@@ -199,7 +212,7 @@ def test_signature_nonzero_residue_matches_raw_verdict(kind: int, d: int) -> Non
             sig.authenticator_data + hashlib.sha256(client_json(uint(d), sig.client_data_fields)).digest()
         ).digest()
     else:
-        message = authorize(uint(d)) if kind == 4 else uint(d)
+        message = typed(uint(d)) if kind == 4 else uint(d)
     assert int.from_bytes(message) not in (0, order)
     backend = p256 if kind <= 2 else k1
     for candidate in (sig, replace(sig, word0=flip(sig.word0, 0)), replace(sig, word1=bytes(32))):
@@ -208,14 +221,17 @@ def test_signature_nonzero_residue_matches_raw_verdict(kind: int, d: int) -> Non
 
 
 def signed(kind: int, digest: bytes = D, account: bytes = ACCOUNT) -> tuple[bytes, encoding.CurveSig]:
-    """Use external libraries to build a positive for the selected kind."""
+    """Use external libraries to build a positive for the selected kind.
+
+    For kind 4 the word is the hash of a readable struct, signed under the domain of the account.
+    """
     if kind == 2:
         key, r, s, ad = webauthn_sign(digest, FIELDS)
         return key, encoding.CurveSig(kind, r, s, ad, FIELDS)
     if kind == 1:
         key, r, s = p256_sign(digest)
     else:
-        key, r, s = k1_sign(authorize(digest, account) if kind == 4 else digest)
+        key, r, s = k1_sign(typed(digest, account) if kind == 4 else digest)
     return key, encoding.CurveSig(kind, r, s, b"", b"")
 
 
@@ -343,11 +359,23 @@ def test_signature_v09_second_challenge_exact_bytes_valid(flags: int, ad_len: in
 )
 def test_signature_v10_wrong_eip712_domain_false(account: bytes, name: str, version: str) -> None:
     """Each negative is signed under exactly one wrong domain field."""
-    key, r, vs = k1_sign(authorize(D, account, name, version))
+    key, r, vs = k1_sign(typed(D, account, name, version))
     sig = encoding.CurveSig(4, r, vs, b"", b"")
     assert signatures.verify(4, key, D, sig, ACCOUNT) is False
     good_key, good_sig = signed(4)
     assert signatures.verify(4, good_key, D, good_sig, ACCOUNT) is True
+
+
+@pytest.mark.parametrize("word", [D, bytes(32), keccak(b"another account digest")])
+def test_signature_kind4_blind_authorize_envelope_false(word: bytes) -> None:
+    """A genuine signature of the retired `GlauxAuthorize(digest)` envelope of the received word is refused."""
+    key, r, vs = k1_sign(blind_authorize(word))
+    sig = encoding.CurveSig(4, r, vs, b"", b"")
+    assert k1.verify(key, blind_authorize(word), r, vs) is True
+    assert signatures.verify(4, key, word, sig, ACCOUNT) is False
+    good_key, r, vs = k1_sign(typed(word))
+    assert good_key == key
+    assert signatures.verify(4, key, word, encoding.CurveSig(4, r, vs, b"", b""), ACCOUNT) is True
 
 
 @pytest.mark.parametrize("kind", [3, 4])
@@ -357,7 +385,7 @@ def test_signature_v10_wrong_eip712_domain_false(account: bytes, name: str, vers
 def test_signature_v16_k1_scalars_and_parity_independent_recovery(kind: int, r: int, s: int, parity: int) -> None:
     """Recovery constructs positive boundary cases when mathematically recoverable."""
     key = ACCOUNT
-    message = authorize(D) if kind == 4 else D
+    message = typed(D) if kind == 4 else D
     expected = False
     if 1 <= r < K1_N and 1 <= s <= K1_N // 2:
         try:
@@ -376,7 +404,7 @@ def test_signature_v16_k1_scalars_and_parity_independent_recovery(kind: int, r: 
 @pytest.mark.parametrize("parity", [0, 1])
 def test_signature_v16_k1_valid_low_s_boundaries_positive(kind: int, s: int, parity: int) -> None:
     """A fixed recoverable r yields genuine positives at s=1 and floor(n/2)."""
-    message = authorize(D) if kind == 4 else D
+    message = typed(D) if kind == 4 else D
     _, r_bytes, _ = k1_sign(message)
     r = int.from_bytes(r_bytes)
     library_sig = keys.Signature(vrs=(parity, r, s))

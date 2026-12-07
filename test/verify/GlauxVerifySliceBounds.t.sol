@@ -71,9 +71,7 @@ abstract contract VerifySliceFixture is Test {
                 address(probe)
             )
         );
-        return keccak256(
-            abi.encodePacked(hex"1901", domain, keccak256(abi.encode(keccak256("GlauxAuthorize(bytes32 digest)"), D)))
-        );
+        return keccak256(abi.encodePacked(hex"1901", domain, D));
     }
 
     function _pattern(uint256 n, uint8 mask) internal pure returns (bytes memory b) {

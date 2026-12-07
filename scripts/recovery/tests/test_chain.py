@@ -1,4 +1,4 @@
-"""Tests for independent RPC chain inspection, history reconstruction, and topic0 discovery."""
+"""Tests for independent RPC chain inspection, history reconstruction, and discovery by topic0 or slot hash."""
 
 from __future__ import annotations
 
@@ -113,6 +113,11 @@ def _pack_state_word(
     return high192 | flags | (update_nonce << crypto.UPDATE_NONCE_SHIFT) | spend_nonce
 
 
+def _fake_block_hash(block_number: int) -> bytes:
+    """Return the hash `FakeRpcClient` serves for a block below its head."""
+    return b"\xb1" + block_number.to_bytes(31, "big")
+
+
 class FakeRpcClient:
     """In-memory deterministic `RpcClient` test double."""
 
@@ -132,6 +137,10 @@ class FakeRpcClient:
         self.txs: dict[bytes, chain.RpcTx] = {}
         self.get_logs_error: Exception | None = None
         self.recorded_log_ranges: list[tuple[int, int]] = []
+        self.recorded_log_addresses: list[bytes | None] = []
+        self.recorded_code_blocks: list[int | None] = []
+        self.recorded_call_blocks: list[int | None] = []
+        self.recorded_block_reads: list[int] = []
 
     def chain_id(self) -> int:
         return self._chain_id
@@ -139,10 +148,20 @@ class FakeRpcClient:
     def latest_block(self) -> tuple[int, bytes]:
         return self._head_block, self._head_hash
 
-    def get_code(self, address: bytes) -> bytes:
+    def get_block(self, block_number: int) -> tuple[int, bytes]:
+        self.recorded_block_reads.append(block_number)
+        if not 0 <= block_number <= self._head_block:
+            raise chain.ChainError(f"block {block_number} not found")
+        if block_number == self._head_block:
+            return self._head_block, self._head_hash
+        return block_number, _fake_block_hash(block_number)
+
+    def get_code(self, address: bytes, *, block_number: int | None = None) -> bytes:
+        self.recorded_code_blocks.append(block_number)
         return self.codes.get(address, b"")
 
-    def eth_call(self, to: bytes, data: bytes) -> bytes:
+    def eth_call(self, to: bytes, data: bytes, *, block_number: int | None = None) -> bytes:
+        self.recorded_call_blocks.append(block_number)
         if (to, data) not in self.calls:
             raise chain.ChainError(f"missing eth_call stub for {to.hex()}:{data.hex()}")
         return self.calls[(to, data)]
@@ -156,6 +175,7 @@ class FakeRpcClient:
         to_block: int,
     ) -> list[chain.RpcLog]:
         self.recorded_log_ranges.append((from_block, to_block))
+        self.recorded_log_addresses.append(address)
         if self.get_logs_error is not None:
             raise self.get_logs_error
         out: list[chain.RpcLog] = []
@@ -397,6 +417,142 @@ def _seed_three_step_rpc(rpc: FakeRpcClient, fx: dict[str, object]) -> dict[str,
     return {"tx1": tx1_hash, "tx2": tx2_hash, "tx3": tx3_hash}
 
 
+# Slot hashes of the three-step account. Its final configuration holds E, F and C: A and B were replaced, D removed.
+HASH_A = crypto.slot_hash(crypto.KIND_P256_RAW, KEY_A)
+HASH_B = crypto.slot_hash(crypto.KIND_P256_WEBAUTHN, KEY_B)
+HASH_C = crypto.slot_hash(crypto.KIND_SECP256K1_RAW, KEY_C)
+HASH_D = crypto.slot_hash(crypto.KIND_SECP256K1_EIP712, KEY_D)
+HASH_E = crypto.slot_hash(crypto.KIND_SECP256K1_RAW, KEY_E)
+HASH_F = crypto.slot_hash(crypto.KIND_SECP256K1_EIP712, KEY_F)
+
+
+def _discover_log(
+    address: bytes,
+    block_number: int,
+    log_index: int,
+    topics: tuple[bytes, ...],
+    data: bytes = b"",
+    *,
+    tx_hash: bytes | None = None,
+) -> chain.RpcLog:
+    return chain.RpcLog(
+        address=address,
+        topics=topics,
+        data=data,
+        block_number=block_number,
+        tx_hash=bytes([block_number]) * 32 if tx_hash is None else tx_hash,
+        log_index=log_index,
+    )
+
+
+def _seed_three_step_discover_logs(rpc: FakeRpcClient, fx: dict[str, object], txs: dict[str, bytes]) -> None:
+    """Add the `Discover` logs of the three-step history: one per birth seat, then one per REPLACE."""
+    account: bytes = fx["account"]  # type: ignore[assignment]
+    for idx, seat in enumerate((HASH_A, HASH_B, HASH_C, HASH_D)):
+        rpc.logs.append(_discover_log(account, 10, 2 + idx, (crypto.TOPIC_DISCOVER, seat), tx_hash=txs["tx1"]))
+    rpc.logs.append(_discover_log(account, 10, 6, (crypto.TOPIC_DISCOVER, HASH_E), tx_hash=txs["tx1"]))
+    rpc.logs.append(_discover_log(account, 35, 2, (crypto.TOPIC_DISCOVER, HASH_F), tx_hash=txs["tx3"]))
+
+
+def _seed_bare_clone(rpc: FakeRpcClient, address: bytes, dep: descriptor.DeploymentRef, state_word: int = 0) -> None:
+    """Deploy the exact clone runtime at `address` with a raw state word and no history."""
+    rpc.codes[address] = crypto.clone_runtime(dep.implementation)
+    rpc.calls[(address, crypto.ABI_STATE)] = state_word.to_bytes(32, "big")
+    rpc.calls[(address, crypto.ABI_PQ_ROOT)] = crypto.ZERO_WORD
+
+
+def _seed_born_account(
+    rpc: FakeRpcClient,
+    dep: descriptor.DeploymentRef,
+    keys: Sequence[tuple[int, bytes]],
+    *,
+    block_number: int,
+    tx_hash: bytes,
+) -> tuple[bytes, codec.HashOpening]:
+    """Deploy an account born through `initialize` and never updated; return its address and its birth opening."""
+    hashes = tuple(crypto.slot_hash(kind, key) for kind, key in keys)
+    x = crypto.x_hash(crypto.ZERO_WORD, SALT_0)
+    c = crypto.config_commitment(len(keys), hashes, x)
+    opening = codec.HashOpening(len(keys), hashes, 0, (crypto.ZERO_WORD,) * 4, SALT_0, crypto.ZERO_WORD, x, c)
+    proofs = tuple(
+        codec.BirthCurveProof(kind=kind, key=key, slot_hash=crypto.slot_hash(kind, key), sig=_sig(kind, 0x70 + idx))
+        for idx, (kind, key) in enumerate(keys)
+    )
+    segment_bytes = codec.encode_birth_segment(codec.BirthSegment(opening, proofs, ()))
+    account = crypto.create2_address(c, dep.init_hash, dep.deployer)
+    _seed_bare_clone(rpc, account, dep, _pack_state_word(c, rotated=True, anchored=True))
+    rpc.txs[tx_hash] = chain.RpcTx(
+        tx_hash=tx_hash, to=account, input_data=crypto.SEL_INIT + segment_bytes, block_number=block_number
+    )
+    rpc.logs.append(
+        chain.RpcLog(
+            address=account,
+            topics=(crypto.TOPIC_CONFIGURED,),
+            data=_configured_log_data(opening.n, opening.slot_hashes, 0, opening.key_ids, opening.salt),
+            block_number=block_number,
+            tx_hash=tx_hash,
+            log_index=0,
+        )
+    )
+    return account, opening
+
+
+def _seeded_three_step_rpc(fx: dict[str, object], *, head_block: int = 49) -> tuple[FakeRpcClient, dict[str, bytes]]:
+    """Return an RPC double holding the three-step account with its full event history, and its tx hashes."""
+    rpc = FakeRpcClient(head_block=head_block)
+    txs = _seed_three_step_rpc(rpc, fx)
+    _seed_three_step_discover_logs(rpc, fx, txs)
+    return rpc, txs
+
+
+def _three_step_descriptor(fx: dict[str, object]) -> descriptor.RecoveryDescriptor:
+    """Return the descriptor of the three-step account: its birth and its three updates, without snapshots."""
+    blocks: list[codec.UpdateBlock] = fx["blocks"]  # type: ignore[assignment]
+    opening0: codec.HashOpening = fx["opening0"]  # type: ignore[assignment]
+    return descriptor.RecoveryDescriptor(
+        schema=descriptor.DESCRIPTOR_SCHEMA,
+        protocol_version="0.2.0",
+        account=fx["account"],  # type: ignore[arg-type]
+        deployment=fx["deployment"],  # type: ignore[arg-type]
+        birth=descriptor.BirthRecord(commitment=opening0.c, segment_bytes=fx["birth_bytes"]),  # type: ignore[arg-type]
+        updates=tuple(
+            descriptor.UpdateRecord(
+                update_nonce=idx,
+                op=crypto.OP_NAMES[block.op],
+                block_bytes=codec.encode_update_block(block),
+            )
+            for idx, block in enumerate(blocks, start=1)
+        ),
+        snapshots=(),
+    )
+
+
+def _topic0_counts(metrics: chain.DiscoveryMetrics) -> tuple[int, int, int, int, int, int, int]:
+    """Return (logs, emitters, clones, non-clones, malformed logs, unverified clones, matched accounts)."""
+    return (
+        metrics.total_configured_logs,
+        metrics.unique_emitters,
+        metrics.valid_clones,
+        metrics.rejected_non_clones,
+        metrics.rejected_malformed_logs,
+        metrics.rejected_unverified_clones,
+        metrics.matched_accounts,
+    )
+
+
+def _slot_hash_counts(metrics: chain.SlotHashDiscoveryMetrics) -> tuple[int, int, int, int, int, int, int]:
+    """Return (logs, emitters, clones, non-clones, malformed logs, unverified clones, matched accounts)."""
+    return (
+        metrics.total_discover_logs,
+        metrics.unique_emitters,
+        metrics.valid_clones,
+        metrics.rejected_non_clones,
+        metrics.rejected_malformed_logs,
+        metrics.rejected_unverified_clones,
+        metrics.matched_accounts,
+    )
+
+
 def test_decode_state_word_and_read_live_state_checks_clone_and_lengths() -> None:
     c_word = bytes.fromhex("aa" * 24 + "11" * 8)
     raw = _pack_state_word(c_word, spend_nonce=42, update_nonce=7, mode_pq=True, rotated=True, anchored=True)
@@ -616,26 +772,15 @@ def test_discover_accounts_by_topic0_chunked_rejects_spoofers_and_malformed_logs
     rpc = FakeRpcClient(head_block=49)
     _seed_three_step_rpc(rpc, fx)
     dep: descriptor.DeploymentRef = fx["deployment"]  # type: ignore[assignment]
+    account: bytes = fx["account"]  # type: ignore[assignment]
 
-    # Unrelated valid clone (will be excluded by candidate_slot_hashes filter)
-    other_keys = [
-        crypto.slot_hash(crypto.KIND_SECP256K1_RAW, KEY_E),
-        crypto.slot_hash(crypto.KIND_SECP256K1_EIP712, KEY_F),
-        crypto.slot_hash(crypto.KIND_P256_RAW, bytes.fromhex("77" * 64)),
-    ]
-    other_c = crypto.config_commitment(3, other_keys, crypto.x_hash(crypto.ZERO_WORD, SALT_0))
-    other_acc = crypto.create2_address(other_c, dep.init_hash, dep.deployer)
-    rpc.codes[other_acc] = crypto.clone_runtime(dep.implementation)
-    rpc.logs.append(
-        chain.RpcLog(
-            address=other_acc,
-            topics=(crypto.TOPIC_CONFIGURED,),
-            data=_configured_log_data(3, other_keys, 0, (crypto.ZERO_WORD,) * 4, SALT_0),
-            block_number=25,
-            tx_hash=bytes.fromhex("12" * 32),
-            log_index=0,
-        )
+    # Unrelated genuine account holding E and F but not C (will be excluded by the candidate_slot_hashes filter).
+    other_keys = (
+        (crypto.KIND_SECP256K1_RAW, KEY_E),
+        (crypto.KIND_SECP256K1_EIP712, KEY_F),
+        (crypto.KIND_P256_RAW, bytes.fromhex("77" * 64)),
     )
+    other_acc, _ = _seed_born_account(rpc, dep, other_keys, block_number=25, tx_hash=bytes.fromhex("12" * 32))
 
     # Spoofed non-clone contract emitting TOPIC_CONFIGURED with target hashes!
     spoofer = bytes.fromhex("98" * 20)
@@ -651,7 +796,8 @@ def test_discover_accounts_by_topic0_chunked_rejects_spoofers_and_malformed_logs
         )
     )
 
-    # Valid clone with malformed log payload (bad ABI length)
+    # Valid clone with malformed log payload (bad ABI length). The clone has no state stub: a malformed log must
+    # never trigger a state read.
     bad_clone = bytes.fromhex("97" * 20)
     rpc.codes[bad_clone] = crypto.clone_runtime(dep.implementation)
     rpc.logs.append(
@@ -665,22 +811,28 @@ def test_discover_accounts_by_topic0_chunked_rejects_spoofers_and_malformed_logs
         )
     )
 
+    # C and E are current seats of the three-step account, at indices 2 and 0 of its configuration (E, F, C).
     result = chain.discover_accounts_by_topic0(
         rpc,
         dep,
         from_block=0,
         to_block=49,
         chunk_size=20,
-        candidate_slot_hashes=[fx["opening0"].slot_hashes[2], fx["opening0"].slot_hashes[3]],
+        candidate_slot_hashes=[HASH_C, HASH_E],
         min_matching_keys=2,
     )
-    assert rpc.recorded_log_ranges == [(0, 19), (20, 39), (40, 49)]
+    # One topic scan, then the Configured and KeyChanged scans of each of the two authenticated emitters.
+    assert rpc.recorded_log_ranges == [(0, 19), (20, 39), (40, 49)] * 5
+    assert rpc.recorded_log_addresses == [None] * 3 + [account] * 6 + [other_acc] * 6
     assert len(result.candidates) == 2
-    assert result.candidates[0].account == fx["account"]
+    assert result.candidates[0].account == account
     assert result.candidates[0].is_birth_event is True
-    assert result.candidates[1].account == fx["account"]
+    assert result.candidates[1].account == account
     assert result.candidates[1].is_birth_event is False
-    assert result.metrics == chain.DiscoveryMetrics(
+    # A candidate reports the slots of its own event; the matching indices refer to the current seats.
+    assert result.candidates[0].slot_hashes == fx["opening0"].slot_hashes
+    assert [cand.matching_slot_indices for cand in result.candidates] == [(0, 2), (0, 2)]
+    expected_metrics = chain.DiscoveryMetrics(
         from_block=0,
         to_block=49,
         blocks_scanned=50,
@@ -690,8 +842,549 @@ def test_discover_accounts_by_topic0_chunked_rejects_spoofers_and_malformed_logs
         valid_clones=3,
         rejected_non_clones=1,
         rejected_malformed_logs=1,
+        rejected_unverified_clones=0,
         matched_accounts=1,
     )
+    assert result.metrics == expected_metrics
+
+    # Without a filter every Configured log of every authenticated account is a candidate, over all its seats.
+    unfiltered = chain.discover_accounts_by_topic0(rpc, dep, from_block=0, to_block=49, chunk_size=20)
+    assert [(cand.account, cand.block_number, cand.matching_slot_indices) for cand in unfiltered.candidates] == [
+        (account, 10, (0, 1, 2)),
+        (account, 20, (0, 1, 2)),
+        (other_acc, 25, (0, 1, 2)),
+    ]
+    assert unfiltered.metrics == dataclasses.replace(expected_metrics, matched_accounts=2)
+
+
+def test_discover_accounts_by_slot_hash_filters_on_topic_and_rejects_spoofers() -> None:
+    fx = _build_three_step_account()
+    dep: descriptor.DeploymentRef = fx["deployment"]  # type: ignore[assignment]
+    account: bytes = fx["account"]  # type: ignore[assignment]
+    clone_code = crypto.clone_runtime(dep.implementation)
+    other = crypto.slot_hash(crypto.KIND_P256_RAW, bytes.fromhex("77" * 64))
+
+    # The genuine account installed E through a REPLACE and still holds it: its Discover log sits at (10, 6).
+    rpc, txs = _seeded_three_step_rpc(fx)
+
+    # A clone that was never born emits the exact wanted log: clone code alone authenticates nothing.
+    bare = bytes.fromhex("91" * 20)
+    _seed_bare_clone(rpc, bare, dep)
+    rpc.logs.append(_discover_log(bare, 25, 3, (crypto.TOPIC_DISCOVER, HASH_E)))
+
+    # A clone with another slot hash never reaches the client: the node filters on the second topic.
+    unrelated = bytes.fromhex("93" * 20)
+    _seed_bare_clone(rpc, unrelated, dep)
+    rpc.logs.append(_discover_log(unrelated, 12, 0, (crypto.TOPIC_DISCOVER, other)))
+
+    # A contract with foreign code and an address without code both emit the exact wanted log.
+    spoofer = bytes.fromhex("98" * 20)
+    rpc.codes[spoofer] = bytes.fromhex("6080604052")
+    rpc.logs.append(_discover_log(spoofer, 28, 0, (crypto.TOPIC_DISCOVER, HASH_E)))
+    codeless = bytes.fromhex("99" * 20)
+    rpc.logs.append(_discover_log(codeless, 30, 0, (crypto.TOPIC_DISCOVER, HASH_E)))
+
+    # A proxy to another implementation is not a clone of this deployment.
+    foreign_clone = bytes.fromhex("96" * 20)
+    rpc.codes[foreign_clone] = crypto.clone_runtime(bytes.fromhex("f2" * 20))
+    rpc.logs.append(_discover_log(foreign_clone, 31, 0, (crypto.TOPIC_DISCOVER, HASH_E)))
+
+    # Logs of a clone in a shape the account never emits: a third topic, then non-empty data. The clone has no
+    # state stub: a malformed log must never trigger a state read.
+    bad_clone = bytes.fromhex("97" * 20)
+    rpc.codes[bad_clone] = clone_code
+    rpc.logs.append(_discover_log(bad_clone, 42, 0, (crypto.TOPIC_DISCOVER, HASH_E, HASH_E)))
+    rpc.logs.append(_discover_log(bad_clone, 43, 0, (crypto.TOPIC_DISCOVER, HASH_E), HASH_E))
+
+    result = chain.discover_accounts_by_slot_hash(rpc, dep, HASH_E, from_block=0, to_block=49, chunk_size=20)
+    # One topic scan, then the Configured and KeyChanged scans of the only anchored emitter.
+    assert rpc.recorded_log_ranges == [(0, 19), (20, 39), (40, 49)] * 3
+    assert result.candidates == (
+        chain.SlotHashCandidate(account=account, slot_hash=HASH_E, block_number=10, tx_hash=txs["tx1"], log_index=6),
+    )
+    assert result.metrics == chain.SlotHashDiscoveryMetrics(
+        from_block=0,
+        to_block=49,
+        blocks_scanned=50,
+        rpc_chunks=3,
+        total_discover_logs=7,
+        unique_emitters=6,
+        valid_clones=3,
+        rejected_non_clones=3,
+        rejected_malformed_logs=2,
+        rejected_unverified_clones=1,
+        matched_accounts=1,
+    )
+
+    # The default upper bound is the head block. The only emitter of `other` is a bare clone: nothing is reported.
+    rpc.recorded_log_ranges.clear()
+    bare_only = chain.discover_accounts_by_slot_hash(rpc, dep, other)
+    assert rpc.recorded_log_ranges == [(0, 49)]
+    assert bare_only.candidates == ()
+    assert bare_only.metrics == chain.SlotHashDiscoveryMetrics(
+        from_block=0,
+        to_block=49,
+        blocks_scanned=50,
+        rpc_chunks=1,
+        total_discover_logs=1,
+        unique_emitters=1,
+        valid_clones=1,
+        rejected_non_clones=0,
+        rejected_malformed_logs=0,
+        rejected_unverified_clones=1,
+        matched_accounts=0,
+    )
+
+
+def test_discover_by_slot_hash_accepts_anchored_curve_account_holding_the_slot() -> None:
+    fx = _build_three_step_account()
+    dep: descriptor.DeploymentRef = fx["deployment"]  # type: ignore[assignment]
+    account: bytes = fx["account"]  # type: ignore[assignment]
+    rpc, txs = _seeded_three_step_rpc(fx)
+
+    # C is a birth seat that was never replaced; E and F entered through a REPLACE.
+    for slot_hash, block_number, tx_hash, log_index in (
+        (HASH_C, 10, txs["tx1"], 4),
+        (HASH_E, 10, txs["tx1"], 6),
+        (HASH_F, 35, txs["tx3"], 2),
+    ):
+        result = chain.discover_accounts_by_slot_hash(rpc, dep, slot_hash)
+        assert result.candidates == (
+            chain.SlotHashCandidate(
+                account=account, slot_hash=slot_hash, block_number=block_number, tx_hash=tx_hash, log_index=log_index
+            ),
+        )
+        assert _slot_hash_counts(result.metrics) == (1, 1, 1, 0, 0, 0, 1)
+
+
+def test_discover_by_slot_hash_rejects_bare_unanchored_clones() -> None:
+    dep = _deployment()
+    rpc = FakeRpcClient(head_block=49)
+
+    # Clone code without a birth: a zero state word, then a non-zero word that lacks ANCHORED.
+    never_born = bytes.fromhex("91" * 20)
+    unanchored = bytes.fromhex("92" * 20)
+    _seed_bare_clone(rpc, never_born, dep)
+    _seed_bare_clone(
+        rpc, unanchored, dep, _pack_state_word(bytes.fromhex("5a" * 32), spend_nonce=7, rotated=True, anchored=False)
+    )
+    rpc.logs.append(_discover_log(never_born, 10, 1, (crypto.TOPIC_DISCOVER, HASH_E)))
+    rpc.logs.append(_discover_log(unanchored, 25, 3, (crypto.TOPIC_DISCOVER, HASH_E)))
+    rpc.logs.append(_discover_log(never_born, 35, 0, (crypto.TOPIC_DISCOVER, HASH_E)))
+
+    result = chain.discover_accounts_by_slot_hash(rpc, dep, HASH_E)
+    assert result.candidates == ()
+    assert _slot_hash_counts(result.metrics) == (3, 2, 2, 0, 0, 2, 0)
+    # Each emitter is authenticated once, and an unanchored word ends it before any history scan.
+    assert rpc.recorded_log_ranges == [(0, 49)]
+    assert len(rpc.recorded_code_blocks) == 4
+    assert len(rpc.recorded_call_blocks) == 4
+
+
+def test_discover_by_slot_hash_rejects_mode_pq_account_with_forged_discover() -> None:
+    fx = _build_three_step_account()
+    dep: descriptor.DeploymentRef = fx["deployment"]  # type: ignore[assignment]
+    account: bytes = fx["account"]  # type: ignore[assignment]
+    rpc, txs = _seeded_three_step_rpc(fx)
+    victim = crypto.slot_hash(crypto.KIND_P256_RAW, bytes.fromhex("77" * 64))
+
+    # After MIGRA the module runs at the account address: it emits Discover for a key the account never held and
+    # rewrites the commitment bits of the state word.
+    curve_word = _pack_state_word(fx["states"][3][4], spend_nonce=1, update_nonce=3, rotated=True, anchored=True)
+    pq_word = _pack_state_word(
+        bytes.fromhex("77" * 32), spend_nonce=1, update_nonce=3, mode_pq=True, rotated=True, anchored=True
+    )
+    rpc.calls[(account, crypto.ABI_STATE)] = pq_word.to_bytes(32, "big")
+    rpc.logs.append(_discover_log(account, 44, 0, (crypto.TOPIC_DISCOVER, victim)))
+
+    # The genuine clone still reconstructs: only the MODE_PQ rule stands between the forged log and a candidate.
+    view = chain.reconstruct_chain_state(rpc, account, dep)
+    assert view.state is not None
+    assert view.state.mode_pq is True
+
+    forged = chain.discover_accounts_by_slot_hash(rpc, dep, victim)
+    assert forged.candidates == ()
+    assert _slot_hash_counts(forged.metrics) == (1, 1, 1, 0, 0, 1, 0)
+
+    # The seats of the pre-MIGRA curve configuration authorize nothing either, although their logs are genuine.
+    for seat in (HASH_C, HASH_E, HASH_F):
+        stale = chain.discover_accounts_by_slot_hash(rpc, dep, seat)
+        assert stale.candidates == ()
+        assert _slot_hash_counts(stale.metrics) == (1, 1, 1, 0, 0, 1, 0)
+
+    # Control with MODE_PQ clear: the account is found by a current seat, never by the forged key.
+    rpc.calls[(account, crypto.ABI_STATE)] = curve_word.to_bytes(32, "big")
+    held = chain.discover_accounts_by_slot_hash(rpc, dep, HASH_E)
+    assert held.candidates == (
+        chain.SlotHashCandidate(account=account, slot_hash=HASH_E, block_number=10, tx_hash=txs["tx1"], log_index=6),
+    )
+    never_held = chain.discover_accounts_by_slot_hash(rpc, dep, victim)
+    assert never_held.candidates == ()
+    assert _slot_hash_counts(never_held.metrics) == (1, 1, 1, 0, 0, 1, 0)
+
+
+def test_discover_by_slot_hash_rejects_replaced_and_removed_keys() -> None:
+    fx = _build_three_step_account()
+    dep: descriptor.DeploymentRef = fx["deployment"]  # type: ignore[assignment]
+    rpc, _ = _seeded_three_step_rpc(fx)
+
+    # A and B were replaced and D was removed after birth: their birth Discover logs remain in history.
+    for retired in (HASH_A, HASH_B, HASH_D):
+        result = chain.discover_accounts_by_slot_hash(rpc, dep, retired)
+        assert result.candidates == ()
+        assert _slot_hash_counts(result.metrics) == (1, 1, 1, 0, 0, 1, 0)
+
+
+def test_discover_by_slot_hash_isolates_emitters_that_fail_verification() -> None:
+    fx = _build_three_step_account()
+    dep: descriptor.DeploymentRef = fx["deployment"]  # type: ignore[assignment]
+    account: bytes = fx["account"]  # type: ignore[assignment]
+    rpc, _ = _seeded_three_step_rpc(fx)
+
+    # An anchored clone whose birth history the node cannot serve emits the wanted log before the genuine account.
+    orphan = bytes.fromhex("94" * 20)
+    _seed_bare_clone(rpc, orphan, dep, _pack_state_word(bytes.fromhex("5a" * 32), rotated=True, anchored=True))
+    rpc.logs.append(_discover_log(orphan, 5, 0, (crypto.TOPIC_DISCOVER, HASH_E)))
+    with pytest.raises(chain.PrunedHistoryError, match="birth Configured event missing"):
+        chain.reconstruct_chain_state(rpc, orphan, dep)
+
+    result = chain.discover_accounts_by_slot_hash(rpc, dep, HASH_E)
+    assert [(c.account, c.block_number) for c in result.candidates] == [(account, 10)]
+    assert _slot_hash_counts(result.metrics) == (2, 2, 2, 0, 0, 1, 1)
+
+    # A clone whose live commitment disagrees with its own history is dropped the same way.
+    bad_word = _pack_state_word(crypto.ZERO_WORD, spend_nonce=1, update_nonce=3, rotated=True, anchored=True)
+    rpc.calls[(account, crypto.ABI_STATE)] = bad_word.to_bytes(32, "big")
+    with pytest.raises(chain.StateMismatchError, match="commitment"):
+        chain.reconstruct_chain_state(rpc, account, dep)
+    mismatched = chain.discover_accounts_by_slot_hash(rpc, dep, HASH_E)
+    assert mismatched.candidates == ()
+    assert _slot_hash_counts(mismatched.metrics) == (2, 2, 2, 0, 0, 2, 0)
+
+    # A failed RPC read is not a verdict on the emitter: it still aborts the scan instead of hiding an account.
+    del rpc.calls[(account, crypto.ABI_PQ_ROOT)]
+    with pytest.raises(chain.ChainError, match="missing eth_call stub"):
+        chain.discover_accounts_by_slot_hash(rpc, dep, HASH_E)
+
+
+def test_code_and_state_reads_are_pinned_to_the_scan_upper_bound() -> None:
+    fx = _build_three_step_account()
+    dep: descriptor.DeploymentRef = fx["deployment"]  # type: ignore[assignment]
+    account: bytes = fx["account"]  # type: ignore[assignment]
+    rpc, _ = _seeded_three_step_rpc(fx, head_block=49)
+    desc = _three_step_descriptor(fx)
+
+    def take_reads() -> tuple[list[int | None], list[int | None]]:
+        reads = (list(rpc.recorded_code_blocks), list(rpc.recorded_call_blocks))
+        rpc.recorded_code_blocks.clear()
+        rpc.recorded_call_blocks.clear()
+        return reads
+
+    # A direct state read stays at the latest block unless a block is given; block 0 is a block, not "latest".
+    chain.read_live_state(rpc, account, dep)
+    assert take_reads() == ([None], [None, None])
+    chain.read_live_state(rpc, account, dep, block_number=0)
+    assert take_reads() == ([0], [0, 0])
+
+    # Every reader takes code, state() and pqRoot() at the upper bound of its log scan: `to_block`, else the head.
+    for to_block, pinned in ((40, 40), (None, 49)):
+        view = chain.reconstruct_chain_state(rpc, account, dep, to_block=to_block)
+        assert view.needs_birth is False
+        assert take_reads() == ([pinned], [pinned, pinned])
+
+        reconciled = chain.reconstruct_with_descriptor(rpc, desc, to_block=to_block)
+        assert reconciled.pending_updates == ()
+        assert take_reads() == ([pinned], [pinned, pinned])
+
+        # Both discoveries authenticate their emitter at that block: the emitter code check, the state read that
+        # precedes any history scan, and the reads of the reconstruction all use it.
+        scanned = chain.discover_accounts_by_topic0(rpc, dep, to_block=to_block)
+        assert scanned.metrics.matched_accounts == 1
+        assert take_reads() == ([pinned] * 3, [pinned] * 4)
+
+        found = chain.discover_accounts_by_slot_hash(rpc, dep, HASH_E, to_block=to_block)
+        assert found.metrics.matched_accounts == 1
+        assert take_reads() == ([pinned] * 3, [pinned] * 4)
+
+
+def test_discover_accounts_by_slot_hash_rejects_bad_inputs_before_rpc_reads() -> None:
+    dep = _deployment()
+    rpc = FakeRpcClient()
+    wanted = crypto.slot_hash(crypto.KIND_SECP256K1_RAW, KEY_E)
+
+    with pytest.raises(ValueError, match="non-zero"):
+        chain.discover_accounts_by_slot_hash(rpc, dep, crypto.ZERO_WORD)
+    with pytest.raises(ValueError, match="32 bytes"):
+        chain.discover_accounts_by_slot_hash(rpc, dep, wanted[:31])
+    with pytest.raises(TypeError, match="slot_hash"):
+        chain.discover_accounts_by_slot_hash(rpc, dep, "0x" + wanted.hex())  # type: ignore[arg-type]
+    with pytest.raises(descriptor.DescriptorError, match="init_hash"):
+        chain.discover_accounts_by_slot_hash(rpc, dataclasses.replace(dep, init_hash=bytes.fromhex("34" * 32)), wanted)
+    assert rpc.recorded_log_ranges == []
+
+
+def test_discover_by_topic0_rejects_mode_pq_and_unanchored_clones_with_forged_configured() -> None:
+    fx = _build_three_step_account()
+    dep: descriptor.DeploymentRef = fx["deployment"]  # type: ignore[assignment]
+    account: bytes = fx["account"]  # type: ignore[assignment]
+    rpc, _ = _seeded_three_step_rpc(fx)
+    victim = crypto.slot_hash(crypto.KIND_P256_RAW, bytes.fromhex("77" * 64))
+    forged_data = _configured_log_data(3, (victim, HASH_A, HASH_B), 0, (crypto.ZERO_WORD,) * 4, SALT_0)
+
+    def forged_log(address: bytes, block_number: int) -> chain.RpcLog:
+        return chain.RpcLog(
+            address=address,
+            topics=(crypto.TOPIC_CONFIGURED,),
+            data=forged_data,
+            block_number=block_number,
+            tx_hash=bytes([block_number]) * 32,
+            log_index=0,
+        )
+
+    # A clone that was never born emits a well-formed Configured: clone code alone authenticates nothing.
+    bare = bytes.fromhex("91" * 20)
+    _seed_bare_clone(rpc, bare, dep)
+    rpc.logs.append(forged_log(bare, 30))
+
+    # Control with MODE_PQ clear: the genuine account is reported through its two Configured logs, the bare clone
+    # never, whatever key is asked for.
+    control = chain.discover_accounts_by_topic0(rpc, dep)
+    assert [(cand.account, cand.block_number) for cand in control.candidates] == [(account, 10), (account, 20)]
+    assert _topic0_counts(control.metrics) == (3, 2, 2, 0, 0, 1, 1)
+    by_victim = chain.discover_accounts_by_topic0(rpc, dep, candidate_slot_hashes=[victim])
+    assert by_victim.candidates == ()
+    assert _topic0_counts(by_victim.metrics) == (3, 2, 2, 0, 0, 1, 0)
+
+    # After MIGRA the module runs at the account address: it emits Configured for a key the account never held and
+    # rewrites the commitment bits of the state word.
+    pq_word = _pack_state_word(
+        bytes.fromhex("77" * 32), spend_nonce=1, update_nonce=3, mode_pq=True, rotated=True, anchored=True
+    )
+    rpc.calls[(account, crypto.ABI_STATE)] = pq_word.to_bytes(32, "big")
+    rpc.logs.append(forged_log(account, 44))
+
+    rpc.recorded_log_ranges.clear()
+    rpc.recorded_log_addresses.clear()
+    wanted_sets: tuple[list[bytes] | None, ...] = (None, [victim], [HASH_E], [HASH_C, HASH_E, HASH_F])
+    for wanted in wanted_sets:
+        forged = chain.discover_accounts_by_topic0(rpc, dep, candidate_slot_hashes=wanted)
+        assert forged.candidates == ()
+        assert _topic0_counts(forged.metrics) == (4, 2, 2, 0, 0, 2, 0)
+    # The state word ends each authentication: only the topic scans ran, never a scan of an emitter's own logs.
+    assert rpc.recorded_log_ranges == [(0, 49)] * len(wanted_sets)
+    assert rpc.recorded_log_addresses == [None] * len(wanted_sets)
+
+
+def test_discover_by_topic0_matches_current_seats_and_rejects_replaced_and_removed_keys() -> None:
+    fx = _build_three_step_account()
+    dep: descriptor.DeploymentRef = fx["deployment"]  # type: ignore[assignment]
+    account: bytes = fx["account"]  # type: ignore[assignment]
+    opening0: codec.HashOpening = fx["opening0"]  # type: ignore[assignment]
+    rpc, txs = _seeded_three_step_rpc(fx)
+
+    # A and B were replaced and D was removed after birth: the birth Configured log still names all three.
+    assert {HASH_A, HASH_B, HASH_D} <= set(opening0.slot_hashes)
+    for retired in ([HASH_A], [HASH_B], [HASH_D], [HASH_A, HASH_B, HASH_D]):
+        result = chain.discover_accounts_by_topic0(rpc, dep, candidate_slot_hashes=retired)
+        assert result.candidates == ()
+        # The account passes authentication; it holds none of the requested keys in a current seat.
+        assert _topic0_counts(result.metrics) == (2, 1, 1, 0, 0, 0, 0)
+
+    # The current seats are E, F and C, in that order. Both Configured logs of the account match through them,
+    # the birth log included, although it names neither E nor F.
+    for wanted, indices in (([HASH_E], (0,)), ([HASH_F], (1,)), ([HASH_C], (2,)), ([HASH_F, HASH_E], (0, 1))):
+        result = chain.discover_accounts_by_topic0(
+            rpc, dep, candidate_slot_hashes=wanted, min_matching_keys=len(wanted)
+        )
+        assert [
+            (cand.account, cand.tx_hash, cand.is_birth_event, cand.matching_slot_indices) for cand in result.candidates
+        ] == [(account, txs["tx1"], True, indices), (account, txs["tx2"], False, indices)]
+        assert result.candidates[0].slot_hashes == opening0.slot_hashes
+        assert _topic0_counts(result.metrics) == (2, 1, 1, 0, 0, 0, 1)
+
+    # A retired key adds nothing to a threshold: C holds a seat, D does not.
+    one_held = chain.discover_accounts_by_topic0(rpc, dep, candidate_slot_hashes=[HASH_C, HASH_D])
+    assert [cand.matching_slot_indices for cand in one_held.candidates] == [(2,), (2,)]
+    below = chain.discover_accounts_by_topic0(rpc, dep, candidate_slot_hashes=[HASH_C, HASH_D], min_matching_keys=2)
+    assert below.candidates == ()
+
+    with pytest.raises(ValueError, match="min_matching_keys"):
+        chain.discover_accounts_by_topic0(rpc, dep, candidate_slot_hashes=[HASH_C], min_matching_keys=0)
+
+
+def test_discovery_isolates_hostile_clones_emitting_malformed_logs() -> None:
+    fx = _build_three_step_account()
+    dep: descriptor.DeploymentRef = fx["deployment"]  # type: ignore[assignment]
+    account: bytes = fx["account"]  # type: ignore[assignment]
+    rpc, txs = _seeded_three_step_rpc(fx)
+    genuine = chain.SlotHashCandidate(
+        account=account, slot_hash=HASH_E, block_number=10, tx_hash=txs["tx1"], log_index=6
+    )
+
+    # A post-MIGRA clone: its module emits a Configured log that cannot be decoded and Discover for the wanted key,
+    # both ahead of the logs of the genuine account.
+    hostile = bytes.fromhex("94" * 20)
+    hostile_tx = bytes.fromhex("f5" * 32)
+    pq_word = _pack_state_word(bytes.fromhex("5a" * 32), mode_pq=True, rotated=True, anchored=True)
+    _seed_bare_clone(rpc, hostile, dep, pq_word)
+    rpc.logs.append(
+        chain.RpcLog(
+            address=hostile,
+            topics=(crypto.TOPIC_CONFIGURED,),
+            data=b"\x01\x02\x03",
+            block_number=5,
+            tx_hash=hostile_tx,
+            log_index=0,
+        )
+    )
+    rpc.logs.append(_discover_log(hostile, 5, 1, (crypto.TOPIC_DISCOVER, HASH_E), tx_hash=hostile_tx))
+
+    # The hostile clone is rejected on its state word and the genuine sibling account is still returned.
+    result = chain.discover_accounts_by_slot_hash(rpc, dep, HASH_E)
+    assert result.candidates == (genuine,)
+    assert _slot_hash_counts(result.metrics) == (2, 2, 2, 0, 0, 1, 1)
+    # One topic scan, then the Configured and KeyChanged scans of the genuine account: the hostile logs are never
+    # fetched, so they are never decoded.
+    assert rpc.recorded_log_addresses == [None, account, account]
+
+    # The Configured scan counts the undecodable log and reports the genuine account alike.
+    scanned = chain.discover_accounts_by_topic0(rpc, dep)
+    assert [(cand.account, cand.block_number) for cand in scanned.candidates] == [(account, 10), (account, 20)]
+    assert _topic0_counts(scanned.metrics) == (3, 2, 2, 0, 1, 0, 1)
+    assert hostile not in rpc.recorded_log_addresses
+
+    # With MODE_PQ clear the state word no longer ends the authentication: the history of the clone is read and its
+    # undecodable log raises the dedicated error, which rejects that emitter alone.
+    curve_word = _pack_state_word(bytes.fromhex("5a" * 32), rotated=True, anchored=True)
+    rpc.calls[(hostile, crypto.ABI_STATE)] = curve_word.to_bytes(32, "big")
+    with pytest.raises(chain.MalformedLogError, match="malformed Configured"):
+        chain.reconstruct_chain_state(rpc, hostile, dep)
+    isolated = chain.discover_accounts_by_slot_hash(rpc, dep, HASH_E)
+    assert isolated.candidates == (genuine,)
+    assert _slot_hash_counts(isolated.metrics) == (2, 2, 2, 0, 0, 1, 1)
+    assert hostile in rpc.recorded_log_addresses
+
+    # A failed RPC read is not a malformed log: it still aborts both scans instead of hiding an account.
+    del rpc.calls[(account, crypto.ABI_PQ_ROOT)]
+    with pytest.raises(chain.ChainError, match="missing eth_call stub") as slot_excinfo:
+        chain.discover_accounts_by_slot_hash(rpc, dep, HASH_E)
+    assert not isinstance(slot_excinfo.value, chain.MalformedLogError)
+    with pytest.raises(chain.ChainError, match="missing eth_call stub") as scan_excinfo:
+        chain.discover_accounts_by_topic0(rpc, dep)
+    assert not isinstance(scan_excinfo.value, chain.MalformedLogError)
+
+
+def test_log_decoders_raise_malformed_log_error_for_undecodable_topics_and_data() -> None:
+    four_slots = (HASH_A, HASH_B, HASH_C, HASH_D)
+    no_ids = (crypto.ZERO_WORD,) * 4
+
+    def log(topics: tuple[bytes, ...], data: bytes) -> chain.RpcLog:
+        return chain.RpcLog(
+            address=bytes.fromhex("94" * 20),
+            topics=topics,
+            data=data,
+            block_number=1,
+            tx_hash=bytes.fromhex("f5" * 32),
+            log_index=0,
+        )
+
+    configured = _configured_log_data(4, four_slots, 0, no_ids, SALT_0)
+    key_changed = _key_changed_log_data(1, crypto.OP_REPLACE, 0, HASH_E, SALT_1)
+    pq_changed = eth_abi.encode(["uint32", "bytes32[4]"], [1, list(no_ids)])
+    five_seats = _configured_log_data(5, four_slots, 0, no_ids, SALT_0)
+    stray_fourth_slot = _configured_log_data(3, four_slots, 0, no_ids, SALT_0)
+    unknown_op = _key_changed_log_data(1, 9, 0, HASH_E, SALT_1)
+
+    # The well-formed logs decode.
+    assert chain.decode_configured_log(log((crypto.TOPIC_CONFIGURED,), configured)).slot_hashes == four_slots
+    assert chain.decode_key_changed_log(log((crypto.TOPIC_KEY_CHANGED,), key_changed)).subject == HASH_E
+    assert chain.decode_pq_changed_log(log((crypto.TOPIC_PQ_CHANGED,), pq_changed)).pq_epoch == 1
+
+    malformed = (
+        # Missing or foreign topic0.
+        (chain.decode_configured_log, log((), configured)),
+        (chain.decode_configured_log, log((crypto.TOPIC_KEY_CHANGED,), configured)),
+        (chain.decode_key_changed_log, log((), key_changed)),
+        (chain.decode_key_changed_log, log((crypto.TOPIC_CONFIGURED,), key_changed)),
+        (chain.decode_pq_changed_log, log((), pq_changed)),
+        (chain.decode_pq_changed_log, log((crypto.TOPIC_CONFIGURED,), pq_changed)),
+        # Data that is not the ABI encoding of the event.
+        (chain.decode_configured_log, log((crypto.TOPIC_CONFIGURED,), b"\x01\x02\x03")),
+        (chain.decode_key_changed_log, log((crypto.TOPIC_KEY_CHANGED,), b"\x01\x02\x03")),
+        (chain.decode_pq_changed_log, log((crypto.TOPIC_PQ_CHANGED,), b"\x01\x02\x03")),
+        # Decodable data with values the account never emits.
+        (chain.decode_configured_log, log((crypto.TOPIC_CONFIGURED,), five_seats)),
+        (chain.decode_configured_log, log((crypto.TOPIC_CONFIGURED,), stray_fourth_slot)),
+        (chain.decode_key_changed_log, log((crypto.TOPIC_KEY_CHANGED,), unknown_op)),
+    )
+    for decode, bad_log in malformed:
+        with pytest.raises(chain.MalformedLogError):
+            decode(bad_log)
+
+    # The dedicated error is a `ChainError`; no transport or history error is a malformed log.
+    assert issubclass(chain.MalformedLogError, chain.ChainError)
+    for other in (chain.PrunedHistoryError, chain.StateMismatchError, chain.InvalidCloneError):
+        assert not issubclass(other, chain.MalformedLogError)
+        assert not issubclass(chain.MalformedLogError, other)
+
+
+def test_views_carry_the_number_and_hash_of_the_pinned_block() -> None:
+    fx = _build_three_step_account()
+    dep: descriptor.DeploymentRef = fx["deployment"]  # type: ignore[assignment]
+    account: bytes = fx["account"]  # type: ignore[assignment]
+    rpc, _ = _seeded_three_step_rpc(fx, head_block=49)
+    desc = _three_step_descriptor(fx)
+    assert _fake_block_hash(40) != BLOCK_HASH_HEAD
+
+    # A bound below the head: the view carries that block and its hash, never those of the head.
+    view = chain.reconstruct_chain_state(rpc, account, dep, to_block=40)
+    assert view.needs_birth is False
+    assert (view.block_number, view.block_hash) == (40, _fake_block_hash(40))
+    reconciled = chain.reconstruct_with_descriptor(rpc, desc, to_block=40)
+    assert reconciled.needs_birth is False
+    assert (reconciled.block_number, reconciled.block_hash) == (40, _fake_block_hash(40))
+    assert rpc.recorded_block_reads == [40, 40]
+
+    # No bound, or the head itself: the head block and its hash, without a second block read.
+    rpc.recorded_block_reads.clear()
+    for to_block in (None, 49):
+        view = chain.reconstruct_chain_state(rpc, account, dep, to_block=to_block)
+        assert (view.block_number, view.block_hash) == (49, BLOCK_HASH_HEAD)
+        reconciled = chain.reconstruct_with_descriptor(rpc, desc, to_block=to_block)
+        assert (reconciled.block_number, reconciled.block_hash) == (49, BLOCK_HASH_HEAD)
+    assert rpc.recorded_block_reads == []
+
+    # The early return paths carry the pinned block too: an address without code, then a clone that was never born.
+    absent = chain.reconstruct_chain_state(rpc, bytes.fromhex("95" * 20), dep, to_block=12)
+    assert (absent.deployed, absent.needs_birth) == (False, True)
+    assert (absent.block_number, absent.block_hash) == (12, _fake_block_hash(12))
+    bare = bytes.fromhex("91" * 20)
+    _seed_bare_clone(rpc, bare, dep)
+    unanchored = chain.reconstruct_chain_state(rpc, bare, dep, to_block=12)
+    assert (unanchored.deployed, unanchored.needs_birth) == (True, True)
+    assert (unanchored.block_number, unanchored.block_hash) == (12, _fake_block_hash(12))
+    untouched = chain.reconstruct_with_descriptor(FakeRpcClient(chain_id=8453, head_block=100), desc, to_block=60)
+    assert (untouched.deployed, untouched.needs_birth) == (False, True)
+    assert (untouched.block_number, untouched.block_hash) == (60, _fake_block_hash(60))
+
+    # A bound beyond the head, or a negative one, is rejected before any block, code, state or log read.
+    rpc.recorded_block_reads.clear()
+    rpc.recorded_code_blocks.clear()
+    rpc.recorded_call_blocks.clear()
+    rpc.recorded_log_ranges.clear()
+    for bad in (50, -1):
+        with pytest.raises(ValueError, match="to_block"):
+            chain.reconstruct_chain_state(rpc, account, dep, to_block=bad)
+        with pytest.raises(ValueError, match="to_block"):
+            chain.reconstruct_with_descriptor(rpc, desc, to_block=bad)
+        with pytest.raises(ValueError, match="to_block"):
+            chain.discover_accounts_by_topic0(rpc, dep, to_block=bad)
+        with pytest.raises(ValueError, match="to_block"):
+            chain.discover_accounts_by_slot_hash(rpc, dep, HASH_E, to_block=bad)
+    assert rpc.recorded_block_reads == []
+    assert rpc.recorded_code_blocks == []
+    assert rpc.recorded_call_blocks == []
+    assert rpc.recorded_log_ranges == []
 
 
 def test_verify_live_mode_pq_and_pq_changed_events() -> None:
@@ -987,3 +1680,95 @@ def test_web3_get_tx_separates_missing_transaction_from_transport_failure() -> N
     pruned = chain.Web3RpcClient(_StubWeb3(ValueError("missing trie node")))  # type: ignore[arg-type]
     with pytest.raises(chain.PrunedHistoryError, match="missing trie node"):
         pruned.get_tx(tx_hash)
+
+
+class _RecordingEth:
+    def __init__(self) -> None:
+        self.code_reads: list[tuple[str, object]] = []
+        self.call_reads: list[tuple[dict[str, str], object]] = []
+
+    def get_code(self, address: str, block_identifier: object = None) -> bytes:
+        self.code_reads.append((address, block_identifier))
+        return b"\x60\x00"
+
+    def call(self, transaction: dict[str, str], block_identifier: object = None) -> bytes:
+        self.call_reads.append((transaction, block_identifier))
+        return b"\x11" * 32
+
+
+class _RecordingWeb3:
+    def __init__(self) -> None:
+        self.eth = _RecordingEth()
+
+
+def test_web3_client_forwards_the_pinned_block_to_code_and_call_reads() -> None:
+    web3 = _RecordingWeb3()
+    client = chain.Web3RpcClient(web3)  # type: ignore[arg-type]
+    address = bytes.fromhex("ab" * 20)
+
+    # No block means "latest"; block 0 is a real block and must not fall back to it.
+    assert client.get_code(address) == b"\x60\x00"
+    assert client.get_code(address, block_number=0) == b"\x60\x00"
+    assert client.get_code(address, block_number=1234) == b"\x60\x00"
+    assert [block for _, block in web3.eth.code_reads] == ["latest", 0, 1234]
+
+    assert client.eth_call(address, crypto.ABI_STATE) == b"\x11" * 32
+    assert client.eth_call(address, crypto.ABI_STATE, block_number=0) == b"\x11" * 32
+    assert client.eth_call(address, crypto.ABI_STATE, block_number=1234) == b"\x11" * 32
+    assert [block for _, block in web3.eth.call_reads] == ["latest", 0, 1234]
+    assert all(tx["data"] == "0x" + crypto.ABI_STATE.hex() for tx, _ in web3.eth.call_reads)
+
+
+class _BlockEth:
+    def __init__(self, blocks: dict[object, dict[str, object]], error: Exception | None = None) -> None:
+        self._blocks = blocks
+        self._error = error
+        self.block_reads: list[object] = []
+
+    def get_block(self, block_identifier: object) -> dict[str, object]:
+        self.block_reads.append(block_identifier)
+        if self._error is not None:
+            raise self._error
+        return self._blocks[block_identifier]
+
+
+class _BlockWeb3:
+    def __init__(self, eth: _BlockEth) -> None:
+        self.eth = eth
+
+
+def test_web3_get_block_returns_the_requested_block_and_rejects_bad_requests_and_answers() -> None:
+    hash_7 = bytes.fromhex("07" * 32)
+    hash_9 = bytes.fromhex("09" * 32)
+    eth = _BlockEth(
+        {
+            7: {"number": 7, "hash": hash_7},
+            # A node that answers a request for block 8 with another block.
+            8: {"number": 9, "hash": hash_9},
+            "latest": {"number": 9, "hash": hash_9},
+        }
+    )
+    client = chain.Web3RpcClient(_BlockWeb3(eth))  # type: ignore[arg-type]
+
+    assert client.get_block(7) == (7, hash_7)
+    assert client.latest_block() == (9, hash_9)
+    assert eth.block_reads == [7, "latest"]
+
+    # A negative number is rejected before any request: it must never reach the node as a block tag.
+    with pytest.raises(ValueError, match=">= 0"):
+        client.get_block(-1)
+    assert eth.block_reads == [7, "latest"]
+
+    with pytest.raises(chain.ChainError, match="returned block 9 for requested block 8"):
+        client.get_block(8)
+
+    failing_web3 = _BlockWeb3(_BlockEth({}, OSError("connection reset by peer")))
+    transport = chain.Web3RpcClient(failing_web3)  # type: ignore[arg-type]
+    with pytest.raises(chain.ChainError, match="connection reset") as excinfo:
+        transport.get_block(3)
+    assert not isinstance(excinfo.value, chain.PrunedHistoryError)
+
+    pruned_web3 = _BlockWeb3(_BlockEth({}, ValueError("header not found")))
+    pruned = chain.Web3RpcClient(pruned_web3)  # type: ignore[arg-type]
+    with pytest.raises(chain.PrunedHistoryError, match="header not found"):
+        pruned.get_block(3)

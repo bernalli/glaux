@@ -21,6 +21,12 @@ the plan in the frame of the account. The wrappers `validateUserOp` and
 `isValidSignature` call the account itself (`decodeValidation`, `SEL_INIT`): those
 self-calls are frames of their own (account to account, depth + 1), so their rows run
 in `validate_call` and `erc1271_call` with the call engine.
+
+After MIGRA the ERC-4337 and ERC-1271 ports are served by the admissible module only
+(spec §6.5): `SEL_EXEC4337` and `validateUserOp` from the EntryPoint on an anchored
+account with LOCK clear, `isValidSignature` on an anchored account, LOCK included. The
+core then issues no self-call and reads no body; without an admissible module the
+answers are NoModule, 1 and 0xffffffff.
 """
 
 from __future__ import annotations
@@ -133,7 +139,11 @@ class EntryPlan:
 
 @dataclass(frozen=True)
 class ValidatePlan:
-    """VALIDATE steps 1-2: `result` is the early validation data, or None when steps 3-8 run."""
+    """VALIDATE steps 1-2: `result` is the early validation data, or None when steps 3-8 run.
+
+    `forward` is the delegation to the admissible module that serves the entry in place of the core: its raw
+    result is the frame output, and `result` is the answer when no admissible module is installed.
+    """
 
     result: int | None
     signature: bytes
@@ -141,14 +151,21 @@ class ValidatePlan:
     op_hash: bytes
     missing: int
     st: int
+    forward: Delegate | None = None
 
 
 @dataclass(frozen=True)
 class MessagePlan:
-    """EIP-1271 inputs: the message hash and the signature passed to `decodeValidation` mode 2."""
+    """EIP-1271 inputs: the message hash and the signature passed to `decodeValidation` mode 2.
+
+    `closed` marks a state in which the core never verifies a curve signature (`MODE_PQ` or `UPGRADED`): the
+    answer is then the raw result of `forward`, the delegation to the admissible module, or 0xffffffff without one.
+    """
 
     hash_value: bytes
     signature: bytes
+    closed: bool = False
+    forward: Delegate | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -219,10 +236,15 @@ def _distinct(opening: CurveOpening) -> bool:
     return opening.key0 != opening.key1
 
 
-def _curve_pair(account: bytes, opening: CurveOpening, d: bytes, sig0: CurveSig, sig1: CurveSig) -> bool:
+def _curve_pair(account: bytes, opening: CurveOpening, ballot: digest.Ballot, sig0: CurveSig, sig1: CurveSig) -> bool:
+    """The two revealed keys vote on `ballot`, each bound to its own slot.
+
+    A key of kinds 1 to 3 signs the `GlauxVote` of the operation digest; a kind-4 key signs the readable vote
+    struct of the operation under the EIP-712 domain of the account.
+    """
     i0, i1 = opening.i0, opening.i1
-    vote0 = digest.vote_digest(account, d, i0, opening.slot_hashes[i0])
-    vote1 = digest.vote_digest(account, d, i1, opening.slot_hashes[i1])
+    vote0 = ballot.signed_word(account, opening.kind0, i0, opening.slot_hashes[i0])
+    vote1 = ballot.signed_word(account, opening.kind1, i1, opening.slot_hashes[i1])
     return verify(opening.kind0, opening.key0, vote0, sig0, account) and verify(
         opening.kind1, opening.key1, vote1, sig1, account
     )
@@ -262,6 +284,11 @@ def _configured(opening: HashOpening) -> Emit:
         [opening.n, padded, opening.pq_epoch, list(opening.key_ids), opening.salt],
     )
     return Emit((consts.TOPIC_CONFIGURED,), data)
+
+
+def _discover(slot_hash_word: bytes) -> Emit:
+    """`Discover(bytes32 indexed slotHash)`: LOG2 with the slot hash as its second topic and empty data."""
+    return Emit((consts.TOPIC_DISCOVER, slot_hash_word), b"")
 
 
 def _pq_changed(epoch: int, key_ids: tuple[bytes, ...]) -> Emit:
@@ -314,8 +341,8 @@ def _birth_semantics(world: WorldState, account: bytes, segment: BirthSegment) -
             if proofs[first].key == proofs[second].key:
                 raise fail(ErrorCode.DUPLICATE, f"INIT 5: slots {first} and {second} hold the same key")
     for position, proof in enumerate(proofs):
-        _struct, d = digest.birth_digest(account, opening.c, position, opening.slot_hashes[position])
-        if not verify(proof.kind, proof.key, d, proof.sig, account):
+        struct_hash, d = digest.birth_digest(account, opening.c, position, opening.slot_hashes[position])
+        if not verify(proof.kind, proof.key, digest.signed_word(proof.kind, d, struct_hash), proof.sig, account):
             raise fail(ErrorCode.BAD_AUTH, f"INIT 6: birth signature of slot {position}")
     for proof in segment.pq_proofs:
         key_id = opening.key_ids[proof.index]
@@ -328,7 +355,7 @@ def _birth_semantics(world: WorldState, account: bytes, segment: BirthSegment) -
 def check_init(
     world: WorldState, ctx: WorldContext, account: bytes, calldata: bytes, value: int, sender: bytes
 ) -> Plan:
-    """INIT (`SEL_INIT ‖ BirthSegment`)."""
+    """INIT (`SEL_INIT ‖ BirthSegment`): `Configured`, then one `Discover` per active slot in ascending order."""
     if _sload(world, account, consts.STATE_SLOT) != 0:
         raise fail(ErrorCode.BAD_STATE, "INIT 1: already initialised")
     reader = _reader(calldata)
@@ -341,6 +368,7 @@ def check_init(
             Store(consts.PQ_ROOT_SLOT, int.from_bytes(opening.pq_root, "big")),
             Store(consts.STATE_SLOT, with_commitment(consts.ANCHORED, opening.c)),
             _configured(opening),
+            *(_discover(opening.slot_hashes[i]) for i in range(opening.n)),
         )
     )
 
@@ -362,10 +390,10 @@ def _spend_steps(world: WorldState, ctx: WorldContext, account: bytes, reader: _
         raise fail(ErrorCode.OVERFLOW, "SPEND 7: nonce")
     if not _distinct(opening):
         raise fail(ErrorCode.BAD_AUTH, "SPEND 8: revealed keys are equal")
-    d = digest.spend_digest(account, ctx.chain_id, current, valid_until, digest.calls_hash(calls))
-    if not _curve_pair(account, opening, d, sig0, sig1):
+    ballot = digest.spend_ballot(account, ctx.chain_id, current, valid_until, digest.calls_hash(calls))
+    if not _curve_pair(account, opening, ballot, sig0, sig1):
         raise fail(ErrorCode.BAD_AUTH, "SPEND 9: signatures")
-    return calls, d
+    return calls, ballot.d
 
 
 def check_spend(
@@ -498,11 +526,21 @@ def _apply_update(world: WorldState, account: bytes, reader: _Reader, st: int, c
         proofs = _read_pq_proof_list(reader, reserve.additions)
     if not _distinct(opening):
         raise fail(ErrorCode.BAD_AUTH, "CONFIG 11: revealed keys are equal")
-    d = digest.config_digest(account, next_update, op, index, subject, new_salt)
-    if not _curve_pair(account, opening, d, sig0, sig1):
+    if reserve is not None:
+        # A kind-4 voter of INIT_RESERVE signs the vector it installs; `root_field` is the root before the block.
+        ballot = digest.reserve_config_ballot(
+            account, next_update, root_field, reserve.epoch, reserve.key_ids, reserve.root, new_salt
+        )
+    else:
+        ballot = digest.config_ballot(account, next_update, op, index, subject, new_salt)
+    d = ballot.d
+    if not _curve_pair(account, opening, ballot, sig0, sig1):
         raise fail(ErrorCode.BAD_AUTH, "CONFIG 11: signatures")
-    if possession is not None and not verify(new_kind, new_key, d, possession, account):
-        raise fail(ErrorCode.BAD_AUTH, "CONFIG 12: possession")
+    if possession is not None:
+        # The candidate signs the change itself: the account digest, or `GlauxConfig` as typed data for kind 4.
+        change = digest.config_struct_hash(next_update, op, index, subject, new_salt)
+        if not verify(new_kind, new_key, digest.signed_word(new_kind, d, change), possession, account):
+            raise fail(ErrorCode.BAD_AUTH, "CONFIG 12: possession")
     if reserve is not None:
         _reserve_proofs(account, d, root_field, reserve, proofs)
     new_c = commitment(new_n, hashes[:new_n], x_value(new_root, new_salt))
@@ -511,6 +549,9 @@ def _apply_update(world: WorldState, account: bytes, reader: _Reader, st: int, c
     )
     events: tuple[Emit, ...] = () if reserve is None else (_pq_changed(reserve.epoch, reserve.key_ids),)
     events += (Emit((consts.TOPIC_KEY_CHANGED,), key_changed),)
+    if op in (consts.OP_REPLACE, consts.OP_ADD):
+        # The new slot hash follows KeyChanged at once. REMOVE (zero subject) and INIT_RESERVE emit none.
+        events += (_discover(subject),)
     return _Update(with_commitment(st + _UPDATE_NONCE_STEP, new_c), new_root, events)
 
 
@@ -577,12 +618,24 @@ def check_publish(
 def check_exec4337(
     world: WorldState, ctx: WorldContext, account: bytes, calldata: bytes, value: int, sender: bytes
 ) -> Plan:
-    """EXEC4337 (`SEL_EXEC4337`): calls without LOCK, the state is never rewritten after them."""
+    """EXEC4337 (`SEL_EXEC4337`): calls without LOCK, the state is never rewritten after them.
+
+    An upgraded account selects its module before any other step. After MIGRA the port is served by the
+    admissible module only, for the EntryPoint, on an anchored account with LOCK clear (spec §6.5): the sender,
+    ANCHORED and LOCK guards answer BadState before the module is examined, and NoModule follows without an
+    admissible module. The core never reads the body in `MODE_PQ`.
+    """
+    st = _sload(world, account, consts.STATE_SLOT)
+    if st & consts.UPGRADED:
+        return Plan((_module_delegate(world, account),))
     if sender != consts.ENTRYPOINT:
         raise fail(ErrorCode.BAD_STATE, "EXEC4337 1: sender")
-    st = _sload(world, account, consts.STATE_SLOT)
-    if not st & consts.ANCHORED or st & _GUARD_FLAGS:
-        raise fail(ErrorCode.BAD_STATE, "EXEC4337 2")
+    if not st & consts.ANCHORED:
+        raise fail(ErrorCode.BAD_STATE, "EXEC4337 2: not anchored")
+    if st & consts.LOCK:
+        raise fail(ErrorCode.BAD_STATE, "EXEC4337 2: LOCK")
+    if st & consts.MODE_PQ:
+        return Plan((_module_delegate(world, account),))
     reader = _reader(calldata)
     body = _read_execute4337(reader)
     _require_end(reader)
@@ -636,8 +689,8 @@ def _decode_user_op(
         raise fail(ErrorCode.BAD_CONFIG, "DECODE 4g: commitment")
     if not _distinct(opening):
         raise fail(ErrorCode.BAD_AUTH, "DECODE 4h: revealed keys are equal")
-    d = digest.userop_digest(account, user_op_hash, prefix.valid_until)
-    if not _curve_pair(account, opening, d, prefix.sig0, prefix.sig1):
+    ballot = digest.userop_ballot(account, user_op_hash, prefix.valid_until)
+    if not _curve_pair(account, opening, ballot, prefix.sig0, prefix.sig1):
         raise fail(ErrorCode.BAD_AUTH, "DECODE 4h: signatures")
     return _decode_result(prefix.valid_until << _DEADLINE_SHIFT)
 
@@ -658,8 +711,8 @@ def _decode_message(
         raise fail(ErrorCode.BAD_CONFIG, "DECODE 5d: commitment")
     if not _distinct(opening):
         raise fail(ErrorCode.BAD_AUTH, "DECODE 5e: revealed keys are equal")
-    d = digest.message_digest(account, ctx.chain_id, hash_value, prefix.valid_until)
-    if not _curve_pair(account, opening, d, prefix.sig0, prefix.sig1):
+    ballot = digest.message_ballot(account, ctx.chain_id, hash_value, prefix.valid_until)
+    if not _curve_pair(account, opening, ballot, prefix.sig0, prefix.sig1):
         raise fail(ErrorCode.BAD_AUTH, "DECODE 5e: signatures")
     return _decode_result(1)
 
@@ -699,19 +752,32 @@ def _decoded_words(output: bytes) -> tuple[int, int, int]:
 def check_validate(
     world: WorldState, ctx: WorldContext, account: bytes, calldata: bytes, value: int, sender: bytes
 ) -> ValidatePlan:
-    """VALIDATE steps 1-2 (`validateUserOp`): the early result 1 for a foreign caller or a forbidden state."""
+    """VALIDATE steps 1-2 (`validateUserOp`): the early result 1 for a foreign caller or a forbidden state.
+
+    An upgraded account forwards to its admissible module before the sender is examined. After MIGRA the
+    EntryPoint reaches the admissible module on an anchored account with LOCK clear; in every other closed state,
+    and without an admissible module, the answer is 1 and no prefund is paid.
+    """
     raw_op, op_hash, missing = abi_args(calldata, (consts.PACKED_USER_OPERATION, "bytes32", "uint256"))
     call_data, signature = raw_op[3], raw_op[8]
     st = _sload(world, account, consts.STATE_SLOT)
-    early = None
-    if sender != consts.ENTRYPOINT or st & _GUARD_FLAGS:
+    early, forward = None, None
+    if st & consts.UPGRADED:
+        early, forward = VALIDATION_FAILED, _admissible_delegate(world, account)
+    elif sender != consts.ENTRYPOINT:
         early = VALIDATION_FAILED
-    return ValidatePlan(early, signature, call_data, op_hash, missing, st)
+    elif st & (consts.LOCK | consts.MODE_PQ):
+        early = VALIDATION_FAILED
+        if st & (consts.LOCK | consts.ANCHORED) == consts.ANCHORED:
+            forward = _admissible_delegate(world, account)
+    return ValidatePlan(early, signature, call_data, op_hash, missing, st, forward)
 
 
 def validate_call(ex: Execution, ctx: CallContext) -> bytes:
     """VALIDATE steps 3-8: split, optional birth, verification, prefund outside the self-calls."""
     plan = check_validate(ex.state, ex.ctx, ctx.address, ctx.data, ctx.value, ctx.sender)
+    if plan.forward is not None:
+        return execute_plan(ex, ctx, Plan((plan.forward,)))
     if plan.result is not None:
         return word(plan.result)
     account, signature = ctx.address, plan.signature
@@ -740,14 +806,29 @@ def validate_call(ex: Execution, ctx: CallContext) -> bytes:
 def check_1271(
     world: WorldState, ctx: WorldContext, account: bytes, calldata: bytes, value: int, sender: bytes
 ) -> MessagePlan:
-    """EIP-1271 inputs (`isValidSignature`); the verdict is `decodeValidation` mode 2 in a self-STATICCALL."""
+    """EIP-1271 inputs (`isValidSignature`); the verdict is `decodeValidation` mode 2 in a self-STATICCALL.
+
+    In `MODE_PQ` or `UPGRADED` the core issues no self-call: an upgraded account, and an anchored account after
+    MIGRA (LOCK included), forwards to its admissible module; otherwise the answer is 0xffffffff.
+    """
     hash_value, signature = abi_args(calldata, ("bytes32", "bytes"))
-    return MessagePlan(hash_value, signature)
+    st = _sload(world, account, consts.STATE_SLOT)
+    if not st & (consts.MODE_PQ | consts.UPGRADED):
+        return MessagePlan(hash_value, signature)
+    forward = _admissible_delegate(world, account) if st & (consts.UPGRADED | consts.ANCHORED) else None
+    return MessagePlan(hash_value, signature, True, forward)
 
 
 def erc1271_call(ex: Execution, ctx: CallContext) -> bytes:
-    """EIP-1271: the magic value when the self-call succeeds with `a == 1`, otherwise 0xffffffff; never a revert."""
+    """EIP-1271: the magic value when the self-call succeeds with `a == 1`, otherwise 0xffffffff.
+
+    The core path never reverts; a forwarded call returns or reverts with the raw result of the module.
+    """
     plan = check_1271(ex.state, ex.ctx, ctx.address, ctx.data, ctx.value, ctx.sender)
+    if plan.forward is not None:
+        return execute_plan(ex, ctx, Plan((plan.forward,)))
+    if plan.closed:
+        return abi_encode(["bytes4"], [ERC1271_FAIL])
     data = decode_input(MODE_MESSAGE, b"", plan.signature, plan.hash_value)
     outcome = ex.call("STATICCALL", ctx.address, ctx.address, 0, data)
     magic = outcome.success and _decoded_words(outcome.output)[0] == 1
@@ -833,6 +914,16 @@ def _module_delegate(
     return Delegate(module, calldata)
 
 
+def _admissible_delegate(world: WorldState, account: bytes) -> Delegate | None:
+    """The delegation to the installed module, or None when no admissible module is installed."""
+    try:
+        return _module_delegate(world, account)
+    except GlauxError as exc:
+        if exc.code != ErrorCode.NO_MODULE:
+            raise
+        return None
+
+
 def _upgrade_authority(world: WorldState, account: bytes, st: int, body: bytes) -> tuple[bytes, bytes]:
     """The modeled checkUpgrade predicate, over the complete tag-zero body."""
     reader = _Reader(body, 0)
@@ -863,6 +954,10 @@ def _upgrade_authority(world: WorldState, account: bytes, st: int, body: bytes) 
         d = digest.upgrade_digest(account, target, code_hash, n, root, opening.c)
         v0 = digest.vote_digest(account, d, opening.i0, opening.slot_hashes[opening.i0])
         v1 = digest.vote_digest(account, d, opening.i1, opening.slot_hashes[opening.i1])
+        # The upgrade family has no readable EIP-712 struct, and a kind-4 key signs nothing else: it has no vote
+        # here. Kinds 1 to 3 vote on the upgrade digest.
+        if consts.KIND_SECP256K1_EIP712 in (opening.kind0, opening.kind1):
+            raise fail(ErrorCode.BAD_AUTH)
         if not (
             _distinct(opening)
             and verify(opening.kind0, opening.key0, v0, sig0, account)

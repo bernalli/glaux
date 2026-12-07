@@ -3,7 +3,7 @@ pragma solidity =0.8.28;
 
 import {VmSafe} from "forge-std/Vm.sol";
 import {GlauxSlhVerifier} from "../../src/GlauxSlhVerifier.sol";
-import {BadState} from "../../src/lib/GlauxConstants.sol";
+import {BadState, P256_SOFT_HASH} from "../../src/lib/GlauxConstants.sol";
 import {Acct, ConfigOp, CurveFixture, CurveModel, CurveOps, CurveRef, SpendOp} from "../spend/CurveFixture.sol";
 
 /// @notice Gates on the three runtimes of the account core: the account implementation, its cold runtime and the
@@ -16,6 +16,8 @@ import {Acct, ConfigOp, CurveFixture, CurveModel, CurveOps, CurveRef, SpendOp} f
 contract GlauxCoreGatesTest is CurveFixture {
     string internal constant COLD_ARTIFACT = "GlauxCold.sol:GlauxCold";
     string internal constant CHECKS_ARTIFACT = "GlauxChecks.sol:GlauxChecks";
+    /// @dev A second address for a curve backend: empty until a test places code there.
+    address internal constant OTHER_SOFT = address(0xA013);
 
     /// @dev One immutable site of a runtime, as the compiler reports it. Field order follows the JSON keys.
     struct Ref {
@@ -35,8 +37,8 @@ contract GlauxCoreGatesTest is CurveFixture {
     }
 
     /// @notice Every address a runtime can call without taking it from its input is an immutable. The account binds
-    /// the cold runtime, the checks contract, the curve backend and its creation hash; the cold runtime binds the checks contract, the
-    /// curve backend and itself. Neither binds the SLH verifier.
+    /// the cold runtime, the checks contract, the curve backend and its creation hash; the cold runtime binds the
+    /// checks contract, the curve backend and itself. Neither binds the SLH verifier.
     function test_GATE_immutables_noVerifierInAccountOrCold() public view {
         bytes32 verifier = _word(SLH_VERIFIER);
         assertTrue(P256_SOFT != SLH_VERIFIER && P256_SOFT != CHECKS && P256_SOFT != COLD, "fixture addresses collide");
@@ -128,7 +130,10 @@ contract GlauxCoreGatesTest is CurveFixture {
         assertEq(funded.codehash, keccak256(""), "fixture: the funded address is not an account without code");
         _expectConstructorBadState(P256_SOFT, COLD, funded);
 
-        address otherF = deployCode(CHECKS_ARTIFACT, abi.encode(address(0xA013), SLH_VERIFIER));
+        // The other curve backend carries the pinned runtime at another address, so the checks constructor accepts
+        // it and only the embedded address moves the runtime hash.
+        vm.etch(OTHER_SOFT, P256_SOFT.code);
+        address otherF = deployCode(CHECKS_ARTIFACT, abi.encode(OTHER_SOFT, SLH_VERIFIER));
         assertTrue(otherF.codehash != CHECKS.codehash, "fixture: another curve backend, same checks runtime");
         _expectConstructorBadState(P256_SOFT, COLD, otherF);
         address otherV = deployCode(CHECKS_ARTIFACT, abi.encode(P256_SOFT, address(0xA014)));
@@ -139,6 +144,60 @@ contract GlauxCoreGatesTest is CurveFixture {
         runtime[runtime.length / 2] ^= bytes1(0x01);
         vm.etch(CHECKS, runtime);
         _expectConstructorBadState(P256_SOFT, COLD, CHECKS);
+    }
+
+    /// @notice Each of the three constructors pins the runtime of the curve backend (spec §5.1). With every other
+    /// argument as the fixture deploys it, each refuses a curve backend without code (the zero address, an untouched
+    /// address, an address with a balance) and one whose runtime differs from the pinned one by one bit. The checks
+    /// constructor also refuses the curve backend as the SLH verifier. Control: each accepts the pinned runtime
+    /// placed at another address.
+    function test_GATE_constructors_requirePinnedCurveBackend() public {
+        assertEq(P256_SOFT.codehash, P256_SOFT_HASH, "fixture: the curve backend is not the pinned runtime");
+        assertEq(OTHER_SOFT.code.length, 0, "fixture: the empty address has code");
+        _expectCurveBackendRefused(address(0));
+        _expectCurveBackendRefused(OTHER_SOFT);
+
+        vm.deal(OTHER_SOFT, 1 wei);
+        assertEq(OTHER_SOFT.code.length, 0, "fixture: the funded address has code");
+        assertEq(OTHER_SOFT.codehash, keccak256(""), "fixture: the funded address is not a codeless account");
+        _expectCurveBackendRefused(OTHER_SOFT);
+
+        // Control: the three constructors accept the pinned runtime at this address.
+        vm.etch(OTHER_SOFT, P256_SOFT.code);
+        address made = deployCode(CHECKS_ARTIFACT, abi.encode(OTHER_SOFT, SLH_VERIFIER));
+        assertGt(made.code.length, 0, "control: checks constructor");
+        made = deployCode(COLD_ARTIFACT, abi.encode(OTHER_SOFT, CHECKS));
+        assertGt(made.code.length, 0, "control: cold constructor");
+        made = deployCode(ACCOUNT_ARTIFACT, abi.encode(OTHER_SOFT, COLD, CHECKS));
+        assertGt(made.code.length, 0, "control: account constructor");
+
+        bytes memory runtime = P256_SOFT.code;
+        runtime[0] ^= bytes1(0x01);
+        vm.etch(OTHER_SOFT, runtime);
+        assertEq(OTHER_SOFT.code.length, P256_SOFT.code.length, "fixture: the changed runtime has another length");
+        assertTrue(OTHER_SOFT.codehash != P256_SOFT_HASH, "fixture: the changed runtime keeps the pinned hash");
+        _expectCurveBackendRefused(OTHER_SOFT);
+
+        _expectCreateBadState(abi.encodePacked(vm.getCode(CHECKS_ARTIFACT), abi.encode(P256_SOFT, P256_SOFT)));
+    }
+
+    /// @notice P256_SOFT_HASH is a literal of the three creation codes and takes no byte of the three runtimes, as
+    /// compiled and as deployed by the fixture: the pin costs nothing after deployment.
+    function test_GATE_curveBackendPin_inCreationCodeOnly() public view {
+        _assertPinInCreationCodeOnly(ACCOUNT_ARTIFACT, IMPL, "account");
+        _assertPinInCreationCodeOnly(COLD_ARTIFACT, COLD, "cold runtime");
+        _assertPinInCreationCodeOnly(CHECKS_ARTIFACT, CHECKS, "checks contract");
+    }
+
+    /// @dev The creation code of an artifact ends with its runtime, so a literal found in the first and absent from
+    /// the second lives in the constructor.
+    function _assertPinInCreationCodeOnly(string memory artifact, address deployed, string memory name) private view {
+        uint256 inCreation = _occurrences32(vm.getCode(artifact), P256_SOFT_HASH);
+        uint256 inRuntime = _occurrences32(vm.getDeployedCode(artifact), P256_SOFT_HASH);
+        uint256 inDeployed = _occurrences32(deployed.code, P256_SOFT_HASH);
+        assertGt(inCreation, 0, string.concat(name, ": P256_SOFT_HASH missing from the creation code"));
+        assertEq(inRuntime, 0, string.concat(name, ": P256_SOFT_HASH in the compiled runtime"));
+        assertEq(inDeployed, 0, string.concat(name, ": P256_SOFT_HASH in the deployed runtime"));
     }
 
     // ---------------------------------------------------------------------------------------------- curve spend
@@ -198,7 +257,18 @@ contract GlauxCoreGatesTest is CurveFixture {
     }
 
     function _expectConstructorBadState(address p256Soft, address cold, address checks) private {
-        bytes memory initcode = abi.encodePacked(vm.getCode(ACCOUNT_ARTIFACT), abi.encode(p256Soft, cold, checks));
+        _expectCreateBadState(abi.encodePacked(vm.getCode(ACCOUNT_ARTIFACT), abi.encode(p256Soft, cold, checks)));
+    }
+
+    /// @dev The checks, cold and account constructors each refuse `p256Soft`, every other argument being the
+    /// fixture's.
+    function _expectCurveBackendRefused(address p256Soft) private {
+        _expectCreateBadState(abi.encodePacked(vm.getCode(CHECKS_ARTIFACT), abi.encode(p256Soft, SLH_VERIFIER)));
+        _expectCreateBadState(abi.encodePacked(vm.getCode(COLD_ARTIFACT), abi.encode(p256Soft, CHECKS)));
+        _expectConstructorBadState(p256Soft, COLD, CHECKS);
+    }
+
+    function _expectCreateBadState(bytes memory initcode) private {
         address target = vm.computeCreateAddress(address(this), vm.getNonce(address(this)));
         // Issue CREATE directly, without a revert cheatcode, so the EVM result and the constructor's original revert
         // data are what the assertions see.
@@ -269,6 +339,13 @@ contract GlauxCoreGatesTest is CurveFixture {
     function _wordAt(bytes memory code, uint256 start) private pure returns (bytes32 word) {
         assembly ("memory-safe") {
             word := mload(add(add(code, 32), start))
+        }
+    }
+
+    /// @dev Occurrences of the 32 bytes of `word` anywhere in `code`, PUSH immediates and data included.
+    function _occurrences32(bytes memory code, bytes32 word) private pure returns (uint256 n) {
+        for (uint256 i; i + 32 <= code.length; ++i) {
+            if (_wordAt(code, i) == word) ++n;
         }
     }
 

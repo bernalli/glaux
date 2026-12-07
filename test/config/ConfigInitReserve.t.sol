@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity =0.8.28;
 
-import {openingVote} from "../lib/Vote.sol";
+import {VoteOp, reserveVoteOp} from "../lib/Vote.sol";
 import {CoreFrames} from "../lib/CoreFrames.sol";
 import {Test} from "forge-std/Test.sol";
 import {VmSafe} from "forge-std/Vm.sol";
@@ -1128,38 +1128,32 @@ contract ConfigInitReserveAuthTest is ConfigInitReserveBase {
             _rejectsReserve(b.a.addr, CurveOps.xorByte(data, l.sig0.rAt + 31, 0x01), errBadAuth());
             _rejectsReserve(b.a.addr, CurveOps.xorByte(data, l.sig1.rAt + 31, 0x01), errBadAuth());
             uint256 otherSk = CurveModel.deriveKey(keccak256("glaux.test.init-reserve.not-a-signer"), i);
-            op.u.sig1 = CurveSigner.sign(
-                op.u.opening.kind1, otherSk, b.a.addr, openingVote(b.a.addr, op.digest, op.u.opening, 1)
-            );
+            op.u.sig1 = CurveSigner.signOpeningVote(otherSk, b.a.addr, ReserveOps.voteOf(b.a.addr, op), op.u.opening, 1);
             _rejectsReserveOp(b.a.addr, op, errBadAuth());
         }
     }
 
-    // CONFIG 11 BadAuth. The two curves signed a CONFIG digest of another subject (the old root), of
-    // another updateNonce, or of another newSalt; the proofs are bound to the digest the account computes.
+    // CONFIG 11 BadAuth. The two curves signed a CONFIG vote of another subject (the old root: the old epoch and
+    // vector in the readable kind 4 body), of another updateNonce, or of another newSalt; the proofs are bound to the
+    // digest the account computes.
     function test_CONFIG_11_badAuth_reserveCurvesSignedOtherDigest() public {
         RBase[] memory bs = _bases("11 digest");
         for (uint256 i = 0; i < bs.length; i++) {
             RBase memory b = bs[i];
             ReserveOp memory op = _baseOp(b);
-            bytes32[3] memory others = [
-                CurveRef.configDigest(b.a.addr, op.updateNonce, 4, 0, op.oldRoot, op.u.newSalt),
-                CurveRef.configDigest(b.a.addr, op.updateNonce + 1, 4, 0, op.newRoot, op.u.newSalt),
-                CurveRef.configDigest(b.a.addr, op.updateNonce, 4, 0, op.newRoot, keccak256("other salt"))
-            ];
+            VoteOp[3] memory others;
+            others[0] = reserveVoteOp(
+                b.a.addr, op.updateNonce, 0, op.oldRoot, op.u.newSalt, op.oldRoot, op.oldEpoch, op.oldKeyIds
+            );
+            others[1] = reserveVoteOp(
+                b.a.addr, op.updateNonce + 1, 0, op.newRoot, op.u.newSalt, op.oldRoot, op.newEpoch, op.newKeyIds
+            );
+            others[2] = reserveVoteOp(
+                b.a.addr, op.updateNonce, 0, op.newRoot, keccak256("other salt"), op.oldRoot, op.newEpoch, op.newKeyIds
+            );
             for (uint256 o = 0; o < 3; o++) {
-                op.u.sig0 = CurveSigner.sign(
-                    op.u.opening.kind0,
-                    b.a.sks[op.u.opening.i0],
-                    b.a.addr,
-                    openingVote(b.a.addr, others[o], op.u.opening, 0)
-                );
-                op.u.sig1 = CurveSigner.sign(
-                    op.u.opening.kind1,
-                    b.a.sks[op.u.opening.i1],
-                    b.a.addr,
-                    openingVote(b.a.addr, others[o], op.u.opening, 1)
-                );
+                op.u.sig0 = CurveSigner.signOpeningVote(b.a.sks[op.u.opening.i0], b.a.addr, others[o], op.u.opening, 0);
+                op.u.sig1 = CurveSigner.signOpeningVote(b.a.sks[op.u.opening.i1], b.a.addr, others[o], op.u.opening, 1);
                 _rejectsReserveOp(b.a.addr, op, errBadAuth());
             }
         }

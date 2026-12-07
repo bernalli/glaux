@@ -284,7 +284,8 @@ contract PublishRealPathsTest is PublishPathKit {
     ) private pure {
         uint256 count = 2;
         for (uint256 b = 0; b < blocks.length; b++) {
-            count += blocks[b].reserve ? 2 : 1;
+            bool emitsDiscover = !blocks[b].reserve && (blocks[b].op == 1 || blocks[b].op == 2);
+            count += (blocks[b].reserve || emitsDiscover) ? 2 : 1;
         }
         assertEq(logs.length, count, "account logs of the bundle");
         uint256 at;
@@ -357,7 +358,10 @@ contract PublishRealPathsTest is PublishPathKit {
     function _assertOnlyBlockEvents(Vm.Log[] memory logs, bytes32 d) private pure {
         for (uint256 i = 0; i < logs.length; i++) {
             bytes32 t = logs[i].topics.length > 0 ? logs[i].topics[0] : bytes32(0);
-            assertTrue(t == KEY_CHANGED_TOPIC || t == PQ_CHANGED_TOPIC, "a log other than a block event");
+            assertTrue(
+                t == KEY_CHANGED_TOPIC || t == PQ_CHANGED_TOPIC || t == keccak256("Discover(bytes32)"),
+                "a log other than a block event"
+            );
             assertTrue(t != d, "Executed logged by a rejected bundle");
         }
     }

@@ -519,7 +519,7 @@ contract EconomicPortsForeignCallerTest is EconomicPortsKit {
         assertEq(e.slotsBefore[0], 0, "probe: the clone was not at state zero");
         assertEq(e.slotsAfter[0], birthWord(birthableCommitment), "probe: state word after the birth");
         assertGe(e.accountWrites, 2, "probe: the writes of the birth were not seen");
-        assertEq(e.accountLogs, 1, "probe: the Configured log was not seen");
+        assertEq(e.accountLogs, 4, "probe: Configured plus three Discover logs were not seen");
         assertEq(e.valueMoves, 1, "probe: the prefund CALL was not seen");
         assertGe(e.entryPointAccesses, 1, "probe: the access to the EntryPoint was not seen");
         assertGt(e.otherAccesses, 1, "probe: the self-calls of the validation were not seen");

@@ -44,7 +44,7 @@ contract VerifyHarness is IVerifyHarness {
         return GlauxVerify.verify(kind, key, authenticatorData, fields, r, s, d, soft);
     }
 
-    function eip712Digest(bytes32 d) external view returns (bytes32) {
-        return GlauxDigest.eip712Digest(d);
+    function eip712TypedDigest(bytes32 structHash) external view returns (bytes32) {
+        return GlauxDigest.eip712TypedDigest(structHash);
     }
 }

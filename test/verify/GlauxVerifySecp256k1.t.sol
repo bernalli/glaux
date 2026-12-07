@@ -5,19 +5,21 @@ import {Test} from "forge-std/Test.sol";
 import {IVerifyHarness} from "../harness/IVerifyHarness.sol";
 
 /// @notice secp256k1 verifier (interface 2.3), the kind-4 EIP-712 envelope (interface 2.4), the context test of
-/// interface 3 (EIP-1167 clone) and the harness `eip712Digest`.
-/// @dev Spec 5.2 (kinds 3 and 4, EIP-2098 rules), 5.7 (AUTHORIZE_TYPEHASH), 11.2 V-08, V-10, V-16 (secp256k1 side).
+/// interface 3 (EIP-1167 clone) and the harness `eip712TypedDigest`.
+/// @dev Spec 5.2 (kinds 3 and 4, EIP-2098 rules), 5.7 (readable vote struct hashes), 11.2 V-08, V-10, V-16
+/// (secp256k1 side). For kind 4, `d` is the readable EIP-712 struct hash, wrapped directly.
 /// Every negative is an assertFalse on the returned bool: the library never reverts.
 /// Signatures come from `vm.sign` (RFC 6979) with fixed private keys. Boundary scalars that no real signature can
 /// produce (s = 1, s = floor(N/2), r = N - 2, high s) are built from a valid (h, r) pair: the signer of the case is
 /// the address that the ecrecover precompile returns for that exact (h, v, r, s). The case is then a valid ECDSA
 /// signature for that signer, and only the range guard of the library can decide the verdict.
-/// The EIP-712 known answers were computed with Python `Crypto.Hash.keccak`:
-/// e = keccak(0x1901 || keccak(DOMAIN_TYPEHASH || k("Glaux") || k("1") || pad32(H)) || keccak(AUTHORIZE_TYPEHASH || d)),
-/// H = 0x4000...0004.
+/// The EIP-712 domain known answer was computed with Python `Crypto.Hash.keccak`:
+/// domain = keccak(DOMAIN_TYPEHASH || k("Glaux") || k("1") || pad32(H)), H = 0x4000...0004.
+/// The envelope known answers are e = keccak(0x1901 || domain || structHash), built on the domain literal.
 /// The tests are split into two concrete contracts so that each runtime stays below the EIP-170 limit, which the
 /// Osaka profile enforces on the test contracts themselves: GlauxVerifySecp256k1RangeTest (interface 2.3: positives,
-/// r/s range, signer, totality) and GlauxVerifySecp256k1Kind4Test (interface 2.4 kind 4, eip712Digest, V-10, 3).
+/// r/s range, signer, totality) and GlauxVerifySecp256k1Kind4Test (interface 2.4 kind 4, eip712TypedDigest, V-10,
+/// 3).
 /// GlauxVerifySecp256k1ZeroDigestTest holds the zero-digest guard (interface 2.3 step 0).
 /// Negatives whose guard is EQUIVALENT (another step rejects the same input, so a mutant that removes the guard
 /// survives) say so in their comment: 2.3 step 1 on r == 0 and r >= N, 2.3 step 3 on s == 0 and s >= N (the
@@ -40,17 +42,18 @@ abstract contract GlauxVerifySecp256k1Base is Test {
         keccak256("EIP712Domain(string name,string version,address verifyingContract)");
     bytes32 internal constant DOMAIN_CHAIN_TH =
         keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)");
-    bytes32 internal constant AUTHORIZE_TH = keccak256("GlauxAuthorize(bytes32 digest)");
 
     /// @dev Fixed address of the harness, so the EIP-712 known answers apply.
     address internal constant H_ADDR = 0x4000000000000000000000000000000000000004;
     /// @dev Second harness at another address (other verifyingContract).
     address internal constant H2_ADDR = 0x5000000000000000000000000000000000000005;
 
-    /// @dev Python known answers for H_ADDR.
+    /// @dev Python known answer for the domain of H_ADDR.
     bytes32 internal constant KAT_DOMAIN_H = 0xf3ef34f49fb11861779fc1b56eaf29e448ffc5c292b43f0e60752306845e1fcc;
-    bytes32 internal constant KAT_E_DIGEST = 0xac29882c19cab93b91162bf806ce1867af72b8980f652a2e2076096397fb81e3;
-    bytes32 internal constant KAT_E_ZERO = 0xa20d7ea3c6a702b4c3dff39c69dda89e991ebc7b8e85934d0d59e08fc3b7b5f7;
+    /// @dev Envelope known answers for H_ADDR: keccak256(0x1901 || KAT_DOMAIN_H || structHash), anchored on the
+    /// domain literal above (independent of `_domain`), with structHash = k("digest") and structHash = 0.
+    bytes32 internal constant KAT_E_DIGEST = keccak256(abi.encodePacked(hex"1901", KAT_DOMAIN_H, keccak256("digest")));
+    bytes32 internal constant KAT_E_ZERO = keccak256(abi.encodePacked(hex"1901", KAT_DOMAIN_H, bytes32(0)));
 
     /// @dev Fixed private keys.
     uint256 internal constant PK_A = 0xA11CE;
@@ -137,9 +140,9 @@ abstract contract GlauxVerifySecp256k1Base is Test {
         return keccak256(abi.encode(DOMAIN_CHAIN_TH, keccak256(bytes(name)), keccak256(bytes(version)), chain, vc));
     }
 
-    /// @dev Reference formula of interface 2.4: keccak256(0x1901 || domainSeparator || keccak256(abi.encode(AUTH, d))).
+    /// @dev Reference formula of interface 2.4: keccak256(0x1901 || domainSeparator || d), `d` the struct hash.
     function _envelope(bytes32 domainSeparator, bytes32 d) internal pure returns (bytes32) {
-        return keccak256(abi.encodePacked(bytes2(0x1901), domainSeparator, keccak256(abi.encode(AUTHORIZE_TH, d))));
+        return keccak256(abi.encodePacked(hex"1901", domainSeparator, d));
     }
 
     /// @dev Reference EIP-712 digest of the account `account` (no chainId).
@@ -478,8 +481,8 @@ contract GlauxVerifySecp256k1RangeTest is GlauxVerifySecp256k1Base {
     }
 }
 
-/// @notice Interface 2.4 (kind 4 envelope and key/extra checks), harness eip712Digest, V-10 domains and the context
-/// test of interface 3 (EIP-1167 clone).
+/// @notice Interface 2.4 (kind 4 envelope and key/extra checks), harness eip712TypedDigest, V-10 domains and the
+/// context test of interface 3 (EIP-1167 clone).
 contract GlauxVerifySecp256k1Kind4Test is GlauxVerifySecp256k1Base {
     // ================================================================== 2.0 totality (kind 4)
 
@@ -502,7 +505,7 @@ contract GlauxVerifySecp256k1Kind4Test is GlauxVerifySecp256k1Base {
         assertLe(abi.decode(ret, (uint256)), 1);
     }
 
-    // ================================================================== harness eip712Digest (2.4)
+    // ================================================================== harness eip712TypedDigest (2.4)
 
     function test_K4_referenceFormula_matchesKnownAnswers() public pure {
         assertEq(_domain("Glaux", "1", H_ADDR), KAT_DOMAIN_H);
@@ -510,29 +513,29 @@ contract GlauxVerifySecp256k1Kind4Test is GlauxVerifySecp256k1Base {
         assertEq(_refE(H_ADDR, bytes32(0)), KAT_E_ZERO);
     }
 
-    function test_K4_eip712Digest_knownAnswers() public view {
-        assertEq(hv.eip712Digest(keccak256("digest")), KAT_E_DIGEST);
-        assertEq(hv.eip712Digest(bytes32(0)), KAT_E_ZERO);
+    function test_K4_eip712TypedDigest_knownAnswers() public view {
+        assertEq(hv.eip712TypedDigest(keccak256("digest")), KAT_E_DIGEST);
+        assertEq(hv.eip712TypedDigest(bytes32(0)), KAT_E_ZERO);
     }
 
-    function testFuzz_K4_eip712Digest_matchesReferenceFormula(bytes32 d) public view {
-        assertEq(hv.eip712Digest(d), _refE(H_ADDR, d));
-        assertEq(hv2.eip712Digest(d), _refE(H2_ADDR, d));
-        assertTrue(hv.eip712Digest(d) != hv2.eip712Digest(d));
+    function testFuzz_K4_eip712TypedDigest_matchesReferenceFormula(bytes32 d) public view {
+        assertEq(hv.eip712TypedDigest(d), _refE(H_ADDR, d));
+        assertEq(hv2.eip712TypedDigest(d), _refE(H2_ADDR, d));
+        assertTrue(hv.eip712TypedDigest(d) != hv2.eip712TypedDigest(d));
     }
 
     /// @dev No chainId in the domain: the digest and the verdict do not change with the chain.
-    function test_K4_eip712Digest_noChainId() public {
+    function test_K4_eip712TypedDigest_noChainId() public {
         bytes32 d = keccak256("glaux.verify.k4.chain");
         vm.chainId(1);
-        bytes32 e1 = hv.eip712Digest(d);
+        bytes32 e1 = hv.eip712TypedDigest(d);
         (bytes32 r, bytes32 vs) = _sign2098(PK_A, e1);
         assertTrue(_k4(hv, abi.encodePacked(signerA), r, vs, d));
         vm.chainId(10);
-        assertEq(hv.eip712Digest(d), e1);
+        assertEq(hv.eip712TypedDigest(d), e1);
         assertTrue(_k4(hv, abi.encodePacked(signerA), r, vs, d));
         vm.chainId(137);
-        assertEq(hv.eip712Digest(d), e1);
+        assertEq(hv.eip712TypedDigest(d), e1);
         assertEq(e1, _refE(H_ADDR, d));
         assertTrue(_k4(hv, abi.encodePacked(signerA), r, vs, d));
     }
@@ -720,12 +723,12 @@ contract GlauxVerifySecp256k1Kind4Test is GlauxVerifySecp256k1Base {
     // ================================================================== 3: context test (EIP-1167 clone)
 
     /// @dev Under DELEGATECALL the library runs with address(this) == clone.
-    function test_V10_clone_eip712DigestBoundToClone() public {
+    function test_V10_clone_eip712TypedDigestBoundToClone() public {
         address c = _clone(H_ADDR);
         bytes32 d = keccak256("glaux.verify.clone");
-        assertEq(IVerifyHarness(c).eip712Digest(d), _refE(c, d));
-        assertEq(hv.eip712Digest(d), _refE(H_ADDR, d));
-        assertTrue(IVerifyHarness(c).eip712Digest(d) != hv.eip712Digest(d));
+        assertEq(IVerifyHarness(c).eip712TypedDigest(d), _refE(c, d));
+        assertEq(hv.eip712TypedDigest(d), _refE(H_ADDR, d));
+        assertTrue(IVerifyHarness(c).eip712TypedDigest(d) != hv.eip712TypedDigest(d));
     }
 
     function test_V10_clone_domainOfCloneAcceptedThroughClone() public {

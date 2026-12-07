@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity =0.8.28;
 
-import {openingVote} from "../lib/Vote.sol";
+import {VoteOp, configVoteBody} from "../lib/Vote.sol";
 import {GasMargin} from "../lib/GasMargin.sol";
 import {CoreFrames} from "../lib/CoreFrames.sol";
 import {
@@ -1548,13 +1548,17 @@ contract ConfigGrammarTest is CurveFixture {
         _expectWordsBoth(b, w[2], w[1], w[0], err);
     }
 
+    /// @notice Seat votes and the possession signature made over a permuted config struct: BadAuth. Kinds 1-3 vote on
+    /// the wrapped permuted struct; kind 4 votes on the readable body, where the permutation that the body can express
+    /// is the swap of the subject and newSalt values.
     function _checkStructPermutations(Base memory b) internal {
-        bytes32[3] memory ds = _permutedDigests(b);
+        bytes32[3] memory ss = _permutedStructs(b);
         bool possession = b.op.u.op == REPLACE || b.op.u.op == ADD;
-        for (uint256 i = 0; i < ds.length; i++) {
-            assertTrue(ds[i] != b.op.digest, "permuted digest equals the signed digest");
-            _resignCurve(b, ds[i]);
-            if (possession) _resignPossession(b, ds[i]);
+        for (uint256 i = 0; i < ss.length; i++) {
+            VoteOp memory t = VoteOp(GlauxRef.wrap(b.a.addr, ss[i]), _swappedVoteBody(b));
+            assertTrue(t.digest != b.op.digest, "permuted digest equals the signed digest");
+            _resignCurve(b, t);
+            if (possession) _resignPossession(b, ss[i]);
             _expectData(b, _nextValue(b), _encode(b), errBadAuth());
         }
     }
@@ -1578,45 +1582,49 @@ contract ConfigGrammarTest is CurveFixture {
     }
 
     function _checkPossessionPermutations(Base memory b) internal {
-        bytes32[3] memory ds = _permutedDigests(b);
-        for (uint256 i = 0; i < ds.length; i++) {
-            assertTrue(ds[i] != b.op.digest, "permuted digest equals the signed digest");
-            _resignPossession(b, ds[i]);
+        bytes32[3] memory ss = _permutedStructs(b);
+        for (uint256 i = 0; i < ss.length; i++) {
+            assertTrue(GlauxRef.wrap(b.a.addr, ss[i]) != b.op.digest, "permuted digest equals the signed digest");
+            _resignPossession(b, ss[i]);
             _expectData(b, _nextValue(b), _configCalldata(b.op), errBadAuth());
         }
     }
 
-    /// @notice The config digest with the struct members permuted: values of subject and newSalt swapped; newSalt
-    /// declared before subject; updateNonce declared after index.
-    function _permutedDigests(Base memory b) internal pure returns (bytes32[3] memory d) {
+    /// @notice The config struct hash with the struct members permuted: values of subject and newSalt swapped;
+    /// newSalt declared before subject; updateNonce declared after index.
+    function _permutedStructs(Base memory b) internal pure returns (bytes32[3] memory s) {
         ConfigOp memory op = b.op;
         EUpdate memory u = op.u;
-        d[0] = GlauxRef.wrap(
-            b.a.addr,
-            keccak256(abi.encode(CurveRef.CONFIG_TYPEHASH, op.updateNonce, u.op, u.index, u.newSalt, op.subject))
-        );
-        d[1] = GlauxRef.wrap(
-            b.a.addr,
-            keccak256(abi.encode(CONFIG_TYPEHASH_NEW_SALT_FIRST, op.updateNonce, u.op, u.index, u.newSalt, op.subject))
-        );
-        d[2] = GlauxRef.wrap(
-            b.a.addr,
-            keccak256(
-                abi.encode(CONFIG_TYPEHASH_NONCE_AFTER_INDEX, u.op, u.index, op.updateNonce, op.subject, u.newSalt)
-            )
+        s[0] = keccak256(abi.encode(CurveRef.CONFIG_TYPEHASH, op.updateNonce, u.op, u.index, u.newSalt, op.subject));
+        s[1] =
+            keccak256(abi.encode(CONFIG_TYPEHASH_NEW_SALT_FIRST, op.updateNonce, u.op, u.index, u.newSalt, op.subject));
+        s[2] = keccak256(
+            abi.encode(CONFIG_TYPEHASH_NONCE_AFTER_INDEX, u.op, u.index, op.updateNonce, op.subject, u.newSalt)
         );
     }
 
-    function _resignCurve(Base memory b, bytes32 d) internal pure {
+    /// @notice The config digests of `_permutedStructs`, wrapped for the account.
+    function _permutedDigests(Base memory b) internal pure returns (bytes32[3] memory d) {
+        bytes32[3] memory s = _permutedStructs(b);
+        for (uint256 i = 0; i < 3; i++) {
+            d[i] = GlauxRef.wrap(b.a.addr, s[i]);
+        }
+    }
+
+    /// @notice The readable kind 4 config vote body of the block with the subject and newSalt values swapped.
+    function _swappedVoteBody(Base memory b) internal pure returns (bytes memory) {
+        ConfigOp memory op = b.op;
+        return configVoteBody(op.updateNonce, op.u.op, op.u.index, op.u.newSalt, op.subject);
+    }
+
+    function _resignCurve(Base memory b, VoteOp memory t) internal pure {
         EUpdate memory u = b.op.u;
-        u.sig0 =
-            CurveSigner.sign(u.opening.kind0, b.a.sks[u.opening.i0], b.a.addr, openingVote(b.a.addr, d, u.opening, 0));
-        u.sig1 =
-            CurveSigner.sign(u.opening.kind1, b.a.sks[u.opening.i1], b.a.addr, openingVote(b.a.addr, d, u.opening, 1));
+        u.sig0 = CurveSigner.signOpeningVote(b.a.sks[u.opening.i0], b.a.addr, t, u.opening, 0);
+        u.sig1 = CurveSigner.signOpeningVote(b.a.sks[u.opening.i1], b.a.addr, t, u.opening, 1);
     }
 
-    function _resignPossession(Base memory b, bytes32 d) internal pure {
-        b.op.u.newSig = CurveSigner.sign(b.op.u.newKind, b.op.newSk, b.a.addr, d);
+    function _resignPossession(Base memory b, bytes32 structHash) internal pure {
+        b.op.u.newSig = CurveSigner.signStruct(b.op.u.newKind, b.op.newSk, b.a.addr, structHash);
     }
 
     // ============================================================================== per-field mutation helpers
@@ -1729,7 +1737,9 @@ contract ConfigGrammarTest is CurveFixture {
         EUpdate memory u = b.op.u;
         ESig memory orig = _sigOf(u, pos);
         if (orig.kind != CurveSigner.KIND_P256_WEBAUTHN) return;
-        bytes32 digest = pos > POS_SIG1 ? b.op.digest : openingVote(b.a.addr, b.op.digest, u.opening, pos);
+        bytes32 digest = pos > POS_SIG1
+            ? b.op.digest
+            : CurveSigner.openingVoteMessage(b.a.addr, CurveOps.configVote(b.a.addr, b.op), u.opening, pos);
         uint256 sk = pos == POS_SIG0 ? b.a.sks[u.opening.i0] : pos == POS_SIG1 ? b.a.sks[u.opening.i1] : b.op.newSk;
         uint256[2][4] memory sizes = [
             [AD_LEN_BELOW_MIN, SHORT_FIELDS_LEN],
@@ -2237,7 +2247,7 @@ contract ConfigBirthNullSecpTest is BirthKit {
         }
     }
 
-    /// @notice The m = 0 birth of `keys`: every slot with a private key signs its birth digest; a slot without one
+    /// @notice The m = 0 birth of `keys`: every slot with a private key signs its birth struct; a slot without one
     /// (the null address) gets the filler CurveSig. With `breakNext` the proof of slot j + 1 (mod n) is broken.
     function _birthOf(uint8 n, BKey[4] memory keys, uint8 j, bool breakNext) internal pure returns (BBirth memory b) {
         b.n = n;
@@ -2248,7 +2258,7 @@ contract ConfigBirthNullSecpTest is BirthKit {
         for (uint8 q = 0; q < n; q++) {
             bytes memory sig = keys[q].sk == 0
                 ? abi.encodePacked(FILLER_WORD, FILLER_WORD)
-                : signCurve(keys[q], b.acct, birthDigest(b.c, q, b.h.slotHashes[q]));
+                : signBirth(keys[q], b.c, q, b.h.slotHashes[q]);
             b.proofs[q] = curveProof(keys[q], sig);
         }
         if (breakNext) {

@@ -285,7 +285,11 @@ def curve_key(kind: int, seed: bytes, index: int) -> dict[str, Any]:
 
 
 def curve_sign(key: dict[str, Any], account: bytes, d: bytes, maximum: bool = False) -> bytes:
-    """CurveSig with real signatures; kind-2 grammar endpoints are intentional."""
+    """CurveSig with real signatures; kind-2 grammar endpoints are intentional.
+
+    `d` is the word the verifier receives: an account digest for kinds 1 to 3 and the
+    hash of a readable struct, signed as EIP-712 typed data, for kind 4.
+    """
     kind, sk = key["kind"], raw(key["sk"])
     if kind == 2:
         fields = b'"padding":"' + b"a" * 1954 + b'"' if maximum else b""
@@ -296,7 +300,7 @@ def curve_sign(key: dict[str, Any], account: bytes, d: bytes, maximum: bool = Fa
         r, s = p256.sign(sk, d)
         s = word(min(int.from_bytes(s, "big"), p256.N - int.from_bytes(s, "big")))
         return r + s
-    return b"".join(k1.sign(sk, digest.authorize_digest(account, d) if kind == 4 else d))
+    return b"".join(k1.sign(sk, digest.eip712_typed_digest(account, d) if kind == 4 else d))
 
 
 def possession(ossl: OpenSSL, index: int, seed: bytes, d: bytes) -> dict[str, Any]:
@@ -336,7 +340,8 @@ def birth(ossl: OpenSSL, n: int, mask: int, maximum: bool = False) -> dict[str, 
     segment = bytes([n]) + b"".join(hashes) + epoch.to_bytes(4, "big") + b"".join(ids) + ZERO
     for j, key in enumerate(keys):
         d = domain("BIRTH", account, c, j, hashes[j])
-        signature = curve_sign(key, account, d, maximum or mask % 2 == 0)
+        signed = digest.signed_word(key["kind"], d, digest.birth_struct_hash(c, j, hashes[j]))
+        signature = curve_sign(key, account, signed, maximum or mask % 2 == 0)
         key.update(digest=hx(d), signature=hx(signature))
         segment += bytes([key["kind"]]) + raw(key["key"]) + signature
     proofs = [
@@ -1019,15 +1024,19 @@ def curve_opening(base: dict[str, Any], state: dict[str, Any]) -> bytes:
     return out + commitment.x_value(raw(state["pqRoot"]), raw(state["salt"]))
 
 
-def signed_curves(base: dict[str, Any], d: bytes) -> list[dict[str, Any]]:
-    """Sign each current voter's slot-bound vote and retain the operation digest."""
+def signed_curves(base: dict[str, Any], ballot: digest.Ballot) -> list[dict[str, Any]]:
+    """Sign each current voter's slot-bound vote and retain the operation digest.
+
+    `vote` is the word the verifier receives: the seat-vote digest for kinds 1 to 3 and
+    the hash of the readable vote struct of the operation for kind 4.
+    """
     result = []
     account = raw(base["account"])
     for i in (0, 1):
         key = copy.deepcopy(base["curves"][i])
-        vote = digest.vote_digest(account, d, i, raw(base["slotHashes"][i]))
+        vote = ballot.signed_word(account, key["kind"], i, raw(base["slotHashes"][i]))
         signature = curve_sign(key, account, vote)
-        key.update(index=i, digest=hx(d), vote=hx(vote), signature=hx(signature))
+        key.update(index=i, digest=hx(ballot.d), vote=hx(vote), signature=hx(signature))
         result.append(key)
     return result
 
@@ -1047,8 +1056,11 @@ def reserve_block(
         base, new, before["pqEpoch"] + 1, public_seed(identifier + "/salt", 32), before["updateNonce"] + 1
     )
     account, old_root, new_root = raw(base["account"]), raw(before["pqRoot"]), raw(after["pqRoot"])
-    d = digest.config_digest(account, after["updateNonce"], 4, 0, new_root, raw(after["salt"]))
-    curves = signed_curves(base, d)
+    ballot = digest.reserve_config_ballot(
+        account, after["updateNonce"], old_root, after["pqEpoch"], new, new_root, raw(after["salt"])
+    )
+    d = ballot.d
+    curves = signed_curves(base, ballot)
     proofs = [
         possession(ossl, i, seeds[i], domain("PQRESERVEKEY", account, d, old_root, new_root, i, new[i]))
         for i in positions
@@ -1112,8 +1124,9 @@ def reserve_vectors(ossl: OpenSSL, births: list[dict[str, Any]]) -> list[dict[st
     first = reserve_block(ossl, base, public_state(base, [ZERO] * 4, 0, ZERO, 0), [ZERO] * 4, [2], identifier + "/0")
     second = reserve_block(ossl, base, first["after"], list(map(raw, first["W"])), [1], identifier + "/1")
     valid_until = (1 << 40) - 1
-    spend_digest = digest.spend_digest(raw(base["account"]), 1, 0, valid_until, K(b""))
-    signatures = signed_curves(base, spend_digest)
+    spend_ballot = digest.spend_ballot(raw(base["account"]), 1, 0, valid_until, K(b""))
+    spend_digest = spend_ballot.d
+    signatures = signed_curves(base, spend_ballot)
     spend = (
         valid_until.to_bytes(5, "big")
         + curve_opening(base, second["after"])

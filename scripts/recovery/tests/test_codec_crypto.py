@@ -4,7 +4,9 @@ import ast
 import dataclasses
 from pathlib import Path
 
+import eth_abi
 import pytest
+from eth_utils import keccak
 
 from scripts.oracle.glaux_oracle import commitment as oracle_commitment
 from scripts.oracle.glaux_oracle import consts as oracle_consts
@@ -137,13 +139,18 @@ def test_constants_match_reference_oracle() -> None:
     assert crypto.BIRTH_TYPEHASH == oracle_consts.BIRTH_TYPEHASH
     assert crypto.BIRTHPQ_TYPEHASH == oracle_consts.BIRTHPQ_TYPEHASH
     assert crypto.PQRESERVEKEY_TYPEHASH == oracle_consts.PQRESERVEKEY_TYPEHASH
-    assert crypto.AUTHORIZE_TYPEHASH == oracle_consts.AUTHORIZE_TYPEHASH
+    assert crypto.CONFIG_VOTE_TYPEHASH == oracle_consts.CONFIG_VOTE_TYPEHASH
+    assert crypto.RESERVE_CONFIG_VOTE_TYPEHASH == oracle_consts.RESERVE_CONFIG_VOTE_TYPEHASH
+    assert crypto.SPEND_VOTE_TYPEHASH == oracle_consts.SPEND_VOTE_TYPEHASH
+    assert crypto.USEROP_VOTE_TYPEHASH == oracle_consts.USEROP_VOTE_TYPEHASH
+    assert crypto.MESSAGE_VOTE_TYPEHASH == oracle_consts.MESSAGE_VOTE_TYPEHASH
     assert crypto.DOMAIN_TYPEHASH == oracle_consts.EIP712_DOMAIN_TYPEHASH
     assert crypto.TOPIC_KEY_CHANGED == oracle_consts.TOPIC_KEY_CHANGED
     assert crypto.TOPIC_PQ_CHANGED == oracle_consts.TOPIC_PQ_CHANGED
     assert crypto.TOPIC_MIGRATED == oracle_consts.TOPIC_MIGRATED
     assert crypto.TOPIC_MODULE_CHANGED == oracle_consts.TOPIC_MODULE_CHANGED
     assert crypto.TOPIC_CONFIGURED == oracle_consts.TOPIC_CONFIGURED
+    assert crypto.TOPIC_DISCOVER == oracle_consts.TOPIC_DISCOVER
     assert crypto.MODE_PQ == oracle_consts.MODE_PQ
     assert crypto.LOCK == oracle_consts.LOCK
     assert crypto.ROTATED == oracle_consts.ROTATED
@@ -207,7 +214,142 @@ def test_commitment_clone_and_digest_parity() -> None:
         acct, WORD_0, 2, slot_hashes[2]
     )
     assert crypto.birth_digest(acct, c, 1, slot_hashes[1]) == oracle_digest.birth_digest(acct, c, 1, slot_hashes[1])
-    assert crypto.authorize_digest(acct, WORD_1) == oracle_digest.authorize_digest(acct, WORD_1)
+    assert crypto.eip712_typed_digest(acct, WORD_1) == oracle_digest.eip712_typed_digest(acct, WORD_1)
+
+
+def _abi_hash(types: list[str], values: list[object]) -> bytes:
+    return keccak(eth_abi.encode(types, values))
+
+
+def test_kind4_typed_struct_hashes_follow_eip712_encoding() -> None:
+    """Typehash strings, struct hashes, and the typed digest of kind 4 match an independent EIP-712 computation."""
+    assert crypto.CONFIG_VOTE_TYPEHASH == keccak(
+        text="GlauxConfigVote(uint16 updateNonce,uint8 op,uint8 index,bytes32 subject,bytes32 newSalt,"
+        "uint8 voterIndex,bytes32 voterSlotHash)"
+    )
+    assert crypto.RESERVE_CONFIG_VOTE_TYPEHASH == keccak(
+        text="GlauxReserveConfigVote(uint16 updateNonce,bytes32 oldPqRoot,uint32 newPqEpoch,bytes32[4] newKeyIds,"
+        "bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)"
+    )
+    assert crypto.SPEND_VOTE_TYPEHASH == keccak(
+        text="GlauxSpendVote(uint256 chainId,uint64 nonce,uint40 validUntil,bytes32 callsHash,"
+        "uint8 voterIndex,bytes32 voterSlotHash)"
+    )
+    assert crypto.USEROP_VOTE_TYPEHASH == keccak(
+        text="GlauxUserOpVote(bytes32 userOpHash,uint40 validUntil,uint8 voterIndex,bytes32 voterSlotHash)"
+    )
+    assert crypto.MESSAGE_VOTE_TYPEHASH == keccak(
+        text="GlauxMessageVote(uint256 chainId,bytes32 hash,uint40 validUntil,uint8 voterIndex,bytes32 voterSlotHash)"
+    )
+    typehashes = {
+        crypto.VOTE_TYPEHASH,
+        crypto.SPEND_TYPEHASH,
+        crypto.CONFIG_TYPEHASH,
+        crypto.BIRTH_TYPEHASH,
+        crypto.CONFIG_VOTE_TYPEHASH,
+        crypto.RESERVE_CONFIG_VOTE_TYPEHASH,
+        crypto.SPEND_VOTE_TYPEHASH,
+        crypto.USEROP_VOTE_TYPEHASH,
+        crypto.MESSAGE_VOTE_TYPEHASH,
+    }
+    assert len(typehashes) == 9
+
+    # Domain: name "Glaux", version "1", verifyingContract = account, no chainId.
+    domain = keccak(
+        keccak(text="EIP712Domain(string name,string version,address verifyingContract)")
+        + keccak(text="Glaux")
+        + keccak(text="1")
+        + b"\x00" * 12
+        + ACCOUNT
+    )
+    assert crypto.domain_separator(ACCOUNT) == domain
+    assert crypto.eip712_typed_digest(ACCOUNT, WORD_0) == keccak(b"\x19\x01" + domain + WORD_0)
+    assert crypto.eip712_typed_digest(ADDR_A, WORD_0) != crypto.eip712_typed_digest(ACCOUNT, WORD_0)
+
+    voter_slot = crypto.slot_hash(crypto.KIND_SECP256K1_EIP712, ADDR_D)
+    calls_digest = crypto.calls_hash((crypto.CallSpec(to=ADDR_A, value=7, min_call_gas=25_000, data=b"\x01"),))
+
+    # Birth seat and config candidate: the existing structs, signed as typed data instead of EIP-191.
+    birth_struct = _abi_hash(
+        ["bytes32", "bytes32", "uint8", "bytes32"],
+        [crypto.BIRTH_TYPEHASH, WORD_0, 3, voter_slot],
+    )
+    assert crypto.birth_struct_hash(WORD_0, 3, voter_slot) == birth_struct
+    assert crypto.birth_digest(ACCOUNT, WORD_0, 3, voter_slot) == (
+        birth_struct,
+        keccak(b"\x19\x00" + ACCOUNT + birth_struct),
+    )
+    config_struct = _abi_hash(
+        ["bytes32", "uint16", "uint8", "uint8", "bytes32", "bytes32"],
+        [crypto.CONFIG_TYPEHASH, 513, crypto.OP_ADD, 3, voter_slot, SALT_2],
+    )
+    assert crypto.config_struct_hash(513, crypto.OP_ADD, 3, voter_slot, SALT_2) == config_struct
+    assert crypto.config_digest(ACCOUNT, 513, crypto.OP_ADD, 3, voter_slot, SALT_2) == keccak(
+        b"\x19\x00" + ACCOUNT + config_struct
+    )
+
+    # Config voter (REPLACE / ADD / REMOVE).
+    assert crypto.config_vote_struct_hash(513, crypto.OP_REPLACE, 1, WORD_0, SALT_2, 3, voter_slot) == _abi_hash(
+        ["bytes32", "uint16", "uint8", "uint8", "bytes32", "bytes32", "uint8", "bytes32"],
+        [crypto.CONFIG_VOTE_TYPEHASH, 513, crypto.OP_REPLACE, 1, WORD_0, SALT_2, 3, voter_slot],
+    )
+
+    # Reserve config voter (INIT_RESERVE): bytes32[4] enters the struct as keccak256 of its concatenated words.
+    new_ids = (crypto.key_id(SLH_PK_0), b"\x00" * 32, crypto.key_id(SLH_PK_1), b"\x00" * 32)
+    reserve_struct = crypto.reserve_config_vote_struct_hash(513, WORD_0, 2, new_ids, SALT_2, 3, voter_slot)
+    assert reserve_struct == _abi_hash(
+        ["bytes32", "uint16", "bytes32", "uint32", "bytes32", "bytes32", "uint8", "bytes32"],
+        [crypto.RESERVE_CONFIG_VOTE_TYPEHASH, 513, WORD_0, 2, keccak(b"".join(new_ids)), SALT_2, 3, voter_slot],
+    )
+    assert reserve_struct != _abi_hash(
+        ["bytes32", "uint16", "bytes32", "uint32", "bytes32[4]", "bytes32", "uint8", "bytes32"],
+        [crypto.RESERVE_CONFIG_VOTE_TYPEHASH, 513, WORD_0, 2, list(new_ids), SALT_2, 3, voter_slot],
+    )
+    for other_ids, same in ((list(new_ids), True), ((new_ids[2], new_ids[1], new_ids[0], new_ids[3]), False)):
+        other_struct = crypto.reserve_config_vote_struct_hash(513, WORD_0, 2, other_ids, SALT_2, 3, voter_slot)
+        assert (other_struct == reserve_struct) is same
+
+    # Spend, userOp and message voters.
+    assert crypto.spend_vote_struct_hash(8453, 12, 1_900_000_000, calls_digest, 3, voter_slot) == _abi_hash(
+        ["bytes32", "uint256", "uint64", "uint40", "bytes32", "uint8", "bytes32"],
+        [crypto.SPEND_VOTE_TYPEHASH, 8453, 12, 1_900_000_000, calls_digest, 3, voter_slot],
+    )
+    assert crypto.userop_vote_struct_hash(WORD_1, 1_900_000_000, 3, voter_slot) == _abi_hash(
+        ["bytes32", "bytes32", "uint40", "uint8", "bytes32"],
+        [crypto.USEROP_VOTE_TYPEHASH, WORD_1, 1_900_000_000, 3, voter_slot],
+    )
+    assert crypto.message_vote_struct_hash(8453, WORD_1, 1_900_000_000, 3, voter_slot) == _abi_hash(
+        ["bytes32", "uint256", "bytes32", "uint40", "uint8", "bytes32"],
+        [crypto.MESSAGE_VOTE_TYPEHASH, 8453, WORD_1, 1_900_000_000, 3, voter_slot],
+    )
+
+    # Every vote struct binds the voter seat.
+    assert crypto.config_vote_struct_hash(513, crypto.OP_REPLACE, 1, WORD_0, SALT_2, 2, voter_slot) != (
+        crypto.config_vote_struct_hash(513, crypto.OP_REPLACE, 1, WORD_0, SALT_2, 3, voter_slot)
+    )
+    assert crypto.spend_vote_struct_hash(8453, 12, 1_900_000_000, calls_digest, 3, WORD_0) != (
+        crypto.spend_vote_struct_hash(8453, 12, 1_900_000_000, calls_digest, 3, voter_slot)
+    )
+
+    # Field widths and shapes fail closed.
+    with pytest.raises(ValueError):
+        crypto.config_vote_struct_hash(1 << 16, crypto.OP_REPLACE, 1, WORD_0, SALT_2, 3, voter_slot)
+    with pytest.raises(ValueError):
+        crypto.config_vote_struct_hash(513, crypto.OP_REPLACE, 1, WORD_0, SALT_2, 256, voter_slot)
+    with pytest.raises(ValueError):
+        crypto.reserve_config_vote_struct_hash(513, WORD_0, 1 << 32, new_ids, SALT_2, 3, voter_slot)
+    with pytest.raises(ValueError):
+        crypto.reserve_config_vote_struct_hash(513, WORD_0, 2, new_ids[:3], SALT_2, 3, voter_slot)
+    with pytest.raises(ValueError):
+        crypto.reserve_config_vote_struct_hash(513, WORD_0, 2, (*new_ids[:3], b"\x00" * 31), SALT_2, 3, voter_slot)
+    with pytest.raises(ValueError):
+        crypto.spend_vote_struct_hash(8453, 1 << 64, 1_900_000_000, calls_digest, 3, voter_slot)
+    with pytest.raises(ValueError):
+        crypto.userop_vote_struct_hash(WORD_1, 1 << 40, 3, voter_slot)
+    with pytest.raises(ValueError):
+        crypto.message_vote_struct_hash(8453, WORD_1[:31], 1_900_000_000, 3, voter_slot)
+    with pytest.raises(ValueError):
+        crypto.eip712_typed_digest(ACCOUNT[:19], WORD_0)
 
 
 @pytest.mark.parametrize("n,has_pq", [(3, False), (4, False), (4, True)])

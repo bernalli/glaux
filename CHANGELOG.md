@@ -10,6 +10,32 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - See the [cost comparison](docs/comparison.md#cost-comparison) for comparable-operation measurements (pending publication) and the [public roadmap](docs/milestones.md#open-items-after-v010) for planned work.
 
+## [0.2.0] - 2026-12-07
+
+Pre-canonical hardening release with a new `src/` bytecode tree and `codehash.lock` (`canonical: false`). Constructor code-hash literals change to `COLD_HASH = 0x3276a531791a6d70ec3fcc6d6f95d32509fa4983b24b3a621f974936ae07e274` and `CHECKS_HASH = 0xe639bc5ded00cf56afc60607944d503cab7afe177ee2b85fff55dc3986ea1d8a`, and constructors pin `P256_SOFT_HASH = 0x861fcab33b8882c3e9d109fdeaf29d2c8b62a06079561b1c0b106c1ce04575f4`. **Unaudited; runs in the local test bench only (`COLD_HASH`/`CHECKS_HASH` bind test-world addresses); do not use with real funds.**
+
+### Added
+
+- **Indexed account discovery.** `event Discover(bytes32 indexed slotHash)` (`LOG2`) is emitted `n` times at birth, after `Configured`, and once after `KeyChanged` for each curve key installation (`REPLACE` or `ADD`; never for `REMOVE` or reserve fingerprints) ([Specification §7.9](docs/spec/spec-part-03.md#79-recovery), [§7.10](docs/spec/spec-part-03.md#710-errors-and-events)). [`scripts/recovery/`](scripts/recovery/) adds authenticated single-key discovery: every `Discover` emitter is an untrusted candidate, accepted only if, at one fixed block `B`, its code equals the 52-byte clone runtime of the canonical `GlauxAccount`, its state word has `ANCHORED` set and `MODE_PQ` clear, and the slot hash occupies a seat of the active configuration reconstructed from the account's own events. This rejects spoofed emitters, module-emitted logs after `MIGRA`, and keys that were later replaced or removed.
+- **Readable EIP-712 typed data for `kind = 4`.** `SECP256K1_EIP712` signers sign flat, role-specific structs (`GlauxBirth`, `GlauxConfig`, `GlauxConfigVote`, `GlauxReserveConfigVote`, `GlauxSpendVote`, `GlauxUserOpVote`, `GlauxMessageVote`) under the chainless `Glaux` / `1` domain ([Specification §5.2](docs/spec/spec-part-02.md#52-key-types), [§5.7](docs/spec/spec-part-02.md#57-signature-domains)).
+- **Osaka gas-cap grid and vectors.** The full 45-cell `(k, q)` grid under the Osaka `2^24` EIP-7825 transaction gas cap in `test/migra/MigraCapGrid2p24.t.sol`, backed by 61 deterministic SLH-DSA vector files.
+- **CI gates.** `check_checks_hash.py --pre-canonical` (hardened), Prague/Osaka bytecode identity of the 11 locked contracts in `codehash.lock`, strict Osaka EIP-170 size checks in `test/size/GlauxSize.t.sol`, a dedicated `-vvv` step for the two return-guard trace tests, and a `tree_scan.py` scan of the tracked tree in [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
+
+### Changed
+
+- **`MODE_PQ` selective forwarding.** After `MIGRA`, ERC-4337 (`validateUserOp`, `execute4337`) and ERC-1271 (`isValidSignature`) delegate to the pinned post-quantum module when it is admissible; without one they return `1`, revert with `NoModule()`, and return `0xffffffff` respectively ([Specification §5.10](docs/spec/spec-part-02.md#510-dispatch-and-standard-interfaces), [§6.5](docs/spec/spec-part-02.md#65-spending-after-migra)).
+- **Software P-256 verifier pin and precompile probe.** The `GlauxAccount` and `GlauxCold` constructors (and `GlauxChecks`) require `EXTCODEHASH(P256SoftVerifier) == P256_SOFT_HASH`. After a rejection by `0x100`, a known valid vector must be accepted and its bit-flipped digest (`PV_H ^ 1`) refused before `0x100` counts as present ([Specification §5.1](docs/spec/spec-part-02.md#51-components-and-addresses), [§5.2](docs/spec/spec-part-02.md#52-key-types)).
+- **Runtime sizes.** `GlauxAccount` 21,040 B (initcode 21,622 B), `GlauxChecks` 18,019 B (initcode 18,301 B), `GlauxCold` 15,679 B (initcode 15,999 B), `GlauxEntry` 5,428 B, `GlauxSlhVerifier` 2,058 B, `P256Verifier` 3,470 B.
+- **Specification and guides.** Typehash count is now 19 operational typehashes plus `DOMAIN_TYPEHASH` in bytecode. SDK guidance recommends atomic one-transaction birth plus `SEL_MIGRA` through `GlauxEntry` when migrating an untouched copy, and at least `m >= 2` post-quantum fingerprints at birth ([docs/client-guidance.md](docs/client-guidance.md)). Status banners and supported-version notices now reference `v0.2.0`.
+
+### Removed
+
+- The blind `GlauxAuthorize(bytes32 digest)` wrapper (`AUTHORIZE_TYPEHASH`) for `kind = 4`; a signature over it now fails with `BadAuth()`.
+
+### Security
+
+- **EIP-7702 module guard.** `GlauxAccount._forwardIfAdmissible` never delegates to a module whose code starts with the EIP-7702 delegation designator `0xef0100`, whose code hash does not identify the code a `DELEGATECALL` would run ([Specification §5.10](docs/spec/spec-part-02.md#510-dispatch-and-standard-interfaces)).
+
 ## [0.1.2] - 2026-12-06
 
 Documentation, independent recovery tooling, comparative evidence, and CI maintenance pre-release (`src/` bytecode tree and `codehash.lock` identical to `v0.1.0` and `v0.1.1`). **Unaudited; runs in the local test bench only (`COLD_HASH`/`CHECKS_HASH` bind test-world addresses); do not use with real funds.**
@@ -76,7 +102,8 @@ First pre-release of the glaux reference implementation. **Unaudited; runs in th
 - Specific device compatibility, runtime ERC-4337 bundler acceptance of P-256 validation, and end-to-end ERC-6492 checks are not yet verified.
 - Formal post-quantum proofs and quorum-independence proof obligations for correlated or third-party keys remain declared work in [docs/milestones.md](docs/milestones.md).
 
-[Unreleased]: https://github.com/bernalli/glaux/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/bernalli/glaux/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/bernalli/glaux/compare/v0.1.2...v0.2.0
 [0.1.2]: https://github.com/bernalli/glaux/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/bernalli/glaux/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/bernalli/glaux/releases/tag/v0.1.0

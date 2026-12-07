@@ -14,6 +14,8 @@ import {EconomicPortsKit, PortsProbe, PortsReenter} from "./EconomicPortsKit.sol
 contract EconomicPortsExecuteTest is EconomicPortsKit {
     /// @dev PUSH5 deadbeef01, MSTORE at 0, REVERT(27, 5): reverts with five bytes, not aligned to a word.
     bytes private constant REVERT_FIVE = hex"64deadbeef016000526005601bfd";
+    /// @dev EVENT-DISCOVERY-1, Option 4B: REPLACE and ADD emit Discover(subject) right after KeyChanged.
+    bytes32 private constant DISCOVER_TOPIC = keccak256("Discover(bytes32)");
 
     // ============================================================================== order of the checks (§7.2)
 
@@ -37,13 +39,14 @@ contract EconomicPortsExecuteTest is EconomicPortsKit {
         // One byte after Calls, on top.
         bytes memory extra = bytes.concat(wrongBoth, hex"00");
         _refusedLot(ENTRYPOINT, b.acct, extra, errBadEncoding());
-        // State, on top: LOCK, MODE_PQ, both.
+        // State, on top: LOCK, MODE_PQ, both. MODE_PQ alone selects the module, and none is installed (spec §6.5).
         uint256 st0 = stateOf(b.acct);
         uint256[3] memory flags = [LOCK, MODE_PQ, LOCK | MODE_PQ];
         for (uint256 i = 0; i < flags.length; i++) {
             vm.store(b.acct, bytes32(STATE_SLOT), bytes32(st0 | flags[i]));
-            _refusedLot(ENTRYPOINT, b.acct, extra, errBadState());
-            _refusedLot(ENTRYPOINT, b.acct, GlauxEncoder.opExec4337(b.c, 0, lot), errBadState());
+            bytes memory closed = flags[i] == MODE_PQ ? errNoModule() : errBadState();
+            _refusedLot(ENTRYPOINT, b.acct, extra, closed);
+            _refusedLot(ENTRYPOINT, b.acct, GlauxEncoder.opExec4337(b.c, 0, lot), closed);
         }
         vm.store(b.acct, bytes32(STATE_SLOT), bytes32(st0));
         // Caller, on top of the encoding and configuration defects, and alone.
@@ -236,10 +239,13 @@ contract EconomicPortsExecuteTest is EconomicPortsKit {
     }
 
     /// @dev One KeyChanged(updateNonce, op, index, subject, newSalt) from the account; for INIT_RESERVE also one
-    /// PqChanged(newEpoch, W), emitted before it (spec §7.4, §7.10).
+    /// PqChanged(newEpoch, W), emitted before it (spec §7.4, §7.10). For REPLACE and ADD also one Discover(subject),
+    /// emitted after it; REMOVE and INIT_RESERVE emit no Discover (EVENT-DISCOVERY-1, Option 4B).
     function _assertChangeLogs(Vm.Log[] memory logs, address acct, PBlock memory k, PChange memory ch) private pure {
         uint256 keyAt = type(uint256).max;
         uint256 pqAt = type(uint256).max;
+        uint256 discoverAt = type(uint256).max;
+        uint256 discovers;
         uint256 fromAccount;
         for (uint256 i = 0; i < logs.length; i++) {
             if (logs[i].emitter != acct) continue;
@@ -252,13 +258,25 @@ contract EconomicPortsExecuteTest is EconomicPortsKit {
             } else if (logs[i].topics[0] == P_PQ_CHANGED_TOPIC) {
                 pqAt = i;
                 assertEq(logs[i].data, abi.encode(k.post.h.pqEpoch, k.post.h.keyIds), "PqChanged data");
+            } else if (logs[i].topics[0] == DISCOVER_TOPIC) {
+                discoverAt = i;
+                discovers++;
+                assertEq(logs[i].topics.length, 2, "Discover topics");
+                assertEq(logs[i].topics[1], k.subject, "Discover slot hash");
+                assertEq(logs[i].data.length, 0, "Discover data");
             }
         }
         assertTrue(keyAt != type(uint256).max, "KeyChanged missing");
-        if (ch.op == P_INIT_RESERVE) {
+        if (ch.op == P_REPLACE || ch.op == P_ADD) {
+            assertEq(discovers, 1, "one Discover for REPLACE and ADD");
+            assertTrue(discoverAt != type(uint256).max && discoverAt > keyAt, "Discover missing or before KeyChanged");
+            assertEq(fromAccount, 2, "logs of the account");
+        } else if (ch.op == P_INIT_RESERVE) {
+            assertEq(discovers, 0, "Discover on INIT_RESERVE");
             assertTrue(pqAt < keyAt, "PqChanged missing or after KeyChanged");
             assertEq(fromAccount, 2, "logs of the account");
         } else {
+            assertEq(discovers, 0, "Discover on REMOVE");
             assertEq(fromAccount, 1, "logs of the account");
         }
     }

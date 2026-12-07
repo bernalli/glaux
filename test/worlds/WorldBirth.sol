@@ -3,7 +3,7 @@ pragma solidity =0.8.28;
 
 import {Vm, VmSafe} from "forge-std/Vm.sol";
 import {ENTRYPOINT} from "../../src/lib/GlauxConstants.sol";
-import {GlauxEncoder, GlauxRef} from "../lib/GlauxEncoder.sol";
+import {ESig, GlauxEncoder, GlauxRef} from "../lib/GlauxEncoder.sol";
 import {CurveSigner} from "../spend/CurveSigner.sol";
 import {BBirth} from "../base/BirthKit.sol";
 import {ChainCode} from "../base/ChainCode.sol";
@@ -144,8 +144,8 @@ library WorldBirth {
         w.entry = ENTRY;
         bytes memory seg = hashOpening(w);
         for (uint256 j = 0; j < n; j++) {
-            bytes32 d = birthDigest(w.account, w.c, uint8(j), w.slotHashes[j]);
-            bytes memory sig = GlauxEncoder.curveSig(CurveSigner.sign(kinds[j], sks[j], w.account, d));
+            bytes memory sig =
+                GlauxEncoder.curveSig(signBirth(kinds[j], sks[j], w.account, w.c, uint8(j), w.slotHashes[j]));
             seg = abi.encodePacked(seg, kinds[j], keys[j], sig);
         }
         w.segment = seg;
@@ -198,8 +198,26 @@ library WorldBirth {
     /// @notice Birth digest of slot j: keccak256(0x19 || 0x00 || account || keccak256(abi.encode(BIRTH_TYPEHASH, c,
     /// uint8 j, subject))), no chainId and no expiry (spec §5.7, lines 1161 and 1174; §5.8, lines 1244-1246).
     function birthDigest(address account, bytes32 c, uint8 j, bytes32 subject) internal pure returns (bytes32) {
-        bytes32 structHash = keccak256(abi.encode(BIRTH_TYPEHASH, c, j, subject));
-        return keccak256(abi.encodePacked(bytes1(0x19), bytes1(0x00), account, structHash));
+        return keccak256(abi.encodePacked(bytes1(0x19), bytes1(0x00), account, birthStructHash(c, j, subject)));
+    }
+
+    /// @notice keccak256(abi.encode(BIRTH_TYPEHASH, c, uint8 j, subject)): wrapped for kinds 1 to 3, the readable
+    /// EIP-712 struct of a kind 4 seat.
+    function birthStructHash(bytes32 c, uint8 j, bytes32 subject) internal pure returns (bytes32) {
+        return keccak256(abi.encode(BIRTH_TYPEHASH, c, j, subject));
+    }
+
+    /// @notice The birth proof signature of seat j by key `sk` of `kind` for `account`: kinds 1 to 3 sign
+    /// birthDigest, kind 4 signs the readable birth struct under the EIP-712 domain of `account`.
+    function signBirth(uint8 kind, uint256 sk, address account, bytes32 c, uint8 j, bytes32 subject)
+        internal
+        pure
+        returns (ESig memory)
+    {
+        if (kind == CurveSigner.KIND_SECP256K1_EIP712) {
+            return CurveSigner.signTyped(sk, account, birthStructHash(c, j, subject));
+        }
+        return CurveSigner.sign(kind, sk, account, birthDigest(account, c, j, subject));
     }
 
     /// @notice The state word after a birth: withCommitment(ANCHORED, c) = ANCHORED | ROTATED | high192(c), both
@@ -220,12 +238,19 @@ library WorldBirth {
         return VmSafe.Log(topics, abi.encode(b.n, sh, b.pqEpoch, b.keyIds, b.salt), b.account);
     }
 
+    function discoverLog(address account, bytes32 slotHash) internal pure returns (Vm.Log memory) {
+        bytes32[] memory topics = new bytes32[](2);
+        topics[0] = keccak256("Discover(bytes32)");
+        topics[1] = slotHash;
+        return VmSafe.Log(topics, "", account);
+    }
+
     // ---------------------------------------------------------------------------------------------------------------
     // Actions
     // ---------------------------------------------------------------------------------------------------------------
 
     /// @notice The birth action: ACTION_CALL from `sender` (tx.origin `origin`) to b.entry with value 0, gas
-    /// BIRTH_GAS and data b.data. Oracle: success, returndata abi.encode(b.account), the one Configured event,
+    /// BIRTH_GAS and data b.data. Oracle: success, returndata abi.encode(b.account), Configured plus n Discover events,
     /// no unmodelled word, no projection check (set one with expectPost).
     function birthAction(Birth memory b, WorldActionRunner.Context memory ctx, address sender, address origin)
         internal
@@ -233,8 +258,11 @@ library WorldBirth {
         returns (WorldActionRunner.Action memory a)
     {
         a = _baseAction(ctx, sender, origin, b.entry, 0, b.data, BIRTH_GAS);
-        Vm.Log[] memory events = new Vm.Log[](1);
+        Vm.Log[] memory events = new Vm.Log[](1 + b.n);
         events[0] = configuredLog(b);
+        for (uint256 j = 0; j < b.n; j++) {
+            events[1 + j] = discoverLog(b.account, b.slotHashes[j]);
+        }
         expectOutcome(a, true, abi.encode(b.account), events);
     }
 

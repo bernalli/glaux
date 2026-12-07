@@ -850,7 +850,7 @@ abstract contract UpgradedKit is BirthKit {
     {
         return abi.encodePacked(
             SEL_SPEND,
-            curveVotes(b, 0, 1, validUntil, spendDigest(b.acct, nonce, validUntil, cs)),
+            sigPrefix(b, 0, 1, validUntil, spendVote(b.acct, block.chainid, nonce, validUntil, GlauxRef.callsHash(cs))),
             GlauxEncoder.calls(cs)
         );
     }

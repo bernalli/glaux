@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity =0.8.28;
 
-import {openingVote} from "../lib/Vote.sol";
+import {VoteOp, configVoteOp, reserveVoteBody} from "../lib/Vote.sol";
 import {CoreFrames} from "../lib/CoreFrames.sol";
 import {Vm, VmSafe} from "forge-std/Vm.sol";
 import {EUpdate, EPqSig, EPqOpening, GlauxEncoder, GlauxRef} from "../lib/GlauxEncoder.sol";
@@ -276,16 +276,21 @@ library ReserveOps {
         op.oldRoot = ReserveRef.root(op.oldEpoch, op.oldKeyIds);
         op.newRoot = ReserveRef.root(op.newEpoch, op.newKeyIds);
         op.u.newKeyIds = op.newKeyIds;
-        op.digest = CurveRef.configDigest(a.addr, op.updateNonce, op.u.op, op.u.index, op.newRoot, op.u.newSalt);
-        op.u.sig0 = CurveSigner.sign(
-            op.u.opening.kind0, a.sks[op.u.opening.i0], a.addr, openingVote(a.addr, op.digest, op.u.opening, 0)
-        );
-        op.u.sig1 = CurveSigner.sign(
-            op.u.opening.kind1, a.sks[op.u.opening.i1], a.addr, openingVote(a.addr, op.digest, op.u.opening, 1)
-        );
+        VoteOp memory t = voteOf(a.addr, op);
+        op.digest = t.digest;
+        op.u.sig0 = CurveSigner.signOpeningVote(a.sks[op.u.opening.i0], a.addr, t, op.u.opening, 0);
+        op.u.sig1 = CurveSigner.signOpeningVote(a.sks[op.u.opening.i1], a.addr, t, op.u.opening, 1);
         op.proofs = proofsFor(a.addr, op);
         op.next = modelAfter(a, op);
         return op;
+    }
+
+    /// @notice The voted op 4 of `op` on `account`: the CONFIG digest of op.u.op and op.u.index with subject
+    /// op.newRoot, and the readable kind 4 body over op.updateNonce, op.oldRoot, op.newEpoch, op.newKeyIds and
+    /// op.u.newSalt.
+    function voteOf(address account, ReserveOp memory op) internal pure returns (VoteOp memory t) {
+        t = configVoteOp(account, op.updateNonce, op.u.op, op.u.index, op.newRoot, op.u.newSalt);
+        t.voteBody = reserveVoteBody(op.updateNonce, op.oldRoot, op.newEpoch, op.newKeyIds, op.u.newSalt);
     }
 
     /// @notice One valid proof per position of reserveMask(oldKeyIds, newKeyIds), increasing, over the digest of the
@@ -779,5 +784,9 @@ abstract contract InitReserveFixture is CurveTokenWorld {
         assembly {
             mstore(0x40, m)
         }
+    }
+
+    function voteOf(address account, ReserveOp memory op) internal pure returns (VoteOp memory) {
+        return ReserveOps.voteOf(account, op);
     }
 }

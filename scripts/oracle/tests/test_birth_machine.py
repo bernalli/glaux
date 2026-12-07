@@ -14,7 +14,7 @@ from scripts.oracle.tests import world_support as w
 
 
 def configured(result: Any, cfg: w.Config) -> None:
-    """Require both authority slots and the complete Configured log."""
+    """Require both authority slots, the complete Configured log and one Discover log per slot, in order."""
     assert result.status == "success"
     storage = result.world.accounts[cfg.address].storage
     assert storage[w.STATE_SLOT] == b.anchored_state(cfg)
@@ -25,12 +25,14 @@ def configured(result: Any, cfg: w.Config) -> None:
         (w.STATE_SLOT, b.anchored_state(cfg)),
     ]
     logs = [x for x in result.events if x.address == cfg.address]
-    assert len(logs) == 1
+    assert len(logs) == 1 + len(cfg.keys)
     assert logs[0].topics == (keccak(text="Configured(uint8,bytes32[4],uint32,bytes32[4],bytes32)"),)
     assert logs[0].data == encode(
         ["uint8", "bytes32[4]", "uint32", "bytes32[4]", "bytes32"],
         [len(cfg.keys), cfg.slot_hashes + (s.ZERO,) * (4 - len(cfg.keys)), cfg.pq_epoch, cfg.key_ids, cfg.salt],
     )
+    discover = keccak(text="Discover(bytes32)")
+    assert [(x.topics, x.data) for x in logs[1:]] == [((discover, h), b"") for h in cfg.slot_hashes]
 
 
 @pytest.mark.parametrize("n,pattern,rotation", product((3, 4), range(16), range(4)))

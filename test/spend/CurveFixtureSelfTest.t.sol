@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity =0.8.28;
 
-import {openingVote} from "../lib/Vote.sol";
+import {VoteOp, openingVote, spendVoteOp, configVoteOp} from "../lib/Vote.sol";
 import {VmSafe} from "forge-std/Vm.sol";
 import {VectorReader as R} from "../lib/VectorReader.sol";
 import {EOpening, ESig, ECall, EUpdate, GlauxEncoder, GlauxRef} from "../lib/GlauxEncoder.sol";
@@ -148,10 +148,11 @@ contract CurveFixtureSelfTest is CurveFixture {
         }
     }
 
-    function test_ref_authorizeDigest_matchesVectors() public view {
+    /// @dev The EIP-712 domain separator of kind 4 (unchanged by the readable typed-data signing).
+    function test_ref_eip712DomainSeparator_matchesVectors() public view {
         Doc memory d = _open("digest/digest-authorize.json");
         for (uint256 i = 0; i < d.starts.length; i++) {
-            this.checkAuthorizeDigest(_at(d, i));
+            this.checkDomainSeparator(_at(d, i));
         }
     }
 
@@ -328,13 +329,16 @@ contract CurveFixtureSelfTest is CurveFixture {
         }
     }
 
-    function test_GSIG_eip712_signsTheAuthorizeDigestOfOneAccount() public view {
+    /// @dev D stands for a readable EIP-712 structHash: kind 4 signs keccak256(0x1901 || domainSeparator || D).
+    function test_GSIG_eip712_signsTheTypedDigestOfOneAccount() public view {
         uint256 sk = CurveModel.deriveKey(SEED, 3);
         address signer = vm.addr(sk);
         bytes memory key = CurveSigner.secpKey(sk);
-        ESig memory s = CurveSigner.eip712Sig(sk, SOME_ACCOUNT, D);
+        ESig memory s = CurveSigner.signTyped(sk, SOME_ACCOUNT, D);
         assertEq(s.kind, 4, "kind");
-        assertEq(CurveSigner.recover(CurveSigner.authorizeDigest(SOME_ACCOUNT, D), s.r, s.s), signer, "recover");
+        bytes32 e = keccak256(abi.encodePacked(hex"1901", CurveSigner.domainSeparator(SOME_ACCOUNT), D));
+        assertEq(CurveSigner.typedDigest(SOME_ACCOUNT, D), e, "typed digest");
+        assertEq(CurveSigner.recover(e, s.r, s.s), signer, "recover");
         assertTrue(_verify(4, key, D, s, SOME_ACCOUNT), "typed signature rejected");
         assertFalse(_verify(4, key, D, s, OTHER_ACCOUNT), "typed signature accepted for another account");
         ESig memory asRaw = ESig(3, "", "", s.r, s.s);
@@ -464,14 +468,12 @@ contract CurveFixtureSelfTest is CurveFixture {
                 bytes32 d =
                     CurveRef.spendDigest(a.addr, FIXTURE_CHAIN_ID, 0, DEFAULT_VALID_UNTIL, GlauxRef.callsHash(cs));
                 assertEq(op.digest, d, "spend digest");
-                assertTrue(
-                    _verify(op.opening.kind0, op.opening.key0, openingVote(a.addr, d, op.opening, 0), op.sig0, a.addr),
-                    "sig0"
-                );
-                assertTrue(
-                    _verify(op.opening.kind1, op.opening.key1, openingVote(a.addr, d, op.opening, 1), op.sig1, a.addr),
-                    "sig1"
-                );
+                VoteOp memory t = spendVoteOp(a.addr, FIXTURE_CHAIN_ID, 0, DEFAULT_VALID_UNTIL, GlauxRef.callsHash(cs));
+                assertEq(t.digest, d, "voted spend digest");
+                bytes32 m0 = CurveSigner.openingVoteMessage(a.addr, t, op.opening, 0);
+                bytes32 m1 = CurveSigner.openingVoteMessage(a.addr, t, op.opening, 1);
+                assertTrue(_verify(op.opening.kind0, op.opening.key0, m0, op.sig0, a.addr), "sig0");
+                assertTrue(_verify(op.opening.kind1, op.opening.key1, m1, op.sig1, a.addr), "sig1");
             }
         }
     }
@@ -641,11 +643,9 @@ contract CurveFixtureSelfTest is CurveFixture {
         assertEq(got, _expected(v, "value"), R.readId(v, ".id"));
     }
 
-    function checkAuthorizeDigest(string calldata v) external view onlySelf {
+    function checkDomainSeparator(string calldata v) external view onlySelf {
         address account = R.readAddress(v, ".pre.account");
-        string memory id = R.readId(v, ".id");
-        assertEq(CurveSigner.domainSeparator(account), _expected(v, "domainSeparator"), id);
-        assertEq(CurveSigner.authorizeDigest(account, R.readBytes32(v, ".pre.digest")), _expected(v, "value"), id);
+        assertEq(CurveSigner.domainSeparator(account), _expected(v, "domainSeparator"), R.readId(v, ".id"));
     }
 
     function checkCallHash(string calldata v) external view onlySelf {
@@ -879,13 +879,19 @@ contract CurveFixtureSelfTest is CurveFixture {
         assertEq(u.oldSalt, a.salt, "oldSalt field");
         assertEq(GlauxRef.commitX(u.pqRoot, u.oldSalt), u.opening.x, "X of pqRoot and oldSalt");
         assertEq(GlauxRef.openingC(u.opening), a.c, "opening does not commit to c");
-        assertTrue(
-            _verify(u.opening.kind0, u.opening.key0, openingVote(a.addr, d, u.opening, 0), u.sig0, a.addr), "sig0"
-        );
-        assertTrue(
-            _verify(u.opening.kind1, u.opening.key1, openingVote(a.addr, d, u.opening, 1), u.sig1, a.addr), "sig1"
-        );
-        if (withKey) assertTrue(_verify(u.newKind, u.newKey, d, u.newSig, a.addr), "possession");
+        VoteOp memory t = configVoteOp(a.addr, signedNonce, u.op, u.index, op.subject, u.newSalt);
+        assertEq(t.digest, d, "voted config digest");
+        bytes32 m0 = CurveSigner.openingVoteMessage(a.addr, t, u.opening, 0);
+        bytes32 m1 = CurveSigner.openingVoteMessage(a.addr, t, u.opening, 1);
+        assertTrue(_verify(u.opening.kind0, u.opening.key0, m0, u.sig0, a.addr), "sig0");
+        assertTrue(_verify(u.opening.kind1, u.opening.key1, m1, u.sig1, a.addr), "sig1");
+        if (withKey) {
+            // Kinds 1 to 3 sign the CONFIG digest, kind 4 the CONFIG struct itself under the EIP-712 domain.
+            bytes32 p = u.newKind == CurveSigner.KIND_SECP256K1_EIP712
+                ? CurveRef.configStructHash(signedNonce, u.op, u.index, op.subject, u.newSalt)
+                : d;
+            assertTrue(_verify(u.newKind, u.newKey, p, u.newSig, a.addr), "possession");
+        }
         assertEq(op.next.addr, a.addr, "successor address");
         bytes32 x = GlauxRef.commitX(u.pqRoot, u.newSalt);
         assertEq(op.next.c, GlauxRef.commitC(op.next.n, op.next.slotHashes, x), "successor c");

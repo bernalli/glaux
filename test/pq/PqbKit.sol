@@ -1399,6 +1399,22 @@ abstract contract PqbReader is GlauxTestBase {
         keccak256("GlauxPqCertKey(bytes32 oldPqRoot,bytes32 newPqRoot,uint8 index,bytes32 subject)");
     bytes32 internal constant VOTE_TYPEHASH =
         keccak256("GlauxVote(bytes32 operationDigest,uint8 voterIndex,bytes32 voterSlotHash)");
+    bytes32 internal constant BIRTH_TYPEHASH = keccak256("GlauxBirth(bytes32 config,uint8 index,bytes32 subject)");
+    /// @dev Readable kind-4 vote types (spec §5.7): a kind-4 voter signs keccak256(0x1901 || domain || structHash).
+    bytes32 internal constant CONFIG_VOTE_TYPEHASH = keccak256(
+        "GlauxConfigVote(uint16 updateNonce,uint8 op,uint8 index,bytes32 subject,bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)"
+    );
+    bytes32 internal constant RESERVE_CONFIG_VOTE_TYPEHASH = keccak256(
+        "GlauxReserveConfigVote(uint16 updateNonce,bytes32 oldPqRoot,uint32 newPqEpoch,bytes32[4] newKeyIds,bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)"
+    );
+    bytes32 internal constant SPEND_VOTE_TYPEHASH = keccak256(
+        "GlauxSpendVote(uint256 chainId,uint64 nonce,uint40 validUntil,bytes32 callsHash,uint8 voterIndex,bytes32 voterSlotHash)"
+    );
+    bytes32 internal constant USEROP_VOTE_TYPEHASH =
+        keccak256("GlauxUserOpVote(bytes32 userOpHash,uint40 validUntil,uint8 voterIndex,bytes32 voterSlotHash)");
+    bytes32 internal constant MESSAGE_VOTE_TYPEHASH = keccak256(
+        "GlauxMessageVote(uint256 chainId,bytes32 hash,uint40 validUntil,uint8 voterIndex,bytes32 voterSlotHash)"
+    );
 
     function wrapFor(address account, bytes32 structHash) internal pure returns (bytes32) {
         return GlauxRef.wrap(account, structHash);
@@ -1573,16 +1589,24 @@ abstract contract PqbReader is GlauxTestBase {
         if (st & ANCHORED == 0 || st & LOCK != 0 || st & (MODE_PQ | UPGRADED) == 0) {
             return ("NoModule", errorOf("NoModule"));
         }
+        if (!_admissible(before, w)) return ("NoModule", errorOf("NoModule"));
+        return ("success", data);
+    }
+
+    /// @dev Spec §5.10: the module slot names an admissible module when it is non-zero, holds code and its code
+    /// hash equals the stored hash. The only admissible module of the corpus is the echo, which returns its
+    /// calldata; a delegation to any other one is outside the corpus domain.
+    function _admissible(bytes32[5] memory before, PqbWorld memory w) private pure returns (bool) {
         address module = address(uint160(uint256(before[2])));
         bytes32 codeHash;
-        if (module == address(0)) return ("NoModule", errorOf("NoModule"));
+        if (module == address(0)) return false;
         if (module == w.echoModule) codeHash = keccak256(ECHO_RUNTIME);
         else if (isInfrastructure(module)) codeHash = _modelHash(module);
         else if (module == w.account) codeHash = keccak256(cloneRuntime(IMPL_ADDR));
-        else return ("NoModule", errorOf("NoModule"));
-        if (before[3] != codeHash) return ("NoModule", errorOf("NoModule"));
+        else return false;
+        if (before[3] != codeHash) return false;
         _req(module == w.echoModule, "world.module: delegation outside the corpus domain");
-        return ("success", data);
+        return true;
     }
 
     function _wireCalls(bytes memory data) internal pure returns (Settle memory x) {
@@ -2177,7 +2201,12 @@ abstract contract PqbReader is GlauxTestBase {
         seat.sigAt = p;
     }
 
-    function _curveProof(bytes memory wire, CurveSeat memory seat, bytes32 d, address account) private view {
+    /// @dev `d` is the wrapped digest that kinds 1 to 3 sign; `structHash` is the readable EIP-712 struct hash that a
+    /// kind-4 key signs as keccak256(0x1901 || domain(account) || structHash), with no outer authorize struct.
+    function _curveProof(bytes memory wire, CurveSeat memory seat, bytes32 d, bytes32 structHash, address account)
+        private
+        view
+    {
         uint256 p = seat.sigAt;
         if (seat.kind <= 2) {
             if (seat.kind == 2) {
@@ -2210,11 +2239,7 @@ abstract contract PqbReader is GlauxTestBase {
                     account
                 )
             );
-            d = keccak256(
-                abi.encodePacked(
-                    hex"1901", domain, keccak256(abi.encode(keccak256("GlauxAuthorize(bytes32 digest)"), d))
-                )
-            );
+            d = keccak256(abi.encodePacked(hex"1901", domain, structHash));
         }
         address key = address(uint160(PqbWire.u(wire, seat.keyAt, 20)));
         uint256 vs = uint256(PqbWire.word(wire, p + 32));
@@ -2264,7 +2289,8 @@ abstract contract PqbReader is GlauxTestBase {
             }
         }
         for (uint8 i; i < h.n; i++) {
-            _curveProof(wire, seats[i], GlauxRef.birthDigest(account, h.c, i, h.slotHashes[i]), account);
+            bytes32 birthStruct = keccak256(abi.encode(BIRTH_TYPEHASH, h.c, i, h.slotHashes[i]));
+            _curveProof(wire, seats[i], wrapFor(account, birthStruct), birthStruct, account);
         }
         for (uint256 i; i < 4; i++) {
             if (h.keyIds[i] == 0) continue;
@@ -2338,10 +2364,32 @@ abstract contract PqbReader is GlauxTestBase {
         o.end = _sigAt(wire, p, o.b);
     }
 
-    function _votes(bytes memory wire, CurveOpen memory o, bytes32 d, address account) private view {
+    /// @dev Both voters sign GlauxVote(d, voterIndex, voterSlotHash) (kinds 1 to 3), or, for kind 4, the readable vote
+    /// struct keccak256(voteTypehash || body || voterIndex || voterSlotHash), where `body` is the abi.encode of the
+    /// operation fields of the readable vote type (all static, so the concatenation is abi.encode of the whole).
+    function _votes(
+        bytes memory wire,
+        CurveOpen memory o,
+        bytes32 d,
+        bytes32 voteTypehash,
+        bytes memory body,
+        address account
+    ) private view {
         _guard(o.a.material != o.b.material, BAD_AUTH);
-        _curveProof(wire, o.a, voteFor(account, d, o.i0, o.a.slotHash), account);
-        _curveProof(wire, o.b, voteFor(account, d, o.i1, o.b.slotHash), account);
+        _curveProof(
+            wire,
+            o.a,
+            voteFor(account, d, o.i0, o.a.slotHash),
+            keccak256(bytes.concat(voteTypehash, body, abi.encode(o.i0, o.a.slotHash))),
+            account
+        );
+        _curveProof(
+            wire,
+            o.b,
+            voteFor(account, d, o.i1, o.b.slotHash),
+            keccak256(bytes.concat(voteTypehash, body, abi.encode(o.i1, o.b.slotHash))),
+            account
+        );
     }
 
     function _curvePayment(bytes memory wire, uint256 p, PqbWorld memory w, Replay memory r) private view {
@@ -2354,7 +2402,14 @@ abstract contract PqbReader is GlauxTestBase {
         uint40 nonce = uint40(uint256(r.slots[0]));
         _guard(nonce != type(uint40).max, OVERFLOW);
         bytes32 d = wrapFor(w.account, keccak256(abi.encode(SPEND_TYPEHASH, w.chainId, nonce, until, calls.callsHash)));
-        _votes(wire, o, d, w.account);
+        _votes(
+            wire,
+            o,
+            d,
+            SPEND_VOTE_TYPEHASH,
+            abi.encode(w.chainId, uint64(nonce), uint40(until), calls.callsHash),
+            w.account
+        );
         _runCalls(calls, w, r);
         r.slots[0] = bytes32(uint256(r.slots[0]) + 1);
         _event(r, w.account, d, "");
@@ -2464,9 +2519,21 @@ abstract contract PqbReader is GlauxTestBase {
         ConfigReplay memory c,
         uint16 un
     ) private view {
-        bytes32 d = wrapFor(account, keccak256(abi.encode(CONFIG_TYPEHASH, un, c.op, c.index, c.subject, c.newSalt)));
-        _votes(wire, o, d, account);
-        if (c.op < 3) _curveProof(wire, c.candidate, d, account);
+        bytes32 configStruct = keccak256(abi.encode(CONFIG_TYPEHASH, un, c.op, c.index, c.subject, c.newSalt));
+        bytes32 d = wrapFor(account, configStruct);
+        if (c.op == 4) {
+            _votes(
+                wire,
+                o,
+                d,
+                RESERVE_CONFIG_VOTE_TYPEHASH,
+                abi.encode(un, c.oldRoot, c.epoch, keccak256(abi.encodePacked(c.ids)), c.newSalt),
+                account
+            );
+        } else {
+            _votes(wire, o, d, CONFIG_VOTE_TYPEHASH, abi.encode(un, c.op, c.index, c.subject, c.newSalt), account);
+        }
+        if (c.op < 3) _curveProof(wire, c.candidate, d, configStruct, account);
         if (c.op == 4) {
             for (uint256 i; i < 4; i++) {
                 if (c.mask & (1 << i) == 0) continue;
@@ -2653,6 +2720,8 @@ abstract contract PqbReader is GlauxTestBase {
         uint256 st = uint256(r.slots[0]);
         _guard(st & (ANCHORED | MODE_PQ | UPGRADED) == ANCHORED, BAD_STATE);
         bytes32 d;
+        bytes32 voteTypehash;
+        bytes memory body;
         if (v.mode == 1) {
             _guard(st & LOCK == 0, BAD_STATE);
             uint256 end = _prefixEnd(v.sig);
@@ -2669,6 +2738,7 @@ abstract contract PqbReader is GlauxTestBase {
                 BAD_CONFIG
             );
             d = wrapFor(w.account, keccak256(abi.encode(USEROP_TYPEHASH, v.message, until)));
+            (voteTypehash, body) = (USEROP_VOTE_TYPEHASH, abi.encode(v.message, uint40(until)));
         } else {
             _guard(v.callData.length == 0 && _prefixEnd(v.sig) == v.sig.length, BAD_ENCODING);
             uint256 until = PqbWire.u(v.sig, 0, 5);
@@ -2684,8 +2754,9 @@ abstract contract PqbReader is GlauxTestBase {
                     )
                 )
             );
+            (voteTypehash, body) = (MESSAGE_VOTE_TYPEHASH, abi.encode(w.chainId, v.message, uint40(until)));
         }
-        _votes(v.sig, _votesAt(v.sig, 5, w, r), d, w.account);
+        _votes(v.sig, _votesAt(v.sig, 5, w, r), d, voteTypehash, body, w.account);
         return abi.encode(v.mode == 1 ? PqbWire.u(v.sig, 0, 5) << 160 : uint256(1), uint256(0), uint256(0));
     }
 
@@ -2717,6 +2788,29 @@ abstract contract PqbReader is GlauxTestBase {
             return "";
         }
         return abi.encode(sel);
+    }
+
+    /// @dev isValidSignature (spec §7.3). With MODE_PQ or UPGRADED on, the core verifies no curve signature: an
+    /// upgraded account, and an anchored one after MIGRA, LOCK included, forwards to its admissible module, which
+    /// in the corpus returns the calldata; without one, or unanchored, the answer is 0xffffffff (spec §6.5).
+    function _replayMessage(bytes memory wire, bytes memory body, PqbWorld memory w, Replay memory r) private view {
+        _abiTuple(body, 0, "wb");
+        (bytes32 message, bytes memory sig) = abi.decode(body, (bytes32, bytes));
+        _canonical(body, abi.encode(message, sig));
+        uint256 st = uint256(r.slots[0]);
+        if (st & (MODE_PQ | UPGRADED) != 0) {
+            bool forwarded = st & (UPGRADED | ANCHORED) != 0 && _admissible(r.slots, w);
+            r.ret = forwarded ? wire : abi.encode(bytes4(0xffffffff));
+            return;
+        }
+        try this.messageVote(sig, message, w, r) {
+            r.ret = abi.encode(SEL_IS_VALID_SIGNATURE);
+        } catch (bytes memory err) {
+            if (bytes4(err) != ReplayFailure.selector) {
+                assembly ("memory-safe") { revert(add(err, 32), mload(err)) }
+            }
+            r.ret = abi.encode(bytes4(0xffffffff));
+        }
     }
 
     function _replayAbi(bytes memory wire, PqbWorld memory w, Replay memory r, uint256 value) private view {
@@ -2751,17 +2845,7 @@ abstract contract PqbReader is GlauxTestBase {
             // The sender is distinct from the entry point in every declared world.
             r.ret = abi.encode(uint256(1));
         } else if (sel == SEL_IS_VALID_SIGNATURE) {
-            _abiTuple(body, 0, "wb");
-            (bytes32 message, bytes memory sig) = abi.decode(body, (bytes32, bytes));
-            _canonical(body, abi.encode(message, sig));
-            try this.messageVote(sig, message, w, r) {
-                r.ret = abi.encode(SEL_IS_VALID_SIGNATURE);
-            } catch (bytes memory err) {
-                if (bytes4(err) != ReplayFailure.selector) {
-                    assembly ("memory-safe") { revert(add(err, 32), mload(err)) }
-                }
-                r.ret = abi.encode(bytes4(0xffffffff));
-            }
+            _replayMessage(wire, body, w, r);
         } else if (sel == SEL_DECODE_VALIDATION) {
             _abiTuple(body, 0, "ubbw");
             ValidationInput memory v;
@@ -3698,7 +3782,7 @@ abstract contract PqbKit is PqbReader {
         if (eq(role, "BIRTHPQ")) {
             bytes32[4] memory hashes = [seatHash(1), seatHash(2), seatHash(3), bytes32(0)];
             bytes32 c = GlauxRef.commitC(3, hashes, GlauxRef.commitX(root, 0));
-            return abi.encode(keccak256(bytes(typeText(13))), c, seat, ids[seat]);
+            return abi.encode(keccak256(bytes(typeText(17))), c, seat, ids[seat]);
         }
         if (eq(role, "PQCERTKEY")) {
             bytes32[4] memory oldIds = [bytes32(0), bytes32(0), ids[2], ids[3]];
@@ -3711,7 +3795,7 @@ abstract contract PqbKit is PqbReader {
             w.account,
             keccak256(abi.encode(CONFIG_TYPEHASH, uint16(1), uint8(4), uint8(0), addedRoot, bytes32(uint256(101))))
         );
-        return abi.encode(keccak256(bytes(typeText(15))), config, bytes32(0), addedRoot, seat, ids[seat]);
+        return abi.encode(keccak256(bytes(typeText(19))), config, bytes32(0), addedRoot, seat, ids[seat]);
     }
 
     function _checkExchangeLeg(
@@ -3921,7 +4005,7 @@ abstract contract PqbKit is PqbReader {
             c.prefix = abi.encodePacked(SEL_INIT, _openingBytes(o));
             for (uint256 i = 0; i < 3; i++) {
                 bytes32 d = wrapFor(
-                    h.world.account, keccak256(abi.encode(keccak256(bytes(typeText(12))), o.c, i, o.slotHashes[i]))
+                    h.world.account, keccak256(abi.encode(keccak256(bytes(typeText(16))), o.c, i, o.slotHashes[i]))
                 );
                 c.prefix = bytes.concat(c.prefix, abi.encodePacked(uint8(3), seatAddress(i + 1)), curveVote(i + 1, d));
             }
@@ -4318,9 +4402,9 @@ abstract contract PqbKit is PqbReader {
         return typehash;
     }
 
-    /// @notice The fixed catalog of signature types: the sixteen strings of spec §5.7 in declaration order, five
-    /// third-party EIP-712 types, and the two UPGRADE hashing examples of spec §11.2 V-14. Returns the 21 hashes.
-    function readCatalog(Json memory j) internal pure returns (bytes32[21] memory hashes) {
+    /// @notice The fixed catalog of signature types: the twenty strings of spec §5.7 in declaration order, five
+    /// third-party EIP-712 types, and the two UPGRADE hashing examples of spec §11.2 V-14. Returns the 25 hashes.
+    function readCatalog(Json memory j) internal pure returns (bytes32[25] memory hashes) {
         uint256 v = j.root();
         _req(
             j.hasOnly(v, "id family spec slhVerifications types externalTypes upgrade"),
@@ -4328,7 +4412,7 @@ abstract contract PqbKit is PqbReader {
         );
         (, uint256 budget) = j.uintOf(j.get(v, "slhVerifications"));
         _req(j.isString(j.get(v, "id"), "vs-14-signature-types") && budget == 0, "incorrect signature type catalog");
-        string[16] memory names = [
+        string[20] memory names = [
             "VOTE",
             "SPEND",
             "CALL",
@@ -4340,16 +4424,20 @@ abstract contract PqbKit is PqbReader {
             "PQSPEND",
             "PQMODULE",
             "UPGRADE",
-            "AUTHORIZE",
+            "CONFIG_VOTE",
+            "RESERVE_CONFIG_VOTE",
+            "SPEND_VOTE",
+            "USEROP_VOTE",
+            "MESSAGE_VOTE",
             "BIRTH",
             "BIRTHPQ",
             "PQCERTKEY",
             "PQRESERVEKEY"
         ];
         uint256 types = j.get(v, "types");
-        _req(_listIn(j, types, true, "types: invalid array") == 16, "incorrect signature type catalog");
+        _req(_listIn(j, types, true, "types: invalid array") == TYPE_COUNT, "incorrect signature type catalog");
         uint256 row = j.first(types);
-        for (uint256 i = 0; i < 16; i++) {
+        for (uint256 i = 0; i < TYPE_COUNT; i++) {
             hashes[i] = _typeRow(j, row, names[i], typeText(i));
             row = j.next(row);
         }
@@ -4365,7 +4453,7 @@ abstract contract PqbKit is PqbReader {
         _req(_listIn(j, others, true, "externalTypes: invalid array") == 5, "incorrect signature type catalog");
         row = j.first(others);
         for (uint256 i = 0; i < 5; i++) {
-            hashes[16 + i] = _typeRow(j, row, externalNames[i], externalTexts[i]);
+            hashes[TYPE_COUNT + i] = _typeRow(j, row, externalNames[i], externalTexts[i]);
             row = j.next(row);
         }
         uint256 upgrade = j.get(v, "upgrade");
@@ -4376,7 +4464,10 @@ abstract contract PqbKit is PqbReader {
         );
     }
 
-    /// @notice The sixteen type strings of spec §5.7, in declaration order.
+    /// @notice Number of type strings of spec §5.7 in the catalog (the five readable kind-4 vote types included).
+    uint256 internal constant TYPE_COUNT = 20;
+
+    /// @notice The twenty type strings of spec §5.7, in declaration order.
     function typeText(uint256 i) internal pure returns (string memory) {
         if (i == 0) return "GlauxVote(bytes32 operationDigest,uint8 voterIndex,bytes32 voterSlotHash)";
         if (i == 1) return "GlauxSpend(uint256 chainId,uint64 nonce,uint40 validUntil,bytes32 callsHash)";
@@ -4393,10 +4484,25 @@ abstract contract PqbKit is PqbReader {
         if (i == 10) {
             return "GlauxUpgrade(address destination,bytes32 codeHash,uint32 n,bytes32 pqRoot,bytes32 curveConfig)";
         }
-        if (i == 11) return "GlauxAuthorize(bytes32 digest)";
-        if (i == 12) return "GlauxBirth(bytes32 config,uint8 index,bytes32 subject)";
-        if (i == 13) return "GlauxBirthPq(bytes32 config,uint8 index,bytes32 subject)";
-        if (i == 14) return "GlauxPqCertKey(bytes32 oldPqRoot,bytes32 newPqRoot,uint8 index,bytes32 subject)";
+        if (i == 11) {
+            return "GlauxConfigVote(uint16 updateNonce,uint8 op,uint8 index,bytes32 subject,bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)";
+        }
+        if (i == 12) {
+            return "GlauxReserveConfigVote(uint16 updateNonce,bytes32 oldPqRoot,uint32 newPqEpoch,bytes32[4] newKeyIds,bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)";
+        }
+        if (i == 13) {
+            return "GlauxSpendVote(uint256 chainId,uint64 nonce,uint40 validUntil,bytes32 callsHash,uint8 voterIndex,bytes32 voterSlotHash)";
+        }
+        if (i == 14) {
+            return "GlauxUserOpVote(bytes32 userOpHash,uint40 validUntil,uint8 voterIndex,bytes32 voterSlotHash)";
+        }
+        if (i == 15) {
+            return
+                "GlauxMessageVote(uint256 chainId,bytes32 hash,uint40 validUntil,uint8 voterIndex,bytes32 voterSlotHash)";
+        }
+        if (i == 16) return "GlauxBirth(bytes32 config,uint8 index,bytes32 subject)";
+        if (i == 17) return "GlauxBirthPq(bytes32 config,uint8 index,bytes32 subject)";
+        if (i == 18) return "GlauxPqCertKey(bytes32 oldPqRoot,bytes32 newPqRoot,uint8 index,bytes32 subject)";
         return "GlauxPqReserveKey(bytes32 configDigest,bytes32 oldPqRoot,bytes32 newPqRoot,uint8 index,bytes32 keyId)";
     }
 

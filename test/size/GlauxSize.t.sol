@@ -29,6 +29,8 @@ contract GlauxSizeTest is Test {
     string internal constant COLD_ARTIFACT = "GlauxCold.sol:GlauxCold";
     string internal constant CHECKS_ARTIFACT = "GlauxChecks.sol:GlauxChecks";
     string internal constant ENTRY_ARTIFACT = "GlauxEntry.sol:GlauxEntry";
+    string internal constant P256_SOFT_ARTIFACT = "P256Verifier.sol:P256Verifier";
+    string internal constant SLH_VERIFIER_ARTIFACT = "GlauxSlhVerifier.sol:GlauxSlhVerifier";
 
     uint256 internal constant MAX_RUNTIME = 24_576; // EIP-170
     uint256 internal constant MAX_INITCODE = 49_152; // EIP-3860: twice MAX_RUNTIME
@@ -145,9 +147,35 @@ contract GlauxSizeTest is Test {
         assertLe(initcode.length, MAX_INITCODE, "checks initcode above EIP-3860");
     }
 
-    // TODO(verifiers): P256SoftVerifier and GlauxSlhVerifier limits (spec §5.1, lines 919-920), once their
-    // artifacts exist. Until then the size step of the execution profile (`forge build --sizes`) is the check that
-    // covers every compiled source contract.
+    /// @notice The software P-256 verifier runtime fits EIP-170 (spec §5.1, line 919: born by CREATE2 via Nick).
+    /// @dev The artifact is the vendored verifier, compiled unmodified and reached by name only.
+    function test_EIP170_p256SoftRuntime_withinLimit() public view {
+        uint256 runtime = vm.getDeployedCode(P256_SOFT_ARTIFACT).length;
+        assertGt(runtime, 0, "software P-256 verifier runtime is empty");
+        assertLe(runtime, MAX_RUNTIME, "software P-256 verifier runtime above EIP-170");
+    }
+
+    /// @notice The software P-256 verifier initcode fits EIP-3860 (spec §5.1, line 919). It has no constructor
+    /// argument.
+    function test_EIP3860_p256SoftInitcode_withinLimit() public view {
+        uint256 initcode = vm.getCode(P256_SOFT_ARTIFACT).length;
+        assertGt(initcode, 0, "software P-256 verifier initcode is empty");
+        assertLe(initcode, MAX_INITCODE, "software P-256 verifier initcode above EIP-3860");
+    }
+
+    /// @notice The SLH verifier runtime fits EIP-170 (spec §5.1, line 920: born by CREATE2 via Nick).
+    function test_EIP170_slhVerifierRuntime_withinLimit() public view {
+        uint256 runtime = vm.getDeployedCode(SLH_VERIFIER_ARTIFACT).length;
+        assertGt(runtime, 0, "SLH verifier runtime is empty");
+        assertLe(runtime, MAX_RUNTIME, "SLH verifier runtime above EIP-170");
+    }
+
+    /// @notice The SLH verifier initcode fits EIP-3860 (spec §5.1, line 920). It has no constructor argument.
+    function test_EIP3860_slhVerifierInitcode_withinLimit() public view {
+        uint256 initcode = vm.getCode(SLH_VERIFIER_ARTIFACT).length;
+        assertGt(initcode, 0, "SLH verifier initcode is empty");
+        assertLe(initcode, MAX_INITCODE, "SLH verifier initcode above EIP-3860");
+    }
 
     // ---------------------------------------------------------------------------------------------------------------
     // Boundary pairs through Nick's factory, the path every component takes on chain (spec §5.1, lines 916-920)

@@ -28,6 +28,7 @@ EVENTS = {
     "MIGRATED": "Migrated(address,bytes32)",
     "MODULE_CHANGED": "ModuleChanged(uint32,address,bytes32)",
     "CONFIGURED": "Configured(uint8,bytes32[4],uint32,bytes32[4],bytes32)",
+    "DISCOVER": "Discover(bytes32)",
 }
 INTEGERS = {
     "TAG_COMMIT": 16,
@@ -187,26 +188,45 @@ def test_constants_f20_selector_distinction() -> None:
 def test_constants_v14_typehash_distinction() -> None:
     """Custom families are disjoint from the enumerated third-party typehashes.
 
-    The latest standard-list requirement concerns the custom family strings.
-    Their count is eleven. The earlier request to include the standard
-    domain itself in the external disjointness test is impossible: its literal
-    is exactly the no-chainId EIP712Domain below. Preserve thirteen-way internal
+    The latest standard-list requirement concerns the custom family strings:
+    ten account families, the five readable vote structs of kind 4, the
+    birth, PQ birth, certificate-key and reserve-key families, and the
+    UPGRADE family. The earlier request to include the standard domain itself
+    in the external disjointness test is impossible: its literal is exactly
+    the no-chainId EIP712Domain below. Preserve twenty-one-way internal
     uniqueness and explicitly assert that intended standard-domain equality.
+    The third-party list is the complete nine-string list of spec §11.2 V-14.
     """
     families = [getattr(consts, name + "_TYPEHASH") for name in TYPE_STRINGS]
-    families.append(consts.BIRTH_TYPEHASH)
-    assert len(families) == 12
-    assert len(set([*families, consts.EIP712_DOMAIN_TYPEHASH])) == 13
+    families.extend(
+        (
+            consts.BIRTH_TYPEHASH,
+            consts.BIRTHPQ_TYPEHASH,
+            consts.PQCERTKEY_TYPEHASH,
+            consts.PQRESERVEKEY_TYPEHASH,
+            keccak(
+                text="GlauxUpgrade(address destination,bytes32 codeHash,uint32 n,bytes32 pqRoot,bytes32 curveConfig)"
+            ),
+        )
+    )
+    assert len(families) == 20
+    assert len(set([*families, consts.EIP712_DOMAIN_TYPEHASH])) == 21
+    assert not hasattr(consts, "AUTHORIZE_TYPEHASH")
     third_party_strings = (
         "EIP712Domain(string name,string version,address verifyingContract)",
         "EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)",
+        "EIP712Domain(uint256 chainId,address verifyingContract)",
+        "EIP712Domain(string name,uint256 chainId,address verifyingContract)",
         "Permit(address owner,address spender,uint256 value,uint256 nonce,uint256 deadline)",
         "SafeTx(address to,uint256 value,bytes data,uint8 operation,uint256 safeTxGas,"
         "uint256 baseGas,uint256 gasPrice,address gasToken,address refundReceiver,uint256 nonce)",
         "SafeMessage(bytes message)",
+        "Delegation(address delegatee,uint256 nonce,uint256 expiry)",
+        "PackedUserOperation(address sender,uint256 nonce,bytes initCode,bytes callData,bytes32 accountGasLimits,"
+        "uint256 preVerificationGas,bytes32 gasFees,bytes paymasterAndData)",
     )
     external = tuple(keccak(text=value) for value in third_party_strings)
-    assert len(set(external)) == 5
+    assert len(set(external)) == 9
     assert set(families).isdisjoint(external)
     assert consts.EIP712_DOMAIN_TYPEHASH == external[0]
     assert consts.EIP712_DOMAIN_TYPEHASH != external[1]

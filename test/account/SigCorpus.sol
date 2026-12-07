@@ -5,6 +5,7 @@ import {Vm, VmSafe} from "forge-std/Vm.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {BirthKit, BKey, BBirth} from "../base/BirthKit.sol";
+import {VoteOp} from "../lib/Vote.sol";
 import {IGlauxAccount} from "../base/IGlauxAccount.sol";
 import {GlauxEncoder} from "../lib/GlauxEncoder.sol";
 import {GlauxVerify} from "../../src/lib/GlauxVerify.sol";
@@ -144,8 +145,7 @@ abstract contract SigCorpus is BirthKit {
             for (uint8 kind = 3; kind <= 4; kind++) {
                 for (uint8 parity = 0; parity < 2; parity++) {
                     CCase memory c = _cCase(f, kind);
-                    bytes32 d = keyVote(c.b, 0, _cDigest(c));
-                    if (kind == 4) d = authorizeDigest(c.b.acct, d);
+                    bytes32 d = keyVoteMessage(c.b, 0, _cDigest(c));
                     bytes32 low = bytes32(SECP256K1_N - C_HIGH_S);
                     address q = ecrecover(d, 27 + parity, C_R, bytes32(C_HIGH_S));
                     assertTrue(q != address(0), "corpus: high-s recovery failed");
@@ -248,8 +248,9 @@ abstract contract SigCorpus is BirthKit {
                 if (!nativePresent) vm.etch(address(0x100), "");
                 vm.etch(P256_SOFT_ADDR, oracle);
                 CCase memory c = _cCase(f, kind);
-                bytes memory good = signVote(c.b, 0, _cDigest(c));
-                bytes memory wrong = signVote(c.b, 0, _cDigest(c) ^ bytes32(uint256(1)));
+                VoteOp memory goodVote = _cDigest(c);
+                bytes memory good = signVote(c.b, 0, goodVote);
+                bytes memory wrong = signVote(c.b, 0, VoteOp(goodVote.digest ^ bytes32(uint256(1)), goodVote.voteBody));
                 for (uint256 j = 0; j < failures.length; j++) {
                     if (!nativePresent) vm.etch(address(0x100), "");
                     vm.etch(P256_SOFT_ADDR, oracle);
@@ -350,11 +351,11 @@ abstract contract SigCorpus is BirthKit {
         vm.store(c.b.acct, bytes32(STATE_SLOT), bytes32(withCommitment(st, c.b.c)));
     }
 
-    function _cDigest(CCase memory c) private view returns (bytes32) {
+    function _cDigest(CCase memory c) private view returns (VoteOp memory) {
         if (c.flavor == 1 || c.flavor == 3) {
-            return messageDigest(c.b.acct, block.chainid, c.input, c.vu);
+            return messageVote(c.b.acct, block.chainid, c.input, c.vu);
         }
-        return userOpDigest(c.b.acct, c.input, c.vu);
+        return userOpVote(c.b.acct, c.input, c.vu);
     }
 
     function _cPrefix(CCase memory c, bytes memory first) private view returns (bytes memory) {

@@ -4,7 +4,7 @@ pragma solidity =0.8.28;
 import {PackedUserOperation} from "./interfaces/PackedUserOperation.sol";
 import {GlauxChecks} from "./GlauxChecks.sol";
 import {CHECKS_HASH} from "./GlauxCold.sol";
-import {Configured, Executed} from "./lib/GlauxConstants.sol";
+import {Configured, Discover, Executed} from "./lib/GlauxConstants.sol";
 import "./lib/GlauxConstants.sol" as G;
 import {GlauxCommit} from "./lib/GlauxCommit.sol";
 import {GlauxChecksBridge} from "./lib/GlauxChecksBridge.sol";
@@ -14,7 +14,7 @@ import {GlauxVerify} from "./lib/GlauxVerify.sol";
 import {GlauxState} from "./lib/GlauxState.sol";
 
 // Runtime hash of GlauxCold with the test-world addresses. Recompute at release.
-bytes32 constant COLD_HASH = 0x3b69d661e0aa07732371a7b189d06d782359c7e908a9763d21323eb4d0aec989;
+bytes32 constant COLD_HASH = 0x3276a531791a6d70ec3fcc6d6f95d32509fa4983b24b3a621f974936ae07e274;
 
 /// @notice Account implementation for deterministic clones.
 contract GlauxAccount is GlauxChecksBridge {
@@ -39,9 +39,11 @@ contract GlauxAccount is GlauxChecksBridge {
     }
 
     /// @notice Bind the curve backend, the cold runtime, the checks contract and the creation hash of this
-    /// implementation's clones. Both runtimes must carry the pinned code (spec §5.1).
+    /// implementation's clones. The curve backend and both runtimes must carry the pinned code (spec §5.1).
     constructor(address p256Soft, address cold, address checks) GlauxChecksBridge(checks) {
-        if (cold.codehash != COLD_HASH || checks.codehash != CHECKS_HASH) revert G.BadState();
+        if (p256Soft.codehash != G.P256_SOFT_HASH || cold.codehash != COLD_HASH || checks.codehash != CHECKS_HASH) {
+            revert G.BadState();
+        }
         COLD = cold;
         P256_SOFT = p256Soft;
         INIT_HASH = GlauxCommit.initHash(address(this));
@@ -113,6 +115,16 @@ contract GlauxAccount is GlauxChecksBridge {
         }
         if (target.codehash != expected) return;
 
+        // An EIP-7702 delegation designator (0xef0100 || address) is never admissible: its code hash pins the
+        // designator, not the code that a DELEGATECALL to it would run. The three leading code bytes are copied
+        // to scratch memory, zero-padded for shorter code, and the shift drops the other 29 bytes of the word.
+        uint256 prefix;
+        assembly ("memory-safe") {
+            extcodecopy(target, 0, 0, 3)
+            prefix := shr(232, mload(0))
+        }
+        if (prefix == 0xef0100) return;
+
         bool ok;
         assembly ("memory-safe") {
             let buf := mload(0x40)
@@ -138,22 +150,49 @@ contract GlauxAccount is GlauxChecksBridge {
         pair.sig1 = GlauxCodec.curveSig(pair.opening.key1.kind, pair.sig0.end, limit);
     }
 
-    function _requirePair(CurvePair memory pair, bytes32 digest) private view {
-        uint256 limit = msg.data.length;
-        if (GlauxCodec.sameKey(pair.opening.key0, pair.opening.key1, limit)) revert G.BadAuth();
-        _requireVote(pair.opening.key0, pair.sig0, pair.opening.header.i0, digest, limit);
-        _requireVote(pair.opening.key1, pair.sig1, pair.opening.header.i1, digest, limit);
-    }
-
-    function _requireVote(
+    /// @dev The vote of one seat on a spend. Kinds 1 to 3 sign the wrapped vote over the spend digest. A kind 4 seat
+    /// signs the readable GlauxSpendVote struct instead: the fields of the spend, then its own index and slot hash.
+    /// @param st The state the spend is checked on: its nonce is the signed one.
+    function _requireSpendVote(
         GlauxCodec.Key memory key,
         GlauxCodec.CurveSig memory sig,
         uint256 index,
         bytes32 digest,
+        uint256 st,
+        uint40 expiry,
+        bytes32 callsHash
+    ) private view {
+        if (key.kind == G.KIND_SECP256K1_EIP712) {
+            digest = GlauxDigest.spendVoteStructHash(
+                block.chainid, uint64(GlauxState.nonceOf(st)), expiry, callsHash, uint8(index), key.hash
+            );
+        } else {
+            digest = GlauxDigest.wrap(keccak256(abi.encode(G.VOTE_TYPEHASH, digest, uint8(index), key.hash)));
+        }
+        _requireSignature(key, sig, digest, msg.data.length);
+    }
+
+    /// @dev The vote of one seat on an ERC-4337 operation or an ERC-1271 message. Kinds 1 to 3 sign the wrapped vote
+    /// over the operation digest. A kind 4 seat signs the readable GlauxUserOpVote or GlauxMessageVote struct instead:
+    /// the fields of the operation, then its own index and slot hash.
+    function _requireValidationVote(
+        GlauxCodec.Key memory key,
+        GlauxCodec.CurveSig memory sig,
+        uint256 index,
+        bytes32 digest,
+        bytes32 hash,
+        uint40 validUntil,
+        bool userOp,
         uint256 limit
     ) private view {
-        bytes32 vote = GlauxDigest.wrap(keccak256(abi.encode(G.VOTE_TYPEHASH, digest, uint8(index), key.hash)));
-        _requireSignature(key, sig, vote, limit);
+        if (key.kind != G.KIND_SECP256K1_EIP712) {
+            digest = GlauxDigest.wrap(keccak256(abi.encode(G.VOTE_TYPEHASH, digest, uint8(index), key.hash)));
+        } else if (userOp) {
+            digest = GlauxDigest.userOpVoteStructHash(hash, validUntil, uint8(index), key.hash);
+        } else {
+            digest = GlauxDigest.messageVoteStructHash(block.chainid, hash, validUntil, uint8(index), key.hash);
+        }
+        _requireSignature(key, sig, digest, limit);
     }
 
     function _spend(uint256 st) private {
@@ -203,7 +242,10 @@ contract GlauxAccount is GlauxChecksBridge {
         if (end != msg.data.length) revert G.BadEncoding();
         next = GlauxState.bumpNonce(st);
         digest = GlauxDigest.spendDigest(uint64(GlauxState.nonceOf(st)), expiry, callsHash);
-        _requirePair(pair, digest);
+        // Each revealed pre-state key signs its own slot vote. Both votes require distinct key material.
+        if (GlauxCodec.sameKey(pair.opening.key0, pair.opening.key1, msg.data.length)) revert G.BadAuth();
+        _requireSpendVote(pair.opening.key0, pair.sig0, pair.opening.header.i0, digest, st, expiry, callsHash);
+        _requireSpendVote(pair.opening.key1, pair.sig1, pair.opening.header.i1, digest, st, expiry, callsHash);
     }
 
     function _executeSpend(uint256 next, uint256 callsAt, bytes32 digest) private {
@@ -297,7 +339,13 @@ contract GlauxAccount is GlauxChecksBridge {
             }
         }
         for (uint256 i; i < proofs.length; ++i) {
-            bytes32 digest = GlauxDigest.birthDigest(opening.c, uint8(i), opening.slotHashes[i]);
+            // A kind 4 seat signs the readable GlauxBirth struct, not its wrapped digest.
+            bytes32 digest;
+            if (proofs[i].key.kind == G.KIND_SECP256K1_EIP712) {
+                digest = GlauxDigest.birthStructHash(opening.c, uint8(i), opening.slotHashes[i]);
+            } else {
+                digest = GlauxDigest.birthDigest(opening.c, uint8(i), opening.slotHashes[i]);
+            }
             _requireSignature(proofs[i].key, proofs[i].sig, digest, limit);
         }
 
@@ -308,8 +356,13 @@ contract GlauxAccount is GlauxChecksBridge {
         GlauxState.storePqRoot(opening.pqRoot);
         GlauxState.storeState(GlauxCommit.withCommitment(G.ANCHORED, opening.c));
         _emitConfigured(opening);
+        // One discovery log per active slot, in ascending slot order. Only a birth emits them here.
+        for (uint256 i; i < opening.n; ++i) {
+            emit Discover(opening.slotHashes[i]);
+        }
     }
 
+    /// @dev For kind 4, `digest` is the struct hash of what the key signs.
     function _requireSignature(GlauxCodec.Key memory key, GlauxCodec.CurveSig memory sig, bytes32 digest, uint256 limit)
         private
         view
@@ -352,10 +405,15 @@ contract GlauxAccount is GlauxChecksBridge {
         emit Configured(uint8(opening.n), opening.slotHashes, opening.pqEpoch, opening.keyIds, opening.salt);
     }
 
+    /// @dev `_baseState` has already routed an upgraded account to its module. After MIGRA the port is served
+    /// by the admissible module only for the EntryPoint, on an anchored account with LOCK clear (spec §6.5).
     function _execute4337(uint256 st) private {
         if (msg.sender != G.ENTRYPOINT) revert G.BadState();
         GlauxState.requireAnchored(st);
-        GlauxState.requireClear(st, G.LOCK | G.MODE_PQ | G.UPGRADED);
+        if (st & (G.LOCK | G.MODE_PQ) != 0) {
+            GlauxState.requireClear(st, G.LOCK);
+            _forwardModule(st);
+        }
         (bytes32 config, uint16 updateNonce, uint256 callsAt) = _executionBody(4, msg.data.length);
         if (updateNonce != GlauxState.updateNonceOf(st)) revert G.BadConfig();
         GlauxCommit.checkCommitment(st, config, INIT_HASH);
@@ -375,7 +433,11 @@ contract GlauxAccount is GlauxChecksBridge {
             return 1;
         }
         if (msg.sender != G.ENTRYPOINT) return 1;
-        if (st & (G.LOCK | G.MODE_PQ) != 0) return 1;
+        if (st & (G.LOCK | G.MODE_PQ) != 0) {
+            // After MIGRA the EntryPoint reaches the admissible module, never under LOCK and never unanchored.
+            if (st & (G.LOCK | G.ANCHORED) == G.ANCHORED) _forwardIfAdmissible(st);
+            return 1;
+        }
 
         bytes calldata signature = op.signature;
         bool ok;
@@ -415,8 +477,9 @@ contract GlauxAccount is GlauxChecksBridge {
     /// @notice Return the ERC-1271 magic value for a valid message signature.
     function isValidSignature(bytes32 hash, bytes calldata signature) external returns (bytes4) {
         uint256 st = GlauxState.loadState();
-        if (st & G.UPGRADED != 0) {
-            _forwardIfAdmissible(st);
+        if (st & (G.MODE_PQ | G.UPGRADED) != 0) {
+            // An upgraded account always forwards; after MIGRA alone the account must also be anchored.
+            if (st & (G.UPGRADED | G.ANCHORED) != 0) _forwardIfAdmissible(st);
             return bytes4(0xffffffff);
         }
         (bool ok, uint256 result,,) =
@@ -517,8 +580,8 @@ contract GlauxAccount is GlauxChecksBridge {
         if (GlauxCodec.sameKey(p.opening.key0, p.opening.key1, limit)) revert G.BadAuth();
         bytes32 digest =
             userOp ? GlauxDigest.userOpDigest(hash, p.validUntil) : GlauxDigest.messageDigest(hash, p.validUntil);
-        _requireVote(p.opening.key0, p.sig0, p.opening.header.i0, digest, limit);
-        _requireVote(p.opening.key1, p.sig1, p.opening.header.i1, digest, limit);
+        _requireValidationVote(p.opening.key0, p.sig0, p.opening.header.i0, digest, hash, p.validUntil, userOp, limit);
+        _requireValidationVote(p.opening.key1, p.sig1, p.opening.header.i1, digest, hash, p.validUntil, userOp, limit);
     }
 
     /// @notice Report support for ERC-165 and the ERC-721 and ERC-1155 receiver interfaces.

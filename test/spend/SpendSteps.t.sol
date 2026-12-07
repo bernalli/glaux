@@ -2,7 +2,7 @@
 pragma solidity =0.8.28;
 
 import {GlauxVerify} from "../../src/lib/GlauxVerify.sol";
-import {openingVote} from "../lib/Vote.sol";
+import {VoteOp, openingVote, configVoteOp, voteStructHash} from "../lib/Vote.sol";
 import {CoreFrames} from "../lib/CoreFrames.sol";
 import {Vm, VmSafe} from "forge-std/Vm.sol";
 import {Expect} from "../lib/Expect.sol";
@@ -553,11 +553,8 @@ contract SpendGuardStepsTest is SpendStepsBase {
         SpendOp memory op = _validOp(a, _cases()[3]);
         bytes memory cd = _spendCalldata(op);
         _rejects(a.addr, CurveOps.appendByte(cd, 0), errBadEncoding());
-        op.sig1 = CurveSigner.sign(
-            op.opening.kind1,
-            CurveModel.deriveKey(_seed("intruder", 0), 0),
-            a.addr,
-            openingVote(a.addr, op.digest, op.opening, 1)
+        op.sig1 = CurveSigner.signOpeningVote(
+            CurveModel.deriveKey(_seed("intruder", 0), 0), a.addr, CurveOps.spendVote(a.addr, op), op.opening, 1
         );
         _rejectsOp(a, op, errOverflow());
     }
@@ -1132,8 +1129,8 @@ contract SpendAuthStepsTest is SpendStepsBase {
                 _setSig(
                     op,
                     pos,
-                    CurveSigner.sign(
-                        _kindAt(op, pos), intruder, a.addr, openingVote(a.addr, op.digest, op.opening, pos)
+                    CurveSigner.signVoteAt(
+                        _kindAt(op, pos), intruder, a.addr, CurveOps.spendVote(a.addr, op), op.opening, pos
                     )
                 );
                 _rejectsOp(a, op, errBadAuth());
@@ -1206,29 +1203,33 @@ contract SpendAuthStepsTest is SpendStepsBase {
         }
     }
 
-    // SPEND 9 (V-05, digest of another family): both signatures over a configuration digest, or over the spend
-    // structHash without the 0x19 0x00 account wrap.
+    // SPEND 9 (V-05, digest of another family): both signatures over a configuration vote, or over the spend
+    // structHash without the 0x19 0x00 account wrap (kind 4: the GlauxSpend typehash in place of the vote typehash).
     function test_SPEND_9_badAuth_digestOfOtherFamily() public {
         Case[] memory cs = _cases();
         for (uint256 k = 0; k < cs.length; k++) {
             Acct memory a = _open(cs[k], _seed("other-family", k));
             SpendOp memory op = _validOp(a, cs[k]);
-            _signBoth(a, op, CurveRef.configDigest(a.addr, 1, OP_REPLACE, cs[k].i0, op.digest, bytes32(0)));
+            _signBoth(a, op, configVoteOp(a.addr, 1, OP_REPLACE, cs[k].i0, op.digest, bytes32(0)));
             _rejectsOp(a, op, errBadAuth());
 
             op = _validOp(a, cs[k]);
+            bytes32 callsHash = GlauxRef.callsHash(op.calls);
             _signBoth(
-                a, op, CurveRef.spendStructHash(op.chainId, op.nonce, op.validUntil, GlauxRef.callsHash(op.calls))
+                a,
+                op,
+                VoteOp(
+                    CurveRef.spendStructHash(op.chainId, op.nonce, op.validUntil, callsHash),
+                    abi.encode(CurveRef.SPEND_TYPEHASH, op.chainId, op.nonce, op.validUntil, callsHash)
+                )
             );
             _rejectsOp(a, op, errBadAuth());
         }
     }
 
-    function _signBoth(Acct memory a, SpendOp memory op, bytes32 d) internal pure {
-        op.sig0 =
-            CurveSigner.sign(op.opening.kind0, a.sks[op.opening.i0], a.addr, openingVote(a.addr, d, op.opening, 0));
-        op.sig1 =
-            CurveSigner.sign(op.opening.kind1, a.sks[op.opening.i1], a.addr, openingVote(a.addr, d, op.opening, 1));
+    function _signBoth(Acct memory a, SpendOp memory op, VoteOp memory t) internal pure {
+        op.sig0 = CurveSigner.signOpeningVote(a.sks[op.opening.i0], a.addr, t, op.opening, 0);
+        op.sig1 = CurveSigner.signOpeningVote(a.sks[op.opening.i1], a.addr, t, op.opening, 1);
     }
 
     // SPEND 9; PD-10 (one world; the domain carries the chainId): a spend signed for chain 1 fails while
@@ -1399,9 +1400,9 @@ contract SpendAuthStepsTest is SpendStepsBase {
         out[4] = _withRS(v, v.r, bytes32(uint256(v.s) ^ (uint256(1) << 255)));
     }
 
-    // SPEND 9 (spec 5.2 kind 3 vs kind 4; the EIP-712 envelope binds the account): a kind 3 slot given the EIP-712
-    // signature of the same digest; a kind 4 slot given the raw signature, or the EIP-712 signature under the domain
-    // of another account or of the implementation address.
+    // SPEND 9 (spec 5.2 kind 3 vs kind 4; the EIP-712 envelope binds the account): a kind 3 slot given the readable
+    // EIP-712 signature of the same vote; a kind 4 slot given the raw signature of the vote digest, or the readable
+    // EIP-712 signature under the domain of another account or of the implementation address.
     function test_SPEND_9_badAuth_secpWrongEnvelope() public {
         Case[] memory cs = _cases();
         uint256 raw;
@@ -1412,16 +1413,17 @@ contract SpendAuthStepsTest is SpendStepsBase {
                 SpendOp memory op = _validOp(a, cs[k]);
                 uint256 sk = _skAt(a, op, pos);
                 bytes32 vote = openingVote(a.addr, op.digest, op.opening, pos);
+                bytes32 typed = _typedVote(a, op, pos);
                 if (_kindAt(op, pos) == KIND_SECP256K1_RAW) {
-                    _setSig(op, pos, CurveSigner.eip712Sig(sk, a.addr, vote));
+                    _setSig(op, pos, CurveSigner.signTyped(sk, a.addr, typed));
                     _rejectsOp(a, op, errBadAuth());
                     raw++;
                 } else if (_kindAt(op, pos) == KIND_SECP256K1_EIP712) {
                     _setSig(op, pos, CurveSigner.secpRawSig(sk, vote));
                     _rejectsOp(a, op, errBadAuth());
-                    _setSig(op, pos, CurveSigner.eip712Sig(sk, OTHER_ACCOUNT, vote));
+                    _setSig(op, pos, CurveSigner.signTyped(sk, OTHER_ACCOUNT, typed));
                     _rejectsOp(a, op, errBadAuth());
-                    _setSig(op, pos, CurveSigner.eip712Sig(sk, IMPL, vote));
+                    _setSig(op, pos, CurveSigner.signTyped(sk, IMPL, typed));
                     _rejectsOp(a, op, errBadAuth());
                     eip712++;
                 }
@@ -1429,6 +1431,12 @@ contract SpendAuthStepsTest is SpendStepsBase {
         }
         assertGt(raw, 0, "no kind 3 position");
         assertGt(eip712, 0, "no kind 4 position");
+    }
+
+    /// @dev The readable kind 4 vote struct hash of the seat at `pos` on the spend of `op`.
+    function _typedVote(Acct memory a, SpendOp memory op, uint256 pos) internal pure returns (bytes32) {
+        (, uint8 index, bytes32 slotHash) = CurveSigner.seatOf(op.opening, pos);
+        return voteStructHash(CurveOps.spendVote(a.addr, op), index, slotHash);
     }
 
     // SPEND 9 (spec 5.2: a P-256 key must be a finite point on the curve with coordinates in the field; malformed
@@ -1525,8 +1533,9 @@ contract SpendAuthStepsTest is SpendStepsBase {
     function _assertHighSStray(Acct memory a, SpendOp memory op, uint8 kind, uint8 pos, bytes32 r, uint256 high)
         private
     {
-        bytes32 vote = openingVote(a.addr, op.digest, op.opening, pos);
-        if (kind == KIND_SECP256K1_EIP712) vote = CurveSigner.authorizeDigest(a.addr, vote);
+        bytes32 vote = kind == KIND_SECP256K1_EIP712
+            ? CurveSigner.typedDigest(a.addr, _typedVote(a, op, pos))
+            : openingVote(a.addr, op.digest, op.opening, pos);
         address stray = ecrecover(vote, 27, r, bytes32(high));
         assertTrue(stray != address(bytes20(a.keys[pos])), "high-s recovers the committed key");
     }
@@ -2249,6 +2258,33 @@ abstract contract SpendWorldBase is CurveTokenWorld {
         return VmSafe.Log(t, abi.encode(op.updateNonce, op.u.op, op.u.index, op.subject, op.u.newSalt), account);
     }
 
+    function _configLogs(address account, ConfigOp memory op) internal pure returns (Vm.Log[] memory out) {
+        bool emitsDiscover = op.u.op == GlauxEncoder.REPLACE || op.u.op == GlauxEncoder.ADD;
+        out = new Vm.Log[](emitsDiscover ? 2 : 1);
+        out[0] = _keyChangedLog(account, op);
+        if (emitsDiscover) {
+            out[1] = WorldBirth.discoverLog(account, op.subject);
+        }
+    }
+
+    function _concatLogs(Vm.Log[] memory a, Vm.Log[] memory b) internal pure returns (Vm.Log[] memory out) {
+        out = new Vm.Log[](a.length + b.length);
+        for (uint256 i = 0; i < a.length; i++) {
+            out[i] = a[i];
+        }
+        for (uint256 i = 0; i < b.length; i++) {
+            out[a.length + i] = b[i];
+        }
+    }
+
+    function _birthLogs(WorldBirth.Birth memory w) internal pure returns (Vm.Log[] memory out) {
+        out = new Vm.Log[](1 + w.n);
+        out[0] = WorldBirth.configuredLog(w);
+        for (uint256 j = 0; j < w.n; j++) {
+            out[1 + j] = WorldBirth.discoverLog(w.account, w.slotHashes[j]);
+        }
+    }
+
     function _noLogs() internal pure returns (Vm.Log[] memory) {
         return new Vm.Log[](0);
     }
@@ -2434,8 +2470,7 @@ contract SpendWorldStepsTest is SpendWorldBase {
         require(w.account == m.addr, "fixture: null birth account");
         bytes memory seg = WorldBirth.hashOpening(w);
         for (uint256 i = 0; i < m.n; i++) {
-            bytes32 d = WorldBirth.birthDigest(w.account, w.c, uint8(i), m.slotHashes[i]);
-            ESig memory sig = CurveSigner.sign(m.kinds[i], m.sks[i], w.account, d);
+            ESig memory sig = WorldBirth.signBirth(m.kinds[i], m.sks[i], w.account, w.c, uint8(i), m.slotHashes[i]);
             if (i == j && zeroProof) sig = ESig(m.kinds[i], "", "", bytes32(0), bytes32(0));
             seg = abi.encodePacked(seg, m.kinds[i], m.keys[i], GlauxEncoder.curveSig(sig));
         }
@@ -2488,7 +2523,7 @@ contract SpendWorldStepsTest is SpendWorldBase {
         WorldActionRunner.Action memory act =
             _action(world, WorldBirth.ENTRY, bytes.concat(f.w.data, _spendCalldata(sp)));
         act.gas = WorldBirth.BIRTH_GAS;
-        WorldBirth.expectOutcome(act, true, "", _payLogs(_logs(WorldBirth.configuredLog(f.w)), f.a.addr, sp.digest));
+        WorldBirth.expectOutcome(act, true, "", _payLogs(_birthLogs(f.w), f.a.addr, sp.digest));
         WorldBirth.expectPost(act, p);
         WorldSwap.applyAction(f.s, world, act);
         assertEq(_state(f.a.addr), st, "born with first spend: state word");

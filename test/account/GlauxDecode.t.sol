@@ -6,6 +6,7 @@ import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOper
 import {BirthKit, BKey, BBirth} from "../base/BirthKit.sol";
 import {IGlauxAccount} from "../base/IGlauxAccount.sol";
 import {GlauxEncoder, GlauxRef, ECall} from "../lib/GlauxEncoder.sol";
+import {VoteOp} from "../lib/Vote.sol";
 import {SigCorpus} from "./SigCorpus.sol";
 
 /// @notice Shared fixtures of the wrapper tests (decodeValidation, validateUserOp, isValidSignature): born and forged
@@ -100,7 +101,7 @@ abstract contract GlauxWrapperKit is SigCorpus {
 
     /// @dev Ordinary prefix signed on wrap(USEROP_TYPEHASH, userOpHash, validUntil) (spec 5.7, line 1167).
     function _uoSig(BBirth memory b, uint8 i0, uint8 i1, uint40 vu, bytes32 uoh) internal pure returns (bytes memory) {
-        return sigPrefix(b, i0, i1, vu, userOpDigest(b.acct, uoh, vu));
+        return sigPrefix(b, i0, i1, vu, userOpVote(b.acct, uoh, vu));
     }
 
     /// @dev Ordinary prefix signed on wrap(MESSAGE_TYPEHASH, chainId, hash, validUntil) (spec 5.7, line 1168).
@@ -109,7 +110,7 @@ abstract contract GlauxWrapperKit is SigCorpus {
         view
         returns (bytes memory)
     {
-        return sigPrefix(b, i0, i1, vu, messageDigest(b.acct, block.chainid, hash, vu));
+        return sigPrefix(b, i0, i1, vu, messageVote(b.acct, block.chainid, hash, vu));
     }
 
     function _decodeData(uint8 mode, bytes memory cd, bytes memory sig, bytes32 digest)
@@ -181,13 +182,13 @@ abstract contract GlauxWrapperKit is SigCorpus {
         }
     }
 
-    /// @dev validUntil || CurveOpening(0, 1) || forged signature of slot 0 || honest signature of slot 1 on `d`.
-    function _forgedPrefix(BBirth memory b, bytes memory forgedSig, uint40 vu, bytes32 d)
+    /// @dev validUntil || CurveOpening(0, 1) || forged signature of slot 0 || honest signature of slot 1 on `t`.
+    function _forgedPrefix(BBirth memory b, bytes memory forgedSig, uint40 vu, VoteOp memory t)
         internal
         pure
         returns (bytes memory)
     {
-        return abi.encodePacked(vu, curveOpeningOf(b, 0, 1), forgedSig, signVote(b, 1, d));
+        return abi.encodePacked(vu, curveOpeningOf(b, 0, 1), forgedSig, signVote(b, 1, t));
     }
 
     // ------------------------------------------------------------------------------ observed decoder calls
@@ -401,21 +402,31 @@ abstract contract GlauxWrapperKit is SigCorpus {
         if (r.value == 0) assertEq(ENTRYPOINT.balance, r.epBefore, "EntryPoint balance changed");
     }
 
-    /// @dev One Configured log from the account, with the birth opening (spec 5.8 step 8; 7.10, line 2206).
+    /// @dev One Configured log from the account, followed by n Discover(slotHash) logs (spec 5.8 step 8; 7.10).
     function _assertConfigured(Vm.Log[] memory logs, BBirth memory b) internal pure {
         bytes32[4] memory sh;
         for (uint256 j = 0; j < b.n; j++) {
             sh[j] = b.h.slotHashes[j];
         }
+        bytes32 discoverTopic = keccak256("Discover(bytes32)");
         uint256 n;
         for (uint256 i = 0; i < logs.length; i++) {
             if (logs[i].emitter != b.acct) continue;
+            if (n == 0) {
+                assertEq(logs[i].topics.length, 1, "Configured: one topic");
+                assertEq(logs[i].topics[0], W_CONFIGURED_TOPIC, "Configured: topic");
+                assertEq(logs[i].data, abi.encode(b.n, sh, b.h.pqEpoch, b.h.keyIds, b.h.salt), "Configured: data");
+            } else {
+                uint256 slotIdx = n - 1;
+                assertLt(slotIdx, b.n, "unexpected extra log from account");
+                assertEq(logs[i].topics.length, 2, "Discover: two topics");
+                assertEq(logs[i].topics[0], discoverTopic, "Discover: topic0");
+                assertEq(logs[i].topics[1], b.h.slotHashes[slotIdx], "Discover: slotHash");
+                assertEq(logs[i].data.length, 0, "Discover: empty data");
+            }
             n++;
-            assertEq(logs[i].topics.length, 1, "Configured: one topic");
-            assertEq(logs[i].topics[0], W_CONFIGURED_TOPIC, "Configured: topic");
-            assertEq(logs[i].data, abi.encode(b.n, sh, b.h.pqEpoch, b.h.keyIds, b.h.salt), "Configured: data");
         }
-        assertEq(n, 1, "one log from the account");
+        assertEq(n, 1 + b.n, "Configured plus n Discover logs from the account");
     }
 
     // ------------------------------------------------------------------------------ observed isValidSignature
@@ -551,7 +562,7 @@ contract GlauxDecodeTest is GlauxWrapperKit {
         BBirth memory b = makeBirth(3, _k(2, 3, 1, 0), 0x64);
         address acct = createClone(b.c);
         uint40 vu = _vu();
-        bytes32 d = userOpDigest(b.acct, UOH, vu);
+        VoteOp memory d = userOpVote(b.acct, UOH, vu);
         bytes memory opening = curveOpeningOf(b, 0, 1);
         bytes memory s1 = signVote(b, 1, d);
         for (uint256 v = 0; v < 2; v++) {
@@ -638,7 +649,7 @@ contract GlauxDecodeTest is GlauxWrapperKit {
         BBirth memory b = makeBirth(3, _k(2, 3, 1, 0), 0x66);
         address acct = createClone(b.c);
         uint40 vu = _vu();
-        bytes32 d = userOpDigest(b.acct, UOH, vu);
+        VoteOp memory d = userOpVote(b.acct, UOH, vu);
         bytes memory opening = curveOpeningOf(b, 0, 1);
         bytes memory s1 = signVote(b, 1, d);
         bytes memory s0 = signWebAuthn(b.keys[0], keyVote(b, 0, d), _authData(37), _fields(10));
@@ -943,9 +954,9 @@ contract GlauxDecodeTest is GlauxWrapperKit {
         uint40 vu = _vu();
         bytes memory cd = _exec(b.c, 0);
         _expectDecodeErr(b.acct, 1, cd, _uoSig(b, 0, 1, vu, UOH), keccak256("another userOp"), errBadAuth());
-        bytes memory sigOtherVu = sigPrefix(b, 0, 1, vu, userOpDigest(b.acct, UOH, vu + 1));
+        bytes memory sigOtherVu = sigPrefix(b, 0, 1, vu, userOpVote(b.acct, UOH, vu + 1));
         _expectDecodeErr(b.acct, 1, cd, sigOtherVu, UOH, errBadAuth());
-        bytes memory sigOtherAcct = sigPrefix(b, 0, 1, vu, userOpDigest(RECIPIENT, UOH, vu));
+        bytes memory sigOtherAcct = sigPrefix(b, 0, 1, vu, userOpVote(RECIPIENT, UOH, vu));
         _expectDecodeErr(b.acct, 1, cd, sigOtherAcct, UOH, errBadAuth());
     }
 
@@ -959,7 +970,7 @@ contract GlauxDecodeTest is GlauxWrapperKit {
     function test_DECODE_4h_swappedSignatures_badAuth() public {
         BBirth memory b = _born(3, _k(3, 3, 1, 0), 0x74);
         uint40 vu = _vu();
-        bytes32 d = userOpDigest(b.acct, UOH, vu);
+        VoteOp memory d = userOpVote(b.acct, UOH, vu);
         bytes memory sig = abi.encodePacked(vu, curveOpeningOf(b, 0, 1), signVote(b, 1, d), signVote(b, 0, d));
         _expectDecodeErr(b.acct, 1, _exec(b.c, 0), sig, UOH, errBadAuth());
     }
@@ -990,7 +1001,7 @@ contract GlauxDecodeTest is GlauxWrapperKit {
     function test_DECODE_4i_webauthnMaxLengths_positive() public {
         BBirth memory b = _born(3, _k(2, 3, 1, 0), 0x75);
         uint40 vu = _vu();
-        bytes32 d = userOpDigest(b.acct, UOH, vu);
+        VoteOp memory d = userOpVote(b.acct, UOH, vu);
         bytes memory sig = abi.encodePacked(
             vu,
             curveOpeningOf(b, 0, 1),
@@ -1084,7 +1095,7 @@ contract GlauxDecodeTest is GlauxWrapperKit {
         BBirth memory b = _bornDefault();
         uint40 vu = _vu();
         _expectDecodeErr(b.acct, 2, "", _msgSig(b, 0, 1, vu, HASH), keccak256("another message"), errBadAuth());
-        bytes memory otherChain = sigPrefix(b, 0, 1, vu, messageDigest(b.acct, block.chainid + 1, HASH, vu));
+        bytes memory otherChain = sigPrefix(b, 0, 1, vu, messageVote(b.acct, block.chainid + 1, HASH, vu));
         _expectDecodeErr(b.acct, 2, "", otherChain, HASH, errBadAuth());
         _expectDecodeErr(b.acct, 2, "", _uoSig(b, 0, 1, vu, HASH), HASH, errBadAuth());
     }
@@ -1196,7 +1207,7 @@ contract GlauxDecodeTest is GlauxWrapperKit {
         for (uint256 i = 0; i < hashes.length; i++) {
             // Control: the two honest slots authorize, so the configuration and the call data are right.
             _expectDecodeOk(b.acct, 1, cd, _uoSig(b, 1, 2, vu, hashes[i]), hashes[i], _vd(vu), 0, 0);
-            bytes memory sig = _forgedPrefix(b, forged, vu, userOpDigest(b.acct, hashes[i], vu));
+            bytes memory sig = _forgedPrefix(b, forged, vu, userOpVote(b.acct, hashes[i], vu));
             _expectDecodeErr(b.acct, 1, cd, sig, hashes[i], errBadAuth());
         }
     }
@@ -1207,7 +1218,7 @@ contract GlauxDecodeTest is GlauxWrapperKit {
         bytes32[2] memory hashes = [bytes32(0), HASH];
         for (uint256 i = 0; i < hashes.length; i++) {
             _expectDecodeOk(b.acct, 2, "", _msgSig(b, 1, 2, vu, hashes[i]), hashes[i], 1, 0, 0);
-            bytes memory sig = _forgedPrefix(b, forged, vu, messageDigest(b.acct, block.chainid, hashes[i], vu));
+            bytes memory sig = _forgedPrefix(b, forged, vu, messageVote(b.acct, block.chainid, hashes[i], vu));
             _expectDecodeErr(b.acct, 2, "", sig, hashes[i], errBadAuth());
         }
     }

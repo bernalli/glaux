@@ -79,6 +79,21 @@ abstract contract PqaKit is InitMatrixKit, TrailKit {
     bytes32 internal constant PQRESERVEKEY_TYPEHASH = keccak256(
         "GlauxPqReserveKey(bytes32 configDigest,bytes32 oldPqRoot,bytes32 newPqRoot,uint8 index,bytes32 keyId)"
     );
+    /// @dev Readable kind-4 vote types (spec §5.7): a kind-4 key signs keccak256(0x1901 || domain || structHash).
+    bytes32 internal constant CONFIG_VOTE_TYPEHASH = keccak256(
+        "GlauxConfigVote(uint16 updateNonce,uint8 op,uint8 index,bytes32 subject,bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)"
+    );
+    bytes32 internal constant RESERVE_CONFIG_VOTE_TYPEHASH = keccak256(
+        "GlauxReserveConfigVote(uint16 updateNonce,bytes32 oldPqRoot,uint32 newPqEpoch,bytes32[4] newKeyIds,bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)"
+    );
+    bytes32 internal constant SPEND_VOTE_TYPEHASH = keccak256(
+        "GlauxSpendVote(uint256 chainId,uint64 nonce,uint40 validUntil,bytes32 callsHash,uint8 voterIndex,bytes32 voterSlotHash)"
+    );
+    bytes32 internal constant USEROP_VOTE_TYPEHASH =
+        keccak256("GlauxUserOpVote(bytes32 userOpHash,uint40 validUntil,uint8 voterIndex,bytes32 voterSlotHash)");
+    bytes32 internal constant MESSAGE_VOTE_TYPEHASH = keccak256(
+        "GlauxMessageVote(uint256 chainId,bytes32 hash,uint40 validUntil,uint8 voterIndex,bytes32 voterSlotHash)"
+    );
 
     // ----------------------------------------------------------------------------------------------- constants
 
@@ -116,7 +131,11 @@ abstract contract PqaKit is InitMatrixKit, TrailKit {
         if (h == keccak256("MIGRA")) return MIGRA_TYPEHASH;
         if (h == keccak256("PQSPEND")) return PQSPEND_TYPEHASH;
         if (h == keccak256("PQMODULE")) return PQMODULE_TYPEHASH;
-        if (h == keccak256("AUTHORIZE")) return AUTHORIZE_TYPEHASH;
+        if (h == keccak256("CONFIG_VOTE")) return CONFIG_VOTE_TYPEHASH;
+        if (h == keccak256("RESERVE_CONFIG_VOTE")) return RESERVE_CONFIG_VOTE_TYPEHASH;
+        if (h == keccak256("SPEND_VOTE")) return SPEND_VOTE_TYPEHASH;
+        if (h == keccak256("USEROP_VOTE")) return USEROP_VOTE_TYPEHASH;
+        if (h == keccak256("MESSAGE_VOTE")) return MESSAGE_VOTE_TYPEHASH;
         if (h == keccak256("BIRTH")) return BIRTH_TYPEHASH;
         if (h == keccak256("BIRTHPQ")) return BIRTHPQ_TYPEHASH;
         if (h == keccak256("PQCERTKEY")) return PQCERTKEY_TYPEHASH;
@@ -276,7 +295,7 @@ abstract contract PqaKit is InitMatrixKit, TrailKit {
         b.acct = cloneAddress(b.c);
         for (uint8 j = 0; j < b.n; j++) {
             if (b.keys[j].sk == 0) continue;
-            b.proofs[j] = curveProof(b.keys[j], signCurve(b.keys[j], b.acct, birthDigest(b.c, j, b.h.slotHashes[j])));
+            b.proofs[j] = curveProof(b.keys[j], signBirth(b.keys[j], b.c, j, b.h.slotHashes[j]));
         }
         b.segment = rebuildSegment(b);
     }
@@ -341,10 +360,10 @@ abstract contract PqaKit is InitMatrixKit, TrailKit {
         assertEq(pqRootOf(acct), bytes32(0), string.concat(label, ": PQ_ROOT_SLOT written"));
     }
 
-    /// @notice Exactly one log: Configured from the account with the opening of b (spec §5.8, line 1511; n = 3
-    /// leaves slotHashes[3] = 0).
+    /// @notice Configured from the account with the opening of b, followed by n Discover(slotHash) logs in ascending
+    /// slot order (spec §5.8, §7.10; n = 3 leaves slotHashes[3] = 0 with no Discover).
     function assertConfiguredOnly(Vm.Log[] memory logs, BBirth memory b, string memory label) internal pure {
-        assertEq(logs.length, 1, string.concat(label, ": exactly one log"));
+        assertEq(logs.length, 1 + b.n, string.concat(label, ": Configured plus n Discover logs"));
         assertEq(logs[0].emitter, b.acct, string.concat(label, ": log emitter"));
         assertEq(logs[0].topics.length, 1, string.concat(label, ": Configured has no indexed field"));
         assertEq(logs[0].topics[0], PQA_CONFIGURED_TOPIC, string.concat(label, ": Configured topic"));
@@ -353,6 +372,14 @@ abstract contract PqaKit is InitMatrixKit, TrailKit {
             abi.encode(b.n, b.h.slotHashes, b.h.pqEpoch, b.h.keyIds, b.h.salt),
             string.concat(label, ": Configured data")
         );
+        bytes32 discoverTopic = keccak256("Discover(bytes32)");
+        for (uint256 j = 0; j < b.n; j++) {
+            assertEq(logs[1 + j].emitter, b.acct, string.concat(label, ": Discover emitter"));
+            assertEq(logs[1 + j].topics.length, 2, string.concat(label, ": Discover topics length"));
+            assertEq(logs[1 + j].topics[0], discoverTopic, string.concat(label, ": Discover topic0"));
+            assertEq(logs[1 + j].topics[1], b.h.slotHashes[j], string.concat(label, ": Discover slotHash"));
+            assertEq(logs[1 + j].data.length, 0, string.concat(label, ": Discover data empty"));
+        }
     }
 
     /// @notice A native birth through GlauxEntry with no accountCallData and value `value` succeeds: the factory

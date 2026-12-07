@@ -847,7 +847,7 @@ def test_the_osaka_assignment_is_neutralised_on_every_osaka_line(monkeypatch: py
     import check_compiler_pins as pins
 
     osaka_lines = [line for line in real_workflow().splitlines() if "FOUNDRY_CONFIG=foundry.osaka.toml" in line]
-    assert len(osaka_lines) == 3
+    assert len(osaka_lines) == 4
     for line in osaka_lines:
         remainder = pins.OSAKA_LINE.sub(r"\g<prefix>", line, count=1)
         assert "FOUNDRY_CONFIG" not in remainder, line
@@ -913,6 +913,6 @@ def test_the_workflow_has_no_skip_anchor_import_or_oracle_build() -> None:
     assert "import_anchors" not in text
     assert "forge build lib/p256-verifier" not in text
     tests = all_commands(text, "forge test")
-    assert len(tests) == 2
+    assert len(tests) == 4
     for command in tests:
         assert "--offline" in command.split() and "--no-compile" not in command.split(), command

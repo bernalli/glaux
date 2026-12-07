@@ -2,11 +2,13 @@
 pragma solidity =0.8.28;
 
 import {Vm} from "forge-std/Vm.sol";
-import {ESig, GlauxRef} from "../lib/GlauxEncoder.sol";
+import {ESig, EOpening, GlauxRef} from "../lib/GlauxEncoder.sol";
+import {VoteOp, voteFor, voteStructHash} from "../lib/Vote.sol";
 
 /// @notice Signs a digest for each curve key kind of spec 5.2 and verifies a signature by the same rules, written from
 /// the spec only. Kind 1 signs `d`; kind 2 signs `sha256(authenticatorData || sha256(clientDataJSON))`; kind 3 signs
-/// `d` with an EIP-2098 compact signature; kind 4 signs the EIP-712 authorize hash of `d` for one account.
+/// `d` with an EIP-2098 compact signature; kind 4 signs keccak256(0x1901 || domainSeparator(account) || structHash)
+/// over the flat readable struct of the operation.
 library CurveSigner {
     Vm private constant VM = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
 
@@ -35,7 +37,6 @@ library CurveSigner {
     bytes internal constant DEFAULT_FIELDS = '"origin":"https://example.invalid"';
     bytes internal constant RP_ID = "example.invalid";
 
-    bytes32 internal constant AUTHORIZE_TYPEHASH = keccak256("GlauxAuthorize(bytes32 digest)");
     bytes32 internal constant DOMAIN_TYPEHASH =
         keccak256("EIP712Domain(string name,string version,address verifyingContract)");
 
@@ -176,30 +177,105 @@ library CurveSigner {
         return keccak256(abi.encode(DOMAIN_TYPEHASH, keccak256("Glaux"), keccak256("1"), account));
     }
 
-    /// @notice keccak256(0x1901 || domainSeparator(account) || keccak256(abi.encode(AUTHORIZE_TYPEHASH, d))).
-    function authorizeDigest(address account, bytes32 d) internal pure returns (bytes32) {
-        return
-            keccak256(
-                abi.encodePacked(hex"1901", domainSeparator(account), keccak256(abi.encode(AUTHORIZE_TYPEHASH, d)))
-            );
+    /// @notice keccak256(0x1901 || domainSeparator(account) || structHash): the message a kind 4 key signs.
+    function typedDigest(address account, bytes32 structHash) internal pure returns (bytes32) {
+        return keccak256(abi.encodePacked(hex"1901", domainSeparator(account), structHash));
     }
 
-    /// @notice Kind 4 signature over `d` for `account` (the account is the EIP-712 verifyingContract).
-    function eip712Sig(uint256 sk, address account, bytes32 d) internal pure returns (ESig memory sig) {
+    /// @notice Kind 4 signature over the readable EIP-712 struct `structHash` for `account` (the account is the
+    /// EIP-712 verifyingContract).
+    function signTyped(uint256 sk, address account, bytes32 structHash) internal pure returns (ESig memory sig) {
         sig.kind = KIND_SECP256K1_EIP712;
-        (sig.r, sig.s) = secpCompact(sk, authorizeDigest(account, d));
+        (sig.r, sig.s) = secpCompact(sk, typedDigest(account, structHash));
     }
 
     // -------------------------------------------------------------------------------------------- dispatcher
 
-    /// @notice The default valid signature of `kind` over `d` for `account`: low s, WebAuthn with UP|UV, 37-byte
-    /// authenticatorData and DEFAULT_FIELDS. `account` matters for kind 4 only.
+    /// @notice The default valid signature of `kind` for `account`: low s, WebAuthn with UP|UV, 37-byte
+    /// authenticatorData and DEFAULT_FIELDS. Kinds 1 to 3 sign the digest `d`; kind 4 reads `d` as the EIP-712
+    /// structHash and signs typedDigest(account, d). `account` matters for kind 4 only.
     function sign(uint8 kind, uint256 sk, address account, bytes32 d) internal pure returns (ESig memory) {
         if (kind == KIND_P256_RAW) return p256RawSig(sk, d, false);
         if (kind == KIND_P256_WEBAUTHN) return webauthnSigDefault(sk, d);
         if (kind == KIND_SECP256K1_RAW) return secpRawSig(sk, d);
-        if (kind == KIND_SECP256K1_EIP712) return eip712Sig(sk, account, d);
+        if (kind == KIND_SECP256K1_EIP712) return signTyped(sk, account, d);
         revert("CurveSigner: unknown kind");
+    }
+
+    /// @notice A signature of `kind` on one family struct: kinds 1 to 3 sign wrap(account, structHash), kind 4 signs
+    /// typedDigest(account, structHash). Used for the birth seats and the CONFIG candidate, whose kind 4 struct is
+    /// the family struct itself.
+    function signStruct(uint8 kind, uint256 sk, address account, bytes32 structHash)
+        internal
+        pure
+        returns (ESig memory)
+    {
+        if (kind == KIND_SECP256K1_EIP712) return signTyped(sk, account, structHash);
+        return sign(kind, sk, account, GlauxRef.wrap(account, structHash));
+    }
+
+    /// @notice The vote of seat (index, slotHash) on `t` for `account`: kinds 1 to 3 sign vote_A(d_F, index, slotHash),
+    /// kind 4 signs the flat readable vote struct of the family.
+    function signVote(uint8 kind, uint256 sk, address account, VoteOp memory t, uint8 index, bytes32 slotHash)
+        internal
+        pure
+        returns (ESig memory)
+    {
+        if (kind == KIND_SECP256K1_EIP712) return signTyped(sk, account, voteStructHash(t, index, slotHash));
+        return sign(kind, sk, account, voteFor(account, t.digest, index, slotHash));
+    }
+
+    /// @notice Kind, index and slot hash of the seat at `position` (0 or 1) of `o`.
+    function seatOf(EOpening memory o, uint256 position)
+        internal
+        pure
+        returns (uint8 kind, uint8 index, bytes32 slotHash)
+    {
+        if (position == 0) return (o.kind0, o.i0, GlauxRef.slotHash(o.kind0, o.key0));
+        require(position == 1, "CurveSigner: position must be 0 or 1");
+        return (o.kind1, o.i1, GlauxRef.slotHash(o.kind1, o.key1));
+    }
+
+    /// @notice The vote of the seat at `position` (0 or 1) of `o`, signed under the kind of that seat with `sk`.
+    function signOpeningVote(uint256 sk, address account, VoteOp memory t, EOpening memory o, uint256 position)
+        internal
+        pure
+        returns (ESig memory)
+    {
+        (uint8 kind, uint8 index, bytes32 slotHash) = seatOf(o, position);
+        return signVote(kind, sk, account, t, index, slotHash);
+    }
+
+    /// @notice The vote of the seat at `position` (0 or 1) of `o`, signed under `kind` (which may differ from the kind
+    /// of the seat) with `sk`.
+    function signVoteAt(uint8 kind, uint256 sk, address account, VoteOp memory t, EOpening memory o, uint256 position)
+        internal
+        pure
+        returns (ESig memory)
+    {
+        (, uint8 index, bytes32 slotHash) = seatOf(o, position);
+        return signVote(kind, sk, account, t, index, slotHash);
+    }
+
+    /// @notice The `sign` input of the seat at `position` of `o` voting on `t` under the kind of that seat.
+    function openingVoteMessage(address account, VoteOp memory t, EOpening memory o, uint256 position)
+        internal
+        pure
+        returns (bytes32)
+    {
+        (uint8 kind, uint8 index, bytes32 slotHash) = seatOf(o, position);
+        return voteMessage(kind, account, t, index, slotHash);
+    }
+
+    /// @notice The 32-byte message that a seat of `kind` votes on for `t`: vote_A(d_F, index, slotHash) for kinds 1 to
+    /// 3, the kind 4 vote struct hash for kind 4 (the input of `sign` and `verifyRef` for that kind).
+    function voteMessage(uint8 kind, address account, VoteOp memory t, uint8 index, bytes32 slotHash)
+        internal
+        pure
+        returns (bytes32)
+    {
+        if (kind == KIND_SECP256K1_EIP712) return voteStructHash(t, index, slotHash);
+        return voteFor(account, t.digest, index, slotHash);
     }
 
     // ---------------------------------------------------------------------------------------------- verifier
@@ -213,7 +289,8 @@ library CurveSigner {
     }
 
     /// @notice Verdict of spec 5.2 for `sig` by `key` of `kind` over `d` on `account`. P-256 kinds use the
-    /// RIP-7212-format verifier at `p256Verifier` (valid only on exactly 32 bytes equal to 1).
+    /// RIP-7212-format verifier at `p256Verifier` (valid only on exactly 32 bytes equal to 1). For kind 4, `d` is the
+    /// EIP-712 structHash and the key recovers on typedDigest(account, d).
     /// Message hashes that are zero modulo the curve order are rejected before signature verification.
     function verifyRef(address p256Verifier, uint8 kind, bytes memory key, bytes32 d, ESig memory sig, address account)
         internal
@@ -235,7 +312,7 @@ library CurveSigner {
             if (key.length != 20) return false;
             address signer = address(bytes20(key));
             if (signer == address(0)) return false;
-            bytes32 h = kind == KIND_SECP256K1_RAW ? d : authorizeDigest(account, d);
+            bytes32 h = kind == KIND_SECP256K1_RAW ? d : typedDigest(account, d);
             if (uint256(h) % SECP_N == 0) return false;
             return recover(h, sig.r, sig.s) == signer;
         }

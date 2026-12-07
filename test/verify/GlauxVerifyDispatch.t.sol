@@ -57,7 +57,6 @@ abstract contract GlauxVerifyDispatchBase is Test {
     bytes32 internal constant MESSAGE_TH = keccak256("GlauxMessage(uint256 chainId,bytes32 hash,uint40 validUntil)");
     bytes32 internal constant CONFIG_TH =
         keccak256("GlauxConfig(uint16 updateNonce,uint8 op,uint8 index,bytes32 subject,bytes32 newSalt)");
-    bytes32 internal constant AUTHORIZE_TH = keccak256("GlauxAuthorize(bytes32 digest)");
     bytes32 internal constant DOMAIN_TH =
         keccak256("EIP712Domain(string name,string version,address verifyingContract)");
 
@@ -115,10 +114,11 @@ abstract contract GlauxVerifyDispatchBase is Test {
         return GlauxRef.wrap(ACC, keccak256(abi.encode(CONFIG_TH, updateNonce, op, index, subject, newSalt)));
     }
 
-    /// @dev The kind-4 envelope of interface 2.4, bound to `verifyingContract`.
+    /// @dev The kind-4 envelope of interface 2.4, bound to `verifyingContract`: `d` is the readable EIP-712
+    /// struct hash, wrapped directly as keccak256(0x1901 || domain || d) with no outer authorize struct.
     function _e712At(address verifyingContract, bytes32 d) internal pure returns (bytes32) {
-        bytes32 ds = keccak256(abi.encode(DOMAIN_TH, keccak256("Glaux"), keccak256("1"), verifyingContract));
-        return keccak256(abi.encodePacked(bytes2(0x1901), ds, keccak256(abi.encode(AUTHORIZE_TH, d))));
+        bytes32 domain = keccak256(abi.encode(DOMAIN_TH, keccak256("Glaux"), keccak256("1"), verifyingContract));
+        return keccak256(abi.encodePacked(hex"1901", domain, d));
     }
 
     function _e712(bytes32 d) internal view returns (bytes32) {
@@ -293,7 +293,7 @@ contract GlauxVerifyDispatchKindsTest is GlauxVerifyDispatchBase {
     function test_DISP_kind4_envelopeIsBoundToHarnessAddress() public view {
         bytes32 d = _d();
         assertTrue(_e712At(address(hv), d) != _e712At(ACC, d), "precondition: envelopes differ");
-        assertEq(hv.eip712Digest(d), _e712(d), "eip712Digest differs from the reference envelope");
+        assertEq(hv.eip712TypedDigest(d), _e712(d), "eip712TypedDigest differs from the reference envelope");
     }
 
     /// @dev The second signature word is passed as `vs`: a signature whose parity bit is set is accepted.

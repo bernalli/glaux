@@ -78,6 +78,10 @@ The client chooses when to submit each signed change to each network. Use `confi
 
 A widely used contract that deploys code at addresses that depend only on the code and a salt, the same on every network ([Specification §5.1](spec/spec-part-02.md#51-components-and-addresses)).
 
+### Discover event
+
+The event `Discover(bytes32 indexed slotHash)`, emitted for each active slot at creation and for each incoming key of `REPLACE` and `ADD`, so a holder can locate candidate accounts from one classical key. Any contract can emit a spoofed `Discover`, and after MIGRA an installed module can emit one from the account address. Clients therefore trust an emitter only if, at one fixed block `B`, its code is the canonical 52-byte clone runtime, its state word has `ANCHORED` set and `MODE_PQ` clear, and the slot hash holds a seat in the active configuration reconstructed from the account's own events; keys that were later replaced or removed are rejected ([Specification §7.9](spec/spec-part-03.md#79-recovery), [Client guidance](client-guidance.md#12-verify-discover-candidates-before-trusting-them)).
+
 ## E
 
 ### Eligible network
@@ -86,7 +90,11 @@ An EVM network whose execution semantics and precompiles can support canonical g
 
 ### EIP-712 envelope
 
-The key type that wraps glaux digests as EIP-712 typed data so that common wallets can sign them ([Specification §5.2](spec/spec-part-02.md#52-key-types)).
+The key type (`SECP256K1_EIP712`) whose signer signs a flat, readable EIP-712 struct for each role (`GlauxBirth`, `GlauxConfig`, `GlauxConfigVote`, `GlauxReserveConfigVote`, `GlauxSpendVote`, `GlauxUserOpVote`, `GlauxMessageVote`) under a domain without `chainId`, so that common wallets can display and sign the operation fields; no blind digest wrapper is accepted ([Specification §5.2](spec/spec-part-02.md#52-key-types), [Client guidance](client-guidance.md#readable-typed-data-for-key-type-4)).
+
+### EIP-7702 delegation designator
+
+The 23-byte code `0xef0100 ‖ address` that EIP-7702 places on a delegated account. The account never forwards to a post-quantum module whose code starts with `0xef0100`, and clients refuse such a target before signing MIGRA or `pqSetModule` ([Specification §5.10](spec/spec-part-02.md#510-dispatch-and-standard-interfaces), [Client guidance](client-guidance.md#11-check-module-code-before-signing-migra-or-pqsetmodule)).
 
 ### Entry contract
 
@@ -178,7 +186,7 @@ The lattice-based signature standard of FIPS 204; not accepted in the reserve to
 
 ### Module (post-quantum)
 
-Optional code, installed at or after MIGRA by two post-quantum keys, that can add a cheaper everyday post-quantum scheme ([Specification §6.4](spec/spec-part-02.md#64-migra), [Specification §6.5](spec/spec-part-02.md#65-spending-after-migra), [Specification §7.8](spec/spec-part-03.md#78-migra-spending-and-module-replacement)).
+Optional code, installed at or after MIGRA by two post-quantum keys, that can add a cheaper everyday post-quantum scheme; never an EIP-7702 delegation designator ([Specification §6.4](spec/spec-part-02.md#64-migra), [Specification §6.5](spec/spec-part-02.md#65-spending-after-migra), [Specification §7.8](spec/spec-part-03.md#78-migra-spending-and-module-replacement)).
 
 ## N
 
@@ -198,7 +206,7 @@ The NIST elliptic curve used by secure elements, passkeys and FIDO2 keys ([Speci
 
 ### P-256 precompile
 
-The network-provided P-256 verifier at address `0x100` (EIP-7951 on Ethereum, RIP-7212 on rollups) ([Specification §5.2](spec/spec-part-02.md#52-key-types)).
+The network-provided P-256 verifier at address `0x100` (EIP-7951 on Ethereum, RIP-7212 on rollups). It counts as present only if it accepts a known valid vector and refuses the same vector with one digest bit flipped ([Specification §5.2](spec/spec-part-02.md#52-key-types)).
 
 ### Passkey
 
@@ -238,7 +246,7 @@ A non-secret, versioned public record (protocol version, deployment manifest ref
 
 ### Reference implementation
 
-Code published to show and test the design; unaudited, running in the local test bench only at `v0.1.2` (`v0.1.0` bytecode) and not for real funds.
+Code published to show and test the design; unaudited, running in the local test bench only at release `v0.2.0` and not for real funds.
 
 ### Relayer
 
@@ -256,7 +264,7 @@ The stateless hash-based signature standard of FIPS 205; glaux uses the SHA2-128
 
 ### Software P-256 verifier
 
-A deterministic contract that verifies P-256 where the precompile is missing ([Specification §5.1](spec/spec-part-02.md#51-components-and-addresses), [Specification §5.2](spec/spec-part-02.md#52-key-types)).
+A deterministic contract that verifies P-256 where the precompile is missing or fails the two-vector probe; every core constructor pins its runtime by `P256_SOFT_HASH` ([Specification §5.1](spec/spec-part-02.md#51-components-and-addresses), [Specification §5.2](spec/spec-part-02.md#52-key-types)).
 
 ### Spend
 

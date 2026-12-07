@@ -172,20 +172,100 @@ def _cmd_export_descriptor(args: argparse.Namespace, rpc_factory: RpcFactory) ->
     return 0
 
 
+def _slot_hash_metrics_json(metrics: chain.SlotHashDiscoveryMetrics) -> dict[str, object]:
+    return {
+        "from_block": metrics.from_block,
+        "to_block": metrics.to_block,
+        "blocks_scanned": metrics.blocks_scanned,
+        "rpc_chunks": metrics.rpc_chunks,
+        "total_discover_logs": metrics.total_discover_logs,
+        "unique_emitters": metrics.unique_emitters,
+        "valid_clones": metrics.valid_clones,
+        "rejected_non_clones": metrics.rejected_non_clones,
+        "rejected_malformed_logs": metrics.rejected_malformed_logs,
+        "rejected_unverified_clones": metrics.rejected_unverified_clones,
+        "matched_accounts": metrics.matched_accounts,
+    }
+
+
+def _discover_by_slot_hash(
+    args: argparse.Namespace,
+    rpc: chain.RpcClient,
+    dep: descriptor.DeploymentRef,
+    slot_hashes: Sequence[bytes],
+) -> int:
+    """Run one authenticated `Discover(slotHash)` lookup per requested slot hash and aggregate by account."""
+    if args.min_matching_keys <= 0:
+        raise ValueError(f"min_matching_keys must be >= 1, got {args.min_matching_keys}")
+    wanted = list(dict.fromkeys(slot_hashes))
+    # Every lookup authenticates its emitters at the same fixed block (Specification §7.9).
+    to_block = rpc.latest_block()[0] if args.to_block is None else args.to_block
+    results = [
+        chain.discover_accounts_by_slot_hash(
+            rpc, dep, slot_hash, from_block=args.from_block, to_block=to_block, chunk_size=args.chunk_size
+        )
+        for slot_hash in wanted
+    ]
+
+    logs_by_account: dict[bytes, list[chain.SlotHashCandidate]] = {}
+    for res in results:
+        for cand in res.candidates:
+            logs_by_account.setdefault(cand.account, []).append(cand)
+    matched: list[tuple[bytes, set[bytes], list[chain.SlotHashCandidate]]] = []
+    for account, logs in logs_by_account.items():
+        held = {cand.slot_hash for cand in logs}
+        if len(held) >= args.min_matching_keys:
+            matched.append((account, held, sorted(logs, key=lambda cand: (cand.block_number, cand.log_index))))
+    matched.sort(key=lambda item: (item[2][0].block_number, item[2][0].log_index, item[0]))
+
+    _emit_json(
+        {
+            "candidates": [
+                {
+                    "account": "0x" + account.hex(),
+                    "matching_slot_hashes": ["0x" + slot_hash.hex() for slot_hash in wanted if slot_hash in held],
+                    "discover_logs": [
+                        {
+                            "slot_hash": "0x" + cand.slot_hash.hex(),
+                            "block_number": cand.block_number,
+                            "tx_hash": "0x" + cand.tx_hash.hex(),
+                            "log_index": cand.log_index,
+                        }
+                        for cand in logs
+                    ],
+                }
+                for account, held, logs in matched
+            ],
+            "metrics": {
+                "from_block": args.from_block,
+                "to_block": to_block,
+                "blocks_scanned": to_block - args.from_block + 1,
+                "rpc_chunks": sum(res.metrics.rpc_chunks for res in results),
+                "total_discover_logs": sum(res.metrics.total_discover_logs for res in results),
+                "rejected_malformed_logs": sum(res.metrics.rejected_malformed_logs for res in results),
+                "matched_accounts": len(matched),
+            },
+            "queries": [
+                {"slot_hash": "0x" + slot_hash.hex(), "metrics": _slot_hash_metrics_json(res.metrics)}
+                for slot_hash, res in zip(wanted, results, strict=True)
+            ],
+        }
+    )
+    return 0
+
+
 def _cmd_discover(args: argparse.Namespace, rpc_factory: RpcFactory) -> int:
     rpc = rpc_factory(args.rpc)
     dep = _load_deployment_file(Path(args.deployment))
-    slot_hashes = (
-        [_parse_hex(item, "slot_hash", crypto.WORD_LEN) for item in args.slot_hash] if args.slot_hash else None
-    )
+    slot_hashes = [_parse_hex(item, "slot_hash", crypto.WORD_LEN) for item in args.slot_hash]
+    if slot_hashes:
+        return _discover_by_slot_hash(args, rpc, dep, slot_hashes)
     res = chain.discover_accounts_by_topic0(
         rpc,
         dep,
         from_block=args.from_block,
         to_block=args.to_block,
         chunk_size=args.chunk_size,
-        candidate_slot_hashes=slot_hashes,
-        min_matching_keys=args.min_matching_keys,
     )
     _emit_json(
         {
@@ -211,6 +291,7 @@ def _cmd_discover(args: argparse.Namespace, rpc_factory: RpcFactory) -> int:
                 "valid_clones": res.metrics.valid_clones,
                 "rejected_non_clones": res.metrics.rejected_non_clones,
                 "rejected_malformed_logs": res.metrics.rejected_malformed_logs,
+                "rejected_unverified_clones": res.metrics.rejected_unverified_clones,
                 "matched_accounts": res.metrics.matched_accounts,
             },
         }
@@ -327,12 +408,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_exp.add_argument("--account", required=True)
     p_exp.add_argument("--deployment", required=True)
     p_exp.add_argument("--out", required=True)
-    p_exp.add_argument("--protocol-version", default="0.1.1")
+    p_exp.add_argument("--protocol-version", default="0.2.0")
     p_exp.add_argument("--from-block", type=int, default=0)
     p_exp.add_argument("--to-block", type=int, default=None)
     p_exp.add_argument("--chunk-size", type=int, default=2000)
 
-    p_disc = sub.add_parser("discover", help="Scan Configured topic0 logs and validate glaux clones.")
+    p_disc = sub.add_parser(
+        "discover",
+        help="Find authenticated accounts holding --slot-hash keys through Discover logs, or scan Configured topic0.",
+    )
     p_disc.add_argument("--rpc", required=True)
     p_disc.add_argument("--deployment", required=True)
     p_disc.add_argument("--from-block", type=int, default=0)

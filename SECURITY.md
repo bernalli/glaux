@@ -1,11 +1,12 @@
 # Security Policy
 
-**glaux is an unaudited reference implementation. Release `v0.1.2` (sharing the identical `v0.1.0` contract tree) runs in the local test bench only (`COLD_HASH` / `CHECKS_HASH` constructor literals bind local test-world addresses, and no canonical deployment salts or manifests ship yet); do not deploy with real funds.**
+**glaux is an unaudited reference implementation. Release `v0.2.0` (pre-canonical hardening with a new contract tree) runs in the local test bench only (`COLD_HASH` / `CHECKS_HASH` constructor literals bind local test-world addresses, and no canonical deployment salts or manifests ship yet); do not deploy with real funds.**
 
 ## Supported versions
 
 | Version | Status | Supported for security reports |
 |---|---|---|
+| `v0.2.0` | Unaudited reference implementation, local test bench only (pre-canonical hardening: `Discover` event, readable `kind = 4` typed data, `MODE_PQ` ERC-4337/ERC-1271 module forwarding, EIP-7702 module guard, `P256_SOFT_HASH` constructor pin) | Yes |
 | `v0.1.2` | Unaudited reference implementation, local test bench only (recovery tooling, `E8`/`E9` evidence, doc & CI gates over `v0.1.0` bytecode) | Yes |
 | `v0.1.1` | Unaudited reference implementation, local test bench only (doc & CI errata over `v0.1.0`) | Yes |
 | `v0.1.0` | Unaudited reference implementation, local test bench only | Yes |
@@ -48,7 +49,7 @@ The following items are known declared limits or outside the scope of this repos
 - Hostile or pruned RPC nodes, loss of off-chain creation artifacts or undelivered signed changes, faulty network P-256 precompiles, or replay across distinct networks that reuse the same chain ID.
 - Open assurance work already tracked in [docs/milestones.md](docs/milestones.md), including formal post-quantum proofs (QROM analysis) and the open quorum-independence question for correlated or third-party-supplied keys.
 - External wallet applications, hardware devices, relayers, bundlers, and paymasters. Specific device compatibility and runtime ERC-4337 bundler acceptance are not yet verified.
-- The code-update channel, which is specified as future design and not implemented in `v0.1.0` bytecode.
+- The code-update channel, which is specified as future design and not implemented in `v0.2.0` bytecode.
 
 ## Response process
 

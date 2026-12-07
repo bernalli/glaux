@@ -95,7 +95,6 @@ PQSPEND_TYPEHASH: Final = keccak(
 PQMODULE_TYPEHASH: Final = keccak(
     text="GlauxPqModule(bytes32 pqRoot,uint32 moduleEpoch,address module,bytes32 moduleCodeHash)"
 )
-AUTHORIZE_TYPEHASH: Final = keccak(text="GlauxAuthorize(bytes32 digest)")
 BIRTH_TYPEHASH: Final = keccak(text="GlauxBirth(bytes32 config,uint8 index,bytes32 subject)")
 BIRTHPQ_TYPEHASH: Final = keccak(text="GlauxBirthPq(bytes32 config,uint8 index,bytes32 subject)")
 PQCERTKEY_TYPEHASH: Final = keccak(
@@ -103,6 +102,36 @@ PQCERTKEY_TYPEHASH: Final = keccak(
 )
 PQRESERVEKEY_TYPEHASH: Final = keccak(
     text="GlauxPqReserveKey(bytes32 configDigest,bytes32 oldPqRoot,bytes32 newPqRoot,uint8 index,bytes32 keyId)"
+)
+# Readable EIP-712 structs of kind 4. A kind-4 key signs typed data whose members a wallet displays: the birth
+# seat signs `GlauxBirth`, the candidate of a configuration change signs `GlauxConfig`, and a voter signs the vote
+# struct of the operation, which ends with its own seat (`voterIndex`, `voterSlotHash`). No struct wraps an opaque
+# digest: the former blind envelope `GlauxAuthorize(bytes32 digest)` is not a signature domain of the account.
+CONFIG_VOTE_TYPEHASH: Final = keccak(
+    text=(
+        "GlauxConfigVote(uint16 updateNonce,uint8 op,uint8 index,bytes32 subject,bytes32 newSalt,"
+        "uint8 voterIndex,bytes32 voterSlotHash)"
+    )
+)
+RESERVE_CONFIG_VOTE_TYPEHASH: Final = keccak(
+    text=(
+        "GlauxReserveConfigVote(uint16 updateNonce,bytes32 oldPqRoot,uint32 newPqEpoch,bytes32[4] newKeyIds,"
+        "bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)"
+    )
+)
+SPEND_VOTE_TYPEHASH: Final = keccak(
+    text=(
+        "GlauxSpendVote(uint256 chainId,uint64 nonce,uint40 validUntil,bytes32 callsHash,"
+        "uint8 voterIndex,bytes32 voterSlotHash)"
+    )
+)
+USEROP_VOTE_TYPEHASH: Final = keccak(
+    text="GlauxUserOpVote(bytes32 userOpHash,uint40 validUntil,uint8 voterIndex,bytes32 voterSlotHash)"
+)
+MESSAGE_VOTE_TYPEHASH: Final = keccak(
+    text=(
+        "GlauxMessageVote(uint256 chainId,bytes32 hash,uint40 validUntil,uint8 voterIndex,bytes32 voterSlotHash)"
+    )
 )
 EIP712_DOMAIN_TYPEHASH: Final = keccak(text="EIP712Domain(string name,string version,address verifyingContract)")
 #: Name and version of the EIP-712 domain of kind 4 (no chainId, so one signature serves every network).
@@ -345,6 +374,8 @@ TOPIC_PQ_CHANGED: Final = keccak(text="PqChanged(uint32,bytes32[4])")
 TOPIC_MIGRATED: Final = keccak(text="Migrated(address,bytes32)")
 TOPIC_MODULE_CHANGED: Final = keccak(text="ModuleChanged(uint32,address,bytes32)")
 TOPIC_CONFIGURED: Final = keccak(text="Configured(uint8,bytes32[4],uint32,bytes32[4],bytes32)")
+#: `Discover(bytes32 indexed slotHash)`: topic0 of a LOG2 whose second topic is the slot hash; the data is empty.
+TOPIC_DISCOVER: Final = keccak(text="Discover(bytes32)")
 
 # ---------------------------------------------------------------------------
 # Clone code: the EIP-1167 variant that returns at once on empty calldata.

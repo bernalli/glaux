@@ -197,6 +197,6 @@ contract PqaUserOpTest is PqaKit {
         uint40 vu = _validUntil();
         op.sender = b.acct;
         op.callData = abi.encodePacked(SEL_EXEC4337, b.c, uint16(0), uint8(0));
-        op.signature = bytes.concat(sigPrefix(b, i0, i1, vu, userOpDigest(b.acct, UOH, vu)), b.segment);
+        op.signature = bytes.concat(sigPrefix(b, i0, i1, vu, userOpVote(b.acct, UOH, vu)), b.segment);
     }
 }

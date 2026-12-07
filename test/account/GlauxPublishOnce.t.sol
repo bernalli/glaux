@@ -18,6 +18,9 @@ import {BirthKit, BBirth} from "../base/BirthKit.sol";
 /// external self-call: each batch is one top-level call under the isolate profile and starts with fresh memory.
 contract GlauxPublishOnceTest is BirthKit {
     bytes32 private constant CONFIGURED_TOPIC = keccak256("Configured(uint8,bytes32[4],uint32,bytes32[4],bytes32)");
+    /// @dev EVENT-DISCOVERY-1, Option 4B: initialize emits one Discover(slotHash) per slot after Configured;
+    /// publishConfig emits none.
+    bytes32 private constant DISCOVER_TOPIC = keccak256("Discover(bytes32)");
     uint256 private constant PO_VALUE = 1 ether;
     address private constant PO_FIRST = address(uint160(0xD001));
 
@@ -883,8 +886,9 @@ contract GlauxPublishOnceTest is BirthKit {
         (uint256 reads, uint256 writes,) = _slotAccesses(a, b.acct);
         assertEq(reads + writes, 0, "initialize accessed PUBLISHED_SLOT");
         assertEq(publishedOf(b.acct), 0, "PUBLISHED_SLOT after initialize");
-        // The Configured of initialize and the one of the publication carry the same data: both match b.h.
-        _assertConfigured(initLogs, b.acct, b.h);
+        // The Configured of initialize and the one of the publication carry the same data: both match b.h. Only
+        // initialize adds the n Discover logs.
+        _assertBirthLogs(initLogs, b.acct, b.h);
         _publishOk(b.acct, 0, b.h, CALLER);
         _expectPublishRevert(b.acct, address(this), _publishData(b.h), errDuplicate());
     }
@@ -898,9 +902,14 @@ contract GlauxPublishOnceTest is BirthKit {
         Vm.Log[] memory logs = vm.getRecordedLogs();
         assertEq(stateOf(b.acct), birthWord(b.c), "Entry did not anchor the account");
         assertEq(publishedOf(b.acct), KEY_0_0_LIT, "PUBLISHED_SLOT after the publication through Entry");
-        assertEq(logs.length, 2, "two logs expected: initialize and the publication");
+        // initialize: Configured, then n Discover; the publication: one Configured and no Discover.
+        uint256 n = b.h.n;
+        assertEq(logs.length, 2 + n, "2 + n logs expected: initialize (Configured, n Discover) and the publication");
         _assertConfiguredAt(logs[0], b.acct, b.h);
-        _assertConfiguredAt(logs[1], b.acct, b.h);
+        for (uint256 j = 0; j < n; j++) {
+            _assertDiscoverAt(logs[1 + j], b.acct, b.h.slotHashes[j]);
+        }
+        _assertConfiguredAt(logs[1 + n], b.acct, b.h);
         assertEq(ret.length, 0, "returndata of the forwarded publishConfig");
         assertEq(b.acct.balance, value, "forwarded value not credited");
         _expectPublishRevert(b.acct, CALLER, tail, errDuplicate());
@@ -1192,10 +1201,30 @@ contract GlauxPublishOnceTest is BirthKit {
         }
     }
 
-    /// @dev Exactly one log: Configured from the account with the opening's arguments.
+    /// @dev Exactly one log: Configured from the account with the opening's arguments. A publication emits no Discover.
     function _assertConfigured(Vm.Log[] memory logs, address acct, EHashOpening memory h) private pure {
         assertEq(logs.length, 1, "exactly one log expected");
         _assertConfiguredAt(logs[0], acct, h);
+    }
+
+    /// @dev The logs of a birth: exactly 1 + n, Configured from the account with the opening's arguments, then one
+    /// Discover(slotHashes[j]) for each slot j < n, in slot order (EVENT-DISCOVERY-1, Option 4B).
+    function _assertBirthLogs(Vm.Log[] memory logs, address acct, EHashOpening memory h) private pure {
+        uint256 n = h.n;
+        assertEq(logs.length, 1 + n, "exactly 1 + n logs expected: Configured, then n Discover");
+        _assertConfiguredAt(logs[0], acct, h);
+        for (uint256 j = 0; j < n; j++) {
+            _assertDiscoverAt(logs[1 + j], acct, h.slotHashes[j]);
+        }
+    }
+
+    /// @dev Discover(slotHash) from the account: LOG2, topic 1 = the slot hash, empty data.
+    function _assertDiscoverAt(Vm.Log memory lg, address acct, bytes32 slotHash) private pure {
+        assertEq(lg.emitter, acct, "Discover emitter");
+        assertEq(lg.topics.length, 2, "Discover topics");
+        assertEq(lg.topics[0], DISCOVER_TOPIC, "Discover signature");
+        assertEq(lg.topics[1], slotHash, "Discover slot hash");
+        assertEq(lg.data.length, 0, "Discover data");
     }
 
     /// @dev Configured(n, slotHashes[4], pqEpoch, keyIds[4], salt) from the account, not anonymous, n = 3 leaving

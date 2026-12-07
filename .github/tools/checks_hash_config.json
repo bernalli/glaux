@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "lock": "codehash.lock",
+  "out": "out",
+  "addresses": {
+    "pre_canonical": {
+      "F": "0x000000000000000000000000000000000000a003",
+      "V": "0x000000000000000000000000000000000000a004",
+      "C": "0x000000000000000000000000000000000000a005",
+      "R": "0x000000000000000000000000000000000000a006"
+    }
+  },
+  "immutables": {
+    "GlauxChecks": {
+      "P256_SOFT": "F",
+      "SLH_VERIFIER": "V"
+    },
+    "GlauxCold": {
+      "P256_SOFT": "F",
+      "CHECKS": "C",
+      "SELF": "R"
+    }
+  },
+  "fixture_literals": {}
+}

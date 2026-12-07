@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity =0.8.28;
 
-import {openingVote} from "../lib/Vote.sol";
+import {VoteOp, reserveVoteOp} from "../lib/Vote.sol";
 import {CoreFrames} from "../lib/CoreFrames.sol";
 import {Vm, VmSafe} from "forge-std/Vm.sol";
 import {Expect} from "../lib/Expect.sol";
@@ -259,6 +259,8 @@ contract ConfigHandler is CurveFixture {
     uint256 internal constant PROOF_HEAD_LEN = 33;
     /// @dev Topic of Configured(n, slotHash[4], pqEpoch, keyId[4], salt) (spec §7.10), not anonymous.
     bytes32 internal constant CONFIGURED_TOPIC = keccak256("Configured(uint8,bytes32[4],uint32,bytes32[4],bytes32)");
+    /// @dev Topic 0 of Discover(bytes32 indexed slotHash) (spec §7.10); topic 1 is the slot hash, the data is empty.
+    bytes32 internal constant DISCOVER_LOG_TOPIC = keccak256("Discover(bytes32)");
     bytes32 internal constant PUBLISHER_SEED = keccak256("glaux.test.config-invariants.publisher");
     /// @dev Openings of the configurations the account has left, kept for publishConfig in a ring of this size.
     uint256 internal constant STALE_RING = 4;
@@ -289,11 +291,15 @@ contract ConfigHandler is CurveFixture {
         bytes32 root;
         bool reserve;
         bytes pqChangedData;
+        bool emitsDiscover;
+        bytes32 discoverSlotHash;
     }
 
     /// @dev A SEL_UPDATE_SPEND bundle planned on the model: its calldata, the model after its blocks (`end`, state word
     /// `st`), the block count and the INIT_RESERVE count, the predicted outcome, the final spend and its call shape,
-    /// and the account logs of an applied bundle in order (topic and data; Executed last, empty data).
+    /// and the account logs of an applied bundle in order (topic and data; Executed last, empty data). `installed`
+    /// holds the slot hash of the new key of each REPLACE and ADD block, in block order (`replaceAdds` of them), for
+    /// the §11.3 Discover parity ghosts.
     struct UpdatePlan {
         bytes data;
         Acct end;
@@ -305,8 +311,12 @@ contract ConfigHandler is CurveFixture {
         uint256 shape;
         SpendOp sp;
         uint256 logCount;
-        bytes32[7] topics;
-        bytes[7] logData;
+        bytes32[9] topics;
+        bytes32[9] topic1;
+        uint8[9] topicCount;
+        bytes[9] logData;
+        uint256 replaceAdds;
+        bytes32[3] installed;
     }
 
     /// @dev A publishConfig planned on the model: calldata, caller and value, the predicted outcome (spec §7.9 steps
@@ -390,6 +400,16 @@ contract ConfigHandler is CurveFixture {
     /// @dev The ring of left openings (`STALE_RING`) and the number of openings ever left.
     EHashOpening[STALE_RING] internal staleOpenings;
     uint256 public retiredOpenings;
+
+    /// @dev §11.3 `Discover` count parity ghosts. The account is injected, not born, so its history holds no birth
+    /// Discover and the birth term n of the invariant is 0 here (births are covered by EventDiscovery.t.sol).
+    /// `survivingReplaceAndAdd` counts the applied REPLACE and ADD blocks of SEL_CONFIG and SEL_UPDATE_SPEND, and
+    /// `expectedDiscoverTopics` holds the slot hash that each of them installed, in application order.
+    /// `recordedDiscoverTopics` holds topic 1 of every Discover that the account logged in a surviving action, in
+    /// log order. Rejected actions revert and commit no log, so they add to none of the three.
+    uint256 public survivingReplaceAndAdd;
+    bytes32[] internal expectedDiscoverTopics;
+    bytes32[] internal recordedDiscoverTopics;
 
     uint256 internal freshCount;
 
@@ -759,6 +779,7 @@ contract ConfigHandler is CurveFixture {
     /// Configured seen is counted for the pair of the publication (I-11: at most one per pair).
     function _checkPublishLog(PublishPlan memory p) internal {
         Vm.Log[] memory logs = _accountLogs(glauxAccount);
+        _noteDiscovers(logs);
         uint256 configured;
         for (uint256 i = 0; i < logs.length; i++) {
             if (logs[i].topics.length != 0 && logs[i].topics[0] == CONFIGURED_TOPIC) configured++;
@@ -815,6 +836,41 @@ contract ConfigHandler is CurveFixture {
     /// @notice Key of applied publication `i` (0 = the first).
     function publishedKeyAt(uint256 i) external view returns (uint256) {
         return publishedKeys[i];
+    }
+
+    /// @notice Number of slot hashes installed by applied REPLACE and ADD blocks (§11.3 Discover parity).
+    function expectedDiscoverCount() external view returns (uint256) {
+        return expectedDiscoverTopics.length;
+    }
+
+    /// @notice Slot hash installed by applied REPLACE or ADD block `i` (0 = the first).
+    function expectedDiscoverTopicAt(uint256 i) external view returns (bytes32) {
+        return expectedDiscoverTopics[i];
+    }
+
+    /// @notice Number of Discover logs that the account emitted in surviving actions.
+    function recordedDiscoverCount() external view returns (uint256) {
+        return recordedDiscoverTopics.length;
+    }
+
+    /// @notice Topic 1 of surviving Discover log `i` of the account (0 = the first).
+    function recordedDiscoverTopicAt(uint256 i) external view returns (bytes32) {
+        return recordedDiscoverTopics[i];
+    }
+
+    /// @dev §11.3 ghost: topic 1 of every Discover among the account logs of a surviving action, in log order. A
+    /// Discover without topic 1 is recorded as zero, which no installed slot hash equals.
+    function _noteDiscovers(Vm.Log[] memory logs) internal {
+        for (uint256 i = 0; i < logs.length; i++) {
+            if (logs[i].topics.length == 0 || logs[i].topics[0] != DISCOVER_LOG_TOPIC) continue;
+            recordedDiscoverTopics.push(logs[i].topics.length > 1 ? logs[i].topics[1] : bytes32(0));
+        }
+    }
+
+    /// @dev §11.3 ghost: an applied REPLACE or ADD block installed `slotHash`.
+    function _expectDiscover(bytes32 slotHash) internal {
+        survivingReplaceAndAdd++;
+        expectedDiscoverTopics.push(slotHash);
     }
 
     /// @dev publishKey of spec §5.4: (1 << 48) | (updateNonce(st) << 32) | pqEpoch.
@@ -924,9 +980,7 @@ contract ConfigHandler is CurveFixture {
             _raise(f, RANK_SPEND_SIGNATURE, errBadAuth());
         } else if (fault == SPEND_FAULT_FOREIGN_SIGNER || fault == SPEND_FAULT_SWAPPED_SIGNATURES) {
             // Step 9: sig1 by a key that is in no slot (V-01); also the swap fault when the two kinds differ.
-            op.sig1 = CurveSigner.sign(
-                op.opening.kind1, _freshSecret(), a.addr, openingVote(a.addr, op.digest, op.opening, 1)
-            );
+            op.sig1 = CurveSigner.signOpeningVote(_freshSecret(), a.addr, CurveOps.spendVote(a.addr, op), op.opening, 1);
             _raise(f, RANK_SPEND_SIGNATURE, errBadAuth());
         } else {
             _applySpendCallFault(a, op, fault, seed, f);
@@ -985,12 +1039,15 @@ contract ConfigHandler is CurveFixture {
             e.hasLog = true;
             e.topic0 = KeyChanged.selector;
             e.logData = abi.encode(op.updateNonce, op.u.op, op.u.index, op.subject, op.u.newSalt);
+            e.emitsDiscover = op.u.op == GlauxEncoder.REPLACE || op.u.op == GlauxEncoder.ADD;
+            e.discoverSlotHash = op.subject;
         }
         _execute(data, value, e);
         if (!e.ok) {
             changesRejected++;
             return;
         }
+        if (e.emitsDiscover) _expectDiscover(GlauxRef.slotHash(op.u.newKind, op.u.newKey));
         _commit(op.next);
         changesApplied++;
     }
@@ -1036,8 +1093,7 @@ contract ConfigHandler is CurveFixture {
             _raise(f, RANK_CONFIG_ZERO_KEY, errBadConfig());
         } else if (fault == CONFIG_FAULT_FOREIGN_SIGNER) {
             // Step 11: sig1 by a key that is in no slot.
-            u.sig1 =
-                CurveSigner.sign(u.opening.kind1, _freshSecret(), a.addr, openingVote(a.addr, op.digest, u.opening, 1));
+            u.sig1 = CurveSigner.signOpeningVote(_freshSecret(), a.addr, CurveOps.configVote(a.addr, op), u.opening, 1);
             _raise(f, RANK_CONFIG_SIGNATURE, errBadAuth());
         } else if (fault == CONFIG_FAULT_STALE_UPDATE_NONCE) {
             // Step 11: signed for the current updateNonce (replay, S-01) or for current + 2 (skip, S-02).
@@ -1054,7 +1110,7 @@ contract ConfigHandler is CurveFixture {
             _raise(f, RANK_CONFIG_SIGNATURE, errBadAuth());
         } else if (fault == CONFIG_FAULT_FOREIGN_POSSESSION) {
             // Step 12: the possession signature is by another key of the same kind (V-15).
-            u.newSig = CurveSigner.sign(u.newKind, _freshSecret(), a.addr, op.digest);
+            u.newSig = CurveOps.signCandidate(a.addr, op, u.newKind, _freshSecret());
             _raise(f, RANK_CONFIG_POSSESSION, errBadAuth());
         }
     }
@@ -1195,9 +1251,7 @@ contract ConfigHandler is CurveFixture {
             _reserveDuplicateFault(a, op);
         } else if (fault == RESERVE_FAULT_FOREIGN_SIGNER) {
             // Step 11: sig1 by a key that is in no slot.
-            op.u.sig1 = CurveSigner.sign(
-                op.u.opening.kind1, _freshSecret(), a.addr, openingVote(a.addr, op.digest, op.u.opening, 1)
-            );
+            op.u.sig1 = CurveSigner.signOpeningVote(_freshSecret(), a.addr, _reserveVote(a.addr, op), op.u.opening, 1);
             _raise(f, RANK_CONFIG_SIGNATURE, errBadAuth());
         } else if (fault == RESERVE_FAULT_OTHER_ACCOUNT) {
             // Step 11: signatures and proofs over the digests of another account (V-04, another account).
@@ -1213,6 +1267,14 @@ contract ConfigHandler is CurveFixture {
             return _reserveProofFault(op, fault, seed, f);
         }
         return ReserveOps.encode(op);
+    }
+
+    /// @dev The INIT_RESERVE vote that `ReserveOps.sign` signs for `op` on `account`: the CONFIG digest with subject
+    /// newRoot for kinds 1-3, and the readable reserve body (old root, new epoch, W, newSalt) for kind 4.
+    function _reserveVote(address account, ReserveOp memory op) internal pure returns (VoteOp memory) {
+        return reserveVoteOp(
+            account, op.updateNonce, op.u.index, op.newRoot, op.u.newSalt, op.oldRoot, op.newEpoch, op.newKeyIds
+        );
     }
 
     /// @dev Step 8e (`changed`): W replaces the first non-zero position of V with a fresh key id. For a zero V, and
@@ -1344,6 +1406,10 @@ contract ConfigHandler is CurveFixture {
                 else if (keccak256(op.u.opening.key0) == keccak256(op.u.opening.key1)) _planFail(p, errBadAuth());
             }
             _planLog(p, KeyChanged.selector, abi.encode(op.updateNonce, op.u.op, op.u.index, op.subject, op.u.newSalt));
+            if (opc == GlauxEncoder.REPLACE || opc == GlauxEncoder.ADD) {
+                _planDiscoverLog(p, op.subject);
+                p.installed[p.replaceAdds++] = GlauxRef.slotHash(op.u.newKind, op.u.newKey);
+            }
             p.end = op.next;
             enc = GlauxEncoder.updateBlock(op.u);
         }
@@ -1358,7 +1424,16 @@ contract ConfigHandler is CurveFixture {
 
     function _planLog(UpdatePlan memory p, bytes32 topic, bytes memory data) internal pure {
         p.topics[p.logCount] = topic;
+        p.topicCount[p.logCount] = 1;
         p.logData[p.logCount] = data;
+        p.logCount++;
+    }
+
+    function _planDiscoverLog(UpdatePlan memory p, bytes32 slotHash) internal pure {
+        p.topics[p.logCount] = DISCOVER_LOG_TOPIC;
+        p.topic1[p.logCount] = slotHash;
+        p.topicCount[p.logCount] = 2;
+        p.logData[p.logCount] = "";
         p.logCount++;
     }
 
@@ -1402,6 +1477,9 @@ contract ConfigHandler is CurveFixture {
         if (!e.ok) {
             updateSpendsRejected++;
             return;
+        }
+        for (uint256 i = 0; i < p.replaceAdds; i++) {
+            _expectDiscover(p.installed[i]);
         }
         _commit(p.end);
         pqEpoch = p.end.pqEpoch;
@@ -1461,10 +1539,14 @@ contract ConfigHandler is CurveFixture {
     /// order, then Executed(d) of the spend (anonymous LOG1, empty data).
     function _checkUpdateSpendLogs(UpdatePlan memory p) internal {
         Vm.Log[] memory logs = _accountLogs(glauxAccount);
+        _noteDiscovers(logs);
         assertEq(logs.length, p.logCount, "updateAndSpend: account log count");
         for (uint256 i = 0; i < p.logCount; i++) {
-            assertEq(logs[i].topics.length, 1, "updateAndSpend: account log topic count");
+            assertEq(logs[i].topics.length, p.topicCount[i], "updateAndSpend: account log topic count");
             assertEq(logs[i].topics[0], p.topics[i], "updateAndSpend: account log topic");
+            if (p.topicCount[i] == 2) {
+                assertEq(logs[i].topics[1], p.topic1[i], "updateAndSpend: Discover slotHash");
+            }
             assertEq(logs[i].data, p.logData[i], "updateAndSpend: account log data");
         }
     }
@@ -1597,6 +1679,7 @@ contract ConfigHandler is CurveFixture {
     function _checkLogs(Expected memory e) internal {
         if (!e.ok) return;
         Vm.Log[] memory logs = _accountLogs(glauxAccount);
+        _noteDiscovers(logs);
         if (!e.hasLog) {
             assertEq(logs.length, 0, "the account emitted a log on a path that emits none");
             return;
@@ -1609,11 +1692,17 @@ contract ConfigHandler is CurveFixture {
             assertEq(logs[0].data, e.pqChangedData, "PqChanged: data");
             k = 1;
         } else {
-            assertEq(logs.length, 1, "account log count");
+            assertEq(logs.length, e.emitsDiscover ? 2 : 1, "account log count");
         }
         assertEq(logs[k].topics.length, 1, "account log topic count");
         assertEq(logs[k].topics[0], e.topic0, "account log topic");
         assertEq(logs[k].data, e.logData, "account log data");
+        if (e.emitsDiscover) {
+            assertEq(logs[k + 1].topics.length, 2, "Discover: topic count");
+            assertEq(logs[k + 1].topics[0], DISCOVER_LOG_TOPIC, "Discover: topic0");
+            assertEq(logs[k + 1].topics[1], e.discoverSlotHash, "Discover: slotHash");
+            assertEq(logs[k + 1].data.length, 0, "Discover: empty data");
+        }
     }
 
     /// @dev I-02: the nonce grows by one on an applied spend only, the updateNonce by one on an applied block only.

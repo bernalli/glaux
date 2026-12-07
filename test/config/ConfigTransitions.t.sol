@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity =0.8.28;
 
-import {openingVote} from "../lib/Vote.sol";
+import {VoteOp} from "../lib/Vote.sol";
 import {GasMargin} from "../lib/GasMargin.sol";
 import {CoreFrames} from "../lib/CoreFrames.sol";
 import {VmSafe} from "forge-std/Vm.sol";
@@ -998,16 +998,13 @@ contract ConfigTransitionsTest is CurveFixture {
     function _famOneKeyTwice(Case memory c) internal {
         EUpdate memory u = c.op.u;
         ESig memory sig1 = u.sig1;
+        VoteOp memory t = CurveOps.configVote(c.a.addr, c.op);
         // Steps 1-10 pass: each signature keeps the length of its revealed kind. Step 11: one key signed for both
         // slots, so slot i1 (then slot i0) has no valid signature.
-        u.sig1 = CurveSigner.sign(
-            u.opening.kind1, c.a.sks[u.opening.i0], c.a.addr, openingVote(c.a.addr, c.op.digest, u.opening, 1)
-        );
+        u.sig1 = CurveSigner.signOpeningVote(c.a.sks[u.opening.i0], c.a.addr, t, u.opening, 1);
         _reject(c.a.addr, _configCalldata(c.op), errBadAuth());
         u.sig1 = sig1;
-        u.sig0 = CurveSigner.sign(
-            u.opening.kind0, c.a.sks[u.opening.i1], c.a.addr, openingVote(c.a.addr, c.op.digest, u.opening, 0)
-        );
+        u.sig0 = CurveSigner.signOpeningVote(c.a.sks[u.opening.i1], c.a.addr, t, u.opening, 0);
         _reject(c.a.addr, _configCalldata(c.op), errBadAuth());
     }
 
@@ -1027,13 +1024,14 @@ contract ConfigTransitionsTest is CurveFixture {
         // ADD and REPLACE: the candidate's key. REMOVE: the key of the slot being removed, signing for another slot.
         uint256 sk = c.q.op == REMOVE ? c.a.sks[SLOT3] : c.op.newSk;
         ESig memory sig0 = u.sig0;
-        u.sig0 = CurveSigner.sign(u.opening.kind0, sk, c.a.addr, openingVote(c.a.addr, c.op.digest, u.opening, 0));
+        VoteOp memory t = CurveOps.configVote(c.a.addr, c.op);
+        u.sig0 = CurveSigner.signOpeningVote(sk, c.a.addr, t, u.opening, 0);
         // Steps 1-10 pass; step 11: the signature for slot i0 is not by the key of slot i0.
         _reject(c.a.addr, _configCalldata(c.op), errBadAuth());
         u.sig0 = sig0;
         // For REMOVE signed by slot 3 itself, the slot-3 signature in place of sig1 is the valid one.
         if (c.q.op == REMOVE && u.opening.i1 == SLOT3) return;
-        u.sig1 = CurveSigner.sign(u.opening.kind1, sk, c.a.addr, openingVote(c.a.addr, c.op.digest, u.opening, 1));
+        u.sig1 = CurveSigner.signOpeningVote(sk, c.a.addr, t, u.opening, 1);
         // Step 11: same cause for slot i1 (for REPLACE of slot 3 by its signer: the new key signs its own entry).
         _reject(c.a.addr, _configCalldata(c.op), errBadAuth());
     }
@@ -1142,8 +1140,7 @@ contract ConfigTransitionsTest is CurveFixture {
         ChangeRequest memory retire = _req(REPLACE, c.q.i0, i1, i1, c.a.kinds[i1], _tag("retire", c.a, i1));
         Acct memory b = _apply(c.a, _blockOf(c.a, retire), 0);
         ConfigOp memory op = _blockOf(b, c.q);
-        op.u.sig1 =
-            CurveSigner.sign(op.u.opening.kind1, c.a.sks[i1], b.addr, openingVote(b.addr, op.digest, op.u.opening, 1));
+        op.u.sig1 = CurveSigner.signOpeningVote(c.a.sks[i1], b.addr, CurveOps.configVote(b.addr, op), op.u.opening, 1);
         // Steps 1-10 pass on the current opening; step 11: slot i1 is signed by the key it held before the REPLACE.
         _reject(b.addr, _configCalldata(op), errBadAuth());
     }
@@ -1151,9 +1148,8 @@ contract ConfigTransitionsTest is CurveFixture {
     function _removedKeySigns(Case memory c) internal {
         Acct memory b = _apply(c.a, c.op, 0);
         ConfigOp memory op = _blockOf(b, _req(REPLACE, 1, 2, 0, b.kinds[0], _tag("removed", b, 0)));
-        op.u.sig1 = CurveSigner.sign(
-            op.u.opening.kind1, c.a.sks[SLOT3], b.addr, openingVote(b.addr, op.digest, op.u.opening, 1)
-        );
+        op.u.sig1 =
+            CurveSigner.signOpeningVote(c.a.sks[SLOT3], b.addr, CurveOps.configVote(b.addr, op), op.u.opening, 1);
         // Steps 1-10 pass on the three-slot opening; step 11: the removed fourth key signs for slot 2.
         _reject(b.addr, _configCalldata(op), errBadAuth());
     }
@@ -1173,7 +1169,7 @@ contract ConfigTransitionsTest is CurveFixture {
         EUpdate memory u = c.op.u;
         u.opening.kind1 = u.newKind;
         u.opening.key1 = u.newKey;
-        u.sig1 = CurveSigner.sign(u.newKind, c.op.newSk, c.a.addr, openingVote(c.a.addr, c.op.digest, u.opening, 1));
+        u.sig1 = CurveSigner.signOpeningVote(c.op.newSk, c.a.addr, CurveOps.configVote(c.a.addr, c.op), u.opening, 1);
         // Steps 1-2 pass; step 3: with the candidate in slot i1 the opening commits no configuration of the account.
         _reject(c.a.addr, _configCalldata(c.op), errBadConfig());
     }
@@ -1190,7 +1186,7 @@ contract ConfigTransitionsTest is CurveFixture {
     function _famPossessionByOther(Case memory c) internal {
         EUpdate memory u = c.op.u;
         ESig memory possession = u.newSig;
-        u.newSig = CurveSigner.sign(u.newKind, c.a.sks[u.opening.i0], c.a.addr, c.op.digest);
+        u.newSig = CurveOps.signCandidate(c.a.addr, c.op, u.newKind, c.a.sks[u.opening.i0]);
         // Steps 1-11 pass (both current signatures are valid); step 12: the possession signature is a current key's.
         _reject(c.a.addr, _configCalldata(c.op), errBadAuth());
         u.newSig = _zeroed(possession);
@@ -1270,15 +1266,14 @@ contract ConfigTransitionsTest is CurveFixture {
 
     function _rejectSlotThreeAlone(Acct memory b, uint8 j) internal {
         SpendOp memory s = _spendOp(b, j, SLOT3, _rejectedCalls());
-        s.sig0 = CurveSigner.sign(s.opening.kind0, b.sks[SLOT3], b.addr, openingVote(b.addr, s.digest, s.opening, 0));
+        s.sig0 = CurveSigner.signOpeningVote(b.sks[SLOT3], b.addr, CurveOps.spendVote(b.addr, s), s.opening, 0);
         // SPEND steps 1-8 pass; step 9: the signature for slot j is the fourth key's.
         _reject(b.addr, _spendCalldata(s), errBadAuth());
         s.sig0 = _zeroed(s.sig0);
         // SPEND step 9: slot j gives no signature, the fourth key signs alone.
         _reject(b.addr, _spendCalldata(s), errBadAuth());
         ConfigOp memory r = _blockOf(b, _req(REPLACE, j, SLOT3, j, b.kinds[j], _tag("alone", b, 2 + j)));
-        r.u.sig0 =
-            CurveSigner.sign(r.u.opening.kind0, b.sks[SLOT3], b.addr, openingVote(b.addr, r.digest, r.u.opening, 0));
+        r.u.sig0 = CurveSigner.signOpeningVote(b.sks[SLOT3], b.addr, CurveOps.configVote(b.addr, r), r.u.opening, 0);
         // CONFIG steps 1-10 pass; step 11: the fourth key signs for slot j too.
         _reject(b.addr, _configCalldata(r), errBadAuth());
     }
@@ -1442,9 +1437,16 @@ contract ConfigTransitionsTest is CurveFixture {
         _load(s, world);
         uint256 st = _state(a.addr);
         bytes32 root = _pqRootStored(a.addr);
-        VmSafe.Log[] memory events = new VmSafe.Log[](1);
+        bool emitsDiscover = op.u.op == GlauxEncoder.REPLACE || op.u.op == GlauxEncoder.ADD;
+        VmSafe.Log[] memory events = new VmSafe.Log[](emitsDiscover ? 2 : 1);
         bytes memory data = abi.encode(op.updateNonce, op.u.op, op.u.index, op.subject, op.u.newSalt);
         events[0] = _accountLog(a.addr, KeyChanged.selector, data);
+        if (emitsDiscover) {
+            bytes32[] memory dt = new bytes32[](2);
+            dt[0] = keccak256("Discover(bytes32)");
+            dt[1] = op.subject;
+            events[1] = VmSafe.Log(dt, "", a.addr);
+        }
         _journal(s, world, a.addr, _configCalldata(op), true, "", events);
         assertEq(_state(a.addr), CurveRef.stateAfterConfig(st, op.next.c), "S-08: state word after the change");
         assertEq(_pqRootStored(a.addr), root, "S-08: a curve change moved PQ_ROOT_SLOT");

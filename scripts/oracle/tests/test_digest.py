@@ -7,7 +7,7 @@ from eth_abi import encode
 from eth_utils import keccak
 
 from scripts.oracle.glaux_oracle import digest, encoding, webauthn
-from scripts.oracle.tests.support import ACCOUNT, TYPE_STRINGS, ZERO, authorize, client_json, domain, uint
+from scripts.oracle.tests.support import ACCOUNT, TYPE_STRINGS, ZERO, client_json, domain, typed, uint
 
 FAMILIES = [
     (
@@ -147,11 +147,13 @@ def test_digest_calls_hash_order_and_empty(count: int) -> None:
 
 
 @pytest.mark.parametrize("account", [bytes(20), ACCOUNT, bytes([255]) * 20])
-def test_digest_eip712_domain_and_authorize(account: bytes) -> None:
-    """The authorisation domain has name/version/account and no chain field."""
-    d = keccak(b"digest")
+def test_digest_eip712_domain_and_typed_digest(account: bytes) -> None:
+    """The kind-4 domain has name/version/account and no chain field; the struct hash follows it unwrapped."""
+    struct_hash = keccak(b"struct hash")
     assert digest.eip712_domain_separator(account) == domain(account)
-    assert digest.authorize_digest(account, d) == authorize(d, account)
+    assert digest.eip712_typed_digest(account, struct_hash) == typed(struct_hash, account)
+    assert digest.eip712_typed_digest(account, struct_hash) == keccak(b"\x19\x01" + domain(account) + struct_hash)
+    assert not hasattr(digest, "authorize_digest")
 
 
 @pytest.mark.parametrize("fields_len", [0, 1, 1965, 1966])

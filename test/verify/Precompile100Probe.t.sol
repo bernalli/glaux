@@ -14,9 +14,14 @@ import {console2} from "forge-std/console2.sol";
 /// (d) emptyEtch: the `etch` cheatcode with empty code on 0x100 is accepted.
 /// When native is absent (default profile) the etch must be accepted and executed, and the empty etch must leave
 /// 0x100 without code: the other tests in the verifier suite rely on this. When native is present the probe only records,
-/// with consistency checks. The file depends on nothing outside forge-std.
+/// with consistency checks. A last test asks the backend of the active profile the two vectors the verifier uses to
+/// tell a present backend: the known vector and the same vector with one digest bit flipped. The file depends on
+/// nothing outside forge-std, except that test, which reads the vendored software verifier artifact by name.
 contract Precompile100ProbeTest is Test {
     address internal constant P256_SLOT = address(0x100);
+
+    /// @dev The vendored software P-256 verifier, reached by artifact name only.
+    string internal constant SOFT_ARTIFACT_ID = "P256Verifier.sol:P256Verifier";
 
     // Known vector (interface constants PV_*): a valid P-256 signature.
     bytes32 internal constant PV_H = 0x547c05d9093cf1004d4426a5d03202cf500c22777a87f05c18ac247e38fc572e;
@@ -178,11 +183,54 @@ contract Precompile100ProbeTest is Test {
     }
 
     /// @notice Negative of (a): a known vector with one bit flipped in the digest is never answered with 32 bytes
-    /// equal to 1, under either profile. Detection of native presence depends on the valid vector only.
+    /// equal to 1, under either profile. The native detection of this file (`_nativePresent`) asks the valid vector
+    /// only; the two vectors the verifier asks a present backend are checked by the last test.
     function test_PP15_native_detection_rejectsFlippedVector() public view {
         bytes memory bad = abi.encodePacked(PV_H ^ bytes32(uint256(1)), PV_R, PV_S, PV_X, PV_Y);
         Answer memory a = _call(bad);
         assertFalse(_isOne(a), "PP15: 0x100 answered 1 to a corrupted vector");
+    }
+
+    /// @notice The two answers the verifier asks of a present backend, on the backend of the active profile: the
+    /// known vector is answered with exactly 32 bytes equal to 1, and the same vector with the lowest bit of its
+    /// digest flipped is not. With a native precompile the slot is used as it is. Without one, the vendored software
+    /// verifier runtime is etched at 0x100, which is how the other tests of the verifier suite simulate a present
+    /// backend.
+    /// @dev The software runtime is read from its artifact by name: the one dependency of this file besides
+    /// forge-std. A build that did not compile the vendored verifier fails here with its own message.
+    function test_PP15_presentBackend_acceptsVector_rejectsFlippedVector() public {
+        bool native = _nativePresent();
+        if (!native) {
+            bytes memory runtime;
+            try vm.getDeployedCode(SOFT_ARTIFACT_ID) returns (bytes memory code) {
+                runtime = code;
+            } catch {
+                revert("P256Verifier artifact missing: anchor not compiled (run a full forge build first)");
+            }
+            assertGt(runtime.length, 0, "PP15: the software verifier runtime is empty");
+            assertTrue(_tryEtch(runtime), "PP15: etch of 0x100 refused without a native precompile");
+            assertEq(keccak256(P256_SLOT.code), keccak256(runtime), "PP15: etched code differs from the runtime");
+        }
+        Answer memory good = _call(_pv());
+        Answer memory flipped = _call(abi.encodePacked(PV_H ^ bytes32(uint256(1)), PV_R, PV_S, PV_X, PV_Y));
+        console2.log(
+            string.concat(
+                "PP15-probes native=",
+                _bit(native),
+                " vector one=",
+                _bit(_isOne(good)),
+                " flipped success=",
+                _bit(flipped.success),
+                " len32=",
+                _bit(flipped.len == 32),
+                " one=",
+                _bit(_isOne(flipped))
+            )
+        );
+        assertTrue(_isOne(good), "PP15: a present backend must answer 1 to the known vector");
+        assertFalse(_isOne(flipped), "PP15: a present backend answered 1 to the flipped vector");
+        // Whatever its length, the answer to the flipped vector never starts with the word 1.
+        assertTrue(flipped.len < 32 || uint256(flipped.word) != 1, "PP15: the flipped vector answer starts with 1");
     }
 
     /// @notice (b)+(c) for any marker word: without a native precompile the etched runtime runs and returns the word,

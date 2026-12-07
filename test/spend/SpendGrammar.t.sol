@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 pragma solidity =0.8.28;
 
-import {openingVote} from "../lib/Vote.sol";
 import {ESig, ECall, GlauxEncoder, GlauxRef} from "../lib/GlauxEncoder.sol";
 import {CurveSigner} from "./CurveSigner.sol";
 import {
@@ -1467,7 +1466,7 @@ contract SpendGrammarTest is SpendGrammarBase {
             SpendOp memory op = _webOp(a, ws, CurveSigner.AD_LEN_MIN, cfLens[i]);
             ESig memory sig = ws.pos == 0 ? op.sig0 : op.sig1;
             assertEq(
-                GlauxRef.clientDataJSON(openingVote(a.addr, op.digest, op.opening, ws.pos), sig.fields).length,
+                GlauxRef.clientDataJSON(_seatMessage(a.addr, op, ws.pos), sig.fields).length,
                 cfLens[i] + CurveSigner.CLIENT_DATA_FIXED_LEN,
                 "fixture: clientDataJSON length"
             );
@@ -1541,10 +1540,14 @@ contract SpendGrammarTest is SpendGrammarBase {
     {
         op = _spendOp(a, ws.i0, ws.i1, CurveOps.noCalls());
         uint256 sk = a.sks[ws.pos == 0 ? ws.i0 : ws.i1];
-        ESig memory sig =
-            CurveSigner.webauthnSigSized(sk, openingVote(a.addr, op.digest, op.opening, ws.pos), adLen, cfLen);
+        ESig memory sig = CurveSigner.webauthnSigSized(sk, _seatMessage(a.addr, op, ws.pos), adLen, cfLen);
         if (ws.pos == 0) op.sig0 = sig;
         else op.sig1 = sig;
+    }
+
+    /// @dev The message that the seat at signature position `pos` of `op` signs for `account` under its kind.
+    function _seatMessage(address account, SpendOp memory op, uint256 pos) internal pure returns (bytes32) {
+        return CurveSigner.openingVoteMessage(account, spendVote(account, op), op.opening, pos);
     }
 
     // ========================================================================================================

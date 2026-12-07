@@ -752,7 +752,7 @@ contract UpgradedForwardTest is UpgradedKit {
         PackedUserOperation memory op;
         op.sender = b.acct;
         op.callData = GlauxEncoder.opExec4337(b.c, 0, cs);
-        op.signature = curveVotes(b, 0, 1, validUntil, userOpDigest(b.acct, userOpHash, validUntil));
+        op.signature = sigPrefix(b, 0, 1, validUntil, userOpVote(b.acct, userOpHash, validUntil));
         (bool ok, bytes memory ret) =
             _quietCall(b.acct, ENTRYPOINT, abi.encodeCall(IGlauxAccount.validateUserOp, (op, userOpHash, 0)));
         assertTrue(ok, "validateUserOp reverted");
@@ -761,7 +761,7 @@ contract UpgradedForwardTest is UpgradedKit {
 
     function _bitOffErc1271(BBirth memory b, uint40 validUntil) private {
         bytes32 hash = keccak256("glaux.test.upgraded.message");
-        bytes memory sig = curveVotes(b, 0, 2, validUntil, messageDigest(b.acct, block.chainid, hash, validUntil));
+        bytes memory sig = sigPrefix(b, 0, 2, validUntil, messageVote(b.acct, block.chainid, hash, validUntil));
         bytes memory data = abi.encodeCall(IGlauxAccount.isValidSignature, (hash, sig));
         for (uint256 i; i < 2; ++i) {
             vm.recordLogs();

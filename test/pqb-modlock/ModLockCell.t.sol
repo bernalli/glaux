@@ -5,7 +5,7 @@ pragma solidity =0.8.28;
 
 import {Vm} from "forge-std/Vm.sol";
 import {Delivery, HashOpen, PqbWire} from "../pq/PqbKit.sol";
-import {ModLockBase, LockTarget, ML_SENTINEL, sentinelPayload} from "./ModLockBase.sol";
+import {ModLockBase, LockTarget, ML_SENTINEL, ML_SILENT_OUT, sentinelPayload} from "./ModLockBase.sol";
 
 /// @notice The LOCK cell (spec §5.9, §5.10, §6.5): calldata without a known selector that reaches the account while
 /// a spend runs its Calls (LOCK set). At value zero the answer is exactly NoModule(), before any read of the module
@@ -291,46 +291,117 @@ contract ModLockCellTest is ModLockBase {
         }
     }
 
-    /// @notice L8, known selectors under LOCK. With a valid module, the views state(), module(), initHash(),
-    /// pqRoot() and isValidSignature called by the target under LOCK keep their own outcome: module(), initHash(),
-    /// pqRoot() and isValidSignature give the same bytes as with LOCK clear after the spend, and state() gives the
-    /// word that the spend holds during its Calls, (st + 1) | LOCK (spec §7.8), then st + 1. The module never runs.
+    /// @notice L8, known selectors under LOCK, with the probe module installed (it writes the sentinel slot on
+    /// every run). The views state(), module(), initHash() and pqRoot() called by the target under LOCK never reach
+    /// the module and keep their own outcome: module(), initHash() and pqRoot() give the same bytes as with LOCK
+    /// clear after the spend, and state() gives the word that the spend holds during its Calls, (st + 1) | LOCK
+    /// (spec §7.8), then st + 1. isValidSignature is the one of these selectors that the account forwards to the
+    /// admissible module after MIGRA, LOCK included (spec §6.5): reached by a STATICCALL, the forward enters the
+    /// probe module, whose write fails in the static frame, and the account reverts with empty data, under LOCK as
+    /// with LOCK clear. The sentinel slot is never written and LOCK is still set after the call.
     function test_FJ09L_L8_synthetic_knownViewsUnderLock_sameOutcomeAsWithLockClear() public {
         bytes[] memory s = migrated(V5_CALLS1);
         installProbe();
-        placeTarget();
-        configure(MODE_VIEWS, KIND_RAW, 0);
+        LockTarget t = placeTarget();
+        configure(MODE_VIEWS_STATIC, KIND_RAW, 0);
         uint256 st = stateWord();
         Delivery memory r = spendSucceeds(s[SPEND_STEP], "L8 views");
         Vm.Log[] memory clear = callTarget(0, 0);
-        for (uint256 i = 0; i < 5; i++) {
-            (bool f0, bool l0, bool ok0, bytes memory ret0) = _viewed(r.logs, i);
-            (bool f1, bool l1, bool ok1, bytes memory ret1) = _viewed(clear, i);
-            string memory label = string.concat("L8 view ", vm.toString(i));
-            assertTrue(f0 && l0, string.concat(label, ": not called under LOCK"));
-            assertTrue(f1 && !l1, string.concat(label, ": not called with LOCK clear"));
-            assertTrue(ok0 && ok1, string.concat(label, ": rejected"));
-            if (i == 0) {
-                assertEq(ret0, abi.encode((st + 1) | LOCK), "L8 view state(): word under LOCK");
-                assertEq(ret1, abi.encode(st + 1), "L8 view state(): word after the spend");
-            } else {
-                assertEq(ret0, ret1, string.concat(label, ": outcome changed under LOCK"));
-            }
-        }
+        _assertCoreViews(r.logs, clear, 0, st, "L8");
+        (ViewSeen memory v0, ViewSeen memory v1) = _viewPair(r.logs, clear, 0, 4, "L8 isValidSignature");
+        assertFalse(v0.ok, "L8 isValidSignature: a writing module ran in a STATICCALL under LOCK");
+        assertFalse(v1.ok, "L8 isValidSignature: a writing module ran in a STATICCALL with LOCK clear");
+        assertEq(v0.ret, EMPTY, "L8 isValidSignature: revert data under LOCK");
+        assertEq(v1.ret, EMPTY, "L8 isValidSignature: revert data with LOCK clear");
         assertEq(vm.load(acct, ML_SENTINEL), bytes32(0), "L8 views: the module ran");
+        // Positive control: the same calldata by CALL with LOCK clear reaches the probe module, which echoes it and
+        // counts its run. The STATICCALL above was therefore refused inside the module, not before it.
+        bytes memory message = t.viewCalls()[4];
+        (bool ok, bytes memory ret) = acct.call(message);
+        assertTrue(ok, "L8 control: isValidSignature by CALL rejected");
+        assertEq(ret, message, "L8 control: the module did not receive the calldata");
+        assertEq(uint256(vm.load(acct, ML_SENTINEL)), 1, "L8 control: one run of the module");
+        assertEq(stateWord(), st + 1, "L8 control: state word");
     }
 
-    function _viewed(Vm.Log[] memory logs, uint256 index)
-        internal
-        pure
-        returns (bool found, bool locked, bool ok, bytes memory ret)
-    {
+    /// @notice L8, isValidSignature under LOCK with a module that keeps the read-only rule: it answers one constant
+    /// word and never writes, logs or calls. After MIGRA the account forwards isValidSignature to the admissible
+    /// module also while a spend holds LOCK (spec §6.5): called by the target during the Calls of the spend, by
+    /// CALL (first call) and by STATICCALL (second call), it returns the word of the module, the same bytes as with
+    /// LOCK clear after the spend. The forward leaves no trace: LOCK is still set when it returns, the sentinel
+    /// slot stays zero, and the spend ends with st + 1, LOCK clear and its single log Executed(d). The four core
+    /// views around it keep their own outcome.
+    function test_FJ09L_L8_synthetic_isValidSignatureUnderLock_forwardedToNonWritingModule() public {
+        bytes[] memory s = migrated(V5_CALLS2);
+        installSilent();
+        placeTarget();
+        configureKey(0, MODE_VIEWS, KIND_RAW, 0);
+        configureKey(1, MODE_VIEWS_STATIC, KIND_RAW, 0);
+        uint256 st = stateWord();
+        Delivery memory r = spendSucceeds(s[SPEND_STEP], "L8 silent module");
+        for (uint8 key = 0; key < 2; key++) {
+            string memory label = key == 0 ? "L8 silent module, CALL" : "L8 silent module, STATICCALL";
+            Vm.Log[] memory clear = callTarget(key, 0);
+            _assertCoreViews(r.logs, clear, key, st, label);
+            (ViewSeen memory v0, ViewSeen memory v1) = _viewPair(r.logs, clear, key, 4, label);
+            assertTrue(v0.ok, string.concat(label, ": isValidSignature rejected under LOCK"));
+            assertTrue(v1.ok, string.concat(label, ": isValidSignature rejected with LOCK clear"));
+            assertEq(v0.ret, abi.encode(ML_SILENT_OUT), string.concat(label, ": the word of the module under LOCK"));
+            assertEq(v1.ret, v0.ret, string.concat(label, ": outcome changed under LOCK"));
+        }
+        assertEq(vm.load(acct, ML_SENTINEL), bytes32(0), "L8 silent module: sentinel slot written");
+        assertEq(stateWord(), st + 1, "L8 silent module: state word after the calls with LOCK clear");
+    }
+
+    struct ViewSeen {
+        bool found;
+        bool locked;
+        bool ok;
+        bytes ret;
+    }
+
+    /// @dev The Viewed event of call `index` of key `key` in `logs` (the last one if several).
+    function _viewed(Vm.Log[] memory logs, uint256 key, uint256 index) internal pure returns (ViewSeen memory v) {
         for (uint256 i = 0; i < logs.length; i++) {
             Vm.Log memory e = logs[i];
             if (e.emitter != TARGET || e.topics.length != 3 || e.topics[0] != VIEWED_TOPIC) continue;
-            if (uint256(e.topics[2]) != index) continue;
-            found = true;
-            (locked, ok, ret) = abi.decode(e.data, (bool, bool, bytes));
+            if (uint256(e.topics[1]) != key || uint256(e.topics[2]) != index) continue;
+            v.found = true;
+            (v.locked, v.ok, v.ret) = abi.decode(e.data, (bool, bool, bytes));
+        }
+    }
+
+    /// @dev Call `index` of key `key` as the target saw it under LOCK (`held`) and with LOCK clear (`clear`).
+    function _viewPair(Vm.Log[] memory held, Vm.Log[] memory clear, uint256 key, uint256 index, string memory label)
+        internal
+        pure
+        returns (ViewSeen memory v0, ViewSeen memory v1)
+    {
+        v0 = _viewed(held, key, index);
+        v1 = _viewed(clear, key, index);
+        assertTrue(v0.found && v0.locked, string.concat(label, ": not called under LOCK"));
+        assertTrue(v1.found && !v1.locked, string.concat(label, ": not called with LOCK clear"));
+    }
+
+    /// @dev The views that never reach a module: state(), module(), initHash(), pqRoot(), and state() once more
+    /// after the isValidSignature call (calls 0-3 and 5 of the target). All succeed; module(), initHash() and
+    /// pqRoot() give the same bytes under LOCK and with LOCK clear; both state() calls give (st + 1) | LOCK during
+    /// the Calls of the spend, so LOCK is still held after isValidSignature returned, and st + 1 after the spend.
+    function _assertCoreViews(Vm.Log[] memory held, Vm.Log[] memory clear, uint256 key, uint256 st, string memory tag)
+        internal
+        pure
+    {
+        for (uint256 i = 0; i < 6; i++) {
+            if (i == 4) continue;
+            string memory at = string.concat(tag, " view ", vm.toString(i));
+            (ViewSeen memory v0, ViewSeen memory v1) = _viewPair(held, clear, key, i, at);
+            assertTrue(v0.ok && v1.ok, string.concat(at, ": rejected"));
+            if (i == 0 || i == 5) {
+                assertEq(v0.ret, abi.encode((st + 1) | LOCK), string.concat(at, ": state() under LOCK"));
+                assertEq(v1.ret, abi.encode(st + 1), string.concat(at, ": state() after the spend"));
+            } else {
+                assertEq(v0.ret, v1.ret, string.concat(at, ": outcome changed under LOCK"));
+            }
         }
     }
 

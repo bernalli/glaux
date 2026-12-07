@@ -191,7 +191,8 @@ def test_aggregate_two_calls_roll_back_every_update_and_external_effect(change_c
         assert all(not write.reverted and write.slot == STATE_SLOT for write in result.writes)
         assert result.writes[-2].value == expected_state | LOCK
         assert result.writes[-1].value == expected_state
-        assert len(result.events) == change_count + 2
+        # Each replacement logs KeyChanged then Discover; the approval and the spend add one log each.
+        assert len(result.events) == 2 * change_count + 2
         expected = deepcopy(pre)
         expected.accounts[ORIGIN] = replace(expected.accounts[ORIGIN], nonce=expected.accounts[ORIGIN].nonce + 1)
         expected.accounts[cfg.address] = replace(
@@ -647,9 +648,11 @@ def test_S26_reconstruct_current_reserve_from_events_and_view_after_migration(
     unborn = make_world(cfg, anchored=False)
     birth = run(unborn, sel("initialize") + b.birth(cfg), to=cfg.address)
     _pq_exact(birth, unborn, cfg.address, b.anchored_state(cfg), cfg.pq_root, (STATE_SLOT, ROOT_SLOT))
-    assert len(birth.events) == 1
+    assert len(birth.events) == 1 + len(cfg.keys)
     initial = birth.events[0]
     assert initial.topics == (keccak(text="Configured(uint8,bytes32[4],uint32,bytes32[4],bytes32)"),)
+    discover = keccak(text="Discover(bytes32)")
+    assert [(log.topics, log.data) for log in birth.events[1:]] == [((discover, h), b"") for h in cfg.slot_hashes]
     n, hashes, epoch, ids, salt = decode(["uint8", "bytes32[4]", "uint32", "bytes32[4]", "bytes32"], initial.data)
     assert (n, hashes, epoch, ids, salt) == (3, cfg.slot_hashes + (ZERO,), 1, cfg.key_ids, cfg.salt)
     pre = birth.world

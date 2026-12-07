@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity =0.8.28;
 
-import {openingVote} from "../lib/Vote.sol";
+import {VoteOp} from "../lib/Vote.sol";
 import {Vm} from "forge-std/Vm.sol";
 import {ECall, ESig, EUpdate, GlauxEncoder, GlauxRef} from "../lib/GlauxEncoder.sol";
 import {CurveSigner} from "./CurveSigner.sol";
@@ -269,8 +269,8 @@ contract SpendSequencesTest is CurveTokenWorld {
         SpendOp memory op = _spendOp(b, i0, i1, _pay());
         // The replaced key signs the current digest in the format of the kind revealed in slot j. Steps 1-8 pass (the
         // opening is the current one, the keys differ); step 9 rejects the signature of slot j.
-        ESig memory stale = CurveSigner.sign(
-            b.kinds[j], replacedSk, b.addr, openingVote(b.addr, op.digest, op.opening, i0 == j ? 0 : 1)
+        ESig memory stale = CurveSigner.signVoteAt(
+            b.kinds[j], replacedSk, b.addr, CurveOps.spendVote(b.addr, op), op.opening, i0 == j ? 0 : 1
         );
         if (i0 == j) op.sig0 = stale;
         else op.sig1 = stale;
@@ -1016,9 +1016,10 @@ contract SpendSequencesTest is CurveTokenWorld {
 
     /// @notice Recomputes the digest of `op` for `account` and signs it with `sk0` / `sk1` under the opening kinds.
     function _signWith(address account, SpendOp memory op, uint256 sk0, uint256 sk1) internal pure {
-        op.digest = CurveRef.spendDigest(account, op.chainId, op.nonce, op.validUntil, GlauxRef.callsHash(op.calls));
-        op.sig0 = CurveSigner.sign(op.opening.kind0, sk0, account, openingVote(account, op.digest, op.opening, 0));
-        op.sig1 = CurveSigner.sign(op.opening.kind1, sk1, account, openingVote(account, op.digest, op.opening, 1));
+        VoteOp memory t = CurveOps.spendVote(account, op);
+        op.digest = t.digest;
+        op.sig0 = CurveSigner.signOpeningVote(sk0, account, t, op.opening, 0);
+        op.sig1 = CurveSigner.signOpeningVote(sk1, account, t, op.opening, 1);
     }
 
     function _spendEveryPair(Acct memory a) internal {
@@ -1181,12 +1182,8 @@ contract SpendWorldSequencesTest is SpendWorldBase {
         assertEq(x.op.updateNonce, 1, "S-03: X is not the first change");
         assertEq(y.op.updateNonce, 1, "S-03: Y is not the first change");
         assertTrue(x.op.next.c != y.op.next.c, "S-03: the two changes install one configuration");
-        _worldAccept(
-            f, WORLD_A, _configCalldata(x.op), _logs(_keyChangedLog(f.a.addr, x.op)), _configs(x.op.next.c), false
-        );
-        _worldAccept(
-            f, WORLD_B, _configCalldata(y.op), _logs(_keyChangedLog(f.a.addr, y.op)), _configs(y.op.next.c), false
-        );
+        _worldAccept(f, WORLD_A, _configCalldata(x.op), _configLogs(f.a.addr, x.op), _configs(x.op.next.c), false);
+        _worldAccept(f, WORLD_B, _configCalldata(y.op), _configLogs(f.a.addr, y.op), _configs(y.op.next.c), false);
         _worldReject(f, WORLD_A, _configCalldata(y.op), errBadConfig());
         _worldReject(f, WORLD_B, _configCalldata(x.op), errBadConfig());
 
@@ -1222,7 +1219,7 @@ contract SpendWorldSequencesTest is SpendWorldBase {
         SpendOp memory spB = _spendFor(z.next, 1, 2, 0, WORLD_B);
         _worldReject(f, WORLD_B, _updateAndSpend(_blocks(z), spB), errBadConfig());
         _worldReject(f, WORLD_B, _configCalldata(z), errBadConfig());
-        Vm.Log[] memory kc = _logs2(_keyChangedLog(f.a.addr, x), _keyChangedLog(f.a.addr, z));
+        Vm.Log[] memory kc = _concatLogs(_configLogs(f.a.addr, x), _configLogs(f.a.addr, z));
         _worldAccept(
             f,
             WORLD_B,
@@ -1245,7 +1242,7 @@ contract SpendWorldSequencesTest is SpendWorldBase {
         _bear(f, WORLD_A);
         _bear(f, WORLD_B);
         _applyXThenZ(f, x, z);
-        _worldAccept(f, WORLD_B, _configCalldata(y), _logs(_keyChangedLog(f.a.addr, y)), _configs(y.next.c), false);
+        _worldAccept(f, WORLD_B, _configCalldata(y), _configLogs(f.a.addr, y), _configs(y.next.c), false);
 
         SpendOp memory spB = _spendFor(z.next, 1, 2, 0, WORLD_B);
         _worldReject(f, WORLD_B, _updateAndSpend(_blocks(z), spB), errBadConfig());
@@ -1269,9 +1266,9 @@ contract SpendWorldSequencesTest is SpendWorldBase {
         assertEq(zB.next.c, z.next.c, "fixture: the twins install different configurations");
         _bear(f, WORLD_A);
         _bear(f, WORLD_B);
-        _worldAccept(f, WORLD_A, _configCalldata(x), _logs(_keyChangedLog(f.a.addr, x)), _configs(x.next.c), false);
-        _worldAccept(f, WORLD_B, _configCalldata(x), _logs(_keyChangedLog(f.a.addr, x)), _configs(x.next.c), false);
-        _worldAccept(f, WORLD_B, _configCalldata(w), _logs(_keyChangedLog(f.a.addr, w)), _configs(w.next.c), false);
+        _worldAccept(f, WORLD_A, _configCalldata(x), _configLogs(f.a.addr, x), _configs(x.next.c), false);
+        _worldAccept(f, WORLD_B, _configCalldata(x), _configLogs(f.a.addr, x), _configs(x.next.c), false);
+        _worldAccept(f, WORLD_B, _configCalldata(w), _configLogs(f.a.addr, w), _configs(w.next.c), false);
 
         SpendOp memory spA = _spendFor(z.next, 1, 2, 0, WORLD_A);
         SpendOp memory spB = _spendFor(z.next, 1, 2, 0, WORLD_B);
@@ -1282,7 +1279,7 @@ contract SpendWorldSequencesTest is SpendWorldBase {
             f,
             WORLD_A,
             _updateAndSpend(_blocks(z), spA),
-            _payLogs(_logs(_keyChangedLog(f.a.addr, z)), f.a.addr, spA.digest),
+            _payLogs(_configLogs(f.a.addr, z), f.a.addr, spA.digest),
             _configs(z.next.c),
             true
         );
@@ -1290,7 +1287,7 @@ contract SpendWorldSequencesTest is SpendWorldBase {
             f,
             WORLD_B,
             _updateAndSpend(_blocks(zB), spB),
-            _payLogs(_logs(_keyChangedLog(f.a.addr, zB)), f.a.addr, spB.digest),
+            _payLogs(_configLogs(f.a.addr, zB), f.a.addr, spB.digest),
             _configs(zB.next.c),
             true
         );
@@ -1305,13 +1302,13 @@ contract SpendWorldSequencesTest is SpendWorldBase {
 
     /// @dev World A: X as SEL_CONFIG, then Z inside an updateAndSpend with a spend on Z's configuration.
     function _applyXThenZ(Worlds memory f, ConfigOp memory x, ConfigOp memory z) internal {
-        _worldAccept(f, WORLD_A, _configCalldata(x), _logs(_keyChangedLog(f.a.addr, x)), _configs(x.next.c), false);
+        _worldAccept(f, WORLD_A, _configCalldata(x), _configLogs(f.a.addr, x), _configs(x.next.c), false);
         SpendOp memory spA = _spendFor(z.next, 1, 2, 0, WORLD_A);
         _worldAccept(
             f,
             WORLD_A,
             _updateAndSpend(_blocks(z), spA),
-            _payLogs(_logs(_keyChangedLog(f.a.addr, z)), f.a.addr, spA.digest),
+            _payLogs(_configLogs(f.a.addr, z), f.a.addr, spA.digest),
             _configs(z.next.c),
             true
         );
@@ -1359,14 +1356,11 @@ contract SpendWorldSequencesTest is SpendWorldBase {
         SpendOp memory spA = _spendFor(x.next, 1, 3, 0, WORLD_A);
         address nextAddr = CurveRef.accountAddress(x.next.c, IMPL);
         assertTrue(nextAddr != f.a.addr, "fixture: the next configuration has this address");
-        bytes32[2] memory ds = [
-            WorldBirth.birthDigest(f.a.addr, f.a.c, 3, x.subject),
-            WorldBirth.birthDigest(nextAddr, x.next.c, 3, x.subject)
-        ];
+        bytes32[2] memory cs = [f.a.c, x.next.c];
         address[2] memory domains = [f.a.addr, nextAddr];
         for (uint256 v = 0; v < 2; v++) {
             EUpdate memory u = _copyUpdate(x.u);
-            u.newSig = CurveSigner.sign(u.newKind, x.newSk, domains[v], ds[v]);
+            u.newSig = WorldBirth.signBirth(u.newKind, x.newSk, domains[v], cs[v], 3, x.subject);
             _worldReject(f, WORLD_A, _updateAndSpend(_one(u), spA), errBadAuth());
         }
         _acceptHonest(f, x, 1, 3);
@@ -1400,7 +1394,7 @@ contract SpendWorldSequencesTest is SpendWorldBase {
                 f,
                 world,
                 _updateAndSpend(_blocks(x), sp),
-                _payLogs(_logs(_keyChangedLog(f.a.addr, x)), f.a.addr, sp.digest),
+                _payLogs(_configLogs(f.a.addr, x), f.a.addr, sp.digest),
                 _configs(x.next.c),
                 true
             );
@@ -1422,8 +1416,7 @@ contract SpendWorldSequencesTest is SpendWorldBase {
     }
 
     function _proofOf(Worlds memory f, uint8 j) internal pure returns (ESig memory) {
-        bytes32 d = WorldBirth.birthDigest(f.a.addr, f.a.c, j, f.a.slotHashes[j]);
-        return CurveSigner.sign(f.a.kinds[j], f.a.sks[j], f.a.addr, d);
+        return WorldBirth.signBirth(f.a.kinds[j], f.a.sks[j], f.a.addr, f.a.c, j, f.a.slotHashes[j]);
     }
 
     function _proofElement(Worlds memory f, uint8 j, ESig memory s) internal pure returns (bytes memory) {

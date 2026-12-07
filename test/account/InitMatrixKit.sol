@@ -14,6 +14,9 @@ abstract contract InitMatrixKit is BirthKit {
     /// @dev topic0 of Configured(uint8 n, bytes32[4] slotHashes, uint32 pqEpoch, bytes32[4] keyIds, bytes32 salt)
     /// (spec, line 2413). No parameter is indexed.
     bytes32 internal constant CONFIGURED_TOPIC = keccak256("Configured(uint8,bytes32[4],uint32,bytes32[4],bytes32)");
+    /// @dev topic0 of Discover(bytes32 indexed slotHash) (EVENT-DISCOVERY-1, Option 4B): topic 1 is the slot hash and
+    /// the data is empty.
+    bytes32 internal constant DISCOVER_TOPIC = keccak256("Discover(bytes32)");
     /// @dev The value > 0 of every rejection.
     uint256 internal constant REJECT_VALUE = 1 ether;
     /// @dev PqSig = index(1) || pk(32) || sig(7,856) (spec §5.6, line 1258).
@@ -41,8 +44,7 @@ abstract contract InitMatrixKit is BirthKit {
         b.acct = cloneAddress(b.c);
         for (uint256 j = 0; j < b.n; j++) {
             if (b.keys[j].sk == 0) continue;
-            bytes32 d = birthDigest(b.c, uint8(j), b.h.slotHashes[j]);
-            b.proofs[j] = curveProof(b.keys[j], signCurve(b.keys[j], b.acct, d));
+            b.proofs[j] = curveProof(b.keys[j], signBirth(b.keys[j], b.c, uint8(j), b.h.slotHashes[j]));
         }
         b.segment = rebuildSegment(b);
     }
@@ -221,8 +223,8 @@ abstract contract InitMatrixKit is BirthKit {
 
     /// @notice initialize of b (created through Nick when absent) succeeds with value 0 and leaves exactly the state of
     /// step 8: STATE_SLOT = withCommitment(ANCHORED, c), PQ_ROOT_SLOT = the root of the opening, the module slots
-    /// zero, and one Configured event from the account with the opening's fields (spec §5.8, line 1425; line
-    /// 2413: for n = 3, slotHashes[3] = 0).
+    /// zero, one Configured event from the account with the opening's fields (spec §5.8, line 1425; line 2413: for
+    /// n = 3, slotHashes[3] = 0), then one Discover(slotHashes[j]) for each slot j < n (EVENT-DISCOVERY-1).
     function expectBorn(BBirth memory b, string memory label) internal {
         if (b.acct.code.length == 0) createClone(b.c);
         uint256 balance = b.acct.balance;
@@ -239,12 +241,24 @@ abstract contract InitMatrixKit is BirthKit {
     }
 
     function _assertConfigured(Vm.Log[] memory logs, BBirth memory b, string memory label) private pure {
-        assertEq(logs.length, 1, string.concat(label, ": exactly one log"));
+        assertEq(logs.length, 1 + uint256(b.n), string.concat(label, ": exactly 1 + n logs"));
         assertEq(logs[0].emitter, b.acct, string.concat(label, ": log emitter"));
         assertEq(logs[0].topics.length, 1, string.concat(label, ": Configured has no indexed field"));
         assertEq(logs[0].topics[0], CONFIGURED_TOPIC, string.concat(label, ": Configured topic"));
         bytes memory expected = abi.encode(b.n, b.h.slotHashes, b.h.pqEpoch, b.h.keyIds, b.h.salt);
         assertEq(logs[0].data, expected, string.concat(label, ": Configured data"));
+        for (uint256 j = 0; j < b.n; j++) {
+            _assertDiscover(logs[1 + j], b.acct, b.h.slotHashes[j], label);
+        }
+    }
+
+    /// @dev Discover(slotHash) from the account: two topics (signature hash, slot hash) and empty data.
+    function _assertDiscover(Vm.Log memory lg, address acct, bytes32 slotHash, string memory label) private pure {
+        assertEq(lg.emitter, acct, string.concat(label, ": Discover emitter"));
+        assertEq(lg.topics.length, 2, string.concat(label, ": Discover has one indexed field"));
+        assertEq(lg.topics[0], DISCOVER_TOPIC, string.concat(label, ": Discover topic"));
+        assertEq(lg.topics[1], slotHash, string.concat(label, ": Discover slot hash"));
+        assertEq(lg.data.length, 0, string.concat(label, ": Discover data"));
     }
 
     // ------------------------------------------------------------------------------------------------ labels

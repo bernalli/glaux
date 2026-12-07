@@ -171,7 +171,7 @@ interface ILibHarness {
         view
         returns (bytes32);
     function domainSeparator() external view returns (bytes32);
-    function eip712Digest(bytes32 d) external view returns (bytes32);
+    function eip712TypedDigest(bytes32 structHash) external view returns (bytes32);
 
     // State.
     function nonceOf(uint256 st) external pure returns (uint256);

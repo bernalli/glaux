@@ -3,7 +3,8 @@ pragma solidity =0.8.28;
 
 import {Vm} from "forge-std/Vm.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
-import {EPqSig, GlauxEncoder} from "../lib/GlauxEncoder.sol";
+import {ECall, EPqSig, GlauxEncoder, GlauxRef} from "../lib/GlauxEncoder.sol";
+import {VoteOp} from "../lib/Vote.sol";
 import {BBirth} from "../base/BirthKit.sol";
 import {IGlauxAccount} from "../base/IGlauxAccount.sol";
 import {PqaKit, PqCase} from "./PqaKit.sol";
@@ -203,7 +204,7 @@ contract PqaAtomicityTest is PqaKit {
         if (!ok) assertEq(ret, bytes(""), "birth from the published dossier rejected, revert data");
         assertTrue(ok, "birth from the published dossier rejected");
         assertEq(ret, abi.encode(acct), "factory return");
-        assertEq(vm.getRecordedLogs().length, 1, "one Configured");
+        assertEq(vm.getRecordedLogs().length, 1 + v.n, "Configured plus n Discover");
         assertEq(stateOf(acct), birthWord(c), "STATE_SLOT");
         assertEq(pqRootOf(acct), v.pqRoot, "PQ_ROOT_SLOT");
         assertEq(acct.balance, DEPOSIT, "earlier deposit intact");
@@ -222,7 +223,8 @@ contract PqaAtomicityTest is PqaKit {
 
     function _spendAndExecuteRefused(BBirth memory b) private {
         uint40 vu = uint40(block.timestamp + 1 days);
-        bytes memory spend = abi.encodePacked(SEL_SPEND, sigPrefix(b, 1, 2, vu, ANY_DIGEST), uint8(0));
+        VoteOp memory d = spendVote(b.acct, block.chainid, uint64(0), vu, GlauxRef.callsHash(new ECall[](0)));
+        bytes memory spend = abi.encodePacked(SEL_SPEND, sigPrefix(b, 1, 2, vu, d), uint8(0));
         expectRevertExactKeepsBalances(b.acct, 0, spend, errBadState());
         vm.prank(ENTRYPOINT);
         (bool ok, bytes memory ret) = b.acct.call(abi.encodePacked(SEL_EXEC4337, b.c, uint16(0), uint8(0)));
@@ -232,7 +234,7 @@ contract PqaAtomicityTest is PqaKit {
 
     function _messageRefused(BBirth memory b) private view {
         uint40 vu = uint40(block.timestamp + 1 days);
-        bytes memory sig = sigPrefix(b, 1, 2, vu, messageDigest(b.acct, block.chainid, ANY_DIGEST, vu));
+        bytes memory sig = sigPrefix(b, 1, 2, vu, messageVote(b.acct, block.chainid, ANY_DIGEST, vu));
         (bool ok, bytes memory ret) =
             b.acct.staticcall(abi.encodeCall(IGlauxAccount.isValidSignature, (ANY_DIGEST, sig)));
         assertTrue(ok, "isValidSignature reverted");
@@ -244,7 +246,7 @@ contract PqaAtomicityTest is PqaKit {
         PackedUserOperation memory op;
         op.sender = b.acct;
         op.callData = abi.encodePacked(SEL_EXEC4337, b.c, uint16(0), uint8(0));
-        op.signature = sigPrefix(b, 1, 2, vu, userOpDigest(b.acct, ANY_DIGEST, vu));
+        op.signature = sigPrefix(b, 1, 2, vu, userOpVote(b.acct, ANY_DIGEST, vu));
         vm.prank(ENTRYPOINT);
         (bool ok, bytes memory ret) =
             b.acct.call(abi.encodeCall(IGlauxAccount.validateUserOp, (op, ANY_DIGEST, 1 ether)));

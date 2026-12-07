@@ -3,6 +3,7 @@ pragma solidity =0.8.28;
 
 import {Vm} from "forge-std/Vm.sol";
 import {ECall, GlauxRef} from "../lib/GlauxEncoder.sol";
+import {VoteOp} from "../lib/Vote.sol";
 import {BBirth} from "../base/BirthKit.sol";
 import {PqaKit, PqCase, PqProof} from "./PqaKit.sol";
 
@@ -170,14 +171,14 @@ contract PqaBirthPositiveTest is PqaKit {
     function _spendAfterBirth(BBirth memory b, bytes32 root) private {
         uint40 until = uint40(block.timestamp + 1 days);
         bytes32 calls = GlauxRef.callsHash(new ECall[](0));
-        bytes32 d = wrapFor(b.acct, keccak256(abi.encode(SPEND_TYPEHASH, block.chainid, uint64(0), until, calls)));
-        bytes memory data = abi.encodePacked(SEL_SPEND, sigPrefix(b, 0, 1, until, d), uint8(0));
+        VoteOp memory v = spendVote(b.acct, block.chainid, uint64(0), until, calls);
+        bytes memory data = abi.encodePacked(SEL_SPEND, sigPrefix(b, 0, 1, until, v), uint8(0));
         vm.recordLogs();
         callOkValue(b.acct, 0, data);
         Vm.Log[] memory logs = vm.getRecordedLogs();
         assertEq(logs.length, 1, "one Executed");
         assertEq(logs[0].emitter, b.acct, "Executed emitter");
-        assertEq(logs[0].topics, _digestTopic(d), "Executed digest");
+        assertEq(logs[0].topics, _digestTopic(v.digest), "Executed digest");
         assertEq(logs[0].data.length, 0, "Executed data");
         assertEq(stateOf(b.acct), birthWord(b.c) + 1, "spend nonce");
         assertEq(pqRootOf(b.acct), root, "spend preserves the root");

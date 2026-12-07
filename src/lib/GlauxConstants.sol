@@ -56,7 +56,20 @@ bytes32 constant PQSPEND_TYPEHASH =
     keccak256("GlauxPqSpend(bytes32 pqRoot,uint256 chainId,uint64 nonce,uint40 validUntil,bytes32 callsHash)");
 bytes32 constant PQMODULE_TYPEHASH =
     keccak256("GlauxPqModule(bytes32 pqRoot,uint32 moduleEpoch,address module,bytes32 moduleCodeHash)");
-bytes32 constant AUTHORIZE_TYPEHASH = keccak256("GlauxAuthorize(bytes32 digest)");
+bytes32 constant CONFIG_VOTE_TYPEHASH = keccak256(
+    "GlauxConfigVote(uint16 updateNonce,uint8 op,uint8 index,bytes32 subject,bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)"
+);
+bytes32 constant RESERVE_CONFIG_VOTE_TYPEHASH = keccak256(
+    "GlauxReserveConfigVote(uint16 updateNonce,bytes32 oldPqRoot,uint32 newPqEpoch,bytes32[4] newKeyIds,bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)"
+);
+bytes32 constant SPEND_VOTE_TYPEHASH = keccak256(
+    "GlauxSpendVote(uint256 chainId,uint64 nonce,uint40 validUntil,bytes32 callsHash,uint8 voterIndex,bytes32 voterSlotHash)"
+);
+bytes32 constant USEROP_VOTE_TYPEHASH =
+    keccak256("GlauxUserOpVote(bytes32 userOpHash,uint40 validUntil,uint8 voterIndex,bytes32 voterSlotHash)");
+bytes32 constant MESSAGE_VOTE_TYPEHASH = keccak256(
+    "GlauxMessageVote(uint256 chainId,bytes32 hash,uint40 validUntil,uint8 voterIndex,bytes32 voterSlotHash)"
+);
 bytes32 constant BIRTH_TYPEHASH = keccak256("GlauxBirth(bytes32 config,uint8 index,bytes32 subject)");
 bytes32 constant BIRTHPQ_TYPEHASH = keccak256("GlauxBirthPq(bytes32 config,uint8 index,bytes32 subject)");
 bytes32 constant DOMAIN_TYPEHASH = keccak256("EIP712Domain(string name,string version,address verifyingContract)");
@@ -65,6 +78,8 @@ bytes32 constant DOMAIN_VERSION_HASH = keccak256("1");
 
 address constant NICK = 0x4e59b44847b379578588920cA78FbF26c0B4956C;
 address constant ENTRYPOINT = 0x0000000071727De22E5E9d8BAf0edAc6f37da032;
+// Runtime code hash of the vendored software P-256 verifier. Constructors compare it; no runtime carries it.
+bytes32 constant P256_SOFT_HASH = 0x861fcab33b8882c3e9d109fdeaf29d2c8b62a06079561b1c0b106c1ce04575f4;
 uint256 constant AD_LEN_MIN = 37;
 uint256 constant AD_LEN_MAX = 255;
 uint256 constant CF_LEN_MAX = 1966;
@@ -91,6 +106,8 @@ event PqChanged(uint32 pqEpoch, bytes32[4] keyIds);
 event Migrated(address module, bytes32 moduleCodeHash);
 event ModuleChanged(uint32 moduleEpoch, address module, bytes32 moduleCodeHash);
 event Configured(uint8 n, bytes32[4] slotHashes, uint32 pqEpoch, bytes32[4] keyIds, bytes32 salt);
+// Discovery index: one log per curve slot hash entering the configuration, at birth and on REPLACE or ADD.
+event Discover(bytes32 indexed slotHash);
 
 bytes32 constant PQRESERVEKEY_TYPEHASH =
     keccak256("GlauxPqReserveKey(bytes32 configDigest,bytes32 oldPqRoot,bytes32 newPqRoot,uint8 index,bytes32 keyId)");

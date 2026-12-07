@@ -318,7 +318,7 @@
     },
     {
       "path": "digest/digest-authorize.json",
-      "sha256": "0x2f7def5e79c565b74db135101e43d051c92f681ac09ca1b1ea867b527ccacb28",
+      "sha256": "0xb9770b444f7d965497ffdbdfd9463bbe54393afa6b3d4201aaefee1730d62baf",
       "seed": "0xa932c9b2a27b6434",
       "op": "digest.authorize",
       "count": "0x12"
@@ -423,14 +423,14 @@
     },
     {
       "path": "machine/machine-tx-1.json",
-      "sha256": "0xd4e2e4df8c2d34b3e004a3b883bf1321e053ed088d3f980fb431e91e4bec7bb5",
+      "sha256": "0x10f7fde1c6973bdd39abbcb75d8af856154b9ce3b978b20dcf34364302bc26a8",
       "seed": "0x8fd1e4b33e19dbe9",
       "op": "machine.tx",
       "count": "0x60"
     },
     {
       "path": "machine/machine-tx-10.json",
-      "sha256": "0xefb30bdae40c74c4fa629f25f70e7af23c01016706663884d8f952151a26027e",
+      "sha256": "0xd82edebbeca1ca04e85bb2b24591a0a2be179a12a7c9fee549e93d81f7d30a4c",
       "seed": "0x8fd1e4b33e19dbe9",
       "op": "machine.tx",
       "count": "0x1d"
@@ -444,24 +444,24 @@
     },
     {
       "path": "machine/machine-tx-2.json",
-      "sha256": "0xaefb0bf3a4d424f103e9c56a71410c2c29ade4de24002588c754f06f2c6676af",
+      "sha256": "0xb4fe5a7a2a08b94233c4f29e7d60ca7ac9b89360d5a79fbda5f34421224dc52c",
       "seed": "0x8fd1e4b33e19dbe9",
       "op": "machine.tx",
       "count": "0x3e"
     },
     {
       "path": "machine/machine-tx-3.json",
-      "sha256": "0x8689cfb8c9450b3cec0793532151eea9e95e21c03f38f34fc0c61bb1ab8d2a41",
+      "sha256": "0x60561ac99e371d35506e097edcc8f259177cf465ceec2924f583d3aab9272bb6",
       "seed": "0x8fd1e4b33e19dbe9",
       "op": "machine.tx",
-      "count": "0x57"
+      "count": "0x55"
     },
     {
       "path": "machine/machine-tx-4.json",
-      "sha256": "0x69332d7c11c3629b6244577d1158beee74e8e966a1b7b7d9e28422099e630680",
+      "sha256": "0xbad8f06e13c35479a5e58b08454a87d30f2b64277f256b8ac48d463f80064d86",
       "seed": "0x8fd1e4b33e19dbe9",
       "op": "machine.tx",
-      "count": "0x8"
+      "count": "0xa"
     },
     {
       "path": "machine/machine-tx-5.json",
@@ -500,7 +500,7 @@
     },
     {
       "path": "sig/sig-verify.json",
-      "sha256": "0xc58c555a6d3eabf8bfb33294ec6223565548a77367c1e1750189233510cec7ba",
+      "sha256": "0x9d1ab920cf077f7b3ff42dbe320bf7e94414d84e8b525d863136ab2743fed7b0",
       "seed": "0xfc74fc1d8c42c5ab",
       "op": "sig.verify",
       "count": "0x7d"

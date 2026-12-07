@@ -507,7 +507,7 @@ contract GlauxValidateTest is GlauxWrapperKit {
             VRun memory ctl =
                 _validate(b.acct, ENTRYPOINT, 0, _userOp(b.acct, cd, _uoSig(b, 1, 2, vu, hashes[i])), hashes[i], 0);
             assertEq(ctl.vd, _vd(vu), "control: the honest slots validate");
-            bytes memory sig = _forgedPrefix(b, forged, vu, userOpDigest(b.acct, hashes[i], vu));
+            bytes memory sig = _forgedPrefix(b, forged, vu, userOpVote(b.acct, hashes[i], vu));
             VRun memory r = _validate(b.acct, ENTRYPOINT, 0, _userOp(b.acct, cd, sig), hashes[i], 0);
             assertEq(r.vd, 1, "forged zero-digest signature accepted");
         }

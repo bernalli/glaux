@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity =0.8.28;
 
-import {openingVote} from "../lib/Vote.sol";
+import {VoteOp, configVoteBody, reserveVoteBody} from "../lib/Vote.sol";
 import {CoreFrames} from "../lib/CoreFrames.sol";
 import {Vm, VmSafe} from "forge-std/Vm.sol";
 import {ECall, ESig, EPqSig, EUpdate, GlauxEncoder} from "../lib/GlauxEncoder.sol";
@@ -267,6 +267,8 @@ abstract contract UpdateSpendBase is InitReserveFixture {
         bytes[] slhIn;
         bytes32[] dks;
         uint256[] proofAt;
+        // The voted operation of the block: `digest` and the readable kind 4 vote body.
+        VoteOp vote;
     }
 
     /// @dev A block request: op, signing slots, index, candidate kind and secret (0: a fresh secret), op 4 mask.
@@ -456,6 +458,7 @@ abstract contract UpdateSpendBase is InitReserveFixture {
         r.newSigRAt = l.newSig.rAt - 4;
         r.digest = cop.digest;
         r.u = cop.u;
+        r.vote = VoteOp(cop.digest, configVoteBody(cop.updateNonce, cop.u.op, cop.u.index, cop.subject, cop.u.newSalt));
     }
 
     function _recReserve(ReserveOp memory rop) internal pure returns (BlockRec memory r) {
@@ -484,6 +487,9 @@ abstract contract UpdateSpendBase is InitReserveFixture {
         r.digest = rop.digest;
         r.u = rop.u;
         (r.slhIn, r.dks) = _slhInputs(rop);
+        r.vote = VoteOp(
+            rop.digest, reserveVoteBody(rop.updateNonce, rop.oldRoot, rop.newEpoch, rop.newKeyIds, rop.u.newSalt)
+        );
     }
 
     /// @notice For each proof of `rop`: the input of verifyPure(pk, "", dk, sig) (spec 7.4, CONFIG 12b) and dk, the
@@ -655,8 +661,8 @@ abstract contract UpdateSpendBase is InitReserveFixture {
             d[2] = _updBundle(c, oldOpening);
         }
         SpendOp memory stale = _spendOn(e, 1, 3, _payCalls(), nonce);
-        stale.sig0 = CurveSigner.sign(
-            stale.opening.kind0, a.sks[1], a.addr, openingVote(a.addr, stale.digest, stale.opening, 0)
+        stale.sig0 = CurveSigner.signVoteAt(
+            stale.opening.kind0, a.sks[1], a.addr, CurveOps.spendVote(a.addr, stale), stale.opening, 0
         );
         d[3] = _updBundle(c, stale);
         d[4] = CurveOps.appendByte(good, 0);
@@ -725,11 +731,15 @@ abstract contract UpdateSpendBase is InitReserveFixture {
         assertEq(last, p.fin, "bundle: last state write is not the final state word");
     }
 
+    function _blockEmitsDiscover(BlockRec memory r) internal pure returns (bool) {
+        return !r.reserve && (r.op == GlauxEncoder.REPLACE || r.op == GlauxEncoder.ADD);
+    }
+
     function _assertBundleLogs(address acct, UpdChain memory c, bytes32 d) internal {
         Vm.Log[] memory got = _accountLogs(acct);
         uint256 expected = 1;
         for (uint256 b = 0; b < c.recs.length; b++) {
-            expected += c.recs[b].reserve ? 2 : 1;
+            expected += (c.recs[b].reserve || _blockEmitsDiscover(c.recs[b])) ? 2 : 1;
         }
         assertEq(got.length, expected, "bundle: account log count");
         uint256 p;
@@ -743,6 +753,13 @@ abstract contract UpdateSpendBase is InitReserveFixture {
             }
             _assertKeyChangedLog(got[p], r.un, r.op, r.index, r.subject, r.newSalt);
             p++;
+            if (_blockEmitsDiscover(r)) {
+                assertEq(got[p].topics.length, 2, "Discover: topic count");
+                assertEq(got[p].topics[0], keccak256("Discover(bytes32)"), "Discover: topic0");
+                assertEq(got[p].topics[1], r.subject, "Discover: slotHash");
+                assertEq(got[p].data.length, 0, "Discover: empty data");
+                p++;
+            }
         }
         _assertExecutedLog(got[p], d);
     }
@@ -920,13 +937,34 @@ abstract contract UpdateSpendBase is InitReserveFixture {
     }
 
     /// @notice The hash a signature of `kind` over `d` puts first in its verifier input (spec 5.2): d for kinds 1 and 3,
-    /// sha256(authenticatorData || sha256(clientDataJSON)) for kind 2, the EIP-712 authorize hash for kind 4.
+    /// sha256(authenticatorData || sha256(clientDataJSON)) for kind 2, and for kind 4, where `d` is the readable
+    /// EIP-712 structHash, keccak256(0x1901 || domainSeparator(acct) || d).
     function _sigHash(uint8 kind, bytes32 d, ESig memory s, address acct) internal pure returns (bytes32) {
         if (kind == CurveSigner.KIND_P256_WEBAUTHN) {
             return CurveSigner.webauthnMessage(d, s.authenticatorData, s.fields);
         }
-        if (kind == CurveSigner.KIND_SECP256K1_EIP712) return CurveSigner.authorizeDigest(acct, d);
+        if (kind == CurveSigner.KIND_SECP256K1_EIP712) return CurveSigner.typedDigest(acct, d);
         return d;
+    }
+
+    /// @notice The `d` of `_sigHash` for seat `pos` of spend `sp` on `acct`: vote_A(sp.digest, i, h) for kinds 1 to 3,
+    /// the readable vote struct hash for kind 4.
+    function _spendVoteMessage(address acct, SpendOp memory sp, uint256 pos) internal pure returns (bytes32) {
+        VoteOp memory v = CurveOps.spendVote(acct, sp);
+        v.digest = sp.digest;
+        return CurveSigner.openingVoteMessage(acct, v, sp.opening, pos);
+    }
+
+    /// @notice The `d` of `_sigHash` for seat `pos` (0 or 1) of block `r` on `acct`.
+    function _blockVoteMessage(address acct, BlockRec memory r, uint256 pos) internal pure returns (bytes32) {
+        return CurveSigner.openingVoteMessage(acct, r.vote, r.u.opening, pos);
+    }
+
+    /// @notice The `d` of `_sigHash` for the possession signature of block `r`: the CONFIG digest for kinds 1 to 3, the
+    /// CONFIG struct hash itself for kind 4.
+    function _possessionMessage(BlockRec memory r) internal pure returns (bytes32) {
+        if (r.u.newKind != CurveSigner.KIND_SECP256K1_EIP712) return r.digest;
+        return CurveRef.configStructHash(r.un, r.op, r.index, r.subject, r.newSalt);
     }
 
     /// @notice The exact verifier input of a curve signature: h || r || s || x || y for P-256 (0x100 and P256_SOFT),
@@ -1418,7 +1456,7 @@ abstract contract UpdateSpendBase is InitReserveFixture {
         SigRef memory g = i == 0
             ? SigRef(sp.opening.kind0, sp.opening.key0, sp.digest, sp.sig0, o.r0, false, F_I)
             : SigRef(sp.opening.kind1, sp.opening.key1, sp.digest, sp.sig1, o.r1, true, F_I);
-        g.d = openingVote(at.acct, sp.digest, sp.opening, i);
+        g.d = _spendVoteMessage(at.acct, sp, i);
         _sigStep(l, t, g, data, at.acct, defect);
     }
 
@@ -1449,9 +1487,9 @@ abstract contract UpdateSpendBase is InitReserveFixture {
             g = SigRef(u.opening.kind1, u.opening.key1, r.digest, u.sig1, o + r.sig1RAt, true, pairFrom);
         } else {
             require(u.op == OP_REPLACE || u.op == OP_ADD, "oracle: no possession step in this block");
-            g = SigRef(u.newKind, u.newKey, r.digest, u.newSig, o + r.newSigRAt, true, F_C);
+            g = SigRef(u.newKind, u.newKey, _possessionMessage(r), u.newSig, o + r.newSigRAt, true, F_C);
         }
-        if (i < 2) g.d = openingVote(at.acct, r.digest, u.opening, i);
+        if (i < 2) g.d = _blockVoteMessage(at.acct, r, i);
         _sigStep(l, t, g, data, at.acct, defect);
     }
 
@@ -1519,8 +1557,9 @@ abstract contract UpdateSpendBase is InitReserveFixture {
     }
 
     /// @dev Kinds 3, 4: (0x01, I). Kinds 1, 2 (spec 5.2): (0x100, I); if 0x100 does not answer I as valid, (0x100, PV);
-    /// if it does not answer PV as valid either, (P256_SOFT, I). The answers of 0x100 are asked by the test. Every call
-    /// of the group is made by the frame `from`.
+    /// if it answers PV as valid, (0x100, PV with the lowest bit of its hash flipped), and the group ends there unless
+    /// 0x100 answers that one as valid too; in every other case (P256_SOFT, I) ends the group. The answers of 0x100 are
+    /// asked by the test. Every call of the group is made by the frame `from`.
     function _verifierCalls(
         VList memory l,
         uint8 kind,
@@ -1539,7 +1578,14 @@ abstract contract UpdateSpendBase is InitReserveFixture {
         if (_p256AnswersValid(input)) return;
         bytes memory pv = abi.encodePacked(UPD_PV_H, UPD_PV_R, UPD_PV_S, UPD_PV_X, UPD_PV_Y);
         _vpush(l, address(0x100), pv, from);
-        if (_p256AnswersValid(pv)) return;
+        if (_p256AnswersValid(pv)) {
+            // A backend that accepts the known vector is asked the same vector over another hash, and decides only
+            // if it refuses that one.
+            bytes memory pvNeg =
+                abi.encodePacked(UPD_PV_H ^ bytes32(uint256(1)), UPD_PV_R, UPD_PV_S, UPD_PV_X, UPD_PV_Y);
+            _vpush(l, address(0x100), pvNeg, from);
+            if (!_p256AnswersValid(pvNeg)) return;
+        }
         _vpush(l, P256_SOFT, input, from);
     }
 
@@ -2341,18 +2387,23 @@ contract UpdateSpendTwinKeysTest is UpdateSpendTwinBase {
     function _assertEarlierEvents(Vm.Log[] memory logs, address acct, UpdChain memory c, uint256 jb) internal pure {
         uint256 expected;
         for (uint256 b = 0; b < jb; b++) {
-            expected += c.recs[b].reserve ? 2 : 1;
+            expected += (c.recs[b].reserve || _blockEmitsDiscover(c.recs[b])) ? 2 : 1;
         }
         uint256 p;
         for (uint256 i = 0; i < logs.length; i++) {
             if (logs[i].emitter != acct) continue;
             assertLt(p, expected, "CO-08: an event of block j or later in the frame");
-            (uint256 b, bool pq) = _eventAt(c, p);
+            (uint256 b, uint8 kind) = _eventAt(c, p);
             BlockRec memory r = c.recs[b];
-            if (pq) {
+            if (kind == 1) {
                 assertEq(logs[i].topics.length, 1, "CO-08: PqChanged topic count");
                 assertEq(logs[i].topics[0], PqChanged.selector, "CO-08: PqChanged expected");
                 assertEq(logs[i].data, abi.encode(r.newEpoch, r.newKeyIds), "CO-08: PqChanged data");
+            } else if (kind == 2) {
+                assertEq(logs[i].topics.length, 2, "CO-08: Discover topic count");
+                assertEq(logs[i].topics[0], keccak256("Discover(bytes32)"), "CO-08: Discover expected");
+                assertEq(logs[i].topics[1], r.subject, "CO-08: Discover slotHash");
+                assertEq(logs[i].data.length, 0, "CO-08: Discover data");
             } else {
                 _assertKeyChangedLog(logs[i], r.un, r.op, r.index, r.subject, r.newSalt);
             }
@@ -2361,11 +2412,16 @@ contract UpdateSpendTwinKeysTest is UpdateSpendTwinBase {
         assertEq(p, expected, "CO-08: the earlier blocks did not run in the frame");
     }
 
-    /// @dev Event `p` (0-based) of the blocks of `c` in emission order: its block and whether it is a PqChanged.
-    function _eventAt(UpdChain memory c, uint256 p) internal pure returns (uint256 b, bool pq) {
+    /// @dev Event `p` (0-based) of the blocks of `c` in emission order: kind 0 = KeyChanged, 1 = PqChanged, 2 = Discover.
+    function _eventAt(UpdChain memory c, uint256 p) internal pure returns (uint256 b, uint8 kind) {
         for (b = 0; b < c.recs.length; b++) {
-            uint256 count = c.recs[b].reserve ? 2 : 1;
-            if (p < count) return (b, c.recs[b].reserve && p == 0);
+            bool disc = _blockEmitsDiscover(c.recs[b]);
+            uint256 count = (c.recs[b].reserve || disc) ? 2 : 1;
+            if (p < count) {
+                if (c.recs[b].reserve) return (b, p == 0 ? uint8(1) : uint8(0));
+                if (disc) return (b, p == 0 ? uint8(0) : uint8(2));
+                return (b, uint8(0));
+            }
             p -= count;
         }
         revert("fixture: no such event");

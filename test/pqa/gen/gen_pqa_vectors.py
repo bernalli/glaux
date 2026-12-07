@@ -75,7 +75,7 @@ NEGATIVE_BASE = "n3-mask0001"
 SECOND_BASE = "n4-mask0101"
 OTHER_CONFIG = "n3-mask0111"
 
-#: The 14 type strings of the signing domains, written from the specification.
+#: The 18 type strings of the signing domains, written from the specification.
 TYPE_STRINGS = {
     "SPEND": "GlauxSpend(uint256 chainId,uint64 nonce,uint40 validUntil,bytes32 callsHash)",
     "CALL": "GlauxCall(address to,uint256 value,uint32 minCallGas,bytes32 dataHash)",
@@ -86,7 +86,22 @@ TYPE_STRINGS = {
     "MIGRA": "GlauxMigra(bytes32 pqRoot,address module,bytes32 moduleCodeHash)",
     "PQSPEND": "GlauxPqSpend(bytes32 pqRoot,uint256 chainId,uint64 nonce,uint40 validUntil,bytes32 callsHash)",
     "PQMODULE": "GlauxPqModule(bytes32 pqRoot,uint32 moduleEpoch,address module,bytes32 moduleCodeHash)",
-    "AUTHORIZE": "GlauxAuthorize(bytes32 digest)",
+    "CONFIG_VOTE": (
+        "GlauxConfigVote(uint16 updateNonce,uint8 op,uint8 index,bytes32 subject,bytes32 newSalt,"
+        "uint8 voterIndex,bytes32 voterSlotHash)"
+    ),
+    "RESERVE_CONFIG_VOTE": (
+        "GlauxReserveConfigVote(uint16 updateNonce,bytes32 oldPqRoot,uint32 newPqEpoch,bytes32[4] newKeyIds,"
+        "bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)"
+    ),
+    "SPEND_VOTE": (
+        "GlauxSpendVote(uint256 chainId,uint64 nonce,uint40 validUntil,bytes32 callsHash,"
+        "uint8 voterIndex,bytes32 voterSlotHash)"
+    ),
+    "USEROP_VOTE": "GlauxUserOpVote(bytes32 userOpHash,uint40 validUntil,uint8 voterIndex,bytes32 voterSlotHash)",
+    "MESSAGE_VOTE": (
+        "GlauxMessageVote(uint256 chainId,bytes32 hash,uint40 validUntil,uint8 voterIndex,bytes32 voterSlotHash)"
+    ),
     "BIRTH": "GlauxBirth(bytes32 config,uint8 index,bytes32 subject)",
     "BIRTHPQ": "GlauxBirthPq(bytes32 config,uint8 index,bytes32 subject)",
     "PQCERTKEY": "GlauxPqCertKey(bytes32 oldPqRoot,bytes32 newPqRoot,uint8 index,bytes32 subject)",
@@ -599,15 +614,15 @@ def digest_parity(births: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def typehashes() -> dict[str, Any]:
-    """The 14 type strings with their Keccak values, cross-checked with the oracle constants."""
+    """The 18 type strings with their Keccak values, cross-checked with the oracle constants."""
     rows = []
     for name, text in TYPE_STRINGS.items():
         value = K(text.encode("ascii"))
         if getattr(consts, name + "_TYPEHASH") != value:
             raise RuntimeError(f"type string {name} differs from the oracle constant")
         rows.append({"name": name, "string": text, "typehash": hx(value)})
-    if len({row["typehash"] for row in rows}) != 14:
-        raise RuntimeError("the 14 typehashes are not distinct")
+    if len({row["typehash"] for row in rows}) != len(TYPE_STRINGS):
+        raise RuntimeError(f"the {len(TYPE_STRINGS)} typehashes are not distinct")
     return {"format": "glaux.pqa.typehashes/1", "count": len(rows), "typehashes": rows}
 
 

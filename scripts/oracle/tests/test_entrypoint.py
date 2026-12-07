@@ -643,7 +643,10 @@ def test_sender_creator_allows_any_caller(sender: bytes) -> None:
 
 
 def test_S16_migration_in_first_userop_rejects_prevalidated_second(pq_signer: ws.PqSigner) -> None:
-    """Migration keeps the first batch's effects while rejecting the second before any economic call."""
+    """Migration keeps the first batch's effects while rejecting the second before any economic call.
+
+    The migration installs no module: the second execution selects the module and reverts with NoModule.
+    """
     cfg = ws.pq_config(pq_signer)
     before = ws.make_world(cfg)
     migration_data = ws.pq_migra(cfg, pq_signer)
@@ -682,7 +685,7 @@ def test_S16_migration_in_first_userop_rejects_prevalidated_second(pq_signer: ws
         (ws.STATE_SLOT, ws.MODULE_SLOT, ws.MODULE_HASH_SLOT),
     )
     _assert_user_events(result, [first, second], [True, False])
-    assert result.user_ops[0].results[1].revert_reason == ws.error("BadState")
+    assert result.user_ops[0].results[1].revert_reason == ws.error("NoModule")
     expected = deepcopy(before)
     expected.accounts[ws.ORIGIN] = replace(expected.accounts[ws.ORIGIN], nonce=before.accounts[ws.ORIGIN].nonce + 1)
     expected.accounts[cfg.address] = replace(
@@ -711,7 +714,7 @@ def test_S16_migration_in_first_userop_rejects_prevalidated_second(pq_signer: ws
         (
             ws.EP,
             (REVERT_EVENT, _kat_hash(second), bytes(12) + cfg.address),
-            encode(["uint256", "bytes"], [1, ws.error("BadState")]),
+            encode(["uint256", "bytes"], [1, ws.error("NoModule")]),
             (),
         ),
         (
@@ -737,12 +740,94 @@ def test_S16_migration_in_first_userop_rejects_prevalidated_second(pq_signer: ws
     assert all(frame.status == "success" and frame.output == ws.word(2000 << 160) for _, frame in validations)
     failed_index, failed_frame = executions[1]
     assert failed_frame.input == second["callData"]
-    assert failed_frame.status == "revert" and failed_frame.output == ws.error("BadState")
+    assert failed_frame.status == "revert" and failed_frame.output == ws.error("NoModule")
     assert failed_index + 1 == len(result.frames) or result.frames[failed_index + 1].depth <= failed_frame.depth
     token_calls = [frame for frame in result.frames if frame.sender == cfg.address and frame.to == ws.TOKEN]
     recipient_calls = [frame for frame in result.frames if frame.sender == cfg.address and frame.to == ws.RECIPIENT]
     assert len(token_calls) == 1 and token_calls[0].input == approve_first
     assert len(recipient_calls) == 1 and recipient_calls[0].value == 3
+
+
+def test_S16_migration_installing_module_delegates_prevalidated_second(pq_signer: ws.PqSigner) -> None:
+    """With an admissible module installed by the migration, the second execution belongs to the module.
+
+    The core delegates the curve-validated execution and never reads its batch: none of its calls is issued.
+    """
+    cfg = ws.pq_config(pq_signer)
+    before = ws.make_world(cfg)
+    module_hash = before.accounts[ws.MODULE].code_hash
+    migration_data = ws.pq_migra(cfg, pq_signer, module=ws.MODULE, module_hash=module_hash)
+    approve_second = ws.abi_call("approve(address,uint256)", ["address", "uint256"], [ws.ROUTER, 99])
+    first = ws.user_op(
+        cfg,
+        call_data=ws.exec4337(
+            cfg,
+            calls=(
+                (cfg.address, 0, migration_data),
+                (ws.RECIPIENT, 3, b""),
+            ),
+        ),
+    )
+    second = ws.user_op(
+        cfg,
+        nonce=1,
+        call_data=ws.exec4337(
+            cfg,
+            calls=(
+                (ws.RECIPIENT, 7, b""),
+                (ws.TOKEN, 0, approve_second),
+            ),
+        ),
+    )
+    result = _bundle(before, [first, second])
+    assert result.status == "success" and result.returndata == b""
+    ws.assert_pq(
+        result,
+        before,
+        cfg.address,
+        ws.ANCHORED | ws.MODE_PQ,
+        cfg.pq_root,
+        (ws.STATE_SLOT, ws.MODULE_SLOT, ws.MODULE_HASH_SLOT),
+    )
+    _assert_user_events(result, [first, second], [True, True])
+    expected = deepcopy(before)
+    expected.accounts[ws.ORIGIN] = replace(expected.accounts[ws.ORIGIN], nonce=before.accounts[ws.ORIGIN].nonce + 1)
+    expected.accounts[cfg.address] = replace(
+        expected.accounts[cfg.address], balance=before.accounts[cfg.address].balance - 3
+    )
+    storage = expected.accounts[cfg.address].storage
+    storage[ws.STATE_SLOT] = ws.ANCHORED | ws.MODE_PQ
+    storage[ws.MODULE_SLOT] = int.from_bytes(ws.MODULE, "big") | (1 << 160)
+    storage[ws.MODULE_HASH_SLOT] = int.from_bytes(module_hash, "big")
+    expected.accounts[ws.RECIPIENT] = replace(
+        expected.accounts[ws.RECIPIENT], balance=before.accounts[ws.RECIPIENT].balance + 3
+    )
+    expected.accounts[ws.EP].fixture["nonces"][cfg.address][0] = 2
+    assert result.world == expected
+    migrated_topic = keccak(text="Migrated(address,bytes32)")
+    migrated = [log for log in result.events if log.address == cfg.address]
+    assert [(log.topics, log.data) for log in migrated] == [
+        ((migrated_topic,), encode(["address", "bytes32"], [ws.MODULE, module_hash]))
+    ]
+    assert not [log for log in result.events if log.topics[0] == REVERT_EVENT]
+    executions = [
+        frame
+        for frame in result.frames
+        if frame.kind == "CALL"
+        and frame.sender == ws.EP
+        and frame.to == cfg.address
+        and frame.input[:4] == ws.sel("execute4337WithCallGas")
+    ]
+    assert len(executions) == 2
+    assert executions[1].input == second["callData"]
+    assert executions[1].status == "success" and executions[1].output == second["callData"]
+    delegated = [frame for frame in result.frames if frame.kind == "DELEGATECALL"]
+    assert [(frame.code_address, frame.input, frame.output, frame.status) for frame in delegated] == [
+        (ws.MODULE, second["callData"], second["callData"], "success")
+    ]
+    recipient_calls = [frame for frame in result.frames if frame.sender == cfg.address and frame.to == ws.RECIPIENT]
+    assert len(recipient_calls) == 1 and recipient_calls[0].value == 3
+    assert not [frame for frame in result.frames if frame.sender == cfg.address and frame.to == ws.TOKEN]
 
 
 def _route(before: world.WorldState, target_data: bytes, mode: str = "bubble", caller: bytes = ws.CALLER) -> None:

@@ -510,7 +510,7 @@ def test_V04_message_wrong_digest_dimension(kind: int, mutation: str) -> None:
     until = 2001 if mutation == "deadline" else 2000
     message = keccak(b"another message") if mutation == "message" else MESSAGE
     d = ws.message_digest(account, chain, message, until)
-    _message(cfg, ws.wrapper(cfg, d, account=cfg.address))
+    _message(cfg, ws.wrapper(cfg, d, account=account))
 
 
 @pytest.mark.parametrize("kind", [1, 2, 3, 4])
@@ -656,7 +656,7 @@ def _first_signature_message(signature: bytes, cfg: ws.Config, d: bytes) -> byte
     """Reconstruct the first backend message independently for scalar boundary checks."""
     vote = ws.vote_digest(cfg.address, d, 0, cfg.slot_hashes[0])
     if cfg.keys[0].kind != 2:
-        return ws.authorize_digest(cfg.address, vote) if cfg.keys[0].kind == 4 else vote
+        return ws.readable_digest(cfg.address, vote) if cfg.keys[0].kind == 4 else vote
     position = 5 + len(cfg.curve_opening())
     ad_len = signature[position]
     ad = signature[position + 1 : position + 1 + ad_len]
@@ -797,19 +797,22 @@ def test_S11_actual_migration_disables_all_curve_paths(pq_signer: ws.PqSigner) -
     assert event.unmodelled_words == ()
     block, following = ws.update(cfg, update_nonce=10)
     calls = ((ws.RECIPIENT, 1, b""),)
+    # The native curve paths answer BadState. The ERC-4337 execution port selects the module after MIGRA, and
+    # this migration installed none: NoModule.
     paths = (
-        (ws.spend(cfg, nonce=7, calls=calls), ws.ORIGIN, 1, 0, (ws.STATE_SLOT,)),
-        (ws.sel("config") + block, ws.ORIGIN, 0, 1, (ws.STATE_SLOT,)),
+        (ws.spend(cfg, nonce=7, calls=calls), ws.ORIGIN, 1, 0, (ws.STATE_SLOT,), "BadState"),
+        (ws.sel("config") + block, ws.ORIGIN, 0, 1, (ws.STATE_SLOT,), "BadState"),
         (
             ws.update_spend((block,), ws.spend(following, account=cfg.address, nonce=7, calls=calls)),
             ws.ORIGIN,
             1,
             1,
             (ws.STATE_SLOT,),
+            "BadState",
         ),
-        (ws.exec4337(cfg, calls=calls, update_nonce=9), ws.EP, 0, 0, ()),
+        (ws.exec4337(cfg, calls=calls, update_nonce=9), ws.EP, 0, 0, (), "NoModule"),
     )
-    for data, sender, nonce_delta, update_delta, slots in paths:
+    for data, sender, nonce_delta, update_delta, slots, refusal in paths:
         control = ws.run(before, data, to=cfg.address, sender=sender)
         assert control.status == "success" and control.returndata == b""
         ws.assert_core(
@@ -817,7 +820,10 @@ def test_S11_actual_migration_disables_all_curve_paths(pq_signer: ws.PqSigner) -
         )
         assert all(log.unmodelled_words == () for log in control.events)
         rejected = ws.run(migration.world, data, to=cfg.address, sender=sender)
-        ws.assert_revert(rejected, migration.world, "BadState", sender=sender)
+        ws.assert_revert(rejected, migration.world, refusal, sender=sender)
+        assert not any(frame.sender == cfg.address for frame in rejected.frames)
+    foreign = ws.run(migration.world, ws.exec4337(cfg, calls=calls, update_nonce=9), to=cfg.address)
+    ws.assert_revert(foreign, migration.world, "BadState")
     op = ws.user_op(cfg, call_data=ws.exec4337(cfg, update_nonce=9))
     _validate(cfg, op, before=before, expected=2000 << 160)
     _validate(cfg, op, before=migration.world)
@@ -826,3 +832,133 @@ def test_S11_actual_migration_disables_all_curve_paths(pq_signer: ws.PqSigner) -
     _message(cfg, message_signature, before=migration.world)
     replay = ws.run(migration.world, migration_data, to=cfg.address)
     ws.assert_revert(replay, migration.world, "BadState")
+
+
+_PQ_READY = ws.ANCHORED | ws.MODE_PQ
+
+
+def _with_module(before: world.WorldState, account: bytes, state: int, **fixture: object) -> world.WorldState:
+    """Declare the module fixture as the admissible module of `account`, whose state word becomes `state`."""
+    after = deepcopy(before)
+    storage = after.accounts[account].storage
+    storage[ws.STATE_SLOT] = state
+    storage[ws.MODULE_SLOT] = int.from_bytes(ws.MODULE, "big") | (1 << 160)
+    storage[ws.MODULE_HASH_SLOT] = int.from_bytes(after.accounts[ws.MODULE].code_hash, "big")
+    after.accounts[ws.MODULE].fixture.update(fixture)
+    return after
+
+
+def _delegated(result: world.ActionResult) -> list[tuple[bytes, bytes, bytes]]:
+    return [(f.code_address, f.input, f.output) for f in result.frames if f.kind == "DELEGATECALL"]
+
+
+@pytest.mark.parametrize(
+    "state,sender,forwarded",
+    [
+        (_PQ_READY, ws.EP, True),
+        (_PQ_READY, ws.ORIGIN, False),
+        (_PQ_READY | ws.LOCK, ws.EP, False),
+        (ws.MODE_PQ, ws.EP, False),
+    ],
+)
+def test_VALIDATE_mode_pq_forwards_only_for_entrypoint_anchored_and_unlocked(
+    state: int, sender: bytes, forwarded: bool
+) -> None:
+    """After MIGRA the admissible module answers validateUserOp; every other closed case returns one, unpaid."""
+    cfg = ws.Config()
+    before = _with_module(ws.make_world(cfg), cfg.address, state)
+    data = ws.validate_call(ws.user_op(cfg), missing=7)
+    result = ws.run(before, data, to=cfg.address, sender=sender)
+    _unchanged(result, before, sender)
+    assert result.returndata == (data if forwarded else encode(["uint256"], [1]))
+    assert _delegated(result) == ([(ws.MODULE, data, data)] if forwarded else [])
+    # Neither a decodeValidation self-call nor a prefund payment: the core issues no frame of its own.
+    assert len(result.frames) == (2 if forwarded else 1)
+
+
+def test_VALIDATE_mode_pq_inadmissible_module_returns_one_without_prefund() -> None:
+    """A module whose code hash no longer matches is never run: the answer is one and nothing is paid."""
+    cfg = ws.Config()
+    before = _with_module(ws.make_world(cfg), cfg.address, _PQ_READY)
+    before.accounts[cfg.address].storage[ws.MODULE_HASH_SLOT] ^= 1
+    result = ws.run(before, ws.validate_call(ws.user_op(cfg), missing=7), to=cfg.address, sender=ws.EP)
+    _unchanged(result, before, ws.EP)
+    assert result.returndata == encode(["uint256"], [1])
+    assert len(result.frames) == 1
+
+
+@pytest.mark.parametrize("state,forwarded", [(_PQ_READY, True), (_PQ_READY | ws.LOCK, True), (ws.MODE_PQ, False)])
+def test_EIP1271_mode_pq_forwards_when_anchored_with_lock_included(state: int, forwarded: bool) -> None:
+    """After MIGRA isValidSignature reaches the admissible module, also under LOCK, never with value."""
+    cfg = ws.Config()
+    before = _with_module(ws.make_world(cfg), cfg.address, state)
+    data = ws.message_call(MESSAGE, ws.wrapper(cfg, _message_digest(cfg.address)))
+    result = ws.run(before, data, to=cfg.address)
+    _unchanged(result, before, ws.ORIGIN)
+    assert result.returndata == (data if forwarded else encode(["bytes4"], [FAIL]))
+    assert _delegated(result) == ([(ws.MODULE, data, data)] if forwarded else [])
+    # No decodeValidation self-call in MODE_PQ.
+    assert len(result.frames) == (2 if forwarded else 1)
+    valued = ws.run(before, data, to=cfg.address, value=1)
+    assert valued.status == "revert" and valued.returndata == b""
+    ws.assert_rollback(valued, before)
+    assert not _delegated(valued)
+
+
+def test_EIP1271_mode_pq_module_revert_bubbles_and_inadmissible_module_fails_closed() -> None:
+    """The raw module revert crosses the account; without an admissible module the answer is 0xffffffff."""
+    cfg = ws.Config()
+    data = ws.message_call(MESSAGE, b"")
+    reverting = _with_module(ws.make_world(cfg), cfg.address, _PQ_READY, behavior="revert", revert_data=b"refused")
+    result = ws.run(reverting, data, to=cfg.address)
+    assert result.status == "revert" and result.returndata == b"refused"
+    ws.assert_rollback(result, reverting)
+    stale = deepcopy(reverting)
+    stale.accounts[cfg.address].storage[ws.MODULE_HASH_SLOT] ^= 1
+    closed = ws.run(stale, data, to=cfg.address)
+    _unchanged(closed, stale, ws.ORIGIN)
+    assert closed.returndata == encode(["bytes4"], [FAIL])
+    assert len(closed.frames) == 1
+
+
+@pytest.mark.parametrize(
+    "state,sender,admissible,refusal",
+    [
+        (_PQ_READY, ws.EP, True, None),
+        (_PQ_READY, ws.EP, False, "NoModule"),
+        (_PQ_READY, ws.ORIGIN, True, "BadState"),
+        (_PQ_READY | ws.LOCK, ws.EP, True, "BadState"),
+        (_PQ_READY | ws.LOCK, ws.EP, False, "BadState"),
+        (ws.MODE_PQ, ws.EP, True, "BadState"),
+        (ws.MODE_PQ, ws.EP, False, "BadState"),
+    ],
+)
+def test_EXEC4337_mode_pq_guards_precede_module_selection(
+    state: int, sender: bytes, admissible: bool, refusal: str | None
+) -> None:
+    """Sender, ANCHORED and LOCK answer BadState before the module is examined; the core never runs the batch."""
+    cfg = ws.Config()
+    before = _with_module(ws.make_world(cfg), cfg.address, state)
+    if not admissible:
+        before.accounts[cfg.address].storage[ws.MODULE_HASH_SLOT] ^= 1
+    data = ws.exec4337(cfg, calls=((ws.RECIPIENT, 1, b""),))
+    result = ws.run(before, data, to=cfg.address, sender=sender)
+    if refusal is None:
+        _unchanged(result, before, sender)
+        assert result.returndata == data
+        assert _delegated(result) == [(ws.MODULE, data, data)]
+    else:
+        ws.assert_revert(result, before, refusal, sender=sender)
+        assert not _delegated(result)
+    assert not any(frame.to == ws.RECIPIENT for frame in result.frames)
+
+
+def test_EXEC4337_mode_pq_module_cannot_clear_mode_pq() -> None:
+    """A forwarded execution that returns with MODE_PQ cleared is BadState, and the write is rolled back."""
+    cfg = ws.Config()
+    before = _with_module(
+        ws.make_world(cfg), cfg.address, _PQ_READY, behavior="write", slot=ws.STATE_SLOT, value=ws.ANCHORED
+    )
+    result = ws.run(before, ws.exec4337(cfg), to=cfg.address, sender=ws.EP)
+    ws.assert_revert(result, before, "BadState", sender=ws.EP)
+    assert [code for code, _, _ in _delegated(result)] == [ws.MODULE]

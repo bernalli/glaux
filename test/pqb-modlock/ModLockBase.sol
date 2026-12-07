@@ -22,6 +22,8 @@ uint256 constant ML_LOCK = 1 << 57;
 bytes32 constant ML_SENTINEL = keccak256("modlock.sentinel");
 /// @dev A four-byte prefix that is none of the known selectors (checked by the tests).
 bytes4 constant ML_PROBE_SEL = bytes4(keccak256("modlock.probe"));
+/// @dev The word that the silent module returns: neither ERC-1271 answer of the core (0x1626ba7e, 0xffffffff).
+bytes32 constant ML_SILENT_OUT = keccak256("modlock.silent.out");
 
 /// @notice What the probe module does in one run, in this order: count the run in the sentinel slot and emit
 /// ModuleRan; call the child; spend with its own LOCK; call the account again with `nested`; change PQ_ROOT_SLOT;
@@ -148,6 +150,14 @@ contract LockProbeModule {
     }
 }
 
+/// @notice A module that answers every call with one constant word and does nothing else: no storage access, no
+/// log, no call, no value. Its run leaves no trace in the account and is admitted inside a STATICCALL.
+contract LockSilentModule {
+    fallback(bytes calldata) external returns (bytes memory) {
+        return abi.encode(ML_SILENT_OUT);
+    }
+}
+
 /// @notice A contract called by the probe module: it counts its calls in slot 0 and emits ChildRan(tag).
 contract LockChild {
     event ChildRan(uint256 indexed tag);
@@ -191,6 +201,11 @@ contract LockTarget {
     uint256 internal constant MODE_SEEDED = 7;
     uint256 internal constant MODE_HOOKS = 8;
     uint256 internal constant MODE_VIEWS = 9;
+    uint256 internal constant MODE_VIEWS_STATIC = 10;
+    /// @dev Gas given to the STATICCALL of isValidSignature in MODE_VIEWS_STATIC. A module that writes fails there
+    /// and consumes what it was given: the bound keeps that loss well inside the gas of one signed call (120,000),
+    /// and is several times what the account needs to select a module and enter it.
+    uint256 internal constant VIEW_STATIC_GAS = 40_000;
     /// @dev Recorded seed of the unrecognised selectors.
     bytes32 internal constant SEED = keccak256("modlock.seed.2026-11-30");
     uint256 internal constant MODULE_SLOT = uint256(keccak256("glaux.account.module")) - 1;
@@ -236,8 +251,8 @@ contract LockTarget {
             _hooks(key, locked, value);
             return;
         }
-        if (mode == MODE_VIEWS) {
-            _views(key, locked);
+        if (mode == MODE_VIEWS || mode == MODE_VIEWS_STATIC) {
+            _views(key, locked, mode == MODE_VIEWS_STATIC);
             return;
         }
         bytes memory payload = _payload(cfg);
@@ -398,22 +413,29 @@ contract LockTarget {
         emit Hooks(key, locked, h);
     }
 
-    /// @notice The known views and isValidSignature, each called at value 0: one Viewed event per call, in order.
-    function _views(uint256 key, bool locked) private {
-        bytes[5] memory calls = viewCalls();
-        for (uint256 i = 0; i < 5; i++) {
-            (bool ok, bytes memory ret) = ACCOUNT.call(calls[i]);
+    /// @notice The four known views, isValidSignature and state() once more, each at value 0: one Viewed event per
+    /// call, in order. With `bounded`, isValidSignature is reached by a STATICCALL of VIEW_STATIC_GAS instead of a
+    /// CALL: a module that writes fails inside it, and the calls after it still run.
+    function _views(uint256 key, bool locked, bool bounded) private {
+        bytes[6] memory calls = viewCalls();
+        for (uint256 i = 0; i < 6; i++) {
+            bool ok;
+            bytes memory ret;
+            if (bounded && i == 4) (ok, ret) = ACCOUNT.staticcall{gas: VIEW_STATIC_GAS}(calls[i]);
+            else (ok, ret) = ACCOUNT.call(calls[i]);
             emit Viewed(key, i, locked, ok, ret);
         }
     }
 
-    /// @notice state(), module(), initHash(), pqRoot() and isValidSignature(0, "") (spec §5.10).
-    function viewCalls() public pure returns (bytes[5] memory c) {
+    /// @notice state(), module(), initHash(), pqRoot(), isValidSignature(0, "") (spec §5.10) and state() again:
+    /// the last call reads the state word that the isValidSignature call left.
+    function viewCalls() public pure returns (bytes[6] memory c) {
         c[0] = abi.encodeWithSelector(bytes4(0xc19d93fb));
         c[1] = abi.encodeWithSelector(bytes4(keccak256("module()")));
         c[2] = abi.encodeWithSelector(bytes4(keccak256("initHash()")));
         c[3] = abi.encodeWithSelector(bytes4(0x229de4cf));
         c[4] = abi.encodeWithSelector(bytes4(0x1626ba7e), bytes32(0), bytes(""));
+        c[5] = c[0];
     }
 
     function hookCalls(address from, address account) public pure returns (bytes[7] memory c) {
@@ -467,6 +489,7 @@ abstract contract ModLockBase is PqbKit {
     uint256 internal constant MODE_SEEDED = 7;
     uint256 internal constant MODE_HOOKS = 8;
     uint256 internal constant MODE_VIEWS = 9;
+    uint256 internal constant MODE_VIEWS_STATIC = 10;
     uint256 internal constant KIND_RAW = 0;
     uint256 internal constant KIND_PROBE = 1;
 
@@ -575,6 +598,14 @@ abstract contract ModLockBase is PqbKit {
     /// signed MIGRA for that module would (spec §6.4). Synthetic: every caller declares it in its test name.
     function installProbe() internal {
         syntheticModule(address(probe), 1, address(probe).codehash);
+    }
+
+    /// @notice As installProbe, for a fresh silent module: it answers ML_SILENT_OUT and never writes, logs or calls.
+    /// Synthetic: every caller declares it in its test name.
+    function installSilent() internal returns (address module) {
+        module = address(new LockSilentModule());
+        vm.label(module, "silent module");
+        syntheticModule(module, 1, module.codehash);
     }
 
     /// @notice Places the re-entering target at the address that the signed Calls name.

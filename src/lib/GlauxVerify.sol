@@ -29,6 +29,9 @@ library GlauxVerify {
     /// @dev High `s` is accepted on purpose: no signature byte is an identifier, replay is closed by nonces. Scalars
     /// and coordinates are not checked here: both backends enforce them.
     /// A digest congruent to zero modulo n is rejected first: anyone can forge a signature over it from the key alone.
+    /// A signature that 0x100 accepts costs one call. Otherwise 0x100 is asked the known vector and, only if it
+    /// accepts it, the same vector over another digest: 0x100 is present, and its rejection final, when it accepts
+    /// the first and refuses the second. In every other case the software verifier decides.
     function p256(bytes32 h, bytes32 r, bytes32 s, bytes32 x, bytes32 y, address soft) internal view returns (bool ok) {
         if (h == 0 || uint256(h) == N_P256) return false;
         assembly ("memory-safe") {
@@ -49,6 +52,13 @@ library GlauxVerify {
                 mstore(add(p, 128), PV_Y)
                 success := staticcall(gas(), 0x100, p, 160, 0, 32)
                 let present := and(success, and(eq(returndatasize(), 32), eq(mload(0), 1)))
+                if present {
+                    // A backend that accepts the known vector must also refuse it over another digest: one that
+                    // answers 1 to both decides nothing. The other four words are still in place.
+                    mstore(p, xor(PV_H, 1))
+                    success := staticcall(gas(), 0x100, p, 160, 0, 32)
+                    if and(success, and(eq(returndatasize(), 32), eq(mload(0), 1))) { present := 0 }
+                }
                 if iszero(present) {
                     mstore(p, h)
                     mstore(add(p, 32), r)
@@ -137,6 +147,8 @@ library GlauxVerify {
         }
     }
 
+    /// @dev Kinds 1 to 3 sign `d` itself, a wrapped digest. Kind 4 signs a readable typed struct: the caller passes
+    /// its EIP-712 struct hash as `d`, never a wrapped digest, and the envelope of this account is applied here.
     function verify(
         uint8 kind,
         bytes calldata key,
@@ -168,13 +180,14 @@ library GlauxVerify {
                 signer := shr(96, mload(0))
             }
             if (signer == address(0) || authenticatorData.length != 0 || fields.length != 0) return false;
-            if (kind == KIND_SECP256K1_EIP712) d = GlauxDigest.eip712Digest(d);
+            if (kind == KIND_SECP256K1_EIP712) d = GlauxDigest.eip712TypedDigest(d);
             return secp256k1(d, r, s, signer);
         }
         return false;
     }
 
     /// @dev Same predicate as `verify`, with the EIP-712 domain of `account` instead of this contract (spec §5.1).
+    /// For kind 4, `d` is the struct hash here too.
     function verifyFor(
         address account,
         uint8 kind,
@@ -207,7 +220,7 @@ library GlauxVerify {
                 signer := shr(96, mload(0))
             }
             if (signer == address(0) || authenticatorData.length != 0 || fields.length != 0) return false;
-            if (kind == KIND_SECP256K1_EIP712) d = GlauxDigest.eip712DigestFor(account, d);
+            if (kind == KIND_SECP256K1_EIP712) d = GlauxDigest.eip712TypedDigestFor(account, d);
             return secp256k1(d, r, s, signer);
         }
         return false;

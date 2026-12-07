@@ -444,7 +444,7 @@ def test_reader_load_file_same_strict_contract(tmp_path: Path) -> None:
     assert (caught.value.reason, caught.value.pointer) == ("DUPLICATE_KEY", "/vectors/0/pre/offset")
 
 
-SEPARATELY_OWNED = frozenset({"solidity_out", "acvp", "slh-diff", "slh-gas", "birthpq", "migra", "pqb"})
+SEPARATELY_OWNED = frozenset({"solidity_out", "acvp", "slh-diff", "slh-gas", "birthpq", "migra", "migra-grid", "pqb"})
 
 
 def corpus_files(root: Path) -> dict[str, bytes]:
@@ -457,6 +457,9 @@ def corpus_files(root: Path) -> dict[str, bytes]:
     own manifest, SHA256SUMS and generator, and it is not listed in MANIFEST.json;
     `migra` holds the signatures of the MIGRA conformance tests, with their own
     generator and a hash pinned in the Solidity tests;
+    `migra-grid` holds the signatures of the 2^24 EIP-7825 gas-cap grid, with
+    their own generator (`test/migra/gen/gen_migra_cap_grid_vectors.py`) and
+    `MANIFEST.json`;
     `pqb` holds the manifest of the generated PQ account conformance vectors,
     with its own generator and Solidity pin.
     """
@@ -775,9 +778,8 @@ def pure_documents() -> dict[str, dict[str, Any]]:
             ],
         )
     )
-    auth = keccak(
-        b"\x19\1" + domain_hash + keccak(encode(["bytes32", "bytes32"], [keccak(text=TYPE_STRINGS["AUTHORIZE"]), ZERO]))
-    )
+    # The `digest` member is the hash of a readable struct: it follows the domain separator unwrapped.
+    auth = keccak(b"\x19\1" + domain_hash + ZERO)
     add(
         "digest.authorize",
         {"account": addr, "digest": word},

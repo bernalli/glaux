@@ -5,6 +5,7 @@ import {Vm, VmSafe} from "forge-std/Vm.sol";
 import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 import {BKey, BBirth} from "../base/BirthKit.sol";
+import {VoteOp, voteStructHash, reserveVoteOp} from "../lib/Vote.sol";
 import {GlauxEncoder, GlauxRef, ECall, ECert, EPqOpening, EPqSig} from "../lib/GlauxEncoder.sol";
 import {ReserveRef, BindingSlhVerifierDouble} from "../config/InitReserveFixture.sol";
 import {CurveMath, WCurve} from "./CurveMath.sol";
@@ -161,32 +162,38 @@ abstract contract EconomicPortsKit is GlauxWrapperKit {
         return base;
     }
 
-    /// @notice CurveSig of seat `i` of `b` on its vote for `base`, under the scheme selected by PER_SLOT_VOTE.
-    function castVote(BBirth memory b, uint8 i, bytes32 base) internal pure returns (bytes memory) {
-        return signCurve(b.keys[i], b.acct, voteMessage(b.acct, base, i, b.h.slotHashes[i]));
+    /// @notice CurveSig of seat `i` of `b` on its vote for `t`, under the scheme selected by PER_SLOT_VOTE.
+    function castVote(BBirth memory b, uint8 i, VoteOp memory t) internal pure returns (bytes memory) {
+        if (b.keys[i].kind == 4) {
+            return signCurve(b.keys[i], b.acct, voteStructHash(t, i, b.h.slotHashes[i]));
+        }
+        return signCurve(b.keys[i], b.acct, voteMessage(b.acct, t.digest, i, b.h.slotHashes[i]));
     }
 
     /// @notice CurveSig of seat `i` of `b` on its per-seat vote of spec §5.7, whatever the switch.
-    function castSlotVote(BBirth memory b, uint8 i, bytes32 base) internal pure returns (bytes memory) {
-        return signCurve(b.keys[i], b.acct, slotVote(b.acct, base, i, b.h.slotHashes[i]));
+    function castSlotVote(BBirth memory b, uint8 i, VoteOp memory t) internal pure returns (bytes memory) {
+        if (b.keys[i].kind == 4) {
+            return signCurve(b.keys[i], b.acct, voteStructHash(t, i, b.h.slotHashes[i]));
+        }
+        return signCurve(b.keys[i], b.acct, slotVote(b.acct, t.digest, i, b.h.slotHashes[i]));
     }
 
     /// @notice validUntil || CurveOpening(i0, i1) || vote(i0) || vote(i1), under the selected scheme.
-    function votedPrefix(BBirth memory b, uint8 i0, uint8 i1, uint40 vu, bytes32 base)
+    function votedPrefix(BBirth memory b, uint8 i0, uint8 i1, uint40 vu, VoteOp memory t)
         internal
         pure
         returns (bytes memory)
     {
-        return abi.encodePacked(vu, curveOpeningOf(b, i0, i1), castVote(b, i0, base), castVote(b, i1, base));
+        return abi.encodePacked(vu, curveOpeningOf(b, i0, i1), castVote(b, i0, t), castVote(b, i1, t));
     }
 
     /// @notice The same prefix with the per-seat votes of spec §5.7, whatever the switch.
-    function slotVotedPrefix(BBirth memory b, uint8 i0, uint8 i1, uint40 vu, bytes32 base)
+    function slotVotedPrefix(BBirth memory b, uint8 i0, uint8 i1, uint40 vu, VoteOp memory t)
         internal
         pure
         returns (bytes memory)
     {
-        return abi.encodePacked(vu, curveOpeningOf(b, i0, i1), castSlotVote(b, i0, base), castSlotVote(b, i1, base));
+        return abi.encodePacked(vu, curveOpeningOf(b, i0, i1), castSlotVote(b, i0, t), castSlotVote(b, i1, t));
     }
 
     /// @notice validUntil || CurveOpening(i0, i1) || s0 || s1 with the two CurveSigs given.
@@ -209,26 +216,26 @@ abstract contract EconomicPortsKit is GlauxWrapperKit {
         view
         returns (bytes memory)
     {
-        return votedPrefix(b, i0, i1, vu, msgBase(b.acct, hash, vu));
+        return votedPrefix(b, i0, i1, vu, messageVote(b.acct, block.chainid, hash, vu));
     }
 
     /// @notice The ordinary prefix of a userOp signature for `uoh`, under the selected vote scheme.
     function pUoSig(BBirth memory b, uint8 i0, uint8 i1, uint40 vu, bytes32 uoh) internal pure returns (bytes memory) {
-        return votedPrefix(b, i0, i1, vu, userOpDigest(b.acct, uoh, vu));
+        return votedPrefix(b, i0, i1, vu, userOpVote(b.acct, uoh, vu));
     }
 
     // ================================================================================== independent vote oracle
 
-    /// @notice The 32 bytes that the curve of `k.kind` verifies for the vote `v` (spec §5.2): the vote itself for
-    /// kinds 1 and 3, sha256(authenticatorData || sha256(clientDataJSON)) for kind 2, the EIP-712 authorize hash for
-    /// kind 4. `curveSig` is read for the WebAuthn envelope only.
+    /// @notice The 32 bytes that the curve of `k.kind` verifies for `v` (spec §5.2): the vote itself for kinds 1 and
+    /// 3, sha256(authenticatorData || sha256(clientDataJSON)) for kind 2, the EIP-712 typed digest of the struct hash
+    /// `v` for kind 4. `curveSig` is read for the WebAuthn envelope only.
     function effectiveMessage(BKey memory k, address acct, bytes32 v, bytes memory curveSig)
         internal
         pure
         returns (bytes32)
     {
         if (k.kind == 1 || k.kind == 3) return v;
-        if (k.kind == 4) return authorizeDigest(acct, v);
+        if (k.kind == 4) return typedDigest(acct, v);
         uint256 adLen = uint8(curveSig[0]);
         uint256 cfLen = (uint256(uint8(curveSig[1 + adLen])) << 8) | uint8(curveSig[2 + adLen]);
         bytes memory ad = pSlice(curveSig, 1, adLen);
@@ -251,15 +258,15 @@ abstract contract EconomicPortsKit is GlauxWrapperKit {
         return rec != address(0) && rec == address(bytes20(k.key));
     }
 
-    /// @notice The oracle of one vote: the per-seat vote of spec §5.7 from base, index and slot hash, the effective
+    /// @notice The oracle of one vote: the per-seat vote of spec §5.7 from `t`, index and slot hash, the effective
     /// message of the kind, and the isolated verdict of `curveSig` on it under the key of seat `i`.
-    function oracleAcceptsSlotVote(BBirth memory b, uint8 i, bytes32 base, bytes memory curveSig)
+    function oracleAcceptsSlotVote(BBirth memory b, uint8 i, VoteOp memory t, bytes memory curveSig)
         internal
         pure
         returns (bool)
     {
         bytes32 h = GlauxRef.slotHash(b.keys[i].kind, b.keys[i].key);
-        bytes32 v = slotVote(b.acct, base, i, h);
+        bytes32 v = b.keys[i].kind == 4 ? voteStructHash(t, i, h) : slotVote(b.acct, t.digest, i, h);
         return isolatedVerify(b.keys[i], effectiveMessage(b.keys[i], b.acct, v, curveSig), curveSig);
     }
 
@@ -409,10 +416,15 @@ abstract contract EconomicPortsKit is GlauxWrapperKit {
         k.post.h.salt = ch.newSalt;
         k.post.c = commitmentOf(k.post.h);
         k.digest = configBase(pre.acct, k.signedUpdateNonce, ch.op, ch.j, k.subject, ch.newSalt);
+        VoteOp memory t = ch.op == P_INIT_RESERVE
+            ? reserveVoteOp(
+                pre.acct, k.signedUpdateNonce, ch.j, k.subject, ch.newSalt, oldRoot, k.post.h.pqEpoch, ch.newKeyIds
+            )
+            : configVote(pre.acct, k.signedUpdateNonce, ch.op, ch.j, k.subject, ch.newSalt);
         bytes memory head = abi.encodePacked(
             curveOpeningOf(pre, ch.i0, ch.i1),
-            castVote(pre, ch.i0, k.digest),
-            castVote(pre, ch.i1, k.digest),
+            castVote(pre, ch.i0, t),
+            castVote(pre, ch.i1, t),
             ch.op,
             ch.j,
             oldRoot,
@@ -428,7 +440,9 @@ abstract contract EconomicPortsKit is GlauxWrapperKit {
         returns (bytes memory)
     {
         if (ch.op == P_REPLACE || ch.op == P_ADD) {
-            return abi.encodePacked(ch.cand.kind, ch.cand.key, signCurve(ch.cand, pre.acct, k.digest));
+            bytes32 structHash =
+                keccak256(abi.encode(CONFIG_TYPEHASH, k.signedUpdateNonce, ch.op, ch.j, k.subject, ch.newSalt));
+            return abi.encodePacked(ch.cand.kind, ch.cand.key, signStruct(ch.cand, pre.acct, structHash));
         }
         if (ch.op == P_REMOVE) return "";
         uint256 count;
@@ -474,8 +488,9 @@ abstract contract EconomicPortsKit is GlauxWrapperKit {
         view
         returns (bytes memory data, bytes32 base)
     {
-        base = spendBase(b.acct, nonce, vu, cs);
-        data = bytes.concat(SEL_SPEND, votedPrefix(b, i0, i1, vu, base), GlauxEncoder.calls(cs));
+        VoteOp memory t = spendVote(b.acct, block.chainid, nonce, vu, GlauxRef.callsHash(cs));
+        base = t.digest;
+        data = bytes.concat(SEL_SPEND, votedPrefix(b, i0, i1, vu, t), GlauxEncoder.calls(cs));
     }
 
     // ================================================================================================ migration
