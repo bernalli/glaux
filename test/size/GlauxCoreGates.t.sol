@@ -37,8 +37,8 @@ contract GlauxCoreGatesTest is CurveFixture {
     }
 
     /// @notice Every address a runtime can call without taking it from its input is an immutable. The account binds
-    /// the cold runtime, the checks contract, the curve backend and its creation hash; the cold runtime binds the checks contract, the
-    /// curve backend and itself. Neither binds the SLH verifier.
+    /// the cold runtime, the checks contract, the curve backend and its creation hash; the cold runtime binds the
+    /// checks contract, the curve backend and itself. Neither binds the SLH verifier.
     function test_GATE_immutables_noVerifierInAccountOrCold() public view {
         bytes32 verifier = _word(SLH_VERIFIER);
         assertTrue(P256_SOFT != SLH_VERIFIER && P256_SOFT != CHECKS && P256_SOFT != COLD, "fixture addresses collide");

@@ -1337,7 +1337,7 @@ contract GlauxVerifyP256SoftTest is GlauxVerifyP256SoftBase {
     }
 
     /// @dev Artifact inspection is mandatory under both profiles.
-    function _requireReadable(bool readable, string memory what) internal view {
+    function _requireReadable(bool readable, string memory what) internal pure {
         assertTrue(readable, string.concat(what, ": required build output unreadable"));
     }
 

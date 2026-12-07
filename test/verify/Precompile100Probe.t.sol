@@ -183,7 +183,8 @@ contract Precompile100ProbeTest is Test {
     }
 
     /// @notice Negative of (a): a known vector with one bit flipped in the digest is never answered with 32 bytes
-    /// equal to 1, under either profile. Detection of native presence depends on the valid vector only.
+    /// equal to 1, under either profile. The native detection of this file (`_nativePresent`) asks the valid vector
+    /// only; the two vectors the verifier asks a present backend are checked by the last test.
     function test_PP15_native_detection_rejectsFlippedVector() public view {
         bytes memory bad = abi.encodePacked(PV_H ^ bytes32(uint256(1)), PV_R, PV_S, PV_X, PV_Y);
         Answer memory a = _call(bad);

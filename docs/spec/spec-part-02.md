@@ -8,9 +8,9 @@
 
 | Contract | Role | Deployment | Notes |
 |---|---|---|---|
-| `GlauxAccount` | Single immutable implementation reached via `DELEGATECALL` | `CREATE2` via the deterministic deployment factory at `NICK`, published fixed salt | Constructor takes deterministic addresses only: `P256_SOFT`, `COLD`, `CHECKS`; requires `COLD_HASH` and `CHECKS_HASH`. Constant `ENTRYPOINT`. |
-| `GlauxChecks` | Pure verification functions of the immutable core | `CREATE2` via the deterministic deployment factory at `NICK`, fixed salt | Pure stateless verifier and calldata parser ([§5.6](#56-compact-calldata-format)). |
-| `GlauxCold` | Cold-path bodies of the immutable core, executed via `DELEGATECALL` | `CREATE2` via the deterministic deployment factory at `NICK`, fixed salt | Executes rare operations ([§5.1](#51-components-and-addresses)). |
+| `GlauxAccount` | Single immutable implementation reached via `DELEGATECALL` | `CREATE2` via the deterministic deployment factory at `NICK`, published fixed salt | Constructor takes deterministic addresses only: `P256_SOFT`, `COLD`, `CHECKS`; requires `P256_SOFT_HASH`, `COLD_HASH`, and `CHECKS_HASH`. Constant `ENTRYPOINT`. |
+| `GlauxChecks` | Pure verification functions of the immutable core | `CREATE2` via the deterministic deployment factory at `NICK`, fixed salt | Pure stateless verifier and calldata parser ([§5.6](#56-compact-calldata-format)). Constructor requires `P256_SOFT_HASH` and an SLH verifier address distinct from `P256_SOFT`. |
+| `GlauxCold` | Cold-path bodies of the immutable core, executed via `DELEGATECALL` | `CREATE2` via the deterministic deployment factory at `NICK`, fixed salt | Executes rare operations ([§5.1](#51-components-and-addresses)). Constructor requires `P256_SOFT_HASH` and `CHECKS_HASH`. |
 | `GlauxEntry` | Atomic account creation inside the first operation; ERC-4337 and ERC-6492 factory | `CREATE2` via the deterministic deployment factory at `NICK` | Stateless, permissionless ([§5.8](#58-atomic-creation-with-full-proofs)). |
 | Clone (the account) | Immediate-return EIP-1167 minimal proxy, 52 B | `CREATE2` via the deterministic deployment factory at `NICK`, salt = `c` | Minimal proxy creation bytecode targeting `GlauxAccount`. |
 | `P256SoftVerifier` | Software P-256 verifier where precompile `0x100` is absent | `CREATE2` via the deterministic deployment factory at `NICK` | Vendored Daimo verifier (MIT); matches the 160 B input format of RIP-7212. |
@@ -54,6 +54,7 @@ Addresses (MUST):
 
 Let `K` be `keccak256` and `D(s, x)` be the last 20 bytes of `K(0xff || NICK || s || K(x))`, where `NICK` is 20 B and `s` is 32 B. Let `V` be the address of `GlauxSlhVerifier`, `F` that of `P256SoftVerifier`, and `BH`, `BR`, `BI` the reproducible creation bytecodes (before constructor arguments) of `GlauxChecks`, `GlauxCold`, and `GlauxAccount` respectively. In order:
 
+- `P256_SOFT_HASH = K(runtime of F)`: a single source constant, compile-time literal in `BH`, `BR`, and `BI`. `F` has no immutables, so its runtime, and therefore this hash, does not depend on any address.
 - `sH = K(ASCII("glaux.immutable.checks.v1"))`; `C = D(sH, BH || abi.encode(F, V))`.
 - `CHECKS_HASH = K(runtime of C with F and V embedded)`: compile-time literal in both `BR` and `BI`, fixed before compiling them.
 - `sR = K(ASCII("glaux.immutable.cold.v1"))`; `R = D(sR, BR || abi.encode(F, C))`.
@@ -63,24 +64,30 @@ Let `K` be `keccak256` and `D(s, x)` be the last 20 bytes of `K(0xff || NICK || 
 
 `GlauxAccount` has no `SLH_VERIFIER` immutable: the single SLH driver of the immutable core resides in `C` ([§6.2](#62-reserve-vector-and-epoch)).
 
-The constructor of `GlauxCold` requires `EXTCODEHASH(C) == CHECKS_HASH` and reverts otherwise; it then sets immutables `CHECKS = C`, `P256_SOFT = F`, and `SELF = address(this)`.
+The constructor of `GlauxChecks` takes `F` and `V`. It requires `EXTCODEHASH(F) == P256_SOFT_HASH` and `V != F`, reverting with `BadState()` if either fails; it then sets immutables `P256_SOFT = F` and `SLH_VERIFIER = V`. Because `V != F` is fixed at construction, the SLH driver ([§6.2](#62-reserve-vector-and-epoch)) does not repeat that comparison on each call.
 
-The constructor of `GlauxAccount` takes `F`, `R`, and `C`. It requires `EXTCODEHASH(R) == COLD_HASH` and `EXTCODEHASH(C) == CHECKS_HASH`, reverting if either fails. It then sets immutables `COLD = R`, `CHECKS = C`, and `P256_SOFT = F`, and computes `INIT_HASH` from its own address. The `CHECKS` immutable in `GlauxAccount` serves solely the bridge helper for port 3 (`checkPqSpend`, [§5.6](#56-compact-calldata-format)).
+The constructor of `GlauxCold` takes `F` and `C`. It requires `EXTCODEHASH(F) == P256_SOFT_HASH` and `EXTCODEHASH(C) == CHECKS_HASH`, reverting with `BadState()` if either fails; it then sets immutables `CHECKS = C`, `P256_SOFT = F`, and `SELF = address(this)`.
+
+The constructor of `GlauxAccount` takes `F`, `R`, and `C`. It requires `EXTCODEHASH(F) == P256_SOFT_HASH`, `EXTCODEHASH(R) == COLD_HASH`, and `EXTCODEHASH(C) == CHECKS_HASH`, reverting with `BadState()` if any fails. It then sets immutables `COLD = R`, `CHECKS = C`, and `P256_SOFT = F`, and computes `INIT_HASH` from its own address. The `CHECKS` immutable in `GlauxAccount` serves solely the bridge helper for port 3 (`checkPqSpend`, [§5.6](#56-compact-calldata-format)).
 
 Why `GlauxAccount` verifies both `COLD_HASH` and `CHECKS_HASH`: `C` is passed as an explicit constructor argument to `GlauxAccount`, separate from `GlauxCold`'s argument. `COLD_HASH` binds the `C` address embedded in `R`'s runtime, not `GlauxAccount`'s constructor argument. While the canonical deployment manifest passes the same `C` to both constructors, on-chain bytecode does not enforce that equality unless `GlauxAccount` checks `EXTCODEHASH(C) == CHECKS_HASH` directly. With both checks, every deployed `GlauxAccount` is guaranteed to use a `C` with the canonical runtime including `F` and `V`. `CHECKS_HASH` MUST be a single source constant shared by `BR` and `BI`, enforced by a build test that fails if the two literals diverge.
+
+Why each of the three constructors verifies `P256_SOFT_HASH`: `F` is a separate constructor argument of `C`, `R`, and `I`, and `I`'s `F` argument is bound by neither `COLD_HASH` nor `CHECKS_HASH`. `CHECKS_HASH` and `COLD_HASH` bind only the `F` address embedded in `C` and `R`, not the code at that address. With the three checks, every deployed `C`, `R`, and `I` reaches a curve backend that holds the vendored software verifier runtime at construction time. It follows that `F` MUST hold its runtime before `C` is deployed. `P256_SOFT_HASH` MUST be a single source constant shared by `BH`, `BR`, and `BI`, enforced by the same build test.
+
+The `GlauxChecks` constructor also requires `V != F`. This comparison is one of address identity only: it keeps the curve backend from being bound as the SLH verifier and does not check the code at `V` ([§6.2](#62-reserve-vector-and-epoch)).
 
 These literals exist only in creation code (zero bytes of runtime overhead). `C`'s constructor fixes `F` and `V`. No constructor reads `chainId`, block context, balance, or `msg.sender`; the only external state read during construction is `EXTCODEHASH`.
 
 Address invariance across chains:
 
-No preimage above contains any network-specific datum (`chainId`, block number, deployer, or deployment order). `CHECKS_HASH` and `COLD_HASH` are compile-time constants. The constructor `EXTCODEHASH` checks decide only between revert and success and never enter runtime code, immutables, or `INIT_HASH`. `SELF` is the `CREATE2` address of `R`, identical on every chain. Thus on any EVM chain, `R` and `I` either do not yet exist or exist with the exact same runtime and address as on every other chain. Given identical `NICK`, salts, toolchain, `F`, `V`, and `c`, the addresses of `C`, `R`, `I`, and the clone account are identical across every EVM chain of the same release. There is no circular dependency: `BH` depends on neither `R` nor `I`; `BR` depends on `C`'s runtime only via `CHECKS_HASH`; `BI` depends on `R` and `C` only via `COLD_HASH` and `CHECKS_HASH`. Changing `BH`, `BR`, `BI`, `F`, or `V` yields a new release with new addresses, while existing clones keep pointing to their `I`. Splitting the immutable core into `GlauxAccount`, `GlauxCold`, and `GlauxChecks` produces new bytecode and new addresses relative to a monolithic implementation; `glaux` is not yet published and no accounts exist.
+No preimage above contains any network-specific datum (`chainId`, block number, deployer, or deployment order). `P256_SOFT_HASH`, `CHECKS_HASH`, and `COLD_HASH` are compile-time constants. The constructor `EXTCODEHASH` checks decide only between revert and success and never enter runtime code, immutables, or `INIT_HASH`. `SELF` is the `CREATE2` address of `R`, identical on every chain. Thus on any EVM chain, `R` and `I` either do not yet exist or exist with the exact same runtime and address as on every other chain. Given identical `NICK`, salts, toolchain, `F`, `V`, and `c`, the addresses of `C`, `R`, `I`, and the clone account are identical across every EVM chain of the same release. There is no circular dependency: `BH`, `BR`, and `BI` depend on `F`'s runtime only via `P256_SOFT_HASH`; `BH` depends on neither `R` nor `I`; `BR` depends on `C`'s runtime only via `CHECKS_HASH`; `BI` depends on `R` and `C` only via `COLD_HASH` and `CHECKS_HASH`. Changing `BH`, `BR`, `BI`, `F`, or `V` yields a new release with new addresses, while existing clones keep pointing to their `I`. Splitting the immutable core into `GlauxAccount`, `GlauxCold`, and `GlauxChecks` produces new bytecode and new addresses relative to a monolithic implementation; `glaux` is not yet published and no accounts exist.
 
 Publication (MUST):
 
 - Per-network deployment order: `V` and `F`, then `C`, then `R`, then `I`, then `GlauxEntry`. Anyone may deploy each component via the deterministic deployment factory at `NICK` using the release manifest bytes (no privileged deployer or service).
-- The manifest publishes salts, initcodes, runtimes with resolved immutables, hashes, and addresses of `V`, `F`, `C`, `R`, `I`, and `GlauxEntry`. `R` cannot be deployed before `C`, nor `I` before `R`.
+- The manifest publishes salts, initcodes, runtimes with resolved immutables, hashes, and addresses of `V`, `F`, `C`, `R`, `I`, and `GlauxEntry`. None of `C`, `R`, and `I` can be deployed before `F`; `R` cannot be deployed before `C`, nor `I` before `R`.
 - A network is qualified only when all six addresses hold the expected bytecode and evidence confirms that the network's protocol rules preserve the canonical bytecode and dependencies of `C`, `R`, `V`, and `F`. Any network lacking verified identity or permanence remains excluded.
-- Wherever `I` exists, `R` and `C` also exist with canonical runtimes: only their canonical initcode can deploy at those `CREATE2` addresses, and neither `C` nor `R` contains `SELFDESTRUCT`, `CALLCODE`, or `DELEGATECALL`. Therefore, the account does not re-check component codehashes on every call.
+- Wherever `I` exists, `R` and `C` also exist with canonical runtimes, and `F` held the vendored runtime when each of them was constructed: only their canonical initcode can deploy at those `CREATE2` addresses, and neither `C` nor `R` contains `SELFDESTRUCT`, `CALLCODE`, or `DELEGATECALL`. Therefore, the account does not re-check component codehashes on every call.
 
 Missing or faulty `C` (MUST):
 
@@ -153,14 +160,17 @@ For every live account, `R` exists. If `DELEGATECALL` to `R` returns without the
 
 | `kind` | Name | Key material (`key`) | Signature in calldata | Verification |
 |---:|---|---|---|---|
-| 1 | `P256_RAW` | `x \|\| y`, 64 B | `r \|\| s`, 64 B | Precompile `0x100` on digest `d`; if `0x100` is absent (known test vector rejected), fall back to `P256_SOFT`. |
+| 1 | `P256_RAW` | `x \|\| y`, 64 B | `r \|\| s`, 64 B | Precompile `0x100` on digest `d`; if `0x100` rejects and is not present (two-vector probe below), fall back to `P256_SOFT`. |
 | 2 | `P256_WEBAUTHN` | `x \|\| y`, 64 B | `adLen(1) \|\| authenticatorData \|\| cfLen(2) \|\| clientDataFields \|\| r \|\| s` | `clientDataJSON = {"type":"webauthn.get","challenge":"<base64url(d), 43 characters>",` \|\| fields \|\| `}`; signed message = `authenticatorData \|\| sha256(clientDataJSON)`; `UP` and `UV` flags (`0x05`) mandatory. |
 | 3 | `SECP256K1_RAW` | address, 20 B | `r \|\| vs` (EIP-2098), 64 B | `ecrecover(d)` equals key address and is non-zero. |
 | 4 | `SECP256K1_EIP712` | address, 20 B | `r \|\| vs`, 64 B | `ecrecover(keccak256(0x1901 \|\| domain \|\| keccak256(abi.encode(AUTHORIZE_TYPEHASH, d))))`; domain `EIP712Domain(string name,string version,address verifyingContract)` with `"Glaux"`, `"1"`, account address (no `chainId`, enabling cross-network delivery). |
 
 P-256 rules (MUST):
 
-- Precompile `0x100` succeeds only if it returns exactly 32 B equal to `1`. If the call fails, the account probes `0x100` with a known valid test vector; only if that probe also fails does the account invoke `P256_SOFT`.
+- An answer of `0x100` or `P256_SOFT` is an acceptance only if the call succeeds and returns exactly 32 B equal to `1`. Any other outcome (failed call, empty return, other length, other word) is a rejection.
+- If `0x100` accepts the signature, the verdict is final after one call.
+- Otherwise the account runs a two-vector presence probe on `0x100`. First it sends a fixed known valid test vector `PV = (PV_H, PV_R, PV_S, PV_X, PV_Y)`. Only if `0x100` accepts `PV` does the account send the negative probe: the same vector with the lowest bit of the digest flipped (`PV_H ^ 1`) and the other four words unchanged, a signature that no conformant P-256 backend accepts. `0x100` is present when it accepts `PV` and rejects the negative probe; its rejection of the signature is then final and `P256_SOFT` is not called. In every other case (`PV` rejected, or both probe vectors accepted), `0x100` decides nothing and the account invokes `P256_SOFT` on the original input, whose answer is the verdict.
+- The probe decides only whether a rejection by `0x100` is final. An acceptance by `0x100` at the first call is never re-checked, so the probe does not protect against a `0x100` that accepts invalid signatures ([§10.1](spec-part-04.md#101-assets-and-adversaries)).
 - Signature `s` / `n - s` malleability is accepted; replay protection relies solely on nonces. No signature byte acts as an identifier.
 - A valid P-256 signature requires a finite point on NIST P-256 with coordinates in the field and `1 <= r, s < curveOrder`. Both `0x100` and `P256_SOFT` MUST produce identical verdicts on these inputs.
 
@@ -704,7 +714,7 @@ The signer profile above is an assumption unverifiable from on-chain signatures 
 `GlauxChecks` implements the sole instance of `PqPair` and the sole SLH driver in the immutable core.
 
 - Evaluation order inside `PqPair`: first wire grammar of both legs; at authentication, conditions (1)–(4) across both legs with zero calls to `V` if any fails (`BadAuth()`); then the two SLH verifications in order `a`, `b`, stopping on the first error.
-- SLH driver: `STATICCALL` to `V` calling `verifyPure` ([§6.1](#61-reserve-at-creation)) on `pk`, empty context, exact 32 B digest, and 7,856 B signature. Response MUST be exactly 32 B: word `1` succeeds, word `0` reverts with `BadAuth()`; codeless address, failed call, revert, non-32-byte length, or any word other than `0` or `1` reverts with `BadState()`. `C` does not re-check `V`'s `extcodehash` on every call; `V`'s code identity rests on the per-network deployment lock ([§5.8](#58-atomic-creation-with-full-proofs)).
+- SLH driver: `STATICCALL` to `V` calling `verifyPure` ([§6.1](#61-reserve-at-creation)) on `pk`, empty context, exact 32 B digest, and 7,856 B signature. Response MUST be exactly 32 B: word `1` succeeds, word `0` reverts with `BadAuth()`; codeless address, failed call, revert, non-32-byte length, or any word other than `0` or `1` reverts with `BadState()`. `C` does not re-check `V`'s `extcodehash` on every call, and does not compare `V` with `F` at run time because the constructor of `C` already refused `V == F` ([§5.1](#51-components-and-addresses)); `V`'s code identity rests on the per-network deployment lock ([§5.8](#58-atomic-creation-with-full-proofs)).
 - Every signed digest is wrapped with the account address (`CALLER`, [§5.1](#51-components-and-addresses)). Single-key proofs (`NewKeyProofs`, `ReserveProofs`, `BirthPqProofs`) use the same driver: binding `keccak256(pk) == fingerprint` (`BadAuth()`) followed by SLH verification.
 - `GlauxAccount` and `GlauxCold` contain no SLH driver and never call `V`. Every SLH-verified path in the core passes through `C`: certificates, `MIGRA`, `SEL_PQ_SPEND`, `SEL_PQ_MODULE`, upgrade point 5 when `m >= 2`, `INIT_RESERVE` addition proofs, and creation when `m >= 1` ([§5.6](#56-compact-calldata-format)). Creation with `m == 0` involves no SLH signatures and never calls `C`.
 
