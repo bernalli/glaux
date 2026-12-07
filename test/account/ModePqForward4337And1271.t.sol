@@ -1,10 +1,104 @@
 // SPDX-License-Identifier: MIT
 pragma solidity =0.8.28;
 
-import {Vm} from "forge-std/Vm.sol";
+import {Vm, VmSafe} from "forge-std/Vm.sol";
+import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
+import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
+import {BBirth} from "../base/BirthKit.sol";
 import {IGlauxAccount} from "../base/IGlauxAccount.sol";
 import {StateWordPlan} from "../base/fixtures/StateWordModule.sol";
+import {ECall, GlauxEncoder} from "../lib/GlauxEncoder.sol";
+import {PortsForceModePq, PortsProbe} from "./EconomicPortsKit.sol";
 import {UpgradedKit, UpgradedStaticRelay, PortCall, Photo} from "./UpgradedKit.sol";
+
+/// @notice A test module of the post-MIGRA ports (spec §6.5, §7.2) that executes a 4337 batch only when it validated
+/// that same operation itself. Its validateUserOp accepts an operation whose signature is the module's own token and
+/// leaves a ticket for the hash of the operation's callData; the execution selector consumes that ticket before its
+/// call and reverts with BadAuth() when there is none. A batch authorized only by the base curve validation never
+/// runs.
+/// @dev Runs by DELEGATECALL in the account's frame: the ticket lives in the account's transient storage, at a slot
+/// derived from a dedicated tag and the callData hash, so it lasts from the validation phase of a bundle to its
+/// execution phase and no longer. The execution payload is the module's own: SEL_EXEC4337 || abi.encode(to, value,
+/// data). The state word is never touched.
+contract BoundExecModule {
+    bytes4 private constant EXEC4337 = GlauxEncoder.EXEC4337;
+    bytes32 private constant TICKET_TAG = keccak256("glaux.test.boundExecModule.ticket");
+
+    bytes32 private immutable TOKEN_HASH;
+
+    error BadAuth();
+
+    constructor(bytes memory token) {
+        TOKEN_HASH = keccak256(token);
+    }
+
+    function validateUserOp(PackedUserOperation calldata op, bytes32, uint256 missingAccountFunds)
+        external
+        payable
+        returns (uint256)
+    {
+        if (keccak256(op.signature) != TOKEN_HASH) return 1;
+        if (missingAccountFunds != 0) {
+            (bool paid,) = payable(msg.sender).call{value: missingAccountFunds}("");
+            if (!paid) return 1;
+        }
+        bytes32 slot = _ticketSlot(keccak256(op.callData));
+        assembly ("memory-safe") {
+            tstore(slot, 1)
+        }
+        return 0;
+    }
+
+    fallback(bytes calldata data) external returns (bytes memory) {
+        if (msg.sig != EXEC4337) revert BadAuth();
+        bytes32 slot = _ticketSlot(keccak256(data));
+        uint256 ticket;
+        assembly ("memory-safe") {
+            ticket := tload(slot)
+        }
+        if (ticket == 0) revert BadAuth();
+        assembly ("memory-safe") {
+            tstore(slot, 0)
+        }
+        (address to, uint256 value, bytes memory callData) = abi.decode(data[4:], (address, uint256, bytes));
+        (bool ok, bytes memory ret) = to.call{value: value}(callData);
+        if (!ok) {
+            assembly ("memory-safe") {
+                revert(add(ret, 32), mload(ret))
+            }
+        }
+        return "";
+    }
+
+    function _ticketSlot(bytes32 callDataHash) private pure returns (bytes32) {
+        return keccak256(abi.encode(TICKET_TAG, callDataHash));
+    }
+}
+
+/// @notice A declared fixture, not a path of the account: when called, it leaves its caller in the shape that a
+/// MIGRA with a non-zero module leaves (spec §7.8): MODE_PQ on in the state word, and the module pair with epoch 1
+/// and the current code hash of the module. It stands for "a MIGRA was executed earlier in this bundle" without SLH
+/// keys, so that the forwarding of the following operation can be observed alone.
+contract ForceMigraWithModule {
+    Vm private constant VM = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
+    uint256 private constant STATE_SLOT = uint256(keccak256("glaux.account.state")) - 1;
+    uint256 private constant MODULE_SLOT = uint256(keccak256("glaux.account.module")) - 1;
+    uint256 private constant MODULE_HASH_SLOT = uint256(keccak256("glaux.account.moduleHash")) - 1;
+    uint256 private constant MODE_PQ = 1 << 56;
+
+    address private immutable MODULE;
+
+    constructor(address module) {
+        MODULE = module;
+    }
+
+    fallback() external {
+        uint256 st = uint256(VM.load(msg.sender, bytes32(STATE_SLOT)));
+        VM.store(msg.sender, bytes32(STATE_SLOT), bytes32(st | MODE_PQ));
+        VM.store(msg.sender, bytes32(MODULE_SLOT), bytes32(uint256(uint160(MODULE)) | (uint256(1) << 160)));
+        VM.store(msg.sender, bytes32(MODULE_HASH_SLOT), MODULE.codehash);
+    }
+}
 
 /// @notice Selective forwarding after MIGRA while UPGRADED is off (spec §5.10, §6.5, §7.2, §7.3). Three ports reach
 /// an admissible module (code present, code hash equal to MODULE_HASH_SLOT):
@@ -14,9 +108,22 @@ import {UpgradedKit, UpgradedStaticRelay, PortCall, Photo} from "./UpgradedKit.s
 /// Every forward ends with the comparison of the protected state bits. Without an admissible module the three
 /// ports answer 1, NoModule() and 0xffffffff. Every other core selector and decodeValidation stay with the core.
 /// @dev Forged states. Each account is "forced in fixture": the state word and the module pair are written with
-/// vm.store, in the shape that a MIGRA with a non-zero module leaves. The modules are test doubles.
+/// vm.store, in the shape that a MIGRA with a non-zero module leaves. The modules are test doubles. The bundle tests
+/// start from a real birth and sign their operations with the curve keys of that birth; only the MIGRA inside the
+/// first batch is a declared fixture.
 contract ModePqForward4337And1271Test is UpgradedKit {
     bytes private constant OUT = hex"5eed00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff005eed";
+
+    /// @dev Gas limits of the bundle operations. Fees are zero, so no prefund is due.
+    uint256 private constant BUNDLE_VERIFICATION_GAS = 3_000_000;
+    uint256 private constant BUNDLE_CALL_GAS = 8_000_000;
+    /// @dev Signed minCallGas of each CALL of a curve batch: enough for a probe record or a fixture write.
+    uint32 private constant BUNDLE_MIN_CALL_GAS = 300_000;
+    bytes4 private constant TAG_A = 0xa0000001;
+    bytes4 private constant TAG_B = 0xb0000002;
+    bytes4 private constant TAG_C = 0xc0000003;
+    /// @dev The signature that BoundExecModule accepts in its own validateUserOp.
+    bytes private constant MODULE_TOKEN = hex"b0de0000000000000000000000000000000000000000000000000000000000b0de";
 
     // ============================================================================================ validateUserOp
 
@@ -149,6 +256,40 @@ contract ModePqForward4337And1271Test is UpgradedKit {
         }
     }
 
+    /// @notice A positive value on the execution selector from the EntryPoint, with LOCK on or without ANCHORED, with
+    /// and without an admissible module: BadState(), never NoModule(). The state guards of spec §7.2 come before the
+    /// module lookup, so no module slot is read, no module runs and the value goes back.
+    /// @dev Forced in fixture: MODE_PQ with LOCK on outside a spend, and MODE_PQ without ANCHORED, are not reachable.
+    function test_PQFWD_execute4337_withValue_lockOrUnanchored_BadStateBeforeNoModule() public {
+        uint256 value = 7 wei;
+        for (uint256 i = 0; i < 4; i++) {
+            bool locked = i < 2;
+            bool withModule = (i & 1) == 0;
+            address acct;
+            address module;
+            if (withModule) (acct, module) = _migrated(conformantPlan(OUT));
+            else acct = migratedAccount();
+            uint256 st = stateOf(acct);
+            setWord(acct, locked ? st | LOCK : st & ~ANCHORED);
+            string memory tag =
+                string.concat(locked ? "LOCK on" : "not anchored", withModule ? ", admissible module" : ", no module");
+
+            PortCall memory pc = portCall(acct, PORT_EXEC4337);
+            Photo memory before = photo(acct);
+            startDiff();
+            (bool ok, bytes memory ret) = send(acct, pc, value);
+            Vm.AccountAccess[] memory a = stopDiff();
+            if (ok || keccak256(ret) != keccak256(errBadState())) _logObserved(tag, ok, ret);
+            assertFalse(ok, string.concat(tag, ": execute4337 with value succeeded"));
+            assertEq(ret, errBadState(), string.concat(tag, ": revert data is not BadState()"));
+            assertEq(delegateCalls(a), 1, string.concat(tag, ": a DELEGATECALL beyond the clone's"));
+            if (withModule) assertEq(delegateCallsTo(a, module), 0, string.concat(tag, ": the module was reached"));
+            assertEq(moduleSlotAccesses(a, acct), 0, string.concat(tag, ": a module slot was read"));
+            assertEq(countWrites(a, acct, true), 0, string.concat(tag, ": storage write"));
+            assertPhoto(acct, before, tag);
+        }
+    }
+
     // ================================================================================== through the EntryPoint
 
     /// @notice A user operation through the real EntryPoint: validation and execution both reach the module.
@@ -164,6 +305,72 @@ contract ModePqForward4337And1271Test is UpgradedKit {
     /// @notice LOCK changed by the module during execution: the execution frame is undone and recorded as failed.
     function test_PQFWD_handleOps_lockChangedInExecution_executionUndone() public {
         expectHandleOpsExecutionChanged(migratedAccount());
+    }
+
+    // ===================================================================== MIGRA earlier in the same bundle
+
+    /// @notice Bundle ordering without a module (spec §7.2, §11.3): the EntryPoint validates two curve operations of
+    /// an anchored account with MODE_PQ off, then executes them. The first batch leaves the account in the state of a
+    /// MIGRA with the null module pair; the second operation, whose curve validation passed before that, reverts with
+    /// NoModule() and its batch never runs.
+    /// @dev Forced in fixture: the MIGRA of the first batch is stood for by PortsForceModePq, which turns MODE_PQ on
+    /// and leaves the module pair at zero, as a MIGRA with (address(0), bytes32(0)) writes it.
+    function test_PQFWD_handleOps_intraBundleMigra_noModule_secondOpRevertsNoModule() public {
+        BBirth memory b = _curveAccount(0xb0a1);
+        PortsProbe probe = new PortsProbe();
+        PortsForceModePq migra = new PortsForceModePq();
+        PackedUserOperation memory opA = _curveOp(b, 0, _batch2(_probeCall(probe, TAG_A), _bareCall(address(migra))));
+        PackedUserOperation memory opB = _curveOp(b, 1, _batch1(_probeCall(probe, TAG_B)));
+
+        Bundle memory r = _bundle(_ops2(opA, opB));
+        _assertValidatedThenExecuted(r.diff, b.acct, 2);
+        _assertOutcome(r, opA, true, "", "first operation");
+        _assertOutcome(r, opB, false, errNoModule(), "second operation");
+
+        assertEq(_hits(probe, TAG_A), 1, "the first batch did not run");
+        assertEq(_hits(probe, TAG_B), 0, "the second batch ran");
+        assertEq(_targetCalls(r.diff, address(probe), TAG_B), 0, "a CALL of the second batch was issued");
+        assertEq(stateOf(b.acct) & (ANCHORED | LOCK | MODE_PQ | UPGRADED), ANCHORED | MODE_PQ, "account flags");
+        assertEq(moduleWordOf(b.acct), 0, "module word after the bundle");
+        assertEq(moduleHashOf(b.acct), bytes32(0), "module hash after the bundle");
+        assertEq(IEntryPoint(ENTRYPOINT).getNonce(b.acct, 0), 2, "EntryPoint nonce");
+    }
+
+    /// @notice Bundle ordering with a module (spec §6.4, §7.2, §11.3): the same bundle, but the first batch also
+    /// installs an admissible module. The second operation's execution is delegated to that module, which did not
+    /// validate it and rejects it with BadAuth(); its batch never runs. Positive control: a later operation that the
+    /// module validates itself is executed by the module.
+    /// @dev Forced in fixture: the MIGRA of the first batch is stood for by ForceMigraWithModule.
+    function test_PQFWD_handleOps_intraBundleMigra_withModule_moduleRejectsCurveValidatedBatch() public {
+        BBirth memory b = _curveAccount(0xb0a2);
+        PortsProbe probe = new PortsProbe();
+        address module = address(new BoundExecModule(MODULE_TOKEN));
+        ForceMigraWithModule migra = new ForceMigraWithModule(module);
+        PackedUserOperation memory opA = _curveOp(b, 0, _batch2(_probeCall(probe, TAG_A), _bareCall(address(migra))));
+        PackedUserOperation memory opB = _curveOp(b, 1, _batch1(_probeCall(probe, TAG_B)));
+
+        Bundle memory r = _bundle(_ops2(opA, opB));
+        _assertValidatedThenExecuted(r.diff, b.acct, 2);
+        _assertOutcome(r, opA, true, "", "first operation");
+        _assertOutcome(r, opB, false, errBadAuth(), "second operation");
+        assertEq(delegateCallsTo(r.diff, module), 1, "module frames: the second execution only");
+
+        assertEq(_hits(probe, TAG_A), 1, "the first batch did not run");
+        assertEq(_hits(probe, TAG_B), 0, "the second batch ran");
+        assertEq(_targetCalls(r.diff, address(probe), TAG_B), 0, "a CALL of the second batch was issued");
+        assertEq(stateOf(b.acct) & (ANCHORED | LOCK | MODE_PQ | UPGRADED), ANCHORED | MODE_PQ, "account flags");
+        assertEq(moduleWordOf(b.acct), uint256(uint160(module)) | (uint256(1) << 160), "module word after the bundle");
+        assertEq(moduleHashOf(b.acct), module.codehash, "module hash after the bundle");
+        assertEq(IEntryPoint(ENTRYPOINT).getNonce(b.acct, 0), 2, "EntryPoint nonce after the bundle");
+
+        PackedUserOperation memory opC = _moduleOp(b.acct, 2, address(probe), abi.encodePacked(TAG_C));
+        r = _bundle(_ops1(opC));
+        _assertValidatedThenExecuted(r.diff, b.acct, 1);
+        _assertOutcome(r, opC, true, "", "module operation");
+        assertEq(delegateCallsTo(r.diff, module), 2, "module frames: validation and execution");
+        assertEq(_hits(probe, TAG_C), 1, "the module did not execute its call");
+        assertEq(probe.hit(probe.count() - 1).caller, b.acct, "caller of the module's call");
+        assertEq(IEntryPoint(ENTRYPOINT).getNonce(b.acct, 0), 3, "EntryPoint nonce after the control");
     }
 
     // ========================================================================================== isValidSignature
@@ -568,5 +775,181 @@ contract ModePqForward4337And1271Test is UpgradedKit {
         assertEq(delegateCalls(a), 1, string.concat(tag, ": a DELEGATECALL beyond the clone's"));
         assertEq(countWrites(a, acct, true), 0, string.concat(tag, ": storage write"));
         assertPhoto(acct, before, tag);
+    }
+
+    // ============================================================================================ bundle helpers
+
+    /// @dev One handleOps transaction: its outcome, its logs and its state diff.
+    struct Bundle {
+        bool ok;
+        bytes ret;
+        Vm.Log[] logs;
+        Vm.AccountAccess[] diff;
+    }
+
+    /// @dev A real birth through GlauxEntry (n = 3, two secp256k1 voters at seats 0 and 1), funded and with a deposit
+    /// on the EntryPoint, in curve mode: ANCHORED on, LOCK, MODE_PQ and UPGRADED off.
+    function _curveAccount(uint256 seed) private returns (BBirth memory b) {
+        b = makeBirth(3, [uint8(3), 4, 3, 0], seed);
+        bornAccount(b);
+        vm.deal(b.acct, 10 ether);
+        IEntryPoint(ENTRYPOINT).depositTo{value: 1 ether}(b.acct);
+        assertEq(stateOf(b.acct) & (ANCHORED | LOCK | MODE_PQ | UPGRADED), ANCHORED, "setup: curve-mode flags");
+    }
+
+    /// @dev A userOp of `b` for the curve batch `cs` at EntryPoint nonce `nonce`, signed by seats 0 and 1 on the
+    /// userOp family (spec §5.7) with the current commitment and update nonce. Zero fees, no initCode.
+    function _curveOp(BBirth memory b, uint256 nonce, ECall[] memory cs)
+        private
+        view
+        returns (PackedUserOperation memory op)
+    {
+        op.sender = b.acct;
+        op.nonce = nonce;
+        op.callData = GlauxEncoder.opExec4337(b.c, uint16(stateOf(b.acct) >> 40), cs);
+        op.accountGasLimits = bytes32((BUNDLE_VERIFICATION_GAS << 128) | BUNDLE_CALL_GAS);
+        bytes32 h = IEntryPoint(ENTRYPOINT).getUserOpHash(op);
+        uint40 vu = uint40(block.timestamp + 1 days);
+        op.signature = sigPrefix(b, 0, 1, vu, userOpDigest(b.acct, h, vu));
+    }
+
+    /// @dev A userOp in the format of BoundExecModule: its token as signature, one call as execution payload.
+    function _moduleOp(address acct, uint256 nonce, address to, bytes memory data)
+        private
+        pure
+        returns (PackedUserOperation memory op)
+    {
+        op.sender = acct;
+        op.nonce = nonce;
+        op.callData = abi.encodePacked(SEL_EXEC4337, abi.encode(to, uint256(0), data));
+        op.accountGasLimits = bytes32((BUNDLE_VERIFICATION_GAS << 128) | BUNDLE_CALL_GAS);
+        op.signature = MODULE_TOKEN;
+    }
+
+    function _probeCall(PortsProbe probe, bytes4 tag) private pure returns (ECall memory) {
+        return ECall(address(probe), 0, BUNDLE_MIN_CALL_GAS, abi.encodePacked(tag));
+    }
+
+    function _bareCall(address to) private pure returns (ECall memory) {
+        return ECall(to, 0, BUNDLE_MIN_CALL_GAS, "");
+    }
+
+    function _batch1(ECall memory a) private pure returns (ECall[] memory cs) {
+        cs = new ECall[](1);
+        cs[0] = a;
+    }
+
+    function _batch2(ECall memory a, ECall memory b) private pure returns (ECall[] memory cs) {
+        cs = new ECall[](2);
+        cs[0] = a;
+        cs[1] = b;
+    }
+
+    function _ops1(PackedUserOperation memory a) private pure returns (PackedUserOperation[] memory ops) {
+        ops = new PackedUserOperation[](1);
+        ops[0] = a;
+    }
+
+    function _ops2(PackedUserOperation memory a, PackedUserOperation memory b)
+        private
+        pure
+        returns (PackedUserOperation[] memory ops)
+    {
+        ops = new PackedUserOperation[](2);
+        ops[0] = a;
+        ops[1] = b;
+    }
+
+    /// @dev handleOps sent by an EOA (msg.sender = tx.origin = ORIGIN), beneficiary COINBASE. The bundle must go
+    /// through: every operation passed validation.
+    function _bundle(PackedUserOperation[] memory ops) private returns (Bundle memory r) {
+        bytes memory data = abi.encodeCall(IEntryPoint.handleOps, (ops, payable(COINBASE)));
+        vm.recordLogs();
+        startDiff();
+        vm.prank(ORIGIN, ORIGIN);
+        (r.ok, r.ret) = ENTRYPOINT.call(data);
+        r.diff = stopDiff();
+        r.logs = vm.getRecordedLogs();
+        if (!r.ok) _logObserved("handleOps", r.ok, r.ret);
+        assertTrue(r.ok, "handleOps reverted");
+    }
+
+    /// @dev Exactly one UserOperationEvent for `op` with the expected success flag; a failed execution carries exactly
+    /// one UserOperationRevertReason with `reason`, a successful one none.
+    function _assertOutcome(
+        Bundle memory r,
+        PackedUserOperation memory op,
+        bool success,
+        bytes memory reason,
+        string memory tag
+    ) private {
+        (uint256 events, bool succeeded, uint256 reasons, bytes memory got) =
+            _scanOutcome(r.logs, IEntryPoint(ENTRYPOINT).getUserOpHash(op), op.sender);
+        if (succeeded != success || keccak256(got) != keccak256(reason)) _logObserved(tag, succeeded, got);
+        assertEq(events, 1, string.concat(tag, ": UserOperationEvent count"));
+        assertEq(succeeded, success, string.concat(tag, ": UserOperationEvent success flag"));
+        assertEq(reasons, success ? 0 : 1, string.concat(tag, ": UserOperationRevertReason count"));
+        assertEq(got, reason, string.concat(tag, ": revert data of the execution"));
+    }
+
+    /// @dev The EntryPoint logs for the userOp `h` of `sender`: UserOperationEvent count and success flag,
+    /// UserOperationRevertReason count and revert data.
+    function _scanOutcome(Vm.Log[] memory logs, bytes32 h, address sender)
+        private
+        pure
+        returns (uint256 events, bool succeeded, uint256 reasons, bytes memory got)
+    {
+        bytes32 who = bytes32(uint256(uint160(sender)));
+        for (uint256 i = 0; i < logs.length; i++) {
+            Vm.Log memory l = logs[i];
+            if (l.emitter != ENTRYPOINT || l.topics.length < 3 || l.topics[1] != h || l.topics[2] != who) continue;
+            if (l.topics[0] == USER_OPERATION_EVENT) {
+                events++;
+                (, succeeded,,) = abi.decode(l.data, (uint256, bool, uint256, uint256));
+            } else if (l.topics[0] == USER_OPERATION_REVERT_REASON) {
+                reasons++;
+                (, got) = abi.decode(l.data, (uint256, bytes));
+            }
+        }
+    }
+
+    /// @dev In one handleOps, the EntryPoint called validateUserOp on `acct` exactly `n` times, then the execution
+    /// selector exactly `n` times, and every validation precedes the first execution.
+    function _assertValidatedThenExecuted(Vm.AccountAccess[] memory a, address acct, uint256 n) private pure {
+        uint256 validations;
+        uint256 executions;
+        for (uint256 i = 0; i < a.length; i++) {
+            if (a[i].kind != VmSafe.AccountAccessKind.Call || a[i].accessor != ENTRYPOINT || a[i].account != acct) {
+                continue;
+            }
+            if (a[i].data.length < 4) continue;
+            bytes4 sel = bytes4(a[i].data);
+            if (sel == SEL_VALIDATE_USEROP) {
+                assertEq(executions, 0, "a validation after an execution started");
+                validations++;
+            } else if (sel == SEL_EXEC4337) {
+                executions++;
+            }
+        }
+        assertEq(validations, n, "validateUserOp calls from the EntryPoint");
+        assertEq(executions, n, "execute4337 calls from the EntryPoint");
+    }
+
+    /// @dev CALLs to `target` with calldata exactly `tag`, reverted ones included.
+    function _targetCalls(Vm.AccountAccess[] memory a, address target, bytes4 tag) private pure returns (uint256 n) {
+        bytes32 want = keccak256(abi.encodePacked(tag));
+        for (uint256 i = 0; i < a.length; i++) {
+            if (a[i].kind == VmSafe.AccountAccessKind.Call && a[i].account == target && keccak256(a[i].data) == want) {
+                n++;
+            }
+        }
+    }
+
+    /// @dev Probe records with tag `tag`.
+    function _hits(PortsProbe probe, bytes4 tag) private view returns (uint256 n) {
+        uint256 total = probe.count();
+        for (uint256 i = 0; i < total; i++) {
+            if (probe.hit(i).tag == tag) n++;
+        }
     }
 }
