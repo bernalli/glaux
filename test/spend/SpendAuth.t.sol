@@ -1,7 +1,17 @@
 // SPDX-License-Identifier: MIT
 pragma solidity =0.8.28;
 
-import {openingVote} from "../lib/Vote.sol";
+import {
+    VoteOp,
+    voteFor,
+    voteStructHash,
+    spendVoteOp,
+    configVoteOp,
+    messageVoteOp,
+    userOpVoteOp,
+    CONFIG_VOTE_TYPEHASH,
+    SPEND_VOTE_TYPEHASH
+} from "../lib/Vote.sol";
 import {ESig, ECall, EUpdate, EOpening, GlauxEncoder, GlauxRef} from "../lib/GlauxEncoder.sol";
 import {CurveSigner} from "./CurveSigner.sol";
 import {
@@ -480,7 +490,7 @@ contract SpendAuthTest is CurveTokenWorld {
         returns (bytes[] memory out)
     {
         uint8 kind = op.opening.kind0;
-        bytes32 vote = openingVote(a.addr, op.digest, op.opening, 0);
+        bytes32 vote = CurveSigner.openingVoteMessage(a.addr, CurveOps.spendVote(a.addr, op), op.opening, 0);
         out = new bytes[](3);
         out[0] = _spendWith(op, CurveSigner.sign(kind, _outsider(c.id), a.addr, vote), op.sig1);
         out[1] = _spendWith(op, CurveSigner.sign(kind, a.sks[c.i1], a.addr, vote), op.sig1);
@@ -493,7 +503,7 @@ contract SpendAuthTest is CurveTokenWorld {
         returns (bytes[] memory out)
     {
         uint8 kind = op.opening.kind1;
-        bytes32 vote = openingVote(a.addr, op.digest, op.opening, 1);
+        bytes32 vote = CurveSigner.openingVoteMessage(a.addr, CurveOps.spendVote(a.addr, op), op.opening, 1);
         out = new bytes[](3);
         out[0] = _spendWith(op, op.sig0, CurveSigner.sign(kind, _outsider(c.id), a.addr, vote));
         out[1] = _spendWith(op, op.sig0, CurveSigner.sign(kind, a.sks[c.i0], a.addr, vote));
@@ -517,10 +527,9 @@ contract SpendAuthTest is CurveTokenWorld {
     {
         bytes32 ch = GlauxRef.callsHash(op.calls);
         out = new bytes[](2);
-        out[0] =
-            _spendSignedOver(a, op, a.addr, CurveRef.spendDigest(a.addr, op.chainId + 1, op.nonce, op.validUntil, ch));
-        out[1] = _spendSignedOver(
-            a, op, a.addr, CurveRef.spendDigest(a.addr, op.chainId + (uint256(1) << 64), op.nonce, op.validUntil, ch)
+        out[0] = _spendVotedOver(a, op, a.addr, spendVoteOp(a.addr, op.chainId + 1, op.nonce, op.validUntil, ch));
+        out[1] = _spendVotedOver(
+            a, op, a.addr, spendVoteOp(a.addr, op.chainId + (uint256(1) << 64), op.nonce, op.validUntil, ch)
         );
     }
 
@@ -531,16 +540,18 @@ contract SpendAuthTest is CurveTokenWorld {
         pure
         returns (bytes[] memory out)
     {
-        bytes32 dImpl = CurveRef.spendDigest(IMPL, op.chainId, op.nonce, op.validUntil, GlauxRef.callsHash(op.calls));
+        VoteOp memory tImpl = spendVoteOp(IMPL, op.chainId, op.nonce, op.validUntil, GlauxRef.callsHash(op.calls));
         Acct memory twin = _twinModel(a);
         SpendOp memory twinOp = CurveOps.spend(twin, c.i0, c.i1, op.validUntil, op.calls, op.nonce, op.chainId);
         out = new bytes[](_hasKind4(c.k0, c.k1) ? 5 : 2);
-        out[0] = _spendSignedOver(a, op, a.addr, dImpl);
+        // The kind 4 struct carries no account, so variant 0 keeps a foreign kind 4 body: the account binding of kind
+        // 4 lies in the domain alone, which variants 2-4 move.
+        out[0] = _spendSignedOver(a, op, a.addr, tImpl.digest);
         out[1] = _spendWith(op, twinOp.sig0, twinOp.sig1);
         if (out.length == 5) {
-            out[2] = _spendSignedOver(a, op, IMPL, dImpl);
-            out[3] = _spendSignedOver(a, op, IMPL, op.digest);
-            out[4] = _spendSignedOver(a, op, twin.addr, op.digest);
+            out[2] = _spendVotedOver(a, op, IMPL, tImpl);
+            out[3] = _spendVotedOver(a, op, IMPL, CurveOps.spendVote(a.addr, op));
+            out[4] = _spendVotedOver(a, op, twin.addr, CurveOps.spendVote(a.addr, op));
         }
     }
 
@@ -551,10 +562,8 @@ contract SpendAuthTest is CurveTokenWorld {
     {
         bytes32 ch = GlauxRef.callsHash(op.calls);
         out = new bytes[](2);
-        out[0] =
-            _spendSignedOver(a, op, a.addr, CurveRef.spendDigest(a.addr, op.chainId, op.nonce + 1, op.validUntil, ch));
-        out[1] =
-            _spendSignedOver(a, op, a.addr, CurveRef.spendDigest(a.addr, op.chainId, op.nonce - 1, op.validUntil, ch));
+        out[0] = _spendVotedOver(a, op, a.addr, spendVoteOp(a.addr, op.chainId, op.nonce + 1, op.validUntil, ch));
+        out[1] = _spendVotedOver(a, op, a.addr, spendVoteOp(a.addr, op.chainId, op.nonce - 1, op.validUntil, ch));
     }
 
     function _spendSignedForOtherValidUntil(SignerCase memory, Acct memory a, SpendOp memory op)
@@ -564,10 +573,8 @@ contract SpendAuthTest is CurveTokenWorld {
     {
         bytes32 ch = GlauxRef.callsHash(op.calls);
         out = new bytes[](2);
-        out[0] =
-            _spendSignedOver(a, op, a.addr, CurveRef.spendDigest(a.addr, op.chainId, op.nonce, op.validUntil - 1, ch));
-        out[1] =
-            _spendSignedOver(a, op, a.addr, CurveRef.spendDigest(a.addr, op.chainId, op.nonce, op.validUntil + 1, ch));
+        out[0] = _spendVotedOver(a, op, a.addr, spendVoteOp(a.addr, op.chainId, op.nonce, op.validUntil - 1, ch));
+        out[1] = _spendVotedOver(a, op, a.addr, spendVoteOp(a.addr, op.chainId, op.nonce, op.validUntil + 1, ch));
     }
 
     function _spendSignedForOtherBatch(SignerCase memory, Acct memory a, SpendOp memory op)
@@ -587,9 +594,8 @@ contract SpendAuthTest is CurveTokenWorld {
         batches[5][1] = k;
         out = new bytes[](batches.length);
         for (uint256 i = 0; i < batches.length; i++) {
-            bytes32 d =
-                CurveRef.spendDigest(a.addr, op.chainId, op.nonce, op.validUntil, GlauxRef.callsHash(batches[i]));
-            out[i] = _spendSignedOver(a, op, a.addr, d);
+            VoteOp memory t = spendVoteOp(a.addr, op.chainId, op.nonce, op.validUntil, GlauxRef.callsHash(batches[i]));
+            out[i] = _spendVotedOver(a, op, a.addr, t);
         }
     }
 
@@ -599,17 +605,19 @@ contract SpendAuthTest is CurveTokenWorld {
         returns (bytes[] memory out)
     {
         bytes32 candidate = GlauxRef.slotHash(CurveSigner.KIND_P256_RAW, CurveSigner.p256Key(_outsider(c.id)));
-        bytes32 change =
-            CurveRef.configDigest(a.addr, START_UPDATE_NONCE + 1, GlauxEncoder.REPLACE, 0, candidate, _newSalt(c.id));
-        bytes32 confused = GlauxRef.wrap(
-            a.addr,
-            keccak256(
-                abi.encode(CurveRef.CONFIG_TYPEHASH, op.chainId, op.nonce, op.validUntil, GlauxRef.callsHash(op.calls))
-            )
+        VoteOp memory change =
+            configVoteOp(a.addr, START_UPDATE_NONCE + 1, GlauxEncoder.REPLACE, 0, candidate, _newSalt(c.id));
+        bytes32 ch = GlauxRef.callsHash(op.calls);
+        // The spend fields under the CONFIG typehash; kind 4 votes on them under the CONFIG vote typehash.
+        VoteOp memory confused = VoteOp(
+            GlauxRef.wrap(
+                a.addr, keccak256(abi.encode(CurveRef.CONFIG_TYPEHASH, op.chainId, op.nonce, op.validUntil, ch))
+            ),
+            abi.encode(CONFIG_VOTE_TYPEHASH, op.chainId, op.nonce, op.validUntil, ch)
         );
         out = new bytes[](2);
-        out[0] = _spendSignedOver(a, op, a.addr, change);
-        out[1] = _spendSignedOver(a, op, a.addr, confused);
+        out[0] = _spendVotedOver(a, op, a.addr, change);
+        out[1] = _spendVotedOver(a, op, a.addr, confused);
     }
 
     function _spendSignedOverMessageFamily(SignerCase memory, Acct memory a, SpendOp memory op)
@@ -619,8 +627,8 @@ contract SpendAuthTest is CurveTokenWorld {
     {
         bytes32 structHash = _spendStructHash(op);
         out = new bytes[](2);
-        out[0] = _spendSignedOver(a, op, a.addr, _messageDigest(a.addr, op.chainId, op.digest, op.validUntil));
-        out[1] = _spendSignedOver(a, op, a.addr, _messageDigest(a.addr, op.chainId, structHash, op.validUntil));
+        out[0] = _spendVotedOver(a, op, a.addr, messageVoteOp(a.addr, op.chainId, op.digest, op.validUntil));
+        out[1] = _spendVotedOver(a, op, a.addr, messageVoteOp(a.addr, op.chainId, structHash, op.validUntil));
     }
 
     function _spendSignedOverUserOpFamily(SignerCase memory, Acct memory a, SpendOp memory op)
@@ -630,8 +638,8 @@ contract SpendAuthTest is CurveTokenWorld {
     {
         bytes32 structHash = _spendStructHash(op);
         out = new bytes[](2);
-        out[0] = _spendSignedOver(a, op, a.addr, _userOpDigest(a.addr, op.digest, op.validUntil));
-        out[1] = _spendSignedOver(a, op, a.addr, _userOpDigest(a.addr, structHash, op.validUntil));
+        out[0] = _spendVotedOver(a, op, a.addr, userOpVoteOp(a.addr, op.digest, op.validUntil));
+        out[1] = _spendVotedOver(a, op, a.addr, userOpVoteOp(a.addr, structHash, op.validUntil));
     }
 
     function _spendSignedOverUnwrapped(SignerCase memory, Acct memory a, SpendOp memory op)
@@ -669,7 +677,7 @@ contract SpendAuthTest is CurveTokenWorld {
     {
         EUpdate memory u = op.u;
         uint8 kind = u.opening.kind0;
-        bytes32 vote = openingVote(a.addr, op.digest, u.opening, 0);
+        bytes32 vote = CurveSigner.openingVoteMessage(a.addr, CurveOps.configVote(a.addr, op), u.opening, 0);
         out = new bytes[](3);
         out[0] = _configWith(op, CurveSigner.sign(kind, _outsider(c.id), a.addr, vote), u.sig1, u.newSig);
         out[1] = _configWith(op, CurveSigner.sign(kind, a.sks[c.i1], a.addr, vote), u.sig1, u.newSig);
@@ -685,7 +693,7 @@ contract SpendAuthTest is CurveTokenWorld {
     {
         EUpdate memory u = op.u;
         uint8 kind = u.opening.kind1;
-        bytes32 vote = openingVote(a.addr, op.digest, u.opening, 1);
+        bytes32 vote = CurveSigner.openingVoteMessage(a.addr, CurveOps.configVote(a.addr, op), u.opening, 1);
         out = new bytes[](3);
         out[0] = _configWith(op, u.sig0, CurveSigner.sign(kind, _outsider(c.id), a.addr, vote), u.newSig);
         out[1] = _configWith(op, u.sig0, CurveSigner.sign(kind, a.sks[c.i0], a.addr, vote), u.newSig);
@@ -711,16 +719,16 @@ contract SpendAuthTest is CurveTokenWorld {
     {
         EUpdate memory u = op.u;
         uint16 un = op.updateNonce;
-        bytes32[6] memory ds;
-        ds[0] = CurveRef.configDigest(a.addr, un - 1, u.op, u.index, op.subject, u.newSalt);
-        ds[1] = CurveRef.configDigest(a.addr, un + 1, u.op, u.index, op.subject, u.newSalt);
-        ds[2] = CurveRef.configDigest(a.addr, un, _otherOp(u.op), u.index, op.subject, u.newSalt);
-        ds[3] = CurveRef.configDigest(a.addr, un, u.op, (u.index + 1) % 4, op.subject, u.newSalt);
-        ds[4] = CurveRef.configDigest(a.addr, un, u.op, u.index, op.subject ^ bytes32(uint256(1)), u.newSalt);
-        ds[5] = CurveRef.configDigest(a.addr, un, u.op, u.index, op.subject, u.newSalt ^ bytes32(uint256(1)));
-        out = new bytes[](ds.length);
-        for (uint256 i = 0; i < ds.length; i++) {
-            out[i] = _configSignedOver(a, op, a.addr, ds[i]);
+        VoteOp[6] memory ts;
+        ts[0] = configVoteOp(a.addr, un - 1, u.op, u.index, op.subject, u.newSalt);
+        ts[1] = configVoteOp(a.addr, un + 1, u.op, u.index, op.subject, u.newSalt);
+        ts[2] = configVoteOp(a.addr, un, _otherOp(u.op), u.index, op.subject, u.newSalt);
+        ts[3] = configVoteOp(a.addr, un, u.op, (u.index + 1) % 4, op.subject, u.newSalt);
+        ts[4] = configVoteOp(a.addr, un, u.op, u.index, op.subject ^ bytes32(uint256(1)), u.newSalt);
+        ts[5] = configVoteOp(a.addr, un, u.op, u.index, op.subject, u.newSalt ^ bytes32(uint256(1)));
+        out = new bytes[](ts.length);
+        for (uint256 i = 0; i < ts.length; i++) {
+            out[i] = _configVotedOver(a, op, a.addr, ts[i]);
         }
     }
 
@@ -730,21 +738,19 @@ contract SpendAuthTest is CurveTokenWorld {
         pure
         returns (bytes[] memory out)
     {
-        EUpdate memory u = op.u;
-        bytes32 dImpl = CurveRef.configDigest(IMPL, op.updateNonce, u.op, u.index, op.subject, u.newSalt);
+        VoteOp memory tImpl = CurveOps.configVote(IMPL, op);
         Acct memory twin = _twinModel(a);
-        bytes32 dTwin = CurveRef.configDigest(twin.addr, op.updateNonce, u.op, u.index, op.subject, u.newSalt);
-        ESig memory t0 =
-            CurveSigner.sign(u.opening.kind0, twin.sks[c.i0], twin.addr, openingVote(twin.addr, dTwin, u.opening, 0));
-        ESig memory t1 =
-            CurveSigner.sign(u.opening.kind1, twin.sks[c.i1], twin.addr, openingVote(twin.addr, dTwin, u.opening, 1));
+        VoteOp memory tTwin = CurveOps.configVote(twin.addr, op);
+        ESig memory t0 = CurveSigner.signOpeningVote(twin.sks[c.i0], twin.addr, tTwin, op.u.opening, 0);
+        ESig memory t1 = CurveSigner.signOpeningVote(twin.sks[c.i1], twin.addr, tTwin, op.u.opening, 1);
         out = new bytes[](_hasKind4(c.k0, c.k1) ? 5 : 2);
-        out[0] = _configSignedOver(a, op, a.addr, dImpl);
-        out[1] = _configWith(op, t0, t1, u.newSig);
+        // Variant 0 keeps a foreign kind 4 body: the kind 4 struct carries no account (see the spend case).
+        out[0] = _configSignedOver(a, op, a.addr, tImpl.digest);
+        out[1] = _configWith(op, t0, t1, op.u.newSig);
         if (out.length == 5) {
-            out[2] = _configSignedOver(a, op, IMPL, dImpl);
-            out[3] = _configSignedOver(a, op, IMPL, op.digest);
-            out[4] = _configSignedOver(a, op, twin.addr, op.digest);
+            out[2] = _configVotedOver(a, op, IMPL, tImpl);
+            out[3] = _configVotedOver(a, op, IMPL, CurveOps.configVote(a.addr, op));
+            out[4] = _configVotedOver(a, op, twin.addr, CurveOps.configVote(a.addr, op));
         }
     }
 
@@ -753,10 +759,10 @@ contract SpendAuthTest is CurveTokenWorld {
         pure
         returns (bytes[] memory out)
     {
-        bytes32[5] memory ds = _otherFamilyDigests(a, op);
-        out = new bytes[](ds.length);
-        for (uint256 i = 0; i < ds.length; i++) {
-            out[i] = _configSignedOver(a, op, a.addr, ds[i]);
+        VoteOp[5] memory ts = _otherFamilyVotes(a, op);
+        out = new bytes[](ts.length);
+        for (uint256 i = 0; i < ts.length; i++) {
+            out[i] = _configVotedOver(a, op, a.addr, ts[i]);
         }
     }
 
@@ -783,15 +789,15 @@ contract SpendAuthTest is CurveTokenWorld {
         EUpdate memory u = op.u;
         bytes32 cNext = op.next.c;
         address nextAddr = CurveRef.accountAddress(cNext, IMPL);
-        bytes32[3] memory ds = [
-            _birthDigest(nextAddr, cNext, u.index, op.subject),
-            _birthDigest(a.addr, cNext, u.index, op.subject),
-            _birthDigest(a.addr, a.c, u.index, op.subject)
+        bytes32[3] memory hs = [
+            _birthStruct(cNext, u.index, op.subject),
+            _birthStruct(cNext, u.index, op.subject),
+            _birthStruct(a.c, u.index, op.subject)
         ];
         address[3] memory domains = [nextAddr, a.addr, a.addr];
-        out = new bytes[](ds.length);
-        for (uint256 i = 0; i < ds.length; i++) {
-            out[i] = _configWith(op, u.sig0, u.sig1, CurveSigner.sign(u.newKind, op.newSk, domains[i], ds[i]));
+        out = new bytes[](hs.length);
+        for (uint256 i = 0; i < hs.length; i++) {
+            out[i] = _configWith(op, u.sig0, u.sig1, CurveSigner.signStruct(u.newKind, op.newSk, domains[i], hs[i]));
         }
     }
 
@@ -803,25 +809,37 @@ contract SpendAuthTest is CurveTokenWorld {
         EUpdate memory u = op.u;
         uint16 un = op.updateNonce;
         bytes32 siblingSubject = GlauxRef.slotHash(_sibling(u.newKind), u.newKey);
-        bytes32[9] memory ds;
-        ds[0] = CurveRef.configDigest(a.addr, un - 1, u.op, u.index, op.subject, u.newSalt);
-        ds[1] = CurveRef.configDigest(a.addr, un + 1, u.op, u.index, op.subject, u.newSalt);
-        ds[2] = CurveRef.configDigest(a.addr, un, _otherOp(u.op), u.index, op.subject, u.newSalt);
-        ds[3] = CurveRef.configDigest(a.addr, un, u.op, (u.index + 1) % 4, op.subject, u.newSalt);
-        ds[4] = CurveRef.configDigest(a.addr, un, u.op, u.index, siblingSubject, u.newSalt);
-        ds[5] = CurveRef.configDigest(a.addr, un, u.op, u.index, op.subject, u.newSalt ^ bytes32(uint256(1)));
-        ds[6] = CurveRef.configDigest(IMPL, un, u.op, u.index, op.subject, u.newSalt);
-        ds[7] = CurveRef.spendDigest(a.addr, FIXTURE_CHAIN_ID, START_NONCE, DEFAULT_VALID_UNTIL, keccak256(""));
-        ds[8] = CurveRef.configStructHash(un, u.op, u.index, op.subject, u.newSalt);
+        // Struct hashes: wrapped for their account (IMPL for entry 6, a.addr otherwise) for kinds 1 to 3, signed under
+        // the EIP-712 domain of that account for kind 4.
+        bytes32[8] memory hs;
+        hs[0] = CurveRef.configStructHash(un - 1, u.op, u.index, op.subject, u.newSalt);
+        hs[1] = CurveRef.configStructHash(un + 1, u.op, u.index, op.subject, u.newSalt);
+        hs[2] = CurveRef.configStructHash(un, _otherOp(u.op), u.index, op.subject, u.newSalt);
+        hs[3] = CurveRef.configStructHash(un, u.op, (u.index + 1) % 4, op.subject, u.newSalt);
+        hs[4] = CurveRef.configStructHash(un, u.op, u.index, siblingSubject, u.newSalt);
+        hs[5] = CurveRef.configStructHash(un, u.op, u.index, op.subject, u.newSalt ^ bytes32(uint256(1)));
+        hs[6] = CurveRef.configStructHash(un, u.op, u.index, op.subject, u.newSalt);
+        hs[7] = CurveRef.spendStructHash(FIXTURE_CHAIN_ID, START_NONCE, DEFAULT_VALID_UNTIL, keccak256(""));
         bool kind4 = u.newKind == CurveSigner.KIND_SECP256K1_EIP712;
-        out = new bytes[](kind4 ? ds.length + 1 : ds.length);
-        for (uint256 i = 0; i < ds.length; i++) {
-            out[i] = _configWith(op, u.sig0, u.sig1, CurveSigner.sign(u.newKind, op.newSk, a.addr, ds[i]));
+        out = new bytes[](kind4 ? hs.length + 2 : hs.length + 1);
+        for (uint256 i = 0; i < hs.length; i++) {
+            ESig memory s = CurveSigner.signStruct(u.newKind, op.newSk, i == 6 ? IMPL : a.addr, hs[i]);
+            out[i] = _configWith(op, u.sig0, u.sig1, s);
         }
-        // A kind 4 candidate: the right digest inside the EIP-712 envelope of the implementation.
+        // The unwrapped change struct hash, signed as is (kind 4: without the EIP-712 envelope).
+        out[hs.length] = _configWith(op, u.sig0, u.sig1, _unwrappedSig(u.newKind, op.newSk, a.addr, hs[6]));
+        // A kind 4 candidate: the right struct inside the EIP-712 envelope of the implementation.
         if (kind4) {
-            out[ds.length] = _configWith(op, u.sig0, u.sig1, CurveSigner.sign(u.newKind, op.newSk, IMPL, op.digest));
+            out[hs.length + 1] = _configWith(op, u.sig0, u.sig1, CurveOps.signCandidate(IMPL, op, u.newKind, op.newSk));
         }
+    }
+
+    /// @dev A signature of `kind` over `h` itself: `sign` for kinds 1 to 3, a bare secp256k1 signature over `h` with
+    /// the kind 4 tag for kind 4 (no EIP-712 envelope).
+    function _unwrappedSig(uint8 kind, uint256 sk, address account, bytes32 h) internal pure returns (ESig memory s) {
+        if (kind != CurveSigner.KIND_SECP256K1_EIP712) return CurveSigner.sign(kind, sk, account, h);
+        s.kind = kind;
+        (s.r, s.s) = CurveSigner.secpCompact(sk, h);
     }
 
     function _possessionNotByTheCandidate(Change memory ch, Acct memory a, ConfigOp memory op)
@@ -833,21 +851,26 @@ contract SpendAuthTest is CurveTokenWorld {
         uint256[3] memory sks = [_outsider(ch.id), a.sks[ch.i0], a.sks[_opaqueSlot(ch.n, ch.i0, ch.i1)]];
         out = new bytes[](sks.length);
         for (uint256 i = 0; i < sks.length; i++) {
-            out[i] = _configWith(op, u.sig0, u.sig1, CurveSigner.sign(u.newKind, sks[i], a.addr, op.digest));
+            out[i] = _configWith(op, u.sig0, u.sig1, CurveOps.signCandidate(a.addr, op, u.newKind, sks[i]));
         }
     }
 
-    /// @dev Digests of other families for a change of `a`: a spend digest, the change fields under SPEND_TYPEHASH, an
-    /// ERC-1271 message and a UserOp whose hash is the change digest, the unwrapped change struct hash.
-    function _otherFamilyDigests(Acct memory a, ConfigOp memory op) internal pure returns (bytes32[5] memory ds) {
+    /// @dev Votes of other families for a change of `a`: a spend, the change fields under SPEND_TYPEHASH (kind 4:
+    /// under the SPEND vote typehash), an ERC-1271 message and a UserOp whose hash is the change digest, the unwrapped
+    /// change struct hash (kind 4: a foreign one-word body).
+    function _otherFamilyVotes(Acct memory a, ConfigOp memory op) internal pure returns (VoteOp[5] memory ts) {
         EUpdate memory u = op.u;
-        ds[0] = CurveRef.spendDigest(a.addr, FIXTURE_CHAIN_ID, START_NONCE, DEFAULT_VALID_UNTIL, keccak256(""));
-        ds[1] = GlauxRef.wrap(
-            a.addr, keccak256(abi.encode(CurveRef.SPEND_TYPEHASH, op.updateNonce, u.op, u.index, op.subject, u.newSalt))
+        ts[0] = spendVoteOp(a.addr, FIXTURE_CHAIN_ID, START_NONCE, DEFAULT_VALID_UNTIL, keccak256(""));
+        ts[1] = VoteOp(
+            GlauxRef.wrap(
+                a.addr,
+                keccak256(abi.encode(CurveRef.SPEND_TYPEHASH, op.updateNonce, u.op, u.index, op.subject, u.newSalt))
+            ),
+            abi.encode(SPEND_VOTE_TYPEHASH, op.updateNonce, u.op, u.index, op.subject, u.newSalt)
         );
-        ds[2] = _messageDigest(a.addr, FIXTURE_CHAIN_ID, op.digest, DEFAULT_VALID_UNTIL);
-        ds[3] = _userOpDigest(a.addr, op.digest, DEFAULT_VALID_UNTIL);
-        ds[4] = CurveRef.configStructHash(op.updateNonce, u.op, u.index, op.subject, u.newSalt);
+        ts[2] = messageVoteOp(a.addr, FIXTURE_CHAIN_ID, op.digest, DEFAULT_VALID_UNTIL);
+        ts[3] = userOpVoteOp(a.addr, op.digest, DEFAULT_VALID_UNTIL);
+        ts[4] = _foreign(CurveRef.configStructHash(op.updateNonce, u.op, u.index, op.subject, u.newSalt));
     }
 
     // ============================================================================================ runners
@@ -1022,17 +1045,43 @@ contract SpendAuthTest is CurveTokenWorld {
         return GlauxEncoder.opSpend(op.validUntil, op.opening, s0, s1, op.calls);
     }
 
-    /// @dev The spend calldata of `op` with both signatures by the revealed slots of `a` over `d` (EIP-712 domain of
-    /// `domain` for kind 4).
+    /// @dev The spend calldata of `op` with both signatures by the revealed slots of `a` over the vote of `d` (EIP-712
+    /// domain of `domain` for kind 4, whose struct is then a foreign one-word body: no kind 4 operation matches it).
     function _spendSignedOver(Acct memory a, SpendOp memory op, address domain, bytes32 d)
         internal
         pure
         returns (bytes memory)
     {
-        EOpening memory o = op.opening;
-        ESig memory s0 = CurveSigner.sign(o.kind0, a.sks[o.i0], domain, openingVote(a.addr, d, o, 0));
-        ESig memory s1 = CurveSigner.sign(o.kind1, a.sks[o.i1], domain, openingVote(a.addr, d, o, 1));
-        return _spendWith(op, s0, s1);
+        return _spendVotedOver(a, op, domain, _foreign(d));
+    }
+
+    /// @dev The spend calldata of `op` with both signatures by the revealed slots of `a` voting on `t`: kinds 1 to 3
+    /// sign vote_A(t.digest) wrapped for a.addr, kind 4 signs the readable vote struct of `t` under the domain of
+    /// `domain`.
+    function _spendVotedOver(Acct memory a, SpendOp memory op, address domain, VoteOp memory t)
+        internal
+        pure
+        returns (bytes memory)
+    {
+        return _spendWith(op, _seatVote(a, op.opening, 0, domain, t), _seatVote(a, op.opening, 1, domain, t));
+    }
+
+    /// @dev The vote on `t` of the seat at `pos` of `o` by its own secret in `a` (see `_spendVotedOver`).
+    function _seatVote(Acct memory a, EOpening memory o, uint256 pos, address domain, VoteOp memory t)
+        internal
+        pure
+        returns (ESig memory)
+    {
+        (uint8 kind, uint8 index, bytes32 slotHash) = CurveSigner.seatOf(o, pos);
+        if (kind == CurveSigner.KIND_SECP256K1_EIP712) {
+            return CurveSigner.signTyped(a.sks[index], domain, voteStructHash(t, index, slotHash));
+        }
+        return CurveSigner.sign(kind, a.sks[index], domain, voteFor(a.addr, t.digest, index, slotHash));
+    }
+
+    /// @dev A voted operation with digest `d` and a one-word kind 4 body that no family produces.
+    function _foreign(bytes32 d) internal pure returns (VoteOp memory) {
+        return VoteOp(d, abi.encode(d));
     }
 
     /// @dev The change calldata of `op` with signatures s0, s1 and possession signature `ns`; `op` is left as it was.
@@ -1048,17 +1097,25 @@ contract SpendAuthTest is CurveTokenWorld {
         (u.sig0, u.sig1, u.newSig) = (keep0, keep1, keepNew);
     }
 
-    /// @dev The change calldata of `op` with sig0 and sig1 by the revealed slots of `a` over `d` (EIP-712 domain of
-    /// `domain` for kind 4); the possession signature is unchanged.
+    /// @dev The change calldata of `op` with sig0 and sig1 by the revealed slots of `a` over the vote of `d` (EIP-712
+    /// domain of `domain` for kind 4, on a foreign one-word body); the possession signature is unchanged.
     function _configSignedOver(Acct memory a, ConfigOp memory op, address domain, bytes32 d)
         internal
         pure
         returns (bytes memory)
     {
+        return _configVotedOver(a, op, domain, _foreign(d));
+    }
+
+    /// @dev The change calldata of `op` with sig0 and sig1 by the revealed slots of `a` voting on `t` (see
+    /// `_spendVotedOver`); the possession signature is unchanged.
+    function _configVotedOver(Acct memory a, ConfigOp memory op, address domain, VoteOp memory t)
+        internal
+        pure
+        returns (bytes memory)
+    {
         EOpening memory o = op.u.opening;
-        ESig memory s0 = CurveSigner.sign(o.kind0, a.sks[o.i0], domain, openingVote(a.addr, d, o, 0));
-        ESig memory s1 = CurveSigner.sign(o.kind1, a.sks[o.i1], domain, openingVote(a.addr, d, o, 1));
-        return _configWith(op, s0, s1, op.u.newSig);
+        return _configWith(op, _seatVote(a, o, 0, domain, t), _seatVote(a, o, 1, domain, t), op.u.newSig);
     }
 
     /// @dev The calldata forms of `op` that differ only in s: low/low, then n - s in each P-256 position, then both.
@@ -1097,7 +1154,12 @@ contract SpendAuthTest is CurveTokenWorld {
         pure
         returns (bytes32)
     {
-        return GlauxRef.wrap(account, keccak256(abi.encode(BIRTH_TYPEHASH, config, index, subject)));
+        return GlauxRef.wrap(account, _birthStruct(config, index, subject));
+    }
+
+    /// @dev keccak256(abi.encode(BIRTH_TYPEHASH, config, uint8 index, subject)): the readable kind 4 birth struct.
+    function _birthStruct(bytes32 config, uint8 index, bytes32 subject) internal pure returns (bytes32) {
+        return keccak256(abi.encode(BIRTH_TYPEHASH, config, index, subject));
     }
 
     /// @dev The `config` words of the birth swaps: the commitment of `a`, the commitment of the same keys and reserve
@@ -1136,16 +1198,17 @@ contract SpendAuthTest is CurveTokenWorld {
     }
 
     /// @dev sig0 and sig1 of opening `o`: each revealed slot j signs wrap(BIRTH_TYPEHASH, config, j, slotHash[j])
-    /// wrapped for `account`, with its own key and kind (EIP-712 domain of `account` for kind 4).
+    /// wrapped for `account`, with its own key and kind (kind 4: the readable birth struct under the EIP-712 domain of
+    /// `account`).
     function _birthProofsFor(Acct memory a, EOpening memory o, bytes32 config, address account)
         internal
         pure
         returns (ESig memory s0, ESig memory s1)
     {
-        bytes32 d0 = _birthDigest(account, config, o.i0, a.slotHashes[o.i0]);
-        bytes32 d1 = _birthDigest(account, config, o.i1, a.slotHashes[o.i1]);
-        s0 = CurveSigner.sign(o.kind0, a.sks[o.i0], account, d0);
-        s1 = CurveSigner.sign(o.kind1, a.sks[o.i1], account, d1);
+        bytes32 h0 = _birthStruct(config, o.i0, a.slotHashes[o.i0]);
+        bytes32 h1 = _birthStruct(config, o.i1, a.slotHashes[o.i1]);
+        s0 = CurveSigner.signStruct(o.kind0, a.sks[o.i0], account, h0);
+        s1 = CurveSigner.signStruct(o.kind1, a.sks[o.i1], account, h1);
     }
 
     // ========================================================================================== generators
@@ -1382,13 +1445,13 @@ contract SpendAuthTest is CurveTokenWorld {
             Acct memory a = _signerAccount(c, "v05.message.birth");
             SpendOp memory op = _spendOp(a, c.i0, c.i1, CurveOps.noCalls());
             bytes32 hash = keccak256(abi.encode("message", id));
-            bytes32 d = _messageDigest(a.addr, block.chainid, hash, op.validUntil);
-            ESig memory honest0 = CurveSigner.sign(c.k0, a.sks[c.i0], a.addr, openingVote(a.addr, d, op.opening, 0));
-            ESig memory honest1 = CurveSigner.sign(c.k1, a.sks[c.i1], a.addr, openingVote(a.addr, d, op.opening, 1));
+            VoteOp memory t = messageVoteOp(a.addr, block.chainid, hash, op.validUntil);
+            ESig memory honest0 = CurveSigner.signVoteAt(c.k0, a.sks[c.i0], a.addr, t, op.opening, 0);
+            ESig memory honest1 = CurveSigner.signVoteAt(c.k1, a.sks[c.i1], a.addr, t, op.opening, 1);
 
             _assert1271Reply(a.addr, hash, op, honest0, honest1, 0x1626ba7e);
 
-            bytes32[3] memory configs = _birthConfigs(a, d);
+            bytes32[3] memory configs = _birthConfigs(a, t.digest);
             for (uint256 k = 0; k < configs.length; k++) {
                 (ESig memory birth0, ESig memory birth1) = _birthSigned(a, op.opening, configs[k]);
                 _assert1271Reply(a.addr, hash, op, birth0, honest1, 0xffffffff);
@@ -1408,9 +1471,9 @@ contract SpendAuthTest is CurveTokenWorld {
             Acct memory a = _bornFormAccount(c, "v05.message.born");
             SpendOp memory op = _spendOp(a, c.i0, c.i1, CurveOps.noCalls());
             bytes32 hash = keccak256(abi.encode("born message", id));
-            bytes32 d = _messageDigest(a.addr, block.chainid, hash, op.validUntil);
-            ESig memory honest0 = CurveSigner.sign(c.k0, a.sks[c.i0], a.addr, openingVote(a.addr, d, op.opening, 0));
-            ESig memory honest1 = CurveSigner.sign(c.k1, a.sks[c.i1], a.addr, openingVote(a.addr, d, op.opening, 1));
+            VoteOp memory t = messageVoteOp(a.addr, block.chainid, hash, op.validUntil);
+            ESig memory honest0 = CurveSigner.signVoteAt(c.k0, a.sks[c.i0], a.addr, t, op.opening, 0);
+            ESig memory honest1 = CurveSigner.signVoteAt(c.k1, a.sks[c.i1], a.addr, t, op.opening, 1);
             (ESig memory birth0, ESig memory birth1) = _birthSigned(a, op.opening, a.c);
 
             _assert1271Reply(a.addr, hash, op, honest0, honest1, 0x1626ba7e);

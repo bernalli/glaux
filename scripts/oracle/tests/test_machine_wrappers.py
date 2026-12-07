@@ -656,7 +656,7 @@ def _first_signature_message(signature: bytes, cfg: ws.Config, d: bytes) -> byte
     """Reconstruct the first backend message independently for scalar boundary checks."""
     vote = ws.vote_digest(cfg.address, d, 0, cfg.slot_hashes[0])
     if cfg.keys[0].kind != 2:
-        return ws.authorize_digest(cfg.address, vote) if cfg.keys[0].kind == 4 else vote
+        return ws.readable_digest(cfg.address, vote) if cfg.keys[0].kind == 4 else vote
     position = 5 + len(cfg.curve_opening())
     ad_len = signature[position]
     ad = signature[position + 1 : position + 1 + ad_len]

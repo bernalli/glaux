@@ -664,7 +664,7 @@ abstract contract ParityContext is Test {
                 '{"domainSeparator":',
                 _j32(a.domainSeparator()),
                 ',"value":',
-                _j32(a.eip712Digest(R.readBytes32(v, ".pre.digest"))),
+                _j32(a.eip712TypedDigest(R.readBytes32(v, ".pre.digest"))),
                 "}"
             );
             return o;

@@ -78,10 +78,42 @@ def check_inventory(files: dict[str, bytes], others: list[str]) -> None:
         assert hashlib.sha256(files[name]).hexdigest() == checksum, "checksum mismatch: " + name
 
 
-def _declared_vote(key, index, account, operation, slot_hash):
+RESERVE_VOTE_TYPE = (
+    b"GlauxReserveConfigVote(uint16 updateNonce,bytes32 oldPqRoot,uint32 newPqEpoch,bytes32[4] newKeyIds,"
+    b"bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)"
+)
+SPEND_VOTE_TYPE = (
+    b"GlauxSpendVote(uint256 chainId,uint64 nonce,uint40 validUntil,bytes32 callsHash,"
+    b"uint8 voterIndex,bytes32 voterSlotHash)"
+)
+
+
+def _typed(account, struct_hash):
+    """The message of a kind-4 signature: a readable struct hash under the literal account domain."""
+    domain = K(
+        K(b"EIP712Domain(string name,string version,address verifyingContract)")
+        + K(b"Glaux")
+        + K(b"1")
+        + bytes(12)
+        + account
+    )
+    return K(b"\x19\x01" + domain + struct_hash)
+
+
+def _declared_vote(key, index, account, operation, slot_hash, vote_type, vote_fields):
+    """Check the declared seat and return what its key signs, before the rehash of a WebAuthn key.
+
+    Kinds 1 to 3 sign the seat-bound vote on the operation digest. Kind 4 signs the readable vote struct:
+    `vote_type` over `vote_fields`, the ABI words of the operation, followed by the seat.
+    """
     assert key["index"] == index
     assert unhex(key["digest"]) == operation
     assert K(bytes([key["kind"]]) + unhex(key["key"])) == slot_hash
+    if key["kind"] == 4:
+        assert len(vote_fields) % 32 == 0
+        struct_hash = K(K(vote_type) + vote_fields + index.to_bytes(32, "big") + slot_hash)
+        assert unhex(key["vote"]) == struct_hash
+        return _typed(account, struct_hash)
     vote = vote_digest(account, operation, index, slot_hash)
     assert unhex(key["vote"]) == vote
     return vote
@@ -210,16 +242,13 @@ def test_birthpq_public_reconstruction_and_signatures() -> None:
                 assert unhex(v[name]) == expected
             segment = bytes([v["n"]]) + b"".join(hashes) + v["pqEpoch"].to_bytes(4, "big") + b"".join(ids) + bytes(32)
             for j, key in enumerate(v["curves"]):
-                d = K(
-                    b"\x19\x00"
-                    + account
-                    + K(
-                        K(b"GlauxBirth(bytes32 config,uint8 index,bytes32 subject)")
-                        + c
-                        + j.to_bytes(32, "big")
-                        + hashes[j]
-                    )
+                struct_hash = K(
+                    K(b"GlauxBirth(bytes32 config,uint8 index,bytes32 subject)")
+                    + c
+                    + j.to_bytes(32, "big")
+                    + hashes[j]
                 )
+                d = K(b"\x19\x00" + account + struct_hash)
                 assert unhex(key["digest"]) == d
                 raw = unhex(key["signature"])
                 kind, public = key["kind"], unhex(key["key"])
@@ -231,7 +260,10 @@ def test_birthpq_public_reconstruction_and_signatures() -> None:
                     assert p256.verify(public, d, raw[-64:-32], raw[-32:])
                 else:
                     if kind == 4:
-                        d = digest.authorize_digest(account, d)
+                        # The seat signs the readable birth struct itself, not the blind envelope of `d`.
+                        blind = _typed(account, K(K(b"GlauxAuthorize(bytes32 digest)") + d))
+                        assert not k1.verify(public, blind, raw[:32], raw[32:])
+                        d = _typed(account, struct_hash)
                     assert k1.verify(public, d, raw[:32], raw[32:])
                 segment += bytes([kind]) + public + raw
             indices = [i for i, value in enumerate(ids) if value != bytes(32)]
@@ -460,16 +492,23 @@ def test_birthpq_reserve_and_certificate_vectors() -> None:
                             opening += unhex(v["slotHashes"][i])
                     opening += K(b"\x11" + old_root + unhex(before["salt"]))
                     assert unhex(block["curveOpening"]) == opening
+                    reserve_fields = (
+                        after["updateNonce"].to_bytes(32, "big")
+                        + old_root
+                        + after["pqEpoch"].to_bytes(32, "big")
+                        + K(b"".join(new_ids))
+                        + unhex(after["salt"])
+                    )
                     for i, key in enumerate(block["curveSignatures"]):
-                        vote = _declared_vote(key, i, account, config, unhex(v["slotHashes"][i]))
+                        vote = _declared_vote(
+                            key, i, account, config, unhex(v["slotHashes"][i]), RESERVE_VOTE_TYPE, reserve_fields
+                        )
                         signature = unhex(key["signature"])
                         message = vote
                         if key["kind"] == 2:
                             message = webauthn.webauthn_message_hash(
                                 unhex(key["authenticatorData"]), webauthn.client_data_json(vote, unhex(key["fields"]))
                             )
-                        elif key["kind"] == 4:
-                            message = digest.authorize_digest(account, vote)
                         verify = p256.verify if key["kind"] <= 2 else k1.verify
                         assert verify(unhex(key["key"]), message, signature[-64:-32], signature[-32:])
                     expected = (
@@ -505,16 +544,17 @@ def test_birthpq_reserve_and_certificate_vectors() -> None:
                 d = digest.spend_digest(account, spend["chainId"], 0, spend["validUntil"], K(b""))
                 assert unhex(spend["digest"]) == d
                 signatures = spend["curveSignatures"]
+                spend_fields = (
+                    spend["chainId"].to_bytes(32, "big") + bytes(32) + spend["validUntil"].to_bytes(32, "big") + K(b"")
+                )
                 for i, key in enumerate(signatures):
-                    vote = _declared_vote(key, i, account, d, unhex(v["slotHashes"][i]))
+                    vote = _declared_vote(key, i, account, d, unhex(v["slotHashes"][i]), SPEND_VOTE_TYPE, spend_fields)
                     sig = unhex(key["signature"])
                     message = vote
                     if key["kind"] == 2:
                         ad, fields = unhex(key["authenticatorData"]), unhex(key["fields"])
                         assert sig[:-64] == bytes([len(ad)]) + ad + len(fields).to_bytes(2, "big") + fields
                         message = webauthn.webauthn_message_hash(ad, webauthn.client_data_json(vote, fields))
-                    elif key["kind"] == 4:
-                        message = digest.authorize_digest(account, vote)
                     verify = p256.verify if key["kind"] <= 2 else k1.verify
                     assert verify(unhex(key["key"]), message, sig[-64:-32], sig[-32:])
                 opening = bytes([20])

@@ -3,6 +3,7 @@ pragma solidity =0.8.28;
 
 import {Vm} from "forge-std/Vm.sol";
 import {GlauxRef} from "../lib/GlauxEncoder.sol";
+import {VoteOp, reserveVoteOp} from "../lib/Vote.sol";
 import {BBirth} from "../base/BirthKit.sol";
 import {PqaKit, PqCase} from "./PqaKit.sol";
 
@@ -85,11 +86,11 @@ contract PqaReserveCrossTest is PqaKit {
         Cross memory x = _load();
         expectNativeBirth(x.plain, 0, "account without fingerprints");
         bytes32 newSalt = keccak256("glaux.pqa.reserve.salt");
-        (bytes32 configDigest, bytes32 reserveDigest) = _digests(x, newSalt);
+        (VoteOp memory configVote_, bytes32 reserveDigest) = _digests(x, newSalt);
 
         bytes[2] memory sigs = [x.sigBorn, x.sigAligned];
         for (uint256 i = 0; i < sigs.length; i++) {
-            bytes memory data = _block(x, configDigest, newSalt, sigs[i]);
+            bytes memory data = _block(x, configVote_, newSalt, sigs[i]);
             uint256[4] memory slots = snapshotSlots(x.plain.acct);
             vm.recordLogs();
             startDiff();
@@ -128,22 +129,21 @@ contract PqaReserveCrossTest is PqaKit {
     function _digests(Cross memory x, bytes32 newSalt)
         private
         pure
-        returns (bytes32 configDigest, bytes32 reserveDigest)
+        returns (VoteOp memory configVote_, bytes32 reserveDigest)
     {
         bytes32 newRoot = GlauxRef.pqRoot(1, x.born.h.keyIds);
-        configDigest = wrapFor(
-            x.plain.acct, keccak256(abi.encode(CONFIG_TYPEHASH, uint16(1), INIT_RESERVE, uint8(0), newRoot, newSalt))
-        );
+        configVote_ =
+            reserveVoteOp(x.plain.acct, uint16(1), uint8(0), newRoot, newSalt, bytes32(0), uint32(1), x.born.h.keyIds);
         reserveDigest = wrapFor(
             x.plain.acct,
-            keccak256(abi.encode(PQRESERVEKEY_TYPEHASH, configDigest, bytes32(0), newRoot, uint8(0), x.keyId))
+            keccak256(abi.encode(PQRESERVEKEY_TYPEHASH, configVote_.digest, bytes32(0), newRoot, uint8(0), x.keyId))
         );
     }
 
     /// @dev SEL_CONFIG || UpdateBlock for op 4 (spec §5.6, line 1304): CurveOpening || CurveSig || CurveSig || op(1)
     /// || index(1) = 0 || oldPqRoot = 0 || oldSalt = 0 || newSalt || PqOpeningOld(132) = epoch 0 and the null vector
     /// || newKeyIds(128) || ReserveProofs = one PqSig at position 0. Slots 0 and 1 sign the configuration digest.
-    function _block(Cross memory x, bytes32 configDigest, bytes32 newSalt, bytes memory sig)
+    function _block(Cross memory x, VoteOp memory configVote_, bytes32 newSalt, bytes memory sig)
         private
         pure
         returns (bytes memory)
@@ -152,8 +152,8 @@ contract PqaReserveCrossTest is PqaKit {
         bytes memory head = abi.encodePacked(
             SEL_CONFIG,
             curveOpeningOf(b, 0, 1),
-            signVote(b, 0, configDigest),
-            signVote(b, 1, configDigest),
+            signVote(b, 0, configVote_),
+            signVote(b, 1, configVote_),
             INIT_RESERVE,
             uint8(0),
             bytes32(0),

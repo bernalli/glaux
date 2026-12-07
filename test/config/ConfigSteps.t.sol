@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity =0.8.28;
 
-import {openingVote} from "../lib/Vote.sol";
+import {VoteOp, configVoteBody, configVoteOp, openingVote, openingVoteStructHash, spendVoteOp} from "../lib/Vote.sol";
 import {CoreFrames} from "../lib/CoreFrames.sol";
 import {Vm, VmSafe} from "forge-std/Vm.sol";
 import {ESig, EUpdate, EPqSig, GlauxEncoder, GlauxRef} from "../lib/GlauxEncoder.sol";
@@ -194,6 +194,16 @@ abstract contract ConfigStepsBase is CurveFixture {
         uint8[4] kinds;
         uint8 i0;
         uint8 i1;
+    }
+
+    /// @dev A signing context for every signature of a block: the account the signatures are made for, the seat vote
+    /// and the candidate struct hash. With `raw`, the candidate signs `structHash` itself under its kind (no wrap for
+    /// kinds 1-3).
+    struct SignContext {
+        address account;
+        VoteOp vote;
+        bytes32 structHash;
+        bool raw;
     }
 
     function setUp() public virtual override {
@@ -1010,12 +1020,30 @@ abstract contract ConfigStepsBase is CurveFixture {
         o.s = s;
     }
 
-    /// @notice Signs every signature of `op` (both curve signatures and the possession signature) over `d`.
-    function _signOver(Acct memory a, ConfigOp memory op, bytes32 d) internal pure {
+    /// @notice Signs every signature of `op` in context `x`: both seat votes on `x.vote` and the possession signature
+    /// on `x.structHash`, all for `x.account`.
+    function _signOver(Acct memory a, ConfigOp memory op, SignContext memory x) internal pure {
         EUpdate memory u = op.u;
-        u.sig0 = CurveSigner.sign(u.opening.kind0, a.sks[u.opening.i0], a.addr, openingVote(a.addr, d, u.opening, 0));
-        u.sig1 = CurveSigner.sign(u.opening.kind1, a.sks[u.opening.i1], a.addr, openingVote(a.addr, d, u.opening, 1));
-        if (u.op != REMOVE) u.newSig = CurveSigner.sign(u.newKind, op.newSk, a.addr, d);
+        u.sig0 = CurveSigner.signOpeningVote(a.sks[u.opening.i0], x.account, x.vote, u.opening, 0);
+        u.sig1 = CurveSigner.signOpeningVote(a.sks[u.opening.i1], x.account, x.vote, u.opening, 1);
+        if (u.op == REMOVE) return;
+        u.newSig = x.raw
+            ? CurveSigner.sign(u.newKind, op.newSk, x.account, x.structHash)
+            : CurveSigner.signStruct(u.newKind, op.newSk, x.account, x.structHash);
+    }
+
+    /// @notice The message that the seat at signature position `pos` of `op` signs for `account` under its kind.
+    function _seatMessage(address account, ConfigOp memory op, uint256 pos) internal pure returns (bytes32) {
+        return CurveSigner.openingVoteMessage(account, CurveOps.configVote(account, op), op.u.opening, pos);
+    }
+
+    /// @notice The seat vote of `op` at signature position `pos`, signed by `sk` for `account` under the seat's kind.
+    function _seatSig(uint256 sk, address account, ConfigOp memory op, uint256 pos)
+        internal
+        pure
+        returns (ESig memory)
+    {
+        return CurveSigner.signOpeningVote(sk, account, CurveOps.configVote(account, op), op.u.opening, pos);
     }
 
     /// @notice A WebAuthn assertion over `d` with the given flags byte (37-byte authenticatorData, default fields).
@@ -1417,7 +1445,7 @@ contract ConfigOpeningStepsTest is ConfigStepsBase {
         EUpdate memory u = op.u;
         u.opening.kind1 = u.newKind;
         u.opening.key1 = bytes.concat(u.newKey);
-        u.sig1 = CurveSigner.sign(u.newKind, op.newSk, b.a.addr, openingVote(b.a.addr, op.digest, op.u.opening, 1));
+        u.sig1 = CurveSigner.signOpeningVote(op.newSk, b.a.addr, CurveOps.configVote(b.a.addr, op), u.opening, 1);
         _rejectsOp(b.a.addr, op, errBadConfig());
     }
 
@@ -1441,11 +1469,7 @@ contract ConfigOpeningStepsTest is ConfigStepsBase {
             for (uint256 i = 0; i < sizes.length; i++) {
                 uint256 m = _memMark();
                 ConfigOp memory op = _build(b);
-                _setSig(
-                    op,
-                    pos,
-                    _sizedAssertion(sk, openingVote(b.a.addr, op.digest, op.u.opening, pos), sizes[i][0], sizes[i][1])
-                );
+                _setSig(op, pos, _sizedAssertion(sk, _seatMessage(b.a.addr, op, pos), sizes[i][0], sizes[i][1]));
                 _rejectsOp(b.a.addr, op, errBadEncoding());
                 _memRelease(m);
             }
@@ -1461,9 +1485,9 @@ contract ConfigOpeningStepsTest is ConfigStepsBase {
             uint256 sk = b.a.sks[_slotAt(probe, pos)];
             for (uint256 i = 0; i < sizes.length; i++) {
                 ConfigOp memory op = _build(b);
-                ESig memory s =
-                    _sizedAssertion(sk, openingVote(b.a.addr, op.digest, op.u.opening, pos), sizes[i][0], sizes[i][1]);
-                _assertClientDataLength(openingVote(b.a.addr, op.digest, op.u.opening, pos), s, sizes[i][1]);
+                bytes32 d = _seatMessage(b.a.addr, op, pos);
+                ESig memory s = _sizedAssertion(sk, d, sizes[i][0], sizes[i][1]);
+                _assertClientDataLength(d, s, sizes[i][1]);
                 _setSig(op, pos, s);
                 _appliesOp(b.a.addr, op, i % 2 == 0 ? 0 : VALUE);
             }
@@ -2030,13 +2054,7 @@ contract ConfigAuthStepsTest is ConfigStepsBase {
     function _checkOtherKey(Base memory b) internal {
         for (uint256 pos = 0; pos < 2; pos++) {
             ConfigOp memory op = _build(b);
-            _setSig(
-                op,
-                pos,
-                CurveSigner.sign(
-                    _kindAt(op, pos), _intruder(b, pos), b.a.addr, openingVote(b.a.addr, op.digest, op.u.opening, pos)
-                )
-            );
+            _setSig(op, pos, _seatSig(_intruder(b, pos), b.a.addr, op, pos));
             _rejectsOp(b.a.addr, op, errBadAuth());
         }
     }
@@ -2044,13 +2062,7 @@ contract ConfigAuthStepsTest is ConfigStepsBase {
     function _checkCandidateSigns(Base memory b) internal {
         for (uint256 pos = 0; pos < 2; pos++) {
             ConfigOp memory op = _build(b);
-            _setSig(
-                op,
-                pos,
-                CurveSigner.sign(
-                    _kindAt(op, pos), op.newSk, b.a.addr, openingVote(b.a.addr, op.digest, op.u.opening, pos)
-                )
-            );
+            _setSig(op, pos, _seatSig(op.newSk, b.a.addr, op, pos));
             _rejectsOp(b.a.addr, op, errBadAuth());
         }
     }
@@ -2086,39 +2098,70 @@ contract ConfigAuthStepsTest is ConfigStepsBase {
         uint256 st = _state(b.a.addr);
         _setUpdateNonce(b.a.addr, UPDATE_NONCE_IN_USE);
         ConfigOp memory op = _build(b);
-        bytes32[] memory ds = _otherDigests(b.a, op);
-        for (uint256 i = 0; i < ds.length; i++) {
+        SignContext[] memory xs = _otherContexts(b.a, op);
+        for (uint256 i = 0; i < xs.length; i++) {
             ConfigOp memory bad = _build(b);
-            _signOver(b.a, bad, ds[i]);
+            _signOver(b.a, bad, xs[i]);
             _rejectsOp(b.a.addr, bad, errBadAuth());
         }
         _appliesOp(b.a.addr, op, _value(b));
         _setState(b.a.addr, st);
     }
 
-    /// @notice Digests that differ from the one of `op` in exactly one element.
-    function _otherDigests(Acct memory a, ConfigOp memory op) internal view returns (bytes32[] memory ds) {
+    /// @notice Signing contexts that differ from the one of `op` in exactly one element: the account (another one,
+    /// the implementation), the updateNonce, the op, the index, the subject, the newSalt, the family (a spend) and,
+    /// while a signature of kinds 1-3 is present, the unwrapped struct hash as the operation digest. Kind 4 signs the
+    /// readable vote, which carries no operation digest, so a block whose signatures are all kind 4 has no unwrapped
+    /// context.
+    function _otherContexts(Acct memory a, ConfigOp memory op) internal view returns (SignContext[] memory xs) {
         EUpdate memory u = op.u;
         uint16 un = op.updateNonce;
         bytes32 subject = op.subject;
-        ds = new bytes32[](11);
-        ds[0] = CurveRef.configDigest(OTHER_ACCOUNT, un, u.op, u.index, subject, u.newSalt);
-        ds[1] = CurveRef.configDigest(IMPL, un, u.op, u.index, subject, u.newSalt);
-        ds[2] = CurveRef.configDigest(a.addr, un - 1, u.op, u.index, subject, u.newSalt);
-        ds[3] = CurveRef.configDigest(a.addr, un - 2, u.op, u.index, subject, u.newSalt);
-        ds[4] = CurveRef.configDigest(a.addr, un + 1, u.op, u.index, subject, u.newSalt);
-        ds[5] = CurveRef.configDigest(a.addr, un, u.op == REPLACE ? ADD : REPLACE, u.index, subject, u.newSalt);
-        ds[6] = CurveRef.configDigest(a.addr, un, u.op, u.index + 1, subject, u.newSalt);
-        ds[7] = CurveRef.configDigest(a.addr, un, u.op, u.index, subject ^ bytes32(uint256(1)), u.newSalt);
-        ds[8] = CurveRef.configDigest(a.addr, un, u.op, u.index, subject, u.newSalt ^ bytes32(uint256(1)));
-        ds[9] = _spendDigestOf(a.addr);
-        ds[10] = CurveRef.configStructHash(un, u.op, u.index, subject, u.newSalt);
+        bool unwrapped = u.opening.kind0 != KIND_SECP256K1_EIP712 || u.opening.kind1 != KIND_SECP256K1_EIP712
+            || (u.op != REMOVE && u.newKind != KIND_SECP256K1_EIP712);
+        xs = new SignContext[](unwrapped ? 11 : 10);
+        xs[0] = _configContext(OTHER_ACCOUNT, un, u.op, u.index, subject, u.newSalt);
+        xs[1] = _configContext(IMPL, un, u.op, u.index, subject, u.newSalt);
+        xs[2] = _configContext(a.addr, un - 1, u.op, u.index, subject, u.newSalt);
+        xs[3] = _configContext(a.addr, un - 2, u.op, u.index, subject, u.newSalt);
+        xs[4] = _configContext(a.addr, un + 1, u.op, u.index, subject, u.newSalt);
+        xs[5] = _configContext(a.addr, un, u.op == REPLACE ? ADD : REPLACE, u.index, subject, u.newSalt);
+        xs[6] = _configContext(a.addr, un, u.op, u.index + 1, subject, u.newSalt);
+        xs[7] = _configContext(a.addr, un, u.op, u.index, subject ^ bytes32(uint256(1)), u.newSalt);
+        xs[8] = _configContext(a.addr, un, u.op, u.index, subject, u.newSalt ^ bytes32(uint256(1)));
+        xs[9].account = a.addr;
+        xs[9].vote = _spendVoteOf(a.addr);
+        xs[9].structHash = _spendStructOf(a.addr);
+        if (unwrapped) {
+            bytes32 structHash = CurveRef.configStructHash(un, u.op, u.index, subject, u.newSalt);
+            xs[10].account = a.addr;
+            xs[10].vote = VoteOp(structHash, configVoteBody(un, u.op, u.index, subject, u.newSalt));
+            xs[10].structHash = structHash;
+            xs[10].raw = true;
+        }
     }
 
-    /// @notice The digest of a spend without calls by `account` at its current nonce.
-    function _spendDigestOf(address account) internal view returns (bytes32) {
+    /// @notice The signing context of a CONFIG operation with these fields on `account`.
+    function _configContext(address account, uint16 un, uint8 op, uint8 index, bytes32 subject, bytes32 newSalt)
+        internal
+        pure
+        returns (SignContext memory x)
+    {
+        x.account = account;
+        x.vote = configVoteOp(account, un, op, index, subject, newSalt);
+        x.structHash = CurveRef.configStructHash(un, op, index, subject, newSalt);
+    }
+
+    /// @notice The vote of a spend without calls by `account` at its current nonce.
+    function _spendVoteOf(address account) internal view returns (VoteOp memory) {
         bytes32 callsHash = GlauxRef.callsHash(CurveOps.noCalls());
-        return CurveRef.spendDigest(account, block.chainid, _nonce(account), DEFAULT_VALID_UNTIL, callsHash);
+        return spendVoteOp(account, block.chainid, _nonce(account), DEFAULT_VALID_UNTIL, callsHash);
+    }
+
+    /// @notice The struct hash of a spend without calls by `account` at its current nonce.
+    function _spendStructOf(address account) internal view returns (bytes32) {
+        bytes32 callsHash = GlauxRef.callsHash(CurveOps.noCalls());
+        return CurveRef.spendStructHash(block.chainid, _nonce(account), DEFAULT_VALID_UNTIL, callsHash);
     }
 
     function _checkReplay(Base memory b) internal {
@@ -2140,13 +2183,7 @@ contract ConfigAuthStepsTest is ConfigStepsBase {
         _applyNow(b.a.addr, first, 0);
         (ConfigOp memory op, uint256 pos) = _blockSignedBy(first.next, j, b.rotation);
         _appliesOp(b.a.addr, op, 0);
-        _setSig(
-            op,
-            pos,
-            CurveSigner.sign(
-                _kindAt(op, pos), b.a.sks[j], b.a.addr, openingVote(b.a.addr, op.digest, op.u.opening, pos)
-            )
-        );
+        _setSig(op, pos, _seatSig(b.a.sks[j], b.a.addr, op, pos));
         _rejectsOp(b.a.addr, op, errBadAuth());
     }
 
@@ -2169,11 +2206,7 @@ contract ConfigAuthStepsTest is ConfigStepsBase {
                 if (_kindAt(op, pos) != KIND_P256_WEBAUTHN) break;
                 _hit();
                 _setSig(
-                    op,
-                    pos,
-                    _webauthnWithFlags(
-                        b.a.sks[_slotAt(op, pos)], openingVote(b.a.addr, op.digest, op.u.opening, pos), flags[f]
-                    )
+                    op, pos, _webauthnWithFlags(b.a.sks[_slotAt(op, pos)], _seatMessage(b.a.addr, op, pos), flags[f])
                 );
                 _rejectsOp(b.a.addr, op, errBadAuth());
             }
@@ -2187,27 +2220,29 @@ contract ConfigAuthStepsTest is ConfigStepsBase {
             if (kind != KIND_SECP256K1_RAW && kind != KIND_SECP256K1_EIP712) continue;
             _hit();
             uint256 sk = b.a.sks[_slotAt(probe, pos)];
-            _rejectsWithSig(
-                b, pos, _secpForms(sk, b.a.addr, openingVote(b.a.addr, probe.digest, probe.u.opening, pos), kind)
-            );
+            _rejectsWithSig(b, pos, _secpForms(sk, b.a.addr, probe, pos, kind));
         }
     }
 
-    /// @notice Wrong-form signatures by the right secret over the right digest: for kind 4 the envelope of another
-    /// account, of the implementation, and the raw form; for kind 3 the envelope of `account`.
-    function _secpForms(uint256 sk, address account, bytes32 d, uint8 kind)
+    /// @notice Wrong-form signatures by the right secret over the right seat vote of `op` at position `pos`: for kind 4
+    /// the readable vote in the domain of another account and of the implementation, the readable vote struct hash
+    /// signed raw, and the kind 3 form of the vote; for kind 3 the readable kind 4 form of the vote for `account`.
+    function _secpForms(uint256 sk, address account, ConfigOp memory op, uint256 pos, uint8 kind)
         internal
         pure
         returns (ESig[] memory forms)
     {
+        VoteOp memory t = CurveOps.configVote(account, op);
+        bytes32 structHash = openingVoteStructHash(t, op.u.opening, pos);
         if (kind == KIND_SECP256K1_EIP712) {
-            forms = new ESig[](3);
-            forms[0] = CurveSigner.eip712Sig(sk, OTHER_ACCOUNT, d);
-            forms[1] = CurveSigner.eip712Sig(sk, IMPL, d);
-            forms[2] = CurveSigner.secpRawSig(sk, d);
+            forms = new ESig[](4);
+            forms[0] = CurveSigner.signTyped(sk, OTHER_ACCOUNT, structHash);
+            forms[1] = CurveSigner.signTyped(sk, IMPL, structHash);
+            forms[2] = CurveSigner.secpRawSig(sk, structHash);
+            forms[3] = CurveSigner.secpRawSig(sk, openingVote(account, t.digest, op.u.opening, pos));
         } else {
             forms = new ESig[](1);
-            forms[0] = CurveSigner.eip712Sig(sk, account, d);
+            forms[0] = CurveSigner.signTyped(sk, account, structHash);
         }
     }
 
@@ -2243,44 +2278,52 @@ contract ConfigAuthStepsTest is ConfigStepsBase {
         uint256[2] memory sks = [_intruder(b, 2), b.a.sks[b.q.i0]];
         for (uint256 i = 0; i < sks.length; i++) {
             ConfigOp memory op = _build(b);
-            op.u.newSig = CurveSigner.sign(op.u.newKind, sks[i], b.a.addr, op.digest);
+            op.u.newSig = CurveOps.signCandidate(b.a.addr, op, op.u.newKind, sks[i]);
             _rejectsOp(b.a.addr, op, errBadAuth());
         }
     }
 
+    /// @notice The possession signature by the right secret on the struct of another salt, another updateNonce,
+    /// another account or a spend.
     function _checkPossessionDigest(Base memory b) internal {
         ConfigOp memory probe = _build(b);
         EUpdate memory u = probe.u;
-        bytes32[] memory ds = new bytes32[](4);
-        ds[0] = CurveRef.configDigest(
-            b.a.addr, probe.updateNonce, u.op, u.index, probe.subject, u.newSalt ^ bytes32(uint256(1))
-        );
-        ds[1] = CurveRef.configDigest(b.a.addr, probe.updateNonce + 1, u.op, u.index, probe.subject, u.newSalt);
-        ds[2] = CurveRef.configDigest(OTHER_ACCOUNT, probe.updateNonce, u.op, u.index, probe.subject, u.newSalt);
-        ds[3] = _spendDigestOf(b.a.addr);
-        for (uint256 i = 0; i < ds.length; i++) {
+        uint16 un = probe.updateNonce;
+        address[4] memory accounts = [b.a.addr, b.a.addr, OTHER_ACCOUNT, b.a.addr];
+        bytes32[4] memory structs = [
+            CurveRef.configStructHash(un, u.op, u.index, probe.subject, u.newSalt ^ bytes32(uint256(1))),
+            CurveRef.configStructHash(un + 1, u.op, u.index, probe.subject, u.newSalt),
+            CurveOps.configStructOf(probe),
+            _spendStructOf(b.a.addr)
+        ];
+        for (uint256 i = 0; i < structs.length; i++) {
             ConfigOp memory op = _build(b);
-            op.u.newSig = CurveSigner.sign(op.u.newKind, op.newSk, b.a.addr, ds[i]);
+            op.u.newSig = CurveSigner.signStruct(op.u.newKind, op.newSk, accounts[i], structs[i]);
             _rejectsOp(b.a.addr, op, errBadAuth());
         }
     }
 
+    /// @notice Wrong-form possession signatures by the right secret on the right struct: WebAuthn without UP or UV;
+    /// for kind 4 the domain of another account and of the implementation, the struct hash signed raw and the kind 3
+    /// form; for kind 3 the kind 4 form.
     function _checkPossessionForm(Base memory b) internal {
         ConfigOp memory probe = _build(b);
         uint8 kind = probe.u.newKind;
         uint256 sk = probe.newSk;
         bytes32 d = probe.digest;
+        bytes32 structHash = CurveOps.configStructOf(probe);
         _rejectsWithPossession(b, _withRS(probe.u.newSig, 0, 0));
         if (kind == KIND_P256_WEBAUTHN) {
             _rejectsWithPossession(b, _webauthnWithFlags(sk, d, 0x00));
             _rejectsWithPossession(b, _webauthnWithFlags(sk, d, 0x01));
             _rejectsWithPossession(b, _webauthnWithFlags(sk, d, 0x04));
         } else if (kind == KIND_SECP256K1_EIP712) {
-            _rejectsWithPossession(b, CurveSigner.eip712Sig(sk, OTHER_ACCOUNT, d));
-            _rejectsWithPossession(b, CurveSigner.eip712Sig(sk, IMPL, d));
+            _rejectsWithPossession(b, CurveSigner.signTyped(sk, OTHER_ACCOUNT, structHash));
+            _rejectsWithPossession(b, CurveSigner.signTyped(sk, IMPL, structHash));
+            _rejectsWithPossession(b, CurveSigner.secpRawSig(sk, structHash));
             _rejectsWithPossession(b, CurveSigner.secpRawSig(sk, d));
         } else if (kind == KIND_SECP256K1_RAW) {
-            _rejectsWithPossession(b, CurveSigner.eip712Sig(sk, b.a.addr, d));
+            _rejectsWithPossession(b, CurveSigner.signTyped(sk, b.a.addr, structHash));
         }
     }
 

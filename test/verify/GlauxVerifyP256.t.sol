@@ -1281,7 +1281,7 @@ contract GlauxVerifyP256SoftLengthTest is GlauxVerifyP256SoftBase {
         s[2] = IVerifyHarness.webauthn.selector;
         s[3] = IVerifyHarness.secp256k1.selector;
         s[4] = IVerifyHarness.verify.selector;
-        s[5] = IVerifyHarness.eip712Digest.selector;
+        s[5] = IVerifyHarness.eip712TypedDigest.selector;
         s[6] = 0x1626ba7e;
         s[7] = 0x19822f7c;
     }
@@ -1412,7 +1412,7 @@ contract GlauxVerifyP256SoftTest is GlauxVerifyP256SoftBase {
         s[2] = IVerifyHarness.webauthn.selector;
         s[3] = IVerifyHarness.secp256k1.selector;
         s[4] = IVerifyHarness.verify.selector;
-        s[5] = IVerifyHarness.eip712Digest.selector;
+        s[5] = IVerifyHarness.eip712TypedDigest.selector;
         s[6] = 0x1626ba7e;
         s[7] = 0x19822f7c;
     }

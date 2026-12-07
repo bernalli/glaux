@@ -111,8 +111,8 @@ contract EconomicPortsValidateTest is EconomicPortsKit {
             0,
             1,
             vu,
-            castVote(b, 0, userOpDigest(b.acct, UOH, vu)),
-            castVote(b, 1, userOpDigest(b.acct, keccak256("another userOp"), vu))
+            castVote(b, 0, userOpVote(b.acct, UOH, vu)),
+            castVote(b, 1, userOpVote(b.acct, keccak256("another userOp"), vu))
         );
     }
 

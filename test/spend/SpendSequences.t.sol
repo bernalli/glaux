@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity =0.8.28;
 
-import {openingVote} from "../lib/Vote.sol";
+import {VoteOp} from "../lib/Vote.sol";
 import {Vm} from "forge-std/Vm.sol";
 import {ECall, ESig, EUpdate, GlauxEncoder, GlauxRef} from "../lib/GlauxEncoder.sol";
 import {CurveSigner} from "./CurveSigner.sol";
@@ -269,8 +269,8 @@ contract SpendSequencesTest is CurveTokenWorld {
         SpendOp memory op = _spendOp(b, i0, i1, _pay());
         // The replaced key signs the current digest in the format of the kind revealed in slot j. Steps 1-8 pass (the
         // opening is the current one, the keys differ); step 9 rejects the signature of slot j.
-        ESig memory stale = CurveSigner.sign(
-            b.kinds[j], replacedSk, b.addr, openingVote(b.addr, op.digest, op.opening, i0 == j ? 0 : 1)
+        ESig memory stale = CurveSigner.signVoteAt(
+            b.kinds[j], replacedSk, b.addr, CurveOps.spendVote(b.addr, op), op.opening, i0 == j ? 0 : 1
         );
         if (i0 == j) op.sig0 = stale;
         else op.sig1 = stale;
@@ -1016,9 +1016,10 @@ contract SpendSequencesTest is CurveTokenWorld {
 
     /// @notice Recomputes the digest of `op` for `account` and signs it with `sk0` / `sk1` under the opening kinds.
     function _signWith(address account, SpendOp memory op, uint256 sk0, uint256 sk1) internal pure {
-        op.digest = CurveRef.spendDigest(account, op.chainId, op.nonce, op.validUntil, GlauxRef.callsHash(op.calls));
-        op.sig0 = CurveSigner.sign(op.opening.kind0, sk0, account, openingVote(account, op.digest, op.opening, 0));
-        op.sig1 = CurveSigner.sign(op.opening.kind1, sk1, account, openingVote(account, op.digest, op.opening, 1));
+        VoteOp memory t = CurveOps.spendVote(account, op);
+        op.digest = t.digest;
+        op.sig0 = CurveSigner.signOpeningVote(sk0, account, t, op.opening, 0);
+        op.sig1 = CurveSigner.signOpeningVote(sk1, account, t, op.opening, 1);
     }
 
     function _spendEveryPair(Acct memory a) internal {
@@ -1359,14 +1360,11 @@ contract SpendWorldSequencesTest is SpendWorldBase {
         SpendOp memory spA = _spendFor(x.next, 1, 3, 0, WORLD_A);
         address nextAddr = CurveRef.accountAddress(x.next.c, IMPL);
         assertTrue(nextAddr != f.a.addr, "fixture: the next configuration has this address");
-        bytes32[2] memory ds = [
-            WorldBirth.birthDigest(f.a.addr, f.a.c, 3, x.subject),
-            WorldBirth.birthDigest(nextAddr, x.next.c, 3, x.subject)
-        ];
+        bytes32[2] memory cs = [f.a.c, x.next.c];
         address[2] memory domains = [f.a.addr, nextAddr];
         for (uint256 v = 0; v < 2; v++) {
             EUpdate memory u = _copyUpdate(x.u);
-            u.newSig = CurveSigner.sign(u.newKind, x.newSk, domains[v], ds[v]);
+            u.newSig = WorldBirth.signBirth(u.newKind, x.newSk, domains[v], cs[v], 3, x.subject);
             _worldReject(f, WORLD_A, _updateAndSpend(_one(u), spA), errBadAuth());
         }
         _acceptHonest(f, x, 1, 3);
@@ -1422,8 +1420,7 @@ contract SpendWorldSequencesTest is SpendWorldBase {
     }
 
     function _proofOf(Worlds memory f, uint8 j) internal pure returns (ESig memory) {
-        bytes32 d = WorldBirth.birthDigest(f.a.addr, f.a.c, j, f.a.slotHashes[j]);
-        return CurveSigner.sign(f.a.kinds[j], f.a.sks[j], f.a.addr, d);
+        return WorldBirth.signBirth(f.a.kinds[j], f.a.sks[j], f.a.addr, f.a.c, j, f.a.slotHashes[j]);
     }
 
     function _proofElement(Worlds memory f, uint8 j, ESig memory s) internal pure returns (bytes memory) {

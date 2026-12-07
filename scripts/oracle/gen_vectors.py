@@ -1800,7 +1800,10 @@ def gen_digest_pq_module() -> list[Group]:
 
 
 def gen_digest_authorize() -> list[Group]:
-    """digest.authorize."""
+    """digest.authorize: the kind-4 EIP-712 envelope of an account around the hash of a readable struct.
+
+    `digest` is that struct hash; the expected value is `keccak256(0x1901 ‖ domainSeparator ‖ digest)`.
+    """
     builder = PureBuilder("digest.authorize")
     m = builder.material
     cases = [("zero", consts.ZERO_ADDRESS, consts.ZERO_WORD), ("ones", b"\xff" * consts.ADDRESS_LENGTH, b"\xff" * W)]
@@ -2057,7 +2060,11 @@ def gen_sig_webauthn(builder: SigBuilder) -> None:
 
 
 def gen_sig_secp256k1(builder: SigBuilder) -> None:
-    """Kinds 3 and 4: EIP-2098 recovery on the digest, or on the account's EIP-712 authorize digest.
+    """Kinds 3 and 4: EIP-2098 recovery on the digest, or on the EIP-712 typed digest of a readable struct hash.
+
+    For kind 4 the `digest` member of a vector is the struct hash: the dispatcher signs it under the EIP-712
+    domain of `account`. A raw signature of that word, and a signature over the former blind envelope
+    `GlauxAuthorize(bytes32 digest)` around it, are both invalid.
 
     The high-s twin `(r, n - s, flipped parity)` of a low-s signature recovers the same
     address. It fits EIP-2098 only when `n - s < 2**255`, a negligible range of s that
@@ -2093,7 +2100,7 @@ def gen_sig_secp256k1(builder: SigBuilder) -> None:
         builder.add(f"kind3/{label}", 3, address, d, raw_sig(3, first, second), account)
     builder.add("kind3/zero-address", 3, consts.ZERO_ADDRESS, d, raw_sig(3, r, vs), account)
     for kind in (3, 4):
-        message = d if kind == 3 else digest.authorize_digest(account, d)
+        message = d if kind == 3 else digest.eip712_typed_digest(account, d)
         for label, s_value in (("s-one", 1), ("s-half", half)):
             for bit in (0, 1):
                 signer = k1_signer_of(message, r, s_value, bit)
@@ -2106,7 +2113,7 @@ def gen_sig_secp256k1(builder: SigBuilder) -> None:
     for index in range(2):
         sk, address = k1.keypair(f"sig.verify/eip712/{index}".encode())
         d, account = m.word(), m.address()
-        r_typed, vs_typed = k1.sign(sk, digest.authorize_digest(account, d))
+        r_typed, vs_typed = k1.sign(sk, digest.eip712_typed_digest(account, d))
         builder.add(f"kind4/valid-{index}", 4, address, d, raw_sig(4, r_typed, vs_typed), account, mutate=True)
         r_plain, vs_plain = k1.sign(sk, d)
         builder.add(f"kind4/raw-digest-signature-{index}", 4, address, d, raw_sig(4, r_plain, vs_plain), account)

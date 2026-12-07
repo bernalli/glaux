@@ -7,6 +7,7 @@ import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 import {BirthKit, BBirth} from "../base/BirthKit.sol";
 import {GlauxEncoder, GlauxRef, ECall} from "../lib/GlauxEncoder.sol";
+import {VoteOp} from "../lib/Vote.sol";
 
 /// @notice factory creation, the factory format of GlauxEntry through the real EntryPoint v0.7 chain runtime (spec 5.8, lines
 /// 1230-1238 and 1337-1338; spec 11.1, lines 2875-2880): initCode = GlauxEntry || c || birthLen || BirthSegment with no
@@ -336,7 +337,7 @@ contract GlauxEntryFactoryTest is BirthKit {
         op.callData = GlauxEncoder.opExec4337(b.c, 0, _executionCalls());
         bytes32 h = IEntryPoint(ENTRYPOINT).getUserOpHash(op);
         uint40 vu = uint40(block.timestamp + 1 days);
-        op.signature = sigPrefix(b, 0, 1, vu, userOpDigest(b.acct, h, vu));
+        op.signature = sigPrefix(b, 0, 1, vu, userOpVote(b.acct, h, vu));
         assertEq(IEntryPoint(ENTRYPOINT).getUserOpHash(op), h, "signature changed userOpHash");
     }
 
@@ -396,17 +397,14 @@ contract GlauxEntryFactoryTest is BirthKit {
         ECall[] memory calls = new ECall[](1);
         calls[0] = ECall({to: RECIPIENT, value: NATIVE_VALUE, minCallGas: MIN_CALL_GAS, data: ""});
         uint40 vu = uint40(block.timestamp + 1 days);
-        bytes32 d = wrapFor(
-            b.acct, keccak256(abi.encode(SPEND_TYPEHASH, block.chainid, uint64(0), vu, GlauxRef.callsHash(calls)))
-        );
+        VoteOp memory d = spendVote(b.acct, block.chainid, uint64(0), vu, GlauxRef.callsHash(calls));
         return bytes.concat(abi.encodePacked(SEL_SPEND), sigPrefix(b, 0, 1, vu, d), GlauxEncoder.calls(calls));
     }
 
     /// @dev Spec §7.4, lines 1911, 1925-1945: REMOVE has no candidate proof, subject zero, new updateNonce 1.
     function _configTail(BBirth memory b) private pure returns (bytes memory tail, bytes32 nextConfig) {
         bytes32 salt = keccak256("glaux.factory.remove.salt");
-        bytes32 d =
-            wrapFor(b.acct, keccak256(abi.encode(CONFIG_TYPEHASH, uint16(1), uint8(3), uint8(3), bytes32(0), salt)));
+        VoteOp memory d = configVote(b.acct, uint16(1), uint8(3), uint8(3), bytes32(0), salt);
         bytes memory authorization = bytes.concat(curveOpeningOf(b, 0, 1), signVote(b, 0, d), signVote(b, 1, d));
         tail = abi.encodePacked(SEL_CONFIG, authorization, uint8(3), uint8(3), bytes32(0), bytes32(0), salt);
         nextConfig = GlauxRef.commitC(3, b.h.slotHashes, GlauxRef.commitX(bytes32(0), salt));

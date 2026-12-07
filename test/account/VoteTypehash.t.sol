@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity =0.8.28;
 
-import {voteFor, openingVote} from "../lib/Vote.sol";
+import {VoteOp, openingVote, voteFor, voteStructHash} from "../lib/Vote.sol";
 import {GlauxEncoder, EUpdate, ESig} from "../lib/GlauxEncoder.sol";
 import {GlauxWrapperKit, BBirth, BKey} from "./GlauxDecode.t.sol";
 import {
@@ -25,9 +25,9 @@ contract VoteWrapperTest is GlauxWrapperKit {
         BBirth memory b = _born(4, _k(1, 2, 3, 4), 77);
         uint40 vu = _vu();
         bytes32 hash = keccak256("message");
-        bytes32 d = messageDigest(b.acct, block.chainid, hash, vu);
-        bytes memory oldVote = signVote(b, 0, d);
-        bytes memory companion = signVote(b, 3, d);
+        VoteOp memory t = messageVote(b.acct, block.chainid, hash, vu);
+        bytes memory oldVote = signVote(b, 0, t);
+        bytes memory companion = signVote(b, 3, t);
         _expect1271(b.acct, hash, abi.encodePacked(vu, curveOpeningOf(b, 0, 3), oldVote, companion), W_MAGIC_OK);
         BKey memory oldKey = b.keys[0];
         b.keys[0] = b.keys[2];
@@ -38,7 +38,7 @@ contract VoteWrapperTest is GlauxWrapperKit {
         vm.store(b.acct, bytes32(STATE_SLOT), bytes32(withCommitment(stateOf(b.acct) | ROTATED, b.c)));
         bytes memory prefix = abi.encodePacked(vu, curveOpeningOf(b, 2, 3));
         _expect1271(b.acct, hash, bytes.concat(prefix, oldVote, companion), W_MAGIC_NO);
-        _expect1271(b.acct, hash, bytes.concat(prefix, signVote(b, 2, d), companion), W_MAGIC_OK);
+        _expect1271(b.acct, hash, bytes.concat(prefix, signVote(b, 2, t), companion), W_MAGIC_OK);
     }
 
     function test_userOpAtEntryPoint() public {
@@ -47,8 +47,8 @@ contract VoteWrapperTest is GlauxWrapperKit {
         bytes32 hash = keccak256("user operation");
         bytes memory sig = _uoSig(b, 1, 3, vu, hash);
         assertEq(_validate(b.acct, ENTRYPOINT, 0, _userOp(b.acct, _exec(b.c, 0), sig), hash, 0).vd, _vd(vu));
-        bytes32 base = userOpDigest(b.acct, hash, vu);
-        sig = abi.encodePacked(vu, curveOpeningOf(b, 1, 3), signCurve(b.keys[1], b.acct, base), signVote(b, 3, base));
+        VoteOp memory t = userOpVote(b.acct, hash, vu);
+        sig = abi.encodePacked(vu, curveOpeningOf(b, 1, 3), signCurve(b.keys[1], b.acct, t.digest), signVote(b, 3, t));
         assertEq(_validate(b.acct, ENTRYPOINT, 0, _userOp(b.acct, _exec(b.c, 0), sig), hash, 0).vd, 1);
     }
 }
@@ -65,8 +65,9 @@ contract VoteAuthorizationTest is InitReserveFixture {
         for (uint8 pos; pos < 2; ++pos) {
             SpendOp memory op = _spendOp(a, 1, 3, CurveOps.noCalls());
             uint8 i = pos == 0 ? 1 : 3;
-            bytes32 wrong = voteFor(a.addr, op.digest, 4 - i, a.slotHashes[i]);
-            ESig memory sig = CurveSigner.sign(a.kinds[i], a.sks[i], a.addr, wrong);
+            // The seat signs its own vote under the voter index of the other seat (kind 2 at 1, kind 4 at 3).
+            ESig memory sig =
+                CurveSigner.signVote(a.kinds[i], a.sks[i], a.addr, spendVote(a.addr, op), 4 - i, a.slotHashes[i]);
             if (pos == 0) op.sig0 = sig;
             else op.sig1 = sig;
             _rejectVote(a.addr, _spendCalldata(op));
@@ -103,11 +104,13 @@ contract VoteAuthorizationTest is InitReserveFixture {
             ConfigOp memory op = i == 0 ? _addOp(a, 0, 2, 4, 91, "add") : _replaceOp(a, 0, 2, 0, 4, 91, "replace");
             bytes memory control = _configCalldata(op);
             ESig memory pop = op.u.newSig;
+            // The kind 4 candidate signs a readable seat vote at its index instead of the possession struct.
             op.u.newSig =
-                CurveSigner.sign(op.u.newKind, op.newSk, a.addr, voteFor(a.addr, op.digest, op.u.index, op.subject));
+                CurveSigner.signVote(op.u.newKind, op.newSk, a.addr, configVote(a.addr, op), op.u.index, op.subject);
             _rejectVote(a.addr, _configCalldata(op));
             op.u.newSig = pop;
-            op.u.sig0 = CurveSigner.sign(a.kinds[0], a.sks[0], a.addr, op.digest);
+            // The current voter of slot 0 signs the candidate possession message instead of its seat vote.
+            op.u.sig0 = signCandidate(a.addr, op, a.kinds[0], a.sks[0]);
             _rejectVote(a.addr, _configCalldata(op));
             _callOk(a.addr, 0, control);
         }
@@ -135,8 +138,8 @@ contract VoteAuthorizationTest is InitReserveFixture {
         SpendOp memory sp = _spendOp(second.next, 0, 2, CurveOps.noCalls());
         bytes memory body = GlauxEncoder.spendBody(sp.validUntil, sp.opening, sp.sig0, sp.sig1, sp.calls);
         bytes memory control = GlauxEncoder.opUpdateSpend(blocks, body);
-        bytes32 stale = voteFor(a.addr, second.digest, 1, a.slotHashes[1]);
-        blocks[1].sig0 = CurveSigner.sign(3, 91, a.addr, stale);
+        // The new key of slot 1 signs the second block's vote under the slot hash that slot 1 held before the batch.
+        blocks[1].sig0 = CurveSigner.signVote(3, 91, a.addr, configVote(a.addr, second), 1, a.slotHashes[1]);
         AccountSnap memory before = _snap(a.addr);
         _expectRevert(a.addr, 0, GlauxEncoder.opUpdateSpend(blocks, body), errBadAuth());
         _assertUnchanged(a.addr, before);
@@ -204,11 +207,19 @@ contract VoteKnownAnswerTest is CurveFixture {
         assertTrue(voteFor(ACCOUNT, BASE, 3, slot) != vote);
         assertTrue(voteFor(ACCOUNT, BASE, 2, slot ^ bytes32(uint256(1))) != vote);
         assertTrue(voteFor(address(0xaabc), BASE, 2, slot) != vote);
+        if (kind == CurveSigner.KIND_SECP256K1_EIP712) {
+            // Kind 4 recovers on the readable EIP-712 vote, not on the wrapped vote above.
+            VoteOp memory t = CurveOps.spendVote(ACCOUNT, op);
+            assertEq(t.digest, BASE);
+            backend = CurveSigner.typedDigest(ACCOUNT, voteStructHash(t, 2, slot));
+            assertTrue(backend != vote);
+        }
         vm.expectCall(kind <= 2 ? address(0x100) : address(1), abi.encode(backend));
         _callOk(ACCOUNT, 0, _spendCalldata(op));
     }
 
-    // Fixed scalar-one public keys. Hashes are calculated independently from the ABI words.
+    // Fixed scalar-one public keys. Hashes are calculated independently from the ABI words. The kind 4 backend word is
+    // zero here: its readable EIP-712 vote message is derived in `_checkVector`.
     function _vector(uint8 kind) private pure returns (bytes32 slot, bytes32 inner, bytes32 vote, bytes32 backend) {
         if (kind == 1) {
             return (
@@ -238,7 +249,7 @@ contract VoteKnownAnswerTest is CurveFixture {
             0xb5192e85cc01424dc154e21da4d01e50ec84a072fffc17b44f40d4193be53f11,
             0x2d8517eca443130f13264d993606ccdfaaa1ac6c60ef140b22d16e839b222bfc,
             0x0f232c19e5f845a47c43e9d72d8577a50965c1e1ab72987f2c56cb3f395c326a,
-            0xaef2b2e16dbbb70e399ea43ee7df15cb9ff06cf23205be2648d173215abcf70a
+            bytes32(0)
         );
     }
 }

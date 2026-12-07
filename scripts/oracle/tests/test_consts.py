@@ -187,16 +187,18 @@ def test_constants_f20_selector_distinction() -> None:
 def test_constants_v14_typehash_distinction() -> None:
     """Custom families are disjoint from the enumerated third-party typehashes.
 
-    The latest standard-list requirement concerns the custom family strings.
-    Their count is eleven. The earlier request to include the standard
-    domain itself in the external disjointness test is impossible: its literal
-    is exactly the no-chainId EIP712Domain below. Preserve thirteen-way internal
+    The latest standard-list requirement concerns the custom family strings:
+    ten account families, the five readable vote structs of kind 4, and the
+    birth family. The earlier request to include the standard domain itself
+    in the external disjointness test is impossible: its literal is exactly
+    the no-chainId EIP712Domain below. Preserve seventeen-way internal
     uniqueness and explicitly assert that intended standard-domain equality.
     """
     families = [getattr(consts, name + "_TYPEHASH") for name in TYPE_STRINGS]
     families.append(consts.BIRTH_TYPEHASH)
-    assert len(families) == 12
-    assert len(set([*families, consts.EIP712_DOMAIN_TYPEHASH])) == 13
+    assert len(families) == 16
+    assert len(set([*families, consts.EIP712_DOMAIN_TYPEHASH])) == 17
+    assert not hasattr(consts, "AUTHORIZE_TYPEHASH")
     third_party_strings = (
         "EIP712Domain(string name,string version,address verifyingContract)",
         "EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)",

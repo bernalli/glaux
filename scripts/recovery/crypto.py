@@ -96,7 +96,30 @@ BIRTHPQ_TYPEHASH: Final = keccak(text="GlauxBirthPq(bytes32 config,uint8 index,b
 PQRESERVEKEY_TYPEHASH: Final = keccak(
     text="GlauxPqReserveKey(bytes32 configDigest,bytes32 oldPqRoot,bytes32 newPqRoot,uint8 index,bytes32 keyId)"
 )
-AUTHORIZE_TYPEHASH: Final = keccak(text="GlauxAuthorize(bytes32 digest)")
+CONFIG_VOTE_TYPEHASH: Final = keccak(
+    text=(
+        "GlauxConfigVote(uint16 updateNonce,uint8 op,uint8 index,bytes32 subject,bytes32 newSalt,"
+        "uint8 voterIndex,bytes32 voterSlotHash)"
+    )
+)
+RESERVE_CONFIG_VOTE_TYPEHASH: Final = keccak(
+    text=(
+        "GlauxReserveConfigVote(uint16 updateNonce,bytes32 oldPqRoot,uint32 newPqEpoch,bytes32[4] newKeyIds,"
+        "bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)"
+    )
+)
+SPEND_VOTE_TYPEHASH: Final = keccak(
+    text=(
+        "GlauxSpendVote(uint256 chainId,uint64 nonce,uint40 validUntil,bytes32 callsHash,"
+        "uint8 voterIndex,bytes32 voterSlotHash)"
+    )
+)
+USEROP_VOTE_TYPEHASH: Final = keccak(
+    text="GlauxUserOpVote(bytes32 userOpHash,uint40 validUntil,uint8 voterIndex,bytes32 voterSlotHash)"
+)
+MESSAGE_VOTE_TYPEHASH: Final = keccak(
+    text="GlauxMessageVote(uint256 chainId,bytes32 hash,uint40 validUntil,uint8 voterIndex,bytes32 voterSlotHash)"
+)
 DOMAIN_TYPEHASH: Final = keccak(text="EIP712Domain(string name,string version,address verifyingContract)")
 DOMAIN_NAME_HASH: Final = keccak(text="Glaux")
 DOMAIN_VERSION_HASH: Final = keccak(text="1")
@@ -331,15 +354,32 @@ def vote_digest(account: bytes, op_digest: bytes, voter_index: int, voter_slot_h
     return wrap_eip191(account, struct_hash)
 
 
-def birth_digest(account: bytes, commitment: bytes, index: int, slot_hash_word: bytes) -> tuple[bytes, bytes]:
-    """Return `(struct_hash, wrapped_digest)` for a classical `BIRTH` proof."""
-    struct_hash = keccak(
+def birth_struct_hash(commitment: bytes, index: int, slot_hash_word: bytes) -> bytes:
+    """Compute `keccak256(abi.encode(BIRTH_TYPEHASH, config, index, subject))`."""
+    return keccak(
         BIRTH_TYPEHASH
         + _word("commitment", commitment)
         + _uint_word("index", index, 8)
         + _word("slot_hash_word", slot_hash_word)
     )
+
+
+def birth_digest(account: bytes, commitment: bytes, index: int, slot_hash_word: bytes) -> tuple[bytes, bytes]:
+    """Return `(struct_hash, wrapped_digest)` for a classical `BIRTH` proof."""
+    struct_hash = birth_struct_hash(commitment, index, slot_hash_word)
     return struct_hash, wrap_eip191(account, struct_hash)
+
+
+def config_struct_hash(update_nonce: int, op: int, index: int, subject: bytes, new_salt: bytes) -> bytes:
+    """Compute `keccak256(abi.encode(CONFIG_TYPEHASH, updateNonce, op, index, subject, newSalt))`."""
+    return keccak(
+        CONFIG_TYPEHASH
+        + _uint_word("update_nonce", update_nonce, 16)
+        + _uint_word("op", op, 8)
+        + _uint_word("index", index, 8)
+        + _word("subject", subject)
+        + _word("new_salt", new_salt)
+    )
 
 
 def config_digest(
@@ -351,15 +391,7 @@ def config_digest(
     new_salt: bytes,
 ) -> bytes:
     """Compute the `GlauxConfig` operation digest."""
-    struct_hash = keccak(
-        CONFIG_TYPEHASH
-        + _uint_word("update_nonce", update_nonce, 16)
-        + _uint_word("op", op, 8)
-        + _uint_word("index", index, 8)
-        + _word("subject", subject)
-        + _word("new_salt", new_salt)
-    )
-    return wrap_eip191(account, struct_hash)
+    return wrap_eip191(account, config_struct_hash(update_nonce, op, index, subject, new_salt))
 
 
 def call_hash(call: CallSpec) -> bytes:
@@ -392,8 +424,116 @@ def spend_digest(account: bytes, chain_id: int, nonce: int, valid_until: int, ca
     return wrap_eip191(account, struct_hash)
 
 
-def authorize_digest(account: bytes, digest: bytes) -> bytes:
-    """Compute the EIP-712 `GlauxAuthorize(bytes32 digest)` envelope digest for kind 4 keys."""
-    domain = keccak(DOMAIN_TYPEHASH + DOMAIN_NAME_HASH + DOMAIN_VERSION_HASH + _addr_word("account", account))
-    struct_hash = keccak(AUTHORIZE_TYPEHASH + _word("digest", digest))
-    return keccak(b"\x19\x01" + domain + struct_hash)
+def domain_separator(account: bytes) -> bytes:
+    """Compute the EIP-712 domain separator (`"Glaux"`, `"1"`, `verifyingContract = account`, no `chainId`)."""
+    return keccak(DOMAIN_TYPEHASH + DOMAIN_NAME_HASH + DOMAIN_VERSION_HASH + _addr_word("account", account))
+
+
+def eip712_typed_digest(account: bytes, struct_hash: bytes) -> bytes:
+    """Compute `keccak256(0x19 || 0x01 || domainSeparator(account) || structHash)`, the hash a kind 4 key signs."""
+    return keccak(b"\x19\x01" + domain_separator(account) + _word("struct_hash", struct_hash))
+
+
+def config_vote_struct_hash(
+    update_nonce: int,
+    op: int,
+    index: int,
+    subject: bytes,
+    new_salt: bytes,
+    voter_index: int,
+    voter_slot_hash: bytes,
+) -> bytes:
+    """Compute the `GlauxConfigVote` struct hash signed by a kind 4 voter of `REPLACE`, `ADD`, or `REMOVE`."""
+    return keccak(
+        CONFIG_VOTE_TYPEHASH
+        + _uint_word("update_nonce", update_nonce, 16)
+        + _uint_word("op", op, 8)
+        + _uint_word("index", index, 8)
+        + _word("subject", subject)
+        + _word("new_salt", new_salt)
+        + _uint_word("voter_index", voter_index, 8)
+        + _word("voter_slot_hash", voter_slot_hash)
+    )
+
+
+def reserve_config_vote_struct_hash(
+    update_nonce: int,
+    old_pq_root: bytes,
+    new_pq_epoch: int,
+    new_key_ids: Sequence[bytes],
+    new_salt: bytes,
+    voter_index: int,
+    voter_slot_hash: bytes,
+) -> bytes:
+    """Compute the `GlauxReserveConfigVote` struct hash signed by a kind 4 voter of `INIT_RESERVE`.
+
+    The `bytes32[4] newKeyIds` member is encoded as `keccak256` of its four concatenated words (EIP-712 array rule).
+    """
+    if len(new_key_ids) != PQ_SLOTS:
+        raise ValueError(f"new_key_ids must have {PQ_SLOTS} entries, got {len(new_key_ids)}")
+    for idx, word in enumerate(new_key_ids):
+        require_bytes(f"new_key_ids[{idx}]", word, WORD_LEN)
+    return keccak(
+        RESERVE_CONFIG_VOTE_TYPEHASH
+        + _uint_word("update_nonce", update_nonce, 16)
+        + _word("old_pq_root", old_pq_root)
+        + _uint_word("new_pq_epoch", new_pq_epoch, 32)
+        + keccak(b"".join(new_key_ids))
+        + _word("new_salt", new_salt)
+        + _uint_word("voter_index", voter_index, 8)
+        + _word("voter_slot_hash", voter_slot_hash)
+    )
+
+
+def spend_vote_struct_hash(
+    chain_id: int,
+    nonce: int,
+    valid_until: int,
+    calls_digest: bytes,
+    voter_index: int,
+    voter_slot_hash: bytes,
+) -> bytes:
+    """Compute the `GlauxSpendVote` struct hash signed by a kind 4 voter of a native spend."""
+    return keccak(
+        SPEND_VOTE_TYPEHASH
+        + _uint_word("chain_id", chain_id, 256)
+        + _uint_word("nonce", nonce, 64)
+        + _uint_word("valid_until", valid_until, 40)
+        + _word("calls_digest", calls_digest)
+        + _uint_word("voter_index", voter_index, 8)
+        + _word("voter_slot_hash", voter_slot_hash)
+    )
+
+
+def userop_vote_struct_hash(
+    user_op_hash: bytes,
+    valid_until: int,
+    voter_index: int,
+    voter_slot_hash: bytes,
+) -> bytes:
+    """Compute the `GlauxUserOpVote` struct hash signed by a kind 4 voter of an ERC-4337 user operation."""
+    return keccak(
+        USEROP_VOTE_TYPEHASH
+        + _word("user_op_hash", user_op_hash)
+        + _uint_word("valid_until", valid_until, 40)
+        + _uint_word("voter_index", voter_index, 8)
+        + _word("voter_slot_hash", voter_slot_hash)
+    )
+
+
+def message_vote_struct_hash(
+    chain_id: int,
+    hash_value: bytes,
+    valid_until: int,
+    voter_index: int,
+    voter_slot_hash: bytes,
+) -> bytes:
+    """Compute the `GlauxMessageVote` struct hash signed by a kind 4 voter of an ERC-1271 message."""
+    return keccak(
+        MESSAGE_VOTE_TYPEHASH
+        + _uint_word("chain_id", chain_id, 256)
+        + _word("hash_value", hash_value)
+        + _uint_word("valid_until", valid_until, 40)
+        + _uint_word("voter_index", voter_index, 8)
+        + _word("voter_slot_hash", voter_slot_hash)
+    )

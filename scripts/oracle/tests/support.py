@@ -39,9 +39,26 @@ TYPE_STRINGS = {
     "MIGRA": "GlauxMigra(bytes32 pqRoot,address module,bytes32 moduleCodeHash)",
     "PQSPEND": "GlauxPqSpend(bytes32 pqRoot,uint256 chainId,uint64 nonce,uint40 validUntil,bytes32 callsHash)",
     "PQMODULE": "GlauxPqModule(bytes32 pqRoot,uint32 moduleEpoch,address module,bytes32 moduleCodeHash)",
-    "AUTHORIZE": "GlauxAuthorize(bytes32 digest)",
+    "CONFIG_VOTE": (
+        "GlauxConfigVote(uint16 updateNonce,uint8 op,uint8 index,bytes32 subject,bytes32 newSalt,"
+        "uint8 voterIndex,bytes32 voterSlotHash)"
+    ),
+    "RESERVE_CONFIG_VOTE": (
+        "GlauxReserveConfigVote(uint16 updateNonce,bytes32 oldPqRoot,uint32 newPqEpoch,bytes32[4] newKeyIds,"
+        "bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)"
+    ),
+    "SPEND_VOTE": (
+        "GlauxSpendVote(uint256 chainId,uint64 nonce,uint40 validUntil,bytes32 callsHash,"
+        "uint8 voterIndex,bytes32 voterSlotHash)"
+    ),
+    "USEROP_VOTE": "GlauxUserOpVote(bytes32 userOpHash,uint40 validUntil,uint8 voterIndex,bytes32 voterSlotHash)",
+    "MESSAGE_VOTE": (
+        "GlauxMessageVote(uint256 chainId,bytes32 hash,uint40 validUntil,uint8 voterIndex,bytes32 voterSlotHash)"
+    ),
 }
-DOMAIN = "EIP712Domain(string name,string version,address verifyingContract)"
+# The retired envelope of an opaque digest: no constant names it and no verification accepts it.
+BLIND_AUTHORIZE = "GlauxAuthorize(bytes32 digest)"
+DOMAIN ="EIP712Domain(string name,string version,address verifyingContract)"
 SELECTOR_STRINGS = {
     "SPEND": "glaux.spend",
     "UPDATE_SPEND": "glaux.updateAndSpend",
@@ -206,13 +223,14 @@ def domain(account: bytes = ACCOUNT, name: str = "Glaux", version: str = "1") ->
     )
 
 
-def authorize(digest: bytes, account: bytes = ACCOUNT, name: str = "Glaux", version: str = "1") -> bytes:
-    """Compute the authorisation envelope using only independent ABI/hash libraries."""
-    return keccak(
-        b"\x19\x01"
-        + domain(account, name, version)
-        + keccak(encode(["bytes32", "bytes32"], [keccak(text=TYPE_STRINGS["AUTHORIZE"]), digest]))
-    )
+def typed(struct_hash: bytes, account: bytes = ACCOUNT, name: str = "Glaux", version: str = "1") -> bytes:
+    """Place the hash of a readable struct under the domain: the message of a kind-4 signature."""
+    return keccak(b"\x19\x01" + domain(account, name, version) + struct_hash)
+
+
+def blind_authorize(digest: bytes, account: bytes = ACCOUNT) -> bytes:
+    """Compute the retired envelope of an opaque digest, for the tests of its rejection."""
+    return typed(keccak(encode(["bytes32", "bytes32"], [keccak(text=BLIND_AUTHORIZE), digest])), account)
 
 
 def p256_sign(digest: bytes, secret: int = 19) -> tuple[bytes, bytes, bytes]:

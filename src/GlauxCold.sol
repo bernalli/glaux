@@ -12,7 +12,7 @@ import {GlauxState} from "./lib/GlauxState.sol";
 import {GlauxVerify} from "./lib/GlauxVerify.sol";
 
 // The runtime hash depends on the P-256 and SLH verifier addresses embedded in GlauxChecks.
-bytes32 constant CHECKS_HASH = 0xc5f99b900704e498f4c7c5d31a5bb0e0242b4e0f84fb649ea0e15660f9c86958;
+bytes32 constant CHECKS_HASH = 0xe639bc5ded00cf56afc60607944d503cab7afe177ee2b85fff55dc3986ea1d8a;
 
 /// @notice Cold account operations executed in the calling account's storage context (spec §5.1).
 contract GlauxCold is GlauxChecksBridge {
@@ -222,7 +222,8 @@ contract GlauxCold is GlauxChecksBridge {
         uint256 st = GlauxState.bumpUpdateNonce(s.st);
         uint16 updateNonce = uint16(GlauxState.updateNonceOf(st));
         bytes32 digest = GlauxDigest.configDigest(updateNonce, f.op, f.index, r.root, f.newSalt);
-        _requirePair(pair, digest);
+        // The stage still holds the state and the root from before this block: a kind 4 vote binds both.
+        _requirePair(pair, digest, s, r, f);
         uint256 data = _callChecks(GlauxChecks.checkReserveProofs.selector, 0, digest, 0, body, 32);
         uint256 verdict;
         assembly ("memory-safe") { verdict := mload(data) }
@@ -266,24 +267,51 @@ contract GlauxCold is GlauxChecksBridge {
     }
 
     /// @dev Each revealed pre-state key signs its own slot vote. Both votes require distinct key material.
-    function _requirePair(CurvePair memory pair, bytes32 digest) private view {
-        uint256 limit = msg.data.length;
-        if (GlauxCodec.sameKey(pair.opening.key0, pair.opening.key1, limit)) revert G.BadAuth();
-        _requireVote(pair.opening.key0, pair.sig0, pair.opening.header.i0, digest, limit);
-        _requireVote(pair.opening.key1, pair.sig1, pair.opening.header.i1, digest, limit);
+    function _requirePair(
+        CurvePair memory pair,
+        bytes32 digest,
+        Stage memory s,
+        Reserve memory r,
+        GlauxCodec.UpdateFields memory f
+    ) private view {
+        if (GlauxCodec.sameKey(pair.opening.key0, pair.opening.key1, msg.data.length)) {
+            revert G.BadAuth();
+        }
+        _requireVote(pair.opening.key0, pair.sig0, pair.opening.header.i0, digest, s, r, f);
+        _requireVote(pair.opening.key1, pair.sig1, pair.opening.header.i1, digest, s, r, f);
     }
 
+    /// @dev Kinds 1 to 3 sign the wrapped vote over the CONFIG digest. A kind 4 seat signs the readable
+    /// GlauxReserveConfigVote struct instead: the incremented update nonce, the staged root before this block, the
+    /// new epoch, the new fingerprints and the new salt, then its own index and slot hash. The old root is the one
+    /// the checks contract compared with the block and with the old opening, so the vote binds the custody state it
+    /// replaces. The epoch and the fingerprints are the local values, already compared with the reply.
     function _requireVote(
         GlauxCodec.Key memory key,
         GlauxCodec.CurveSig memory sig,
         uint256 index,
         bytes32 digest,
-        uint256 limit
+        Stage memory s,
+        Reserve memory r,
+        GlauxCodec.UpdateFields memory f
     ) private view {
-        bytes32 vote = GlauxDigest.wrap(keccak256(abi.encode(G.VOTE_TYPEHASH, digest, uint8(index), key.hash)));
-        _requireSignature(key, sig, vote, limit);
+        if (key.kind == G.KIND_SECP256K1_EIP712) {
+            digest = GlauxDigest.reserveConfigVoteStructHash(
+                uint16(GlauxState.updateNonceOf(GlauxState.bumpUpdateNonce(s.st))),
+                s.root,
+                r.epoch,
+                r.ids,
+                f.newSalt,
+                uint8(index),
+                key.hash
+            );
+        } else {
+            digest = GlauxDigest.wrap(keccak256(abi.encode(G.VOTE_TYPEHASH, digest, uint8(index), key.hash)));
+        }
+        _requireSignature(key, sig, digest, msg.data.length);
     }
 
+    /// @dev For kind 4, `digest` is the struct hash of what the key signs.
     function _requireSignature(GlauxCodec.Key memory key, GlauxCodec.CurveSig memory sig, bytes32 digest, uint256 limit)
         private
         view

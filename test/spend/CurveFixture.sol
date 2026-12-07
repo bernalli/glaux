@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity =0.8.28;
 
-import {openingVote} from "../lib/Vote.sol";
+import {VoteOp, spendVoteOp, configVoteOp} from "../lib/Vote.sol";
 import {CoreFrames} from "../lib/CoreFrames.sol";
 import {Test} from "forge-std/Test.sol";
 import {Vm, VmSafe} from "forge-std/Vm.sol";
@@ -458,14 +458,17 @@ library CurveOps {
     /// @dev Use it after mutating a signed field, so that the operation reaches the step after signature checks.
     /// The opening indices must be < 4.
     function signSpend(Acct memory a, SpendOp memory op) internal pure returns (SpendOp memory) {
-        op.digest = CurveRef.spendDigest(a.addr, op.chainId, op.nonce, op.validUntil, GlauxRef.callsHash(op.calls));
-        op.sig0 = CurveSigner.sign(
-            op.opening.kind0, a.sks[op.opening.i0], a.addr, openingVote(a.addr, op.digest, op.opening, 0)
-        );
-        op.sig1 = CurveSigner.sign(
-            op.opening.kind1, a.sks[op.opening.i1], a.addr, openingVote(a.addr, op.digest, op.opening, 1)
-        );
+        VoteOp memory t = spendVote(a.addr, op);
+        op.digest = t.digest;
+        op.sig0 = CurveSigner.signOpeningVote(a.sks[op.opening.i0], a.addr, t, op.opening, 0);
+        op.sig1 = CurveSigner.signOpeningVote(a.sks[op.opening.i1], a.addr, t, op.opening, 1);
         return op;
+    }
+
+    /// @notice The voted SPEND of `op` on `account` (digest and kind 4 vote body) from op.chainId, op.nonce,
+    /// op.validUntil and op.calls.
+    function spendVote(address account, SpendOp memory op) internal pure returns (VoteOp memory) {
+        return spendVoteOp(account, op.chainId, op.nonce, op.validUntil, GlauxRef.callsHash(op.calls));
     }
 
     /// @notice SEL_SPEND || validUntil || CurveOpening || CurveSig || CurveSig || Calls.
@@ -586,17 +589,36 @@ library CurveOps {
     function signConfig(Acct memory a, ConfigOp memory op) internal pure returns (ConfigOp memory) {
         EUpdate memory u = op.u;
         op.subject = subjectOf(u);
-        op.digest = CurveRef.configDigest(a.addr, op.updateNonce, u.op, u.index, op.subject, u.newSalt);
-        u.sig0 = CurveSigner.sign(
-            u.opening.kind0, a.sks[u.opening.i0], a.addr, openingVote(a.addr, op.digest, u.opening, 0)
-        );
-        u.sig1 = CurveSigner.sign(
-            u.opening.kind1, a.sks[u.opening.i1], a.addr, openingVote(a.addr, op.digest, u.opening, 1)
-        );
+        VoteOp memory t = configVote(a.addr, op);
+        op.digest = t.digest;
+        u.sig0 = CurveSigner.signOpeningVote(a.sks[u.opening.i0], a.addr, t, u.opening, 0);
+        u.sig1 = CurveSigner.signOpeningVote(a.sks[u.opening.i1], a.addr, t, u.opening, 1);
         if (u.op == GlauxEncoder.REPLACE || u.op == GlauxEncoder.ADD) {
-            u.newSig = CurveSigner.sign(u.newKind, op.newSk, a.addr, op.digest);
+            u.newSig = signCandidate(a.addr, op, u.newKind, op.newSk);
         }
         return op;
+    }
+
+    /// @notice The voted CONFIG of `op` on `account` from op.updateNonce, op.subject and the fields of op.u.
+    function configVote(address account, ConfigOp memory op) internal pure returns (VoteOp memory) {
+        EUpdate memory u = op.u;
+        return configVoteOp(account, op.updateNonce, u.op, u.index, op.subject, u.newSalt);
+    }
+
+    /// @notice The CONFIG struct hash of `op` (no wrap): the candidate of REPLACE and ADD signs it, wrapped for kinds
+    /// 1 to 3 and as the kind 4 EIP-712 struct.
+    function configStructOf(ConfigOp memory op) internal pure returns (bytes32) {
+        EUpdate memory u = op.u;
+        return CurveRef.configStructHash(op.updateNonce, u.op, u.index, op.subject, u.newSalt);
+    }
+
+    /// @notice The possession signature of `op` by key `sk` of `kind` for `account`.
+    function signCandidate(address account, ConfigOp memory op, uint8 kind, uint256 sk)
+        internal
+        pure
+        returns (ESig memory)
+    {
+        return CurveSigner.signStruct(kind, sk, account, configStructOf(op));
     }
 
     /// @notice SEL_CONFIG || UpdateBlock.
@@ -1367,5 +1389,25 @@ abstract contract CurveTokenWorld is CurveFixture {
         assembly ("memory-safe") {
             mstore(0x40, freePtr)
         }
+    }
+
+    function spendVote(address account, SpendOp memory op) internal pure returns (VoteOp memory) {
+        return CurveOps.spendVote(account, op);
+    }
+
+    function configVote(address account, ConfigOp memory op) internal pure returns (VoteOp memory) {
+        return CurveOps.configVote(account, op);
+    }
+
+    function configStructOf(ConfigOp memory op) internal pure returns (bytes32) {
+        return CurveOps.configStructOf(op);
+    }
+
+    function signCandidate(address account, ConfigOp memory op, uint8 kind, uint256 sk)
+        internal
+        pure
+        returns (ESig memory)
+    {
+        return CurveOps.signCandidate(account, op, kind, sk);
     }
 }

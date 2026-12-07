@@ -56,7 +56,11 @@ import {
     MIGRA_TYPEHASH,
     PQSPEND_TYPEHASH,
     PQMODULE_TYPEHASH,
-    AUTHORIZE_TYPEHASH,
+    CONFIG_VOTE_TYPEHASH,
+    RESERVE_CONFIG_VOTE_TYPEHASH,
+    SPEND_VOTE_TYPEHASH,
+    USEROP_VOTE_TYPEHASH,
+    MESSAGE_VOTE_TYPEHASH,
     DOMAIN_TYPEHASH
 } from "../../src/lib/GlauxConstants.sol";
 import {PQ_OPENING_LEN} from "../../src/lib/GlauxConstants.sol";
@@ -438,10 +442,10 @@ contract GlauxPqTest is HarnessTest {
         }
     }
 
-    // ================================================================== V-14 with ten typehashes
+    // ================================================================== V-14 with fourteen typehashes
 
-    function test_V14_tenTypehashesExactAndDistinct() public pure {
-        bytes32[10] memory v = [
+    function test_V14_fourteenTypehashesExactAndDistinct() public pure {
+        bytes32[14] memory v = [
             SPEND_TYPEHASH,
             CALL_TYPEHASH,
             USEROP_TYPEHASH,
@@ -451,9 +455,13 @@ contract GlauxPqTest is HarnessTest {
             MIGRA_TYPEHASH,
             PQSPEND_TYPEHASH,
             PQMODULE_TYPEHASH,
-            AUTHORIZE_TYPEHASH
+            CONFIG_VOTE_TYPEHASH,
+            RESERVE_CONFIG_VOTE_TYPEHASH,
+            SPEND_VOTE_TYPEHASH,
+            USEROP_VOTE_TYPEHASH,
+            MESSAGE_VOTE_TYPEHASH
         ];
-        string[10] memory s = [
+        string[14] memory s = [
             "GlauxSpend(uint256 chainId,uint64 nonce,uint40 validUntil,bytes32 callsHash)",
             "GlauxCall(address to,uint256 value,uint32 minCallGas,bytes32 dataHash)",
             "GlauxUserOp(bytes32 userOpHash,uint40 validUntil)",
@@ -463,7 +471,11 @@ contract GlauxPqTest is HarnessTest {
             "GlauxMigra(bytes32 pqRoot,address module,bytes32 moduleCodeHash)",
             "GlauxPqSpend(bytes32 pqRoot,uint256 chainId,uint64 nonce,uint40 validUntil,bytes32 callsHash)",
             "GlauxPqModule(bytes32 pqRoot,uint32 moduleEpoch,address module,bytes32 moduleCodeHash)",
-            "GlauxAuthorize(bytes32 digest)"
+            "GlauxConfigVote(uint16 updateNonce,uint8 op,uint8 index,bytes32 subject,bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)",
+            "GlauxReserveConfigVote(uint16 updateNonce,bytes32 oldPqRoot,uint32 newPqEpoch,bytes32[4] newKeyIds,bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)",
+            "GlauxSpendVote(uint256 chainId,uint64 nonce,uint40 validUntil,bytes32 callsHash,uint8 voterIndex,bytes32 voterSlotHash)",
+            "GlauxUserOpVote(bytes32 userOpHash,uint40 validUntil,uint8 voterIndex,bytes32 voterSlotHash)",
+            "GlauxMessageVote(uint256 chainId,bytes32 hash,uint40 validUntil,uint8 voterIndex,bytes32 voterSlotHash)"
         ];
         // Python: keccak(b"GlauxPqSpend(bytes32 pqRoot,uint256 chainId,uint64 nonce,uint40 validUntil,bytes32 callsHash)")
         assertEq(PQSPEND_TYPEHASH, 0x4bdbe0ab7b1810c703d02cbc26a1d042c874a0b092dee3908d2d5e975d7ed1b6);
@@ -475,9 +487,9 @@ contract GlauxPqTest is HarnessTest {
             0xbb8310d486368db6bd6f849402fdd73ad53d316b5a4b2644ad6efe0f941286d8,
             0x60b3cbf8b4a223d68d641b3b6ddf9a298e7f33710cf3d3a9d1146b5a6150fbca
         ];
-        for (uint256 i = 0; i < 10; i++) {
+        for (uint256 i = 0; i < 14; i++) {
             assertEq(v[i], keccak256(bytes(s[i])), s[i]);
-            for (uint256 j = i + 1; j < 10; j++) {
+            for (uint256 j = i + 1; j < 14; j++) {
                 assertTrue(v[i] != v[j], "typehashes collide");
             }
             for (uint256 j = 0; j < 5; j++) {
@@ -862,7 +874,7 @@ contract GlauxPqTest is HarnessTest {
             ILibHarness.migraDigest.selector,
             ILibHarness.pqModuleDigest.selector,
             ILibHarness.domainSeparator.selector,
-            ILibHarness.eip712Digest.selector,
+            ILibHarness.eip712TypedDigest.selector,
             ILibHarnessPure.clientDataJSON.selector,
             ILibHarnessPure.webauthnMessage.selector,
             ILibHarnessPure.webauthnMessageRaw.selector,

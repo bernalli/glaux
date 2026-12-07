@@ -143,21 +143,27 @@ def curve_key(kind: int, label: str) -> Key:
 
 
 def curve_sign(key: Key, d: bytes, account: bytes) -> CurveSig:
-    """A valid signature of `key` over the digest `d` of `account`."""
+    """A valid signature of `key` over the word `d` of `account`, as `signatures.verify` reads it.
+
+    `d` is the account digest for kinds 1 to 3. For kind 4 it is the hash of a readable EIP-712 struct, signed
+    under the domain of `account`.
+    """
     if key.kind == consts.KIND_P256_RAW:
         r, s = p256.sign(key.secret, d)
         return CurveSig(key.kind, r, s, b"", b"")
     if key.kind == consts.KIND_P256_WEBAUTHN:
         return webauthn.sign(key.secret, d, CLIENT_FIELDS)
     # Test signer derived from public fixed seeds (test material, no secret): gitleaks false positive.
-    message = d if key.kind == consts.KIND_SECP256K1_RAW else digest.authorize_digest(account, d)  # gitleaks:allow
+    message = d if key.kind == consts.KIND_SECP256K1_RAW else digest.eip712_typed_digest(account, d)  # gitleaks:allow
     r, vs = k1.sign(key.secret, message)
     return CurveSig(key.kind, r, vs, b"", b"")
 
 
-def curve_vote(key: Key, account: bytes, d: bytes, opening: encoding.CurveOpening, index: int) -> CurveSig:
-    """Sign the vote bound to the revealed pre-state slot."""
-    return curve_sign(key, digest.vote_digest(account, d, index, opening.slot_hashes[index]), account)
+def curve_vote(
+    key: Key, account: bytes, ballot: digest.Ballot, opening: encoding.CurveOpening, index: int
+) -> CurveSig:
+    """Sign the vote bound to the revealed pre-state slot: `GlauxVote`, or the readable vote struct for kind 4."""
+    return curve_sign(key, ballot.signed_word(account, key.kind, index, opening.slot_hashes[index]), account)
 
 
 _SLH_KEYS: dict[int, tuple[bytes, bytes]] = {}
@@ -310,8 +316,9 @@ def birth_segment(w: Wallet, account: bytes | None = None) -> encoding.BirthSegm
     curve = []
     for position, key in enumerate(w.keys):
         slot = opening.slot_hashes[position]
-        _, d = digest.birth_digest(account, opening.c, position, slot)
-        sig = curve_sign(key, d, account) if key.secret else CurveSig(key.kind, ZERO, ZERO, b"", b"")
+        struct_hash, d = digest.birth_digest(account, opening.c, position, slot)
+        signed = digest.signed_word(key.kind, d, struct_hash)
+        sig = curve_sign(key, signed, account) if key.secret else CurveSig(key.kind, ZERO, ZERO, b"", b"")
         curve.append(encoding.BirthCurveProof(key.kind, key.public, slot, sig))
     mask = encoding.nonzero_mask(w.key_ids)
     proofs = tuple(
@@ -631,12 +638,12 @@ def spend_op(
     """A signed spend at the native nonce of `st`."""
     batch = Calls(tuple(calls))
     opening = w.curve_opening(*signers)
-    d = digest.spend_digest(account, chain_id, nonce(st), vu, digest.calls_hash(batch))
+    ballot = digest.spend_ballot(account, chain_id, nonce(st), vu, digest.calls_hash(batch))
     return Spend(
         vu,
         opening,
-        curve_vote(w.keys[signers[0]], account, d, opening, signers[0]),
-        curve_vote(w.keys[signers[1]], account, d, opening, signers[1]),
+        curve_vote(w.keys[signers[0]], account, ballot, opening, signers[0]),
+        curve_vote(w.keys[signers[1]], account, ballot, opening, signers[1]),
         batch,
     )
 
@@ -681,12 +688,25 @@ def update_block(
         # Past the last epoch the block meets Overflow (step 8g) before its digest matters.
         subject = commitment.pq_root(epoch, new_key_ids) if epoch <= consts.MAX_PQ_EPOCH else ZERO
     after = Wallet(tuple(keys), new_salt, epoch, ids, pq_keys)
-    d = digest.config_digest(account, update_nonce(st) + 1, op, index, subject, new_salt)
+    next_update = update_nonce(st) + 1
+    if op == consts.OP_INIT_RESERVE:
+        # A kind-4 voter signs the vector itself. Past the last epoch the block meets Overflow (step 8g) before
+        # its votes matter, and the struct holds no such epoch: the vote then names the last one.
+        ballot = digest.reserve_config_ballot(
+            account, next_update, w.root, min(epoch, consts.MAX_PQ_EPOCH), new_key_ids, subject, new_salt
+        )
+    else:
+        ballot = digest.config_ballot(account, next_update, op, index, subject, new_salt)
+    d = ballot.d
     opening = w.curve_opening(*signers)
     signing = {**dict(enumerate(w.keys)), **(signing_keys or {})}
-    sig0 = curve_vote(signing[signers[0]], account, d, opening, signers[0])
-    sig1 = curve_vote(signing[signers[1]], account, d, opening, signers[1])
-    possession = curve_sign(new_key, d, account) if new_key is not None else None
+    sig0 = curve_vote(signing[signers[0]], account, ballot, opening, signers[0])
+    sig1 = curve_vote(signing[signers[1]], account, ballot, opening, signers[1])
+    possession = None
+    if new_key is not None:
+        # The candidate signs the change itself: its account digest, or `GlauxConfig` as typed data for kind 4.
+        change = digest.config_struct_hash(next_update, op, index, subject, new_salt)
+        possession = curve_sign(new_key, digest.signed_word(new_key.kind, d, change), account)
     proofs: tuple[PqSig, ...] = ()
     if old_opening is not None:
         additions = encoding.reserve_mask(old_opening.key_ids, new_key_ids)
@@ -743,12 +763,14 @@ def exec4337(w: Wallet, st: int, calls: Sequence[Call] = ()) -> bytes:
     return encoding.encode_operation(encoding.Execute4337(w.c, update_nonce(st), Calls(tuple(calls))))
 
 
-def wrapper(w: Wallet, account: bytes, d: bytes, vu: int = DEADLINE, signers: tuple[int, int] = (0, 1)) -> bytes:
-    """A wrapper signature pair bound to the voters in the opening."""
+def wrapper(
+    w: Wallet, account: bytes, ballot: digest.Ballot, vu: int = DEADLINE, signers: tuple[int, int] = (0, 1)
+) -> bytes:
+    """A wrapper signature pair bound to the voters in the opening; `vu` is the deadline the ballot was built with."""
     opening = w.curve_opening(*signers)
     sig0, sig1 = (
-        curve_vote(w.keys[signers[0]], account, d, opening, signers[0]),
-        curve_vote(w.keys[signers[1]], account, d, opening, signers[1]),
+        curve_vote(w.keys[signers[0]], account, ballot, opening, signers[0]),
+        curve_vote(w.keys[signers[1]], account, ballot, opening, signers[1]),
     )
     return encoding.encode_operation(encoding.WrapperSignature(vu, opening, sig0, sig1))
 
@@ -766,7 +788,7 @@ def user_op(
     limits = (1_000_000 << 128 | 1_000_000).to_bytes(W, "big")
     op = digest.PackedUserOperation(account, op_nonce, init_code, call_data, limits, 50_000, ZERO, b"", b"")
     h = digest.user_op_hash(op, CHAIN_A, EP)
-    signature = wrapper(w, account, digest.userop_digest(account, h, DEADLINE), signers=signers) + suffix
+    signature = wrapper(w, account, digest.userop_ballot(account, h, DEADLINE), signers=signers) + suffix
     return (account, op_nonce, init_code, call_data, limits, 50_000, ZERO, b"", signature)
 
 
@@ -1479,7 +1501,7 @@ def row_views() -> list[Group]:
     pre = anchored(w)
     locked = anchored(w, st=consts.ANCHORED | consts.LOCK)
     message = keccak(b"message")
-    good = wrapper(w, account, digest.message_digest(account, CHAIN_A, message, DEADLINE))
+    good = wrapper(w, account, digest.message_ballot(account, CHAIN_A, message, DEADLINE))
     call_1271 = consts.ABI_IS_VALID_SIGNATURE + abi_encode(["bytes32", "bytes"], [message, good])
     bad_1271 = consts.ABI_IS_VALID_SIGNATURE + abi_encode(["bytes32", "bytes"], [message, flip(good, -1)])
     hook_721 = consts.ABI_ON_721 + abi_encode(["address", "address", "uint256", "bytes"], [ORIGIN, ORIGIN, 1, b""])
@@ -1523,10 +1545,10 @@ def row_views() -> list[Group]:
     for name, kind in (("p256", 1), ("k1", 3)):
         tw = twin_wallet("views " + name, kind)
         tw_account = address_of(tw)
-        tw_digest = digest.message_digest(tw_account, CHAIN_A, message, DEADLINE)
+        tw_ballot = digest.message_ballot(tw_account, CHAIN_A, message, DEADLINE)
         calls_1271 = [
             consts.ABI_IS_VALID_SIGNATURE
-            + abi_encode(["bytes32", "bytes"], [message, wrapper(tw, tw_account, tw_digest, signers=s)])
+            + abi_encode(["bytes32", "bytes"], [message, wrapper(tw, tw_account, tw_ballot, signers=s)])
             for s in ((0, 2), (0, 1))
         ]
         tg = group(f"a-1271/pos-twin-{name}", anchored(tw), calls_1271[0], "success", to=tw_account)
@@ -2315,7 +2337,7 @@ def seq_pq() -> list[Run]:
         [consts.PACKED_USER_OPERATION, "bytes32", "uint256"], [m_op, m_hash, 5]
     )
     m_message = keccak(b"s11 message")
-    m_signature = wrapper(m, m_account, digest.message_digest(m_account, CHAIN_A, m_message, DEADLINE))
+    m_signature = wrapper(m, m_account, digest.message_ballot(m_account, CHAIN_A, m_message, DEADLINE))
     m_1271 = consts.ABI_IS_VALID_SIGNATURE + abi_encode(["bytes32", "bytes"], [m_message, m_signature])
     m_block, m_next, m_st_next = update_block(
         m, m_account, consts.ANCHORED, consts.OP_REPLACE, 2, curve_key(1, "s11 update and spend")
@@ -2477,7 +2499,7 @@ def seq_births() -> list[Run]:
     limits = (1_000_000 << 128 | 1_000_000).to_bytes(W, "big")
     op = digest.PackedUserOperation(account, 0, init_code, exec4337(w, 0), limits, 50_000, ZERO, b"", b"")
     h = digest.user_op_hash(op, CHAIN_B, EP)
-    sig = wrapper(w, account, digest.userop_digest(account, h, DEADLINE))
+    sig = wrapper(w, account, digest.userop_ballot(account, h, DEADLINE))
     raw = (account, 0, init_code, exec4337(w, 0), limits, 50_000, ZERO, b"", sig)
     run15.step("B", EP, handle_ops([raw]), "success")
     run15.step("A", ENTRY, init_code[consts.ADDRESS_LENGTH :], "success")

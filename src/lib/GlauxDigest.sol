@@ -11,7 +11,11 @@ import {
     MIGRA_TYPEHASH,
     PQSPEND_TYPEHASH,
     PQMODULE_TYPEHASH,
-    AUTHORIZE_TYPEHASH,
+    CONFIG_VOTE_TYPEHASH,
+    RESERVE_CONFIG_VOTE_TYPEHASH,
+    SPEND_VOTE_TYPEHASH,
+    USEROP_VOTE_TYPEHASH,
+    MESSAGE_VOTE_TYPEHASH,
     BIRTH_TYPEHASH,
     BIRTHPQ_TYPEHASH,
     DOMAIN_TYPEHASH,
@@ -119,13 +123,103 @@ library GlauxDigest {
         return keccak256(abi.encode(DOMAIN_TYPEHASH, DOMAIN_NAME_HASH, DOMAIN_VERSION_HASH, account));
     }
 
-    function eip712Digest(bytes32 d) internal view returns (bytes32) {
-        return keccak256(abi.encodePacked(hex"1901", domainSeparator(), keccak256(abi.encode(AUTHORIZE_TYPEHASH, d))));
+    /// @dev What a kind 4 key signs: the EIP-712 digest of a typed struct in the domain of this account.
+    function eip712TypedDigest(bytes32 structHash) internal view returns (bytes32) {
+        return keccak256(abi.encodePacked(hex"1901", domainSeparator(), structHash));
     }
 
-    function eip712DigestFor(address account, bytes32 d) internal pure returns (bytes32) {
-        bytes32 domain = domainSeparatorFor(account);
-        return keccak256(abi.encodePacked(hex"1901", domain, keccak256(abi.encode(AUTHORIZE_TYPEHASH, d))));
+    function eip712TypedDigestFor(address account, bytes32 structHash) internal pure returns (bytes32) {
+        return keccak256(abi.encodePacked(hex"1901", domainSeparatorFor(account), structHash));
+    }
+
+    // Typed structs of kind 4. Each hashStruct follows EIP-712 `encodeData`; none is wrapped.
+
+    /// @dev A birth seat signs the struct of its birth digest.
+    function birthStructHash(bytes32 c, uint8 index, bytes32 subject) internal pure returns (bytes32) {
+        return keccak256(abi.encode(BIRTH_TYPEHASH, c, index, subject));
+    }
+
+    /// @dev The candidate key of REPLACE and ADD signs the struct of the CONFIG digest.
+    function configStructHash(uint16 updateNonce, uint8 op, uint8 index, bytes32 subject, bytes32 newSalt)
+        internal
+        pure
+        returns (bytes32)
+    {
+        return keccak256(abi.encode(CONFIG_TYPEHASH, updateNonce, op, index, subject, newSalt));
+    }
+
+    /// @dev The vote of one seat on REPLACE, ADD or REMOVE.
+    function configVoteStructHash(
+        uint16 updateNonce,
+        uint8 op,
+        uint8 index,
+        bytes32 subject,
+        bytes32 newSalt,
+        uint8 voterIndex,
+        bytes32 voterSlotHash
+    ) internal pure returns (bytes32) {
+        return keccak256(
+            abi.encode(CONFIG_VOTE_TYPEHASH, updateNonce, op, index, subject, newSalt, voterIndex, voterSlotHash)
+        );
+    }
+
+    /// @dev The vote of one seat on INIT_RESERVE. A fixed-size array is encoded as the hash of its packed members.
+    function reserveConfigVoteStructHash(
+        uint16 updateNonce,
+        bytes32 oldPqRoot,
+        uint32 newPqEpoch,
+        bytes32[4] memory newKeyIds,
+        bytes32 newSalt,
+        uint8 voterIndex,
+        bytes32 voterSlotHash
+    ) internal pure returns (bytes32) {
+        bytes32 idsHash = keccak256(abi.encodePacked(newKeyIds[0], newKeyIds[1], newKeyIds[2], newKeyIds[3]));
+        return keccak256(
+            abi.encode(
+                RESERVE_CONFIG_VOTE_TYPEHASH,
+                updateNonce,
+                oldPqRoot,
+                newPqEpoch,
+                idsHash,
+                newSalt,
+                voterIndex,
+                voterSlotHash
+            )
+        );
+    }
+
+    /// @dev The vote of one seat on a spend, alone or after update blocks.
+    function spendVoteStructHash(
+        uint256 chainId,
+        uint64 nonce,
+        uint40 validUntil,
+        bytes32 callsHash,
+        uint8 voterIndex,
+        bytes32 voterSlotHash
+    ) internal pure returns (bytes32) {
+        return keccak256(
+            abi.encode(SPEND_VOTE_TYPEHASH, chainId, nonce, validUntil, callsHash, voterIndex, voterSlotHash)
+        );
+    }
+
+    /// @dev The vote of one seat on an ERC-4337 operation.
+    function userOpVoteStructHash(bytes32 userOpHash, uint40 validUntil, uint8 voterIndex, bytes32 voterSlotHash)
+        internal
+        pure
+        returns (bytes32)
+    {
+        return keccak256(abi.encode(USEROP_VOTE_TYPEHASH, userOpHash, validUntil, voterIndex, voterSlotHash));
+    }
+
+    /// @dev The vote of one seat on an ERC-1271 message.
+    function messageVoteStructHash(
+        uint256 chainId,
+        bytes32 hash,
+        uint40 validUntil,
+        uint8 voterIndex,
+        bytes32 voterSlotHash
+    ) internal pure returns (bytes32) {
+        return keccak256(abi.encode(MESSAGE_VOTE_TYPEHASH, chainId, hash, validUntil, voterIndex, voterSlotHash));
     }
 
     /// @dev Encodes exactly 256 bits as 43 base64url characters, with no padding.

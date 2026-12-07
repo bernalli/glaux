@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity =0.8.28;
 
-import {voteFor} from "../lib/Vote.sol";
+import {VoteOp, voteFor, voteStructHash, userOpVoteOp, messageVoteOp, spendVoteOp, configVoteOp} from "../lib/Vote.sol";
 import {GlauxTestBase} from "./GlauxTestBase.sol";
 import {GlauxRef, EHashOpening, EOpening} from "../lib/GlauxEncoder.sol";
 
@@ -45,7 +45,6 @@ abstract contract BirthKit is GlauxTestBase {
         keccak256("GlauxMessage(uint256 chainId,bytes32 hash,uint40 validUntil)");
     bytes32 internal constant CONFIG_TYPEHASH =
         keccak256("GlauxConfig(uint16 updateNonce,uint8 op,uint8 index,bytes32 subject,bytes32 newSalt)");
-    bytes32 internal constant AUTHORIZE_TYPEHASH = keccak256("GlauxAuthorize(bytes32 digest)");
     bytes32 internal constant BIRTH_TYPEHASH = keccak256("GlauxBirth(bytes32 config,uint8 index,bytes32 subject)");
 
     /// @dev The EIP-712 domain of kind 4 (spec §5.2, line 941): name "Glaux", version "1", verifyingContract
@@ -151,7 +150,13 @@ abstract contract BirthKit is GlauxTestBase {
     /// @dev Birth family (spec §5.7, line 1174; §5.8, lines 1244-1246): structHash = keccak256(abi.encode(
     /// BIRTH_TYPEHASH, c, uint8 j, subject)), wrapped with account = create2Address(c). No chainId, no expiry.
     function birthDigest(bytes32 c, uint8 j, bytes32 subject) internal pure returns (bytes32) {
-        return wrapFor(cloneAddress(c), keccak256(abi.encode(BIRTH_TYPEHASH, c, j, subject)));
+        return wrapFor(cloneAddress(c), birthStructHash(c, j, subject));
+    }
+
+    /// @dev keccak256(abi.encode(BIRTH_TYPEHASH, c, uint8 j, subject)): wrapped for kinds 1 to 3, the readable
+    /// EIP-712 struct of a kind 4 seat.
+    function birthStructHash(bytes32 c, uint8 j, bytes32 subject) internal pure returns (bytes32) {
+        return keccak256(abi.encode(BIRTH_TYPEHASH, c, j, subject));
     }
 
     /// @dev UserOp family (spec §5.7, line 1167).
@@ -168,11 +173,43 @@ abstract contract BirthKit is GlauxTestBase {
         return wrapFor(acct, keccak256(abi.encode(MESSAGE_TYPEHASH, chainId, hash, validUntil)));
     }
 
-    /// @dev The message that a kind-4 key signs for the digest d (spec §5.2, line 941):
-    /// keccak256(0x1901 || domain(account) || keccak256(abi.encode(AUTHORIZE_TYPEHASH, d))).
-    function authorizeDigest(address account, bytes32 d) internal pure returns (bytes32) {
+    /// @dev The voted UserOp of `acct`: its digest and the readable kind 4 vote body.
+    function userOpVote(address acct, bytes32 userOpHash, uint40 validUntil) internal pure returns (VoteOp memory) {
+        return userOpVoteOp(acct, userOpHash, validUntil);
+    }
+
+    /// @dev The voted ERC-1271 message of `acct`: its digest and the readable kind 4 vote body.
+    function messageVote(address acct, uint256 chainId, bytes32 hash, uint40 validUntil)
+        internal
+        pure
+        returns (VoteOp memory)
+    {
+        return messageVoteOp(acct, chainId, hash, validUntil);
+    }
+
+    /// @dev The voted SPEND of `acct`: its digest and the readable kind 4 vote body.
+    function spendVote(address acct, uint256 chainId, uint64 nonce, uint40 validUntil, bytes32 callsHash)
+        internal
+        pure
+        returns (VoteOp memory)
+    {
+        return spendVoteOp(acct, chainId, nonce, validUntil, callsHash);
+    }
+
+    /// @dev The voted CONFIG (ops 1 to 3) of `acct`: its digest and the readable kind 4 vote body.
+    function configVote(address acct, uint16 updateNonce, uint8 op, uint8 index, bytes32 subject, bytes32 newSalt)
+        internal
+        pure
+        returns (VoteOp memory)
+    {
+        return configVoteOp(acct, updateNonce, op, index, subject, newSalt);
+    }
+
+    /// @dev The message that a kind-4 key signs for the readable struct `structHash` (spec §5.2):
+    /// keccak256(0x1901 || domain(account) || structHash).
+    function typedDigest(address account, bytes32 structHash) internal pure returns (bytes32) {
         bytes32 domain = keccak256(abi.encode(EIP712_DOMAIN_TYPEHASH, EIP712_NAME_HASH, EIP712_VERSION_HASH, account));
-        return keccak256(abi.encodePacked(hex"1901", domain, keccak256(abi.encode(AUTHORIZE_TYPEHASH, d))));
+        return keccak256(abi.encodePacked(hex"1901", domain, structHash));
     }
 
     /// @dev The 32-byte value that P-256 verifies for kind 2 (spec §5.2, line 939): sha256(authenticatorData
@@ -186,7 +223,8 @@ abstract contract BirthKit is GlauxTestBase {
 
     /// @notice CurveSig(kind) of key `k` on the digest `d`, encoded as in calldata (spec §5.6, line 1095).
     /// Kind 1: r || s. Kind 2: WebAuthn with DEFAULT_AUTH_DATA and DEFAULT_CLIENT_FIELDS. Kind 3: r || vs on d.
-    /// Kind 4: r || vs on authorizeDigest(account, d). `account` matters for kind 4 only.
+    /// Kind 4: `d` is the readable EIP-712 structHash, r || vs on typedDigest(account, d). `account` matters for
+    /// kind 4 only.
     function signCurve(BKey memory k, address account, bytes32 d) internal pure returns (bytes memory) {
         require(k.sk != 0, "signCurve: the key has no private key");
         if (k.kind == 1) {
@@ -195,8 +233,19 @@ abstract contract BirthKit is GlauxTestBase {
         }
         if (k.kind == 2) return signWebAuthn(k, d, DEFAULT_AUTH_DATA, DEFAULT_CLIENT_FIELDS);
         if (k.kind == 3) return _signSecp(k.sk, d);
-        if (k.kind == 4) return _signSecp(k.sk, authorizeDigest(account, d));
+        if (k.kind == 4) return _signSecp(k.sk, typedDigest(account, d));
         revert("signCurve: kind must be 1 to 4");
+    }
+
+    /// @notice CurveSig of `k` on one family struct: kinds 1 to 3 sign wrapFor(account, structHash), kind 4 signs
+    /// typedDigest(account, structHash).
+    function signStruct(BKey memory k, address account, bytes32 structHash) internal pure returns (bytes memory) {
+        return signCurve(k, account, k.kind == 4 ? structHash : wrapFor(account, structHash));
+    }
+
+    /// @notice CurveSig of `k` for birth seat `j` of commitment `c` with `subject`, under the account of `c`.
+    function signBirth(BKey memory k, bytes32 c, uint8 j, bytes32 subject) internal pure returns (bytes memory) {
+        return signStruct(k, cloneAddress(c), birthStructHash(c, j, subject));
     }
 
     /// @notice A kind-2 CurveSig: adLen(1) || authData || cfLen(2) || fields || r || s, signed on webauthnHash.
@@ -304,8 +353,7 @@ abstract contract BirthKit is GlauxTestBase {
         b.c = commitmentOf(b.h);
         b.acct = cloneAddress(b.c);
         for (uint256 j = 0; j < n; j++) {
-            bytes32 d = birthDigest(b.c, uint8(j), b.h.slotHashes[j]);
-            b.proofs[j] = curveProof(b.keys[j], signCurve(b.keys[j], b.acct, d));
+            b.proofs[j] = curveProof(b.keys[j], signBirth(b.keys[j], b.c, uint8(j), b.h.slotHashes[j]));
         }
         b.segment = rebuildSegment(b);
     }
@@ -352,21 +400,31 @@ abstract contract BirthKit is GlauxTestBase {
         out = abi.encodePacked(out, keccak256(abi.encodePacked(uint8(0x11), rootOf(b.h), b.h.salt)));
     }
 
-    function keyVote(BBirth memory b, uint8 i, bytes32 base) internal pure returns (bytes32) {
-        return voteFor(b.acct, base, i, slotHashOf(b.keys[i]));
+    /// @notice The input of signCurve for the vote of seat `i` on `t`: vote_A(d_F, i, slotHash) for kinds 1 to 3, the
+    /// readable vote struct hash for kind 4.
+    function keyVote(BBirth memory b, uint8 i, VoteOp memory t) internal pure returns (bytes32) {
+        bytes32 h = slotHashOf(b.keys[i]);
+        if (b.keys[i].kind == 4) return voteStructHash(t, i, h);
+        return voteFor(b.acct, t.digest, i, h);
     }
 
-    function signVote(BBirth memory b, uint8 i, bytes32 base) internal pure returns (bytes memory) {
-        return signCurve(b.keys[i], b.acct, keyVote(b, i, base));
+    /// @notice The 32-byte message the key of seat `i` signs for `t` (typedDigest of the vote struct for kind 4).
+    function keyVoteMessage(BBirth memory b, uint8 i, VoteOp memory t) internal pure returns (bytes32) {
+        bytes32 v = keyVote(b, i, t);
+        return b.keys[i].kind == 4 ? typedDigest(b.acct, v) : v;
+    }
+
+    function signVote(BBirth memory b, uint8 i, VoteOp memory t) internal pure returns (bytes memory) {
+        return signCurve(b.keys[i], b.acct, keyVote(b, i, t));
     }
 
     /// @notice The validation prefix with one vote for each revealed seat.
-    function sigPrefix(BBirth memory b, uint8 i0, uint8 i1, uint40 validUntil, bytes32 d)
+    function sigPrefix(BBirth memory b, uint8 i0, uint8 i1, uint40 validUntil, VoteOp memory t)
         internal
         pure
         returns (bytes memory)
     {
-        return abi.encodePacked(validUntil, curveOpeningOf(b, i0, i1), signVote(b, i0, d), signVote(b, i1, d));
+        return abi.encodePacked(validUntil, curveOpeningOf(b, i0, i1), signVote(b, i0, t), signVote(b, i1, t));
     }
 
     // -------------------------------------------------------------------------------------------- DIGEST-ZERO-1

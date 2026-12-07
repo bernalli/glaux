@@ -13,7 +13,7 @@ from scripts.oracle.tests import world_support as w
 
 SEED = 0xC20261113
 PROOF_LEN = 7889
-BIRTH = "GlauxBirth(bytes32 config,uint8 index,bytes32 subject)"
+BIRTH = w.BIRTH_TYPE
 BIRTHPQ = "GlauxBirthPq(bytes32 config,uint8 index,bytes32 subject)"
 CERTKEY = "GlauxPqCertKey(bytes32 oldPqRoot,bytes32 newPqRoot,uint8 index,bytes32 subject)"
 RESERVEKEY = "GlauxPqReserveKey(bytes32 configDigest,bytes32 oldPqRoot,bytes32 newPqRoot,uint8 index,bytes32 keyId)"
@@ -169,6 +169,7 @@ def reserve_update(
         ["uint16", "uint8", "uint8", "bytes32", "bytes32"],
         [update_nonce, 4, 0, following.pq_root, new_salt],
     )
+    w.declare_reserve(d, cfg.pq_root, following.pq_epoch, new)
     body = (
         cfg.curve_opening(pair)
         + b"".join(cfg.keys[i].sign(w.vote_digest(account, d, i, cfg.keys[i].slot_hash), account) for i in pair)

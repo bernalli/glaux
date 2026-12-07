@@ -775,9 +775,8 @@ def pure_documents() -> dict[str, dict[str, Any]]:
             ],
         )
     )
-    auth = keccak(
-        b"\x19\1" + domain_hash + keccak(encode(["bytes32", "bytes32"], [keccak(text=TYPE_STRINGS["AUTHORIZE"]), ZERO]))
-    )
+    # The `digest` member is the hash of a readable struct: it follows the domain separator unwrapped.
+    auth = keccak(b"\x19\1" + domain_hash + ZERO)
     add(
         "digest.authorize",
         {"account": addr, "digest": word},

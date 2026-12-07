@@ -913,12 +913,28 @@ TYPE_TEXT = {
     "PQSPEND": "GlauxPqSpend(bytes32 pqRoot,uint256 chainId,uint64 nonce,uint40 validUntil,bytes32 callsHash)",
     "PQMODULE": "GlauxPqModule(bytes32 pqRoot,uint32 moduleEpoch,address module,bytes32 moduleCodeHash)",
     "UPGRADE": "GlauxUpgrade(address destination,bytes32 codeHash,uint32 n,bytes32 pqRoot,bytes32 curveConfig)",
-    "AUTHORIZE": "GlauxAuthorize(bytes32 digest)",
     "BIRTH": "GlauxBirth(bytes32 config,uint8 index,bytes32 subject)",
     "BIRTHPQ": "GlauxBirthPq(bytes32 config,uint8 index,bytes32 subject)",
     "PQCERTKEY": "GlauxPqCertKey(bytes32 oldPqRoot,bytes32 newPqRoot,uint8 index,bytes32 subject)",
     "PQRESERVEKEY": (
         "GlauxPqReserveKey(bytes32 configDigest,bytes32 oldPqRoot,bytes32 newPqRoot,uint8 index,bytes32 keyId)"
+    ),
+    # The readable EIP-712 vote structs of kind 4: the fields of the operation, then the seat of the voter.
+    "CONFIG_VOTE": (
+        "GlauxConfigVote(uint16 updateNonce,uint8 op,uint8 index,bytes32 subject,bytes32 newSalt,"
+        "uint8 voterIndex,bytes32 voterSlotHash)"
+    ),
+    "RESERVE_CONFIG_VOTE": (
+        "GlauxReserveConfigVote(uint16 updateNonce,bytes32 oldPqRoot,uint32 newPqEpoch,bytes32[4] newKeyIds,"
+        "bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)"
+    ),
+    "SPEND_VOTE": (
+        "GlauxSpendVote(uint256 chainId,uint64 nonce,uint40 validUntil,bytes32 callsHash,"
+        "uint8 voterIndex,bytes32 voterSlotHash)"
+    ),
+    "USEROP_VOTE": "GlauxUserOpVote(bytes32 userOpHash,uint40 validUntil,uint8 voterIndex,bytes32 voterSlotHash)",
+    "MESSAGE_VOTE": (
+        "GlauxMessageVote(uint256 chainId,bytes32 hash,uint40 validUntil,uint8 voterIndex,bytes32 voterSlotHash)"
     ),
 }
 

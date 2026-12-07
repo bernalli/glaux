@@ -5,9 +5,10 @@ import {HarnessTest, ExtHarnessTest, GlauxRef, GlauxGen, ECall, Rng} from "../li
 import {ILibHarnessExt} from "../harness/ILibHarnessExt.sol";
 import {ILibHarness} from "../harness/ILibHarness.sol";
 import {ILibHarnessPure} from "../harness/ILibHarnessPure.sol";
+import {GlauxDigest} from "../../src/lib/GlauxDigest.sol";
 
-/// @notice Plan D.4, digests (spec 5.7, 5.2): the envelope, every family, the EIP-712 envelope of kind 4 and the
-/// WebAuthn message.
+/// @notice Plan D.4, digests (spec 5.7, 5.2): the envelope, every family, the EIP-712 envelope of kind 4 with the
+/// readable structs it carries, and the WebAuthn message.
 /// @dev The harness is deployed at a fixed address and the chain id is set, so the known answers apply. Known answers
 /// computed with Python `eth_utils.keccak` / `hashlib.sha256`, ABI words built as 32-byte big-endian integers:
 /// d = keccak(0x19 || 0x00 || A || keccak(TYPEHASH || words...)), A = 0x2000...0002, chain id 10, `k("s")` =
@@ -29,7 +30,6 @@ contract GlauxDigestTest is HarnessTest {
     bytes32 internal constant MIGRA_TH = keccak256("GlauxMigra(bytes32 pqRoot,address module,bytes32 moduleCodeHash)");
     bytes32 internal constant PQMODULE_TH =
         keccak256("GlauxPqModule(bytes32 pqRoot,uint32 moduleEpoch,address module,bytes32 moduleCodeHash)");
-    bytes32 internal constant AUTHORIZE_TH = keccak256("GlauxAuthorize(bytes32 digest)");
     bytes32 internal constant DOMAIN_TH =
         keccak256("EIP712Domain(string name,string version,address verifyingContract)");
 
@@ -277,29 +277,129 @@ contract GlauxDigestTest is HarnessTest {
         assertEq(hb.domainSeparator(), keccak256(abi.encode(DOMAIN_TH, keccak256("Glaux"), keccak256("1"), B)));
     }
 
-    function test_D4_eip712Digest_knownAnswer() public view {
-        // Python: keccak(b"\x19\x01" + domainSeparator + keccak(AUTHORIZE_TYPEHASH + k("digest")))
-        assertEq(
-            h.eip712Digest(keccak256("digest")), 0x627273514e10f1a210f35fcfcd7a66668d86d4da4a46771b3b86a07f50527c46
-        );
+    /// @dev keccak256(0x19 0x01 || domainSeparator || structHash): the struct hash of the readable struct enters the
+    /// envelope as it is. The domain separator of A is the known answer checked above.
+    function test_eip712TypedDigest_matchesEnvelope() public view {
+        bytes32 s = keccak256("struct");
+        bytes32 domainA = 0x6860258c89aafe11323c85cacab5b104e6f72524b4b1e1d5c148842d1931d2c6;
+        bytes32 e = h.eip712TypedDigest(s);
+        assertEq(e, keccak256(abi.encodePacked(hex"1901", domainA, s)));
+        assertEq(e, GlauxDigest.eip712TypedDigestFor(A, s));
+        assertEq(hb.eip712TypedDigest(s), GlauxDigest.eip712TypedDigestFor(B, s));
+        // The removed blind envelope hashed one more struct around the digest: it gives another value.
+        bytes32 blind = keccak256(abi.encode(keccak256("GlauxAuthorize(bytes32 digest)"), s));
+        assertTrue(e != keccak256(abi.encodePacked(hex"1901", domainA, blind)));
     }
 
-    function test_D4_eip712Digest_noChainIdBoundToAccount() public {
-        bytes32 d = keccak256("digest");
-        bytes32 e = h.eip712Digest(d);
+    function test_eip712TypedDigest_noChainIdBoundToAccount() public {
+        bytes32 s = keccak256("struct");
+        bytes32 e = h.eip712TypedDigest(s);
         bytes32 expectedB = keccak256(
-            abi.encodePacked(
-                hex"1901",
-                keccak256(abi.encode(DOMAIN_TH, keccak256("Glaux"), keccak256("1"), B)),
-                keccak256(abi.encode(AUTHORIZE_TH, d))
-            )
+            abi.encodePacked(hex"1901", keccak256(abi.encode(DOMAIN_TH, keccak256("Glaux"), keccak256("1"), B)), s)
         );
-        assertEq(hb.eip712Digest(d), expectedB);
+        assertEq(hb.eip712TypedDigest(s), expectedB);
         assertTrue(expectedB != e);
         bytes32 ds = h.domainSeparator();
         vm.chainId(137);
-        assertEq(h.eip712Digest(d), e);
+        assertEq(h.eip712TypedDigest(s), e);
         assertEq(h.domainSeparator(), ds);
+    }
+
+    // ------------------------------------------------------------------ readable structs of kind 4
+
+    /// @dev The 32-byte word made of `b` repeated.
+    function _fill(uint8 b) internal pure returns (bytes32) {
+        return bytes32(uint256(b) * 0x0101010101010101010101010101010101010101010101010101010101010101);
+    }
+
+    /// @dev Known answer computed outside Solidity with `eth_account.messages.encode_typed_data` on the typed data
+    /// GlauxReserveConfigVote, domain ("Glaux", "1", verifyingContract 0x1111...1111), no chainId.
+    function test_reserveConfigVoteStructHash_knownAnswer() public {
+        address account = 0x1111111111111111111111111111111111111111;
+        bytes32[4] memory ids = [_fill(0x10), _fill(0x11), _fill(0x12), _fill(0x13)];
+        bytes32 sh = GlauxDigest.reserveConfigVoteStructHash(7, _fill(0xaa), 2, ids, _fill(0x55), 1, _fill(0x77));
+        assertEq(sh, 0x3f1fbec6cb01549c7132c9a6c026378095244de7b19bc168b64b749d3877a365);
+        bytes32 digest = 0x4bb93c131ed442c5537b693afc8ad6bd3666220cad8310d730dcb39c32ef087d;
+        assertEq(GlauxDigest.eip712TypedDigestFor(account, sh), digest);
+        deployCodeTo("LibHarness.sol:LibHarness", account);
+        assertEq(ILibHarness(account).eip712TypedDigest(sh), digest);
+    }
+
+    /// @dev EIP-712 `encodeData`: a fixed-size array is the hash of its members, never the members inline.
+    function test_reserveConfigVoteStructHash_arrayIsHashed() public pure {
+        bytes32 th = keccak256(
+            "GlauxReserveConfigVote(uint16 updateNonce,bytes32 oldPqRoot,uint32 newPqEpoch,bytes32[4] newKeyIds,bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)"
+        );
+        bytes32[4] memory ids = [keccak256("k0"), keccak256("k1"), bytes32(0), keccak256("k3")];
+        bytes32 sh = GlauxDigest.reserveConfigVoteStructHash(
+            9, keccak256("old"), 4, ids, keccak256("salt"), 3, keccak256("slot")
+        );
+        bytes32 idsHash = keccak256(abi.encodePacked(ids[0], ids[1], ids[2], ids[3]));
+        assertEq(
+            sh,
+            keccak256(
+                abi.encode(
+                    th, uint16(9), keccak256("old"), uint32(4), idsHash, keccak256("salt"), uint8(3), keccak256("slot")
+                )
+            )
+        );
+        bytes32 inlined = keccak256(
+            abi.encode(th, uint16(9), keccak256("old"), uint32(4), ids, keccak256("salt"), uint8(3), keccak256("slot"))
+        );
+        assertTrue(sh != inlined, "the members were encoded inline");
+    }
+
+    function test_configStructHashes_matchTypeStrings() public view {
+        bytes32 w1 = keccak256("subject");
+        bytes32 w2 = keccak256("newSalt");
+        bytes32 w3 = keccak256("slot");
+        bytes32 voteTh = keccak256(
+            "GlauxConfigVote(uint16 updateNonce,uint8 op,uint8 index,bytes32 subject,bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)"
+        );
+        assertEq(
+            GlauxDigest.configStructHash(3, 1, 2, w1, w2),
+            keccak256(abi.encode(CONFIG_TH, uint16(3), uint8(1), uint8(2), w1, w2))
+        );
+        assertEq(
+            GlauxDigest.configVoteStructHash(3, 1, 2, w1, w2, 1, w3),
+            keccak256(abi.encode(voteTh, uint16(3), uint8(1), uint8(2), w1, w2, uint8(1), w3))
+        );
+        // The wrapped CONFIG digest is the envelope of the same struct: kinds 1 to 3 and a kind 4 candidate sign
+        // one struct under two envelopes.
+        bytes32 candidate = GlauxDigest.configStructHash(3, 1, 2, w1, w2);
+        assertEq(h.configDigest(3, 1, 2, w1, w2), GlauxRef.wrap(A, candidate));
+        assertTrue(candidate != GlauxDigest.configVoteStructHash(3, 1, 2, w1, w2, 0, bytes32(0)));
+    }
+
+    function test_spendUserOpMessageVoteStructHashes_matchTypeStrings() public pure {
+        bytes32 w1 = keccak256("w1");
+        bytes32 w2 = keccak256("slot");
+        bytes32 spendTh = keccak256(
+            "GlauxSpendVote(uint256 chainId,uint64 nonce,uint40 validUntil,bytes32 callsHash,uint8 voterIndex,bytes32 voterSlotHash)"
+        );
+        bytes32 userOpTh =
+            keccak256("GlauxUserOpVote(bytes32 userOpHash,uint40 validUntil,uint8 voterIndex,bytes32 voterSlotHash)");
+        bytes32 messageTh = keccak256(
+            "GlauxMessageVote(uint256 chainId,bytes32 hash,uint40 validUntil,uint8 voterIndex,bytes32 voterSlotHash)"
+        );
+        assertEq(
+            GlauxDigest.spendVoteStructHash(CHAIN, 7, VU, w1, 2, w2),
+            keccak256(abi.encode(spendTh, CHAIN, uint64(7), VU, w1, uint8(2), w2))
+        );
+        assertEq(GlauxDigest.userOpVoteStructHash(w1, VU, 2, w2), keccak256(abi.encode(userOpTh, w1, VU, uint8(2), w2)));
+        assertEq(
+            GlauxDigest.messageVoteStructHash(CHAIN, w1, VU, 2, w2),
+            keccak256(abi.encode(messageTh, CHAIN, w1, VU, uint8(2), w2))
+        );
+    }
+
+    function test_birthStructHash_matchesTypeString() public pure {
+        bytes32 c = keccak256("c");
+        bytes32 subject = keccak256("subject");
+        bytes32 sh = GlauxDigest.birthStructHash(c, 2, subject);
+        assertEq(sh, keccak256(abi.encode(GlauxRef.BIRTH_TYPEHASH, c, uint8(2), subject)));
+        // The struct hash of the birth digest known answer of GlauxBirthDigestTest.
+        assertEq(sh, 0x888974feb1b949398bcc15b3abfbedd9ba30f4e91dd68f0bba9dcf7b1d155685);
     }
 
     // ------------------------------------------------------------------ WebAuthn (kind 2)

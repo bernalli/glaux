@@ -2250,8 +2250,8 @@ def test_type_catalog_independent_hashes(bank: g.Signer) -> None:
         ).stdout
 
     rows = catalog["types"] + catalog["externalTypes"]
-    assert len(catalog["types"]) == 16 and len(catalog["externalTypes"]) == 5
-    # Declaration order of spec §5.7.
+    assert len(catalog["types"]) == 20 and len(catalog["externalTypes"]) == 5
+    # Declaration order of spec §5.7, then the readable vote structs of kind 4. No blind envelope is a type.
     assert [r["name"] for r in catalog["types"]] == [
         "VOTE",
         "SPEND",
@@ -2264,12 +2264,24 @@ def test_type_catalog_independent_hashes(bank: g.Signer) -> None:
         "PQSPEND",
         "PQMODULE",
         "UPGRADE",
-        "AUTHORIZE",
         "BIRTH",
         "BIRTHPQ",
         "PQCERTKEY",
         "PQRESERVEKEY",
+        "CONFIG_VOTE",
+        "RESERVE_CONFIG_VOTE",
+        "SPEND_VOTE",
+        "USEROP_VOTE",
+        "MESSAGE_VOTE",
     ]
+    assert all("GlauxAuthorize" not in r["text"] for r in catalog["types"])
+    assert {r["name"]: r["typehash"] for r in catalog["types"] if r["name"].endswith("_VOTE")} == {
+        "CONFIG_VOTE": "0x308c1621ac6540424bbe0556029e17580e7a5f79d7b14db51c7a46135b7b1124",
+        "RESERVE_CONFIG_VOTE": "0x82f8d2031ba97f8480e5af73ca9ea65f12ecc3e63de16a7afd24079b1e35feec",
+        "SPEND_VOTE": "0xbe80396576c65f0a937fdfdac0e06170da3e306fc77396d31d3e1d0f062d9d7d",
+        "USEROP_VOTE": "0xdf352cc7244650c110b9fe21b48637320f5a54d1541285ff930496f5e246793e",
+        "MESSAGE_VOTE": "0xbb91af2333443f3569fc28555ab5ca159836087bd70251b24d74dce3cd4f406e",
+    }
     # Published values: a misspelt external text cannot make the distinctness check vacuous.
     assert {r["name"]: r["typehash"] for r in catalog["externalTypes"]} == {
         "DOMAIN": "0x91ab3d17e3a50a9d89e63fd30b92be7f5336b03b287bb946787a83a9d62a2766",

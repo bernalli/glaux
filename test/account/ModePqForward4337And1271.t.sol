@@ -810,7 +810,7 @@ contract ModePqForward4337And1271Test is UpgradedKit {
         op.accountGasLimits = bytes32((BUNDLE_VERIFICATION_GAS << 128) | BUNDLE_CALL_GAS);
         bytes32 h = IEntryPoint(ENTRYPOINT).getUserOpHash(op);
         uint40 vu = uint40(block.timestamp + 1 days);
-        op.signature = sigPrefix(b, 0, 1, vu, userOpDigest(b.acct, h, vu));
+        op.signature = sigPrefix(b, 0, 1, vu, userOpVote(b.acct, h, vu));
     }
 
     /// @dev A userOp in the format of BoundExecModule: its token as signature, one call as execution payload.

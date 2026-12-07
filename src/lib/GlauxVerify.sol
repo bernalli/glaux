@@ -147,6 +147,8 @@ library GlauxVerify {
         }
     }
 
+    /// @dev Kinds 1 to 3 sign `d` itself, a wrapped digest. Kind 4 signs a readable typed struct: the caller passes
+    /// its EIP-712 struct hash as `d`, never a wrapped digest, and the envelope of this account is applied here.
     function verify(
         uint8 kind,
         bytes calldata key,
@@ -178,13 +180,14 @@ library GlauxVerify {
                 signer := shr(96, mload(0))
             }
             if (signer == address(0) || authenticatorData.length != 0 || fields.length != 0) return false;
-            if (kind == KIND_SECP256K1_EIP712) d = GlauxDigest.eip712Digest(d);
+            if (kind == KIND_SECP256K1_EIP712) d = GlauxDigest.eip712TypedDigest(d);
             return secp256k1(d, r, s, signer);
         }
         return false;
     }
 
     /// @dev Same predicate as `verify`, with the EIP-712 domain of `account` instead of this contract (spec §5.1).
+    /// For kind 4, `d` is the struct hash here too.
     function verifyFor(
         address account,
         uint8 kind,
@@ -217,7 +220,7 @@ library GlauxVerify {
                 signer := shr(96, mload(0))
             }
             if (signer == address(0) || authenticatorData.length != 0 || fields.length != 0) return false;
-            if (kind == KIND_SECP256K1_EIP712) d = GlauxDigest.eip712DigestFor(account, d);
+            if (kind == KIND_SECP256K1_EIP712) d = GlauxDigest.eip712TypedDigestFor(account, d);
             return secp256k1(d, r, s, signer);
         }
         return false;

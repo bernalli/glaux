@@ -3,11 +3,12 @@ pragma solidity =0.8.28;
 
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 import {ECall, GlauxRef} from "../lib/GlauxEncoder.sol";
+import {VoteOp} from "../lib/Vote.sol";
 import {BKey, BBirth} from "../base/BirthKit.sol";
 import {IGlauxAccount} from "../base/IGlauxAccount.sol";
 import {PqaKit, PqCase} from "./PqaKit.sol";
 
-/// @notice The signing domains of the birth possession proofs: the 14 typehashes, the parity of the possession digest
+/// @notice The signing domains of the birth possession proofs: the 18 typehashes, the parity of the possession digest
 /// with the oracle, the binding of every field, and the possession digest refused as a vote of every curve family.
 /// @dev Spec §5.7, lines 1367, 1381 and 1385-1403; §5.8, lines 1450-1457; §11.2 V-14 (lines 3192-3194) and V-19
 /// (lines 3214-3216); spec §11.3 T4 (lines 3460-3462). The opposite direction, a post-quantum signature on a digest of
@@ -30,7 +31,9 @@ contract PqaDomainsTest is PqaKit {
     // V-14: typehashes
     // =========================================================================================================
 
-    function _names() private pure returns (string[14] memory) {
+    uint256 private constant TYPEHASH_COUNT = 18;
+
+    function _names() private pure returns (string[TYPEHASH_COUNT] memory) {
         return [
             "SPEND",
             "CALL",
@@ -41,7 +44,11 @@ contract PqaDomainsTest is PqaKit {
             "MIGRA",
             "PQSPEND",
             "PQMODULE",
-            "AUTHORIZE",
+            "CONFIG_VOTE",
+            "RESERVE_CONFIG_VOTE",
+            "SPEND_VOTE",
+            "USEROP_VOTE",
+            "MESSAGE_VOTE",
             "BIRTH",
             "BIRTHPQ",
             "PQCERTKEY",
@@ -49,14 +56,15 @@ contract PqaDomainsTest is PqaKit {
         ];
     }
 
-    /// @notice V-14: the 14 strings of spec §5.7 give 14 distinct Keccak values, BIRTH, BIRTHPQ, PQCERTKEY and
-    /// PQRESERVEKEY included; the strings of the test, of the specification text and of the oracle file agree.
-    function test_V14_fourteenTypehashes_distinct_andEqualToTheOracle() public view {
-        string[14] memory names = _names();
+    /// @notice V-14: the 18 strings of spec §5.7 give 18 distinct Keccak values, the five readable kind 4 vote types,
+    /// BIRTH, BIRTHPQ, PQCERTKEY and PQRESERVEKEY included; the strings of the test, of the specification text and of
+    /// the oracle file agree.
+    function test_V14_eighteenTypehashes_distinct_andEqualToTheOracle() public view {
+        string[TYPEHASH_COUNT] memory names = _names();
         string memory json = readPinned("pqa-typehashes.json");
-        assertEq(vm.parseJsonUint(json, ".count"), 14, "oracle: 14 typehashes");
-        assertFalse(vm.keyExistsJson(json, ".typehashes[14]"), "oracle: a fifteenth typehash");
-        for (uint256 i = 0; i < 14; i++) {
+        assertEq(vm.parseJsonUint(json, ".count"), TYPEHASH_COUNT, "oracle: 18 typehashes");
+        assertFalse(vm.keyExistsJson(json, ".typehashes[18]"), "oracle: a nineteenth typehash");
+        for (uint256 i = 0; i < TYPEHASH_COUNT; i++) {
             string memory at = string.concat(".typehashes[", vm.toString(i), "]");
             assertEq(vm.parseJsonString(json, string.concat(at, ".name")), names[i], "oracle: name order");
             bytes32 fromString = keccak256(bytes(vm.parseJsonString(json, string.concat(at, ".string"))));
@@ -79,7 +87,7 @@ contract PqaDomainsTest is PqaKit {
         assertTrue(BIRTHPQ_TYPEHASH != BIRTH_TYPEHASH, "BIRTHPQ equals BIRTH");
     }
 
-    /// @notice V-14, second half: none of the 14 values is a typehash of the third-party EIP-712 types listed here.
+    /// @notice V-14, second half: none of the 18 values is a typehash of the third-party EIP-712 types listed here.
     function test_V14_noCollisionWithListedThirdPartyTypes() public pure {
         string[9] memory foreign = [
             "EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)",
@@ -92,8 +100,8 @@ contract PqaDomainsTest is PqaKit {
             "Delegation(address delegatee,uint256 nonce,uint256 expiry)",
             "PackedUserOperation(address sender,uint256 nonce,bytes initCode,bytes callData,bytes32 accountGasLimits,uint256 preVerificationGas,bytes32 gasFees,bytes paymasterAndData)"
         ];
-        string[14] memory names = _names();
-        for (uint256 i = 0; i < 14; i++) {
+        string[TYPEHASH_COUNT] memory names = _names();
+        for (uint256 i = 0; i < TYPEHASH_COUNT; i++) {
             for (uint256 k = 0; k < foreign.length; k++) {
                 assertTrue(typehashOf(names[i]) != keccak256(bytes(foreign[k])), names[i]);
             }
@@ -164,8 +172,8 @@ contract PqaDomainsTest is PqaKit {
         expectBorn(_copyBirth(plain), "control m = 0");
         for (uint8 j = 0; j < plain.n; j++) {
             BBirth memory x = makeBirth(3, [uint8(3), 4, 4, 0], 0x9020 + j);
-            bytes32 d = pqDigest(x.c, j, x.h.slotHashes[j]);
-            x.proofs[j] = curveProof(x.keys[j], signCurve(x.keys[j], x.acct, d));
+            bytes32 s = _pqStruct(x.c, j, x.h.slotHashes[j]);
+            x.proofs[j] = curveProof(x.keys[j], signStruct(x.keys[j], x.acct, s));
             x.segment = rebuildSegment(x);
             expectDirectRejected(x, errBadAuth(), "m = 0, possession digest as birth proof");
         }
@@ -174,7 +182,7 @@ contract PqaDomainsTest is PqaKit {
         for (uint8 j = 0; j < v.n; j++) {
             BBirth memory b = curveBirth(v);
             bytes32 subject = v.keyIds[j] != 0 ? v.keyIds[j] : b.h.slotHashes[j];
-            b.proofs[j] = curveProof(b.keys[j], signCurve(b.keys[j], b.acct, pqDigest(b.c, j, subject)));
+            b.proofs[j] = curveProof(b.keys[j], signStruct(b.keys[j], b.acct, _pqStruct(b.c, j, subject)));
             setPq(b, pqSigs(v, false));
             expectDirectRejected(b, errBadAuth(), "m = 2, possession digest as birth proof");
         }
@@ -187,16 +195,13 @@ contract PqaDomainsTest is PqaKit {
         uint40 vu = uint40(block.timestamp + 1 days);
         bytes32 hash = keccak256("glaux.pqa.login");
         bytes32 dPq = pqDigest(b.c, 0, v.keyIds[0]);
+        bytes memory pair = _possessionPair(b, _pqStruct(b.c, 0, v.keyIds[0]));
 
         bytes32[3] memory hashes = [hash, dPq, v.keyIds[0]];
         for (uint256 i = 0; i < hashes.length; i++) {
-            assertEq(
-                _isValid(b.acct, hashes[i], abi.encodePacked(vu, _possessionPair(b, dPq))),
-                MAGIC_NO,
-                "possession digest accepted"
-            );
+            assertEq(_isValid(b.acct, hashes[i], abi.encodePacked(vu, pair)), MAGIC_NO, "possession digest accepted");
         }
-        bytes memory good = sigPrefix(b, 1, 2, vu, messageDigest(b.acct, block.chainid, hash, vu));
+        bytes memory good = sigPrefix(b, 1, 2, vu, messageVote(b.acct, block.chainid, hash, vu));
         assertEq(_isValid(b.acct, hash, good), MAGIC_OK, "control: message digest");
     }
 
@@ -211,13 +216,13 @@ contract PqaDomainsTest is PqaKit {
         op.callData = abi.encodePacked(SEL_EXEC4337, b.c, uint16(0), uint8(0));
 
         uint256[4] memory slots = snapshotSlots(b.acct);
-        op.signature = abi.encodePacked(vu, _possessionPair(b, pqDigest(b.c, 2, v.keyIds[2])));
+        op.signature = abi.encodePacked(vu, _possessionPair(b, _pqStruct(b.c, 2, v.keyIds[2])));
         PqaValidation memory r = validateAsEntryPoint(b.acct, op, uoh);
         assertTrue(r.ok, "validateUserOp reverted");
         assertEq(r.validationData, 1, "possession digest accepted as userOp signature");
         assertSlotsUnchanged(b.acct, slots);
 
-        op.signature = sigPrefix(b, 1, 2, vu, userOpDigest(b.acct, uoh, vu));
+        op.signature = sigPrefix(b, 1, 2, vu, userOpVote(b.acct, uoh, vu));
         r = validateAsEntryPoint(b.acct, op, uoh);
         assertTrue(r.ok, "control: validateUserOp reverted");
         assertEq(r.validationData, uint256(vu) << 160, "control: userOp digest");
@@ -228,14 +233,11 @@ contract PqaDomainsTest is PqaKit {
     function test_V19_possessionDigestAsSpendVote_badAuth() public {
         (BBirth memory b, PqCase memory v) = _anchored();
         uint40 vu = uint40(block.timestamp + 1 days);
-        bytes memory bad = abi.encodePacked(SEL_SPEND, vu, _possessionPair(b, pqDigest(b.c, 0, v.keyIds[0])), uint8(0));
+        bytes memory bad = abi.encodePacked(SEL_SPEND, vu, _possessionPair(b, _pqStruct(b.c, 0, v.keyIds[0])), uint8(0));
         _expectRejected(b.acct, bad, errBadAuth());
 
-        bytes32 d = wrapFor(
-            b.acct,
-            keccak256(abi.encode(SPEND_TYPEHASH, block.chainid, uint64(0), vu, GlauxRef.callsHash(new ECall[](0))))
-        );
-        callOkValue(b.acct, 0, abi.encodePacked(SEL_SPEND, sigPrefix(b, 1, 2, vu, d), uint8(0)));
+        VoteOp memory t = spendVote(b.acct, block.chainid, uint64(0), vu, GlauxRef.callsHash(new ECall[](0)));
+        callOkValue(b.acct, 0, abi.encodePacked(SEL_SPEND, sigPrefix(b, 1, 2, vu, t), uint8(0)));
         assertEq(stateOf(b.acct), birthWord(b.c) + 1, "control: the spend advanced the nonce");
     }
 
@@ -244,14 +246,13 @@ contract PqaDomainsTest is PqaKit {
     function test_V19_possessionDigestAsConfigVote_badAuth() public {
         (BBirth memory b, PqCase memory v) = _anchored();
         bytes32 newSalt = keccak256("glaux.pqa.newSalt");
-        _expectRejected(b.acct, _remove(b, _possessionPair(b, pqDigest(b.c, 2, v.keyIds[2])), newSalt), errBadAuth());
+        _expectRejected(b.acct, _remove(b, _possessionPair(b, _pqStruct(b.c, 2, v.keyIds[2])), newSalt), errBadAuth());
 
-        bytes32 d =
-            wrapFor(b.acct, keccak256(abi.encode(CONFIG_TYPEHASH, uint16(1), uint8(3), uint8(3), bytes32(0), newSalt)));
+        VoteOp memory t = configVote(b.acct, uint16(1), uint8(3), uint8(3), bytes32(0), newSalt);
         callOkValue(
             b.acct,
             0,
-            _remove(b, abi.encodePacked(curveOpeningOf(b, 1, 2), signVote(b, 1, d), signVote(b, 2, d)), newSalt)
+            _remove(b, abi.encodePacked(curveOpeningOf(b, 1, 2), signVote(b, 1, t), signVote(b, 2, t)), newSalt)
         );
         assertEq((stateOf(b.acct) >> 40) & 0xffff, 1, "control: the change advanced updateNonce");
         assertEq(pqRootOf(b.acct), v.pqRoot, "control: REMOVE keeps the PQ root");
@@ -273,12 +274,19 @@ contract PqaDomainsTest is PqaKit {
         vm.deal(acct, 1 ether);
     }
 
-    function _possessionPair(BBirth memory b, bytes32 possessionDigest) private pure returns (bytes memory) {
+    /// @dev Slots 1 and 2 sign the possession struct as their kinds sign a struct: the wrapped possession digest for
+    /// kind 3, the EIP-712 typed digest of the BIRTHPQ struct for kind 4.
+    function _possessionPair(BBirth memory b, bytes32 possessionStruct) private pure returns (bytes memory) {
         return abi.encodePacked(
             curveOpeningOf(b, 1, 2),
-            signCurve(b.keys[1], b.acct, possessionDigest),
-            signCurve(b.keys[2], b.acct, possessionDigest)
+            signStruct(b.keys[1], b.acct, possessionStruct),
+            signStruct(b.keys[2], b.acct, possessionStruct)
         );
+    }
+
+    /// @dev The struct hash of the possession digest of spec §5.7: keccak256(abi.encode(BIRTHPQ_TYPEHASH, c, j, keyId)).
+    function _pqStruct(bytes32 c, uint8 j, bytes32 keyId) private pure returns (bytes32) {
+        return keccak256(abi.encode(BIRTHPQ_TYPEHASH, c, j, keyId));
     }
 
     /// @dev SEL_CONFIG || UpdateBlock for REMOVE of slot 3 (spec §5.6, line 1304): CurveOpening || CurveSig ||

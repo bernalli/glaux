@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 pragma solidity =0.8.28;
 
-import {openingVote} from "../lib/Vote.sol";
 import {CoreFrames} from "../lib/CoreFrames.sol";
 import {VmSafe} from "forge-std/Vm.sol";
 import {ESig, EPqSig} from "../lib/GlauxEncoder.sol";
@@ -255,25 +254,15 @@ contract UpdateSpendTraceOracleTest is UpdateSpendTwinBase {
         BlockRec memory r2 = b.c.recs[1];
         SpendOp memory sp = b.sp;
         b.pv = abi.encodePacked(UPD_PV_H, UPD_PV_R, UPD_PV_S, UPD_PV_X, UPD_PV_Y);
-        b.b1Sig0 = _sigInput(
-            r1.u.opening.kind0, r1.u.opening.key0, openingVote(acct, r1.digest, r1.u.opening, 0), r1.u.sig0, acct
-        );
-        b.b1Sig1 = _sigInput(
-            r1.u.opening.kind1, r1.u.opening.key1, openingVote(acct, r1.digest, r1.u.opening, 1), r1.u.sig1, acct
-        );
-        b.b1Possession = _sigInput(r1.u.newKind, r1.u.newKey, r1.digest, r1.u.newSig, acct);
-        b.b2Sig0 = _sigInput(
-            r2.u.opening.kind0, r2.u.opening.key0, openingVote(acct, r2.digest, r2.u.opening, 0), r2.u.sig0, acct
-        );
-        b.b2Sig1 = _sigInput(
-            r2.u.opening.kind1, r2.u.opening.key1, openingVote(acct, r2.digest, r2.u.opening, 1), r2.u.sig1, acct
-        );
+        b.b1Sig0 = _sigInput(r1.u.opening.kind0, r1.u.opening.key0, _blockVoteMessage(acct, r1, 0), r1.u.sig0, acct);
+        b.b1Sig1 = _sigInput(r1.u.opening.kind1, r1.u.opening.key1, _blockVoteMessage(acct, r1, 1), r1.u.sig1, acct);
+        b.b1Possession = _sigInput(r1.u.newKind, r1.u.newKey, _possessionMessage(r1), r1.u.newSig, acct);
+        b.b2Sig0 = _sigInput(r2.u.opening.kind0, r2.u.opening.key0, _blockVoteMessage(acct, r2, 0), r2.u.sig0, acct);
+        b.b2Sig1 = _sigInput(r2.u.opening.kind1, r2.u.opening.key1, _blockVoteMessage(acct, r2, 1), r2.u.sig1, acct);
         b.slh0 = r2.slhIn[0];
         b.slh1 = r2.slhIn[1];
-        b.spSig0 =
-            _sigInput(sp.opening.kind0, sp.opening.key0, openingVote(acct, sp.digest, sp.opening, 0), sp.sig0, acct);
-        b.spSig1 =
-            _sigInput(sp.opening.kind1, sp.opening.key1, openingVote(acct, sp.digest, sp.opening, 1), sp.sig1, acct);
+        b.spSig0 = _sigInput(sp.opening.kind0, sp.opening.key0, _spendVoteMessage(acct, sp, 0), sp.sig0, acct);
+        b.spSig1 = _sigInput(sp.opening.kind1, sp.opening.key1, _spendVoteMessage(acct, sp, 1), sp.sig1, acct);
     }
 
     /// @dev A copy of the bundle with the 32 bytes of r of the first spend signature set to zero, and the verifier
@@ -288,9 +277,7 @@ contract UpdateSpendTraceOracleTest is UpdateSpendTwinBase {
         }
         ESig memory s0 = b.sp.sig0;
         ESig memory z = ESig(s0.kind, s0.authenticatorData, s0.fields, bytes32(0), s0.s);
-        badIn = _sigInput(
-            b.sp.opening.kind0, b.sp.opening.key0, openingVote(b.acct, b.sp.digest, b.sp.opening, 0), z, b.acct
-        );
+        badIn = _sigInput(b.sp.opening.kind0, b.sp.opening.key0, _spendVoteMessage(b.acct, b.sp, 0), z, b.acct);
         assertTrue(keccak256(badIn) != keccak256(b.spSig0), "fixture: the altered input equals the valid one");
     }
 
@@ -558,9 +545,7 @@ contract UpdateSpendTraceOraclePropertyTest is UpdateSpendTwinBase {
         SpendOp memory sp = k.at.sp;
         ESig memory bad = _withR(sp.sig1, bytes32(0));
         assertFalse(
-            _inDomain(
-                sp.opening.kind1, sp.opening.key1, openingVote(k.at.acct, sp.digest, sp.opening, 1), bad, k.at.acct
-            ),
+            _inDomain(sp.opening.kind1, sp.opening.key1, _spendVoteMessage(k.at.acct, sp, 1), bad, k.at.acct),
             "fixture: r = 0 in domain"
         );
         Expect memory ek = _expect(k.at, k.data, k.s);
@@ -645,7 +630,7 @@ contract UpdateSpendTraceOraclePropertyTest is UpdateSpendTwinBase {
     function test_traceOracle_PT03_possessionInputIsTheValidOne() public {
         Src memory t = _srcPossession();
         BlockRec memory r = t.at.recs[1];
-        bytes memory valid = _sigInput(r.u.newKind, r.u.newKey, r.digest, r.u.newSig, t.at.acct);
+        bytes memory valid = _sigInput(r.u.newKind, r.u.newKey, _possessionMessage(r), r.u.newSig, t.at.acct);
         _assertNamed(t.d, t.at.acct, 5, address(1), t.defect, "PT-03 possession call");
         _refused(t, _replaceCall(t.d, t.at.acct, 5, address(1), valid), Edit(E_REPLACE, 5, 1), "PT-03");
     }
@@ -863,7 +848,7 @@ contract UpdateSpendTraceOraclePropertyTest is UpdateSpendTwinBase {
         t.at = _atP(a.addr, c, 1);
         t.s = _step(S_POSSESSION);
         ESig memory ps = _withR(r.u.newSig, bytes32(uint256(r.u.newSig.r) ^ (uint256(1) << 192)));
-        t.defect = _sigInput(r.u.newKind, r.u.newKey, r.digest, ps, a.addr);
+        t.defect = _sigInput(r.u.newKind, r.u.newKey, _possessionMessage(r), ps, a.addr);
         t.d = _recordBadAuth(a.addr, t.data);
         t.dHash = keccak256(abi.encode(_callBlobs(t.d, a.addr)));
     }
@@ -934,9 +919,7 @@ contract UpdateSpendTraceOraclePropertyTest is UpdateSpendTwinBase {
         t.data = data;
         t.at = _attr(a.addr, f.c.recs, 1, sp);
         t.s = _step(S_SIG1);
-        t.defect = _sigInput(
-            sp.opening.kind1, sp.opening.key1, openingVote(a.addr, sp.digest, sp.opening, 1), sp.sig1, a.addr
-        );
+        t.defect = _sigInput(sp.opening.kind1, sp.opening.key1, _spendVoteMessage(a.addr, sp, 1), sp.sig1, a.addr);
         t.d = _recordBadAuth(a.addr, t.data);
         t.dHash = keccak256(abi.encode(_callBlobs(t.d, a.addr)));
     }
@@ -959,23 +942,17 @@ contract UpdateSpendTraceOraclePropertyTest is UpdateSpendTwinBase {
 
     function _blockSig0Input(Src memory t, uint256 b) internal pure returns (bytes memory) {
         BlockRec memory r = t.at.recs[b];
-        return _sigInput(
-            r.u.opening.kind0, r.u.opening.key0, openingVote(t.at.acct, r.digest, r.u.opening, 0), r.u.sig0, t.at.acct
-        );
+        return _sigInput(r.u.opening.kind0, r.u.opening.key0, _blockVoteMessage(t.at.acct, r, 0), r.u.sig0, t.at.acct);
     }
 
     function _blockSig1Input(Src memory t, uint256 b) internal pure returns (bytes memory) {
         BlockRec memory r = t.at.recs[b];
-        return _sigInput(
-            r.u.opening.kind1, r.u.opening.key1, openingVote(t.at.acct, r.digest, r.u.opening, 1), r.u.sig1, t.at.acct
-        );
+        return _sigInput(r.u.opening.kind1, r.u.opening.key1, _blockVoteMessage(t.at.acct, r, 1), r.u.sig1, t.at.acct);
     }
 
     function _spendSig0Input(Src memory t) internal pure returns (bytes memory) {
         SpendOp memory sp = t.at.sp;
-        return _sigInput(
-            sp.opening.kind0, sp.opening.key0, openingVote(t.at.acct, sp.digest, sp.opening, 0), sp.sig0, t.at.acct
-        );
+        return _sigInput(sp.opening.kind0, sp.opening.key0, _spendVoteMessage(t.at.acct, sp, 0), sp.sig0, t.at.acct);
     }
 
     // ============================================================================================= edit checks

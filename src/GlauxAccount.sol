@@ -14,7 +14,7 @@ import {GlauxVerify} from "./lib/GlauxVerify.sol";
 import {GlauxState} from "./lib/GlauxState.sol";
 
 // Runtime hash of GlauxCold with the test-world addresses. Recompute at release.
-bytes32 constant COLD_HASH = 0x2ff8e3e2fb93faa92b9302529f7b9332a61acf8a14744fd77c9bbe3d1fcc0964;
+bytes32 constant COLD_HASH = 0x64e468825dddfd2dd599126798d6642f8505f671ec5cf0b914422115e5147b91;
 
 /// @notice Account implementation for deterministic clones.
 contract GlauxAccount is GlauxChecksBridge {
@@ -150,22 +150,49 @@ contract GlauxAccount is GlauxChecksBridge {
         pair.sig1 = GlauxCodec.curveSig(pair.opening.key1.kind, pair.sig0.end, limit);
     }
 
-    function _requirePair(CurvePair memory pair, bytes32 digest) private view {
-        uint256 limit = msg.data.length;
-        if (GlauxCodec.sameKey(pair.opening.key0, pair.opening.key1, limit)) revert G.BadAuth();
-        _requireVote(pair.opening.key0, pair.sig0, pair.opening.header.i0, digest, limit);
-        _requireVote(pair.opening.key1, pair.sig1, pair.opening.header.i1, digest, limit);
-    }
-
-    function _requireVote(
+    /// @dev The vote of one seat on a spend. Kinds 1 to 3 sign the wrapped vote over the spend digest. A kind 4 seat
+    /// signs the readable GlauxSpendVote struct instead: the fields of the spend, then its own index and slot hash.
+    /// @param st The state the spend is checked on: its nonce is the signed one.
+    function _requireSpendVote(
         GlauxCodec.Key memory key,
         GlauxCodec.CurveSig memory sig,
         uint256 index,
         bytes32 digest,
+        uint256 st,
+        uint40 expiry,
+        bytes32 callsHash
+    ) private view {
+        if (key.kind == G.KIND_SECP256K1_EIP712) {
+            digest = GlauxDigest.spendVoteStructHash(
+                block.chainid, uint64(GlauxState.nonceOf(st)), expiry, callsHash, uint8(index), key.hash
+            );
+        } else {
+            digest = GlauxDigest.wrap(keccak256(abi.encode(G.VOTE_TYPEHASH, digest, uint8(index), key.hash)));
+        }
+        _requireSignature(key, sig, digest, msg.data.length);
+    }
+
+    /// @dev The vote of one seat on an ERC-4337 operation or an ERC-1271 message. Kinds 1 to 3 sign the wrapped vote
+    /// over the operation digest. A kind 4 seat signs the readable GlauxUserOpVote or GlauxMessageVote struct instead:
+    /// the fields of the operation, then its own index and slot hash.
+    function _requireValidationVote(
+        GlauxCodec.Key memory key,
+        GlauxCodec.CurveSig memory sig,
+        uint256 index,
+        bytes32 digest,
+        bytes32 hash,
+        uint40 validUntil,
+        bool userOp,
         uint256 limit
     ) private view {
-        bytes32 vote = GlauxDigest.wrap(keccak256(abi.encode(G.VOTE_TYPEHASH, digest, uint8(index), key.hash)));
-        _requireSignature(key, sig, vote, limit);
+        if (key.kind != G.KIND_SECP256K1_EIP712) {
+            digest = GlauxDigest.wrap(keccak256(abi.encode(G.VOTE_TYPEHASH, digest, uint8(index), key.hash)));
+        } else if (userOp) {
+            digest = GlauxDigest.userOpVoteStructHash(hash, validUntil, uint8(index), key.hash);
+        } else {
+            digest = GlauxDigest.messageVoteStructHash(block.chainid, hash, validUntil, uint8(index), key.hash);
+        }
+        _requireSignature(key, sig, digest, limit);
     }
 
     function _spend(uint256 st) private {
@@ -215,7 +242,10 @@ contract GlauxAccount is GlauxChecksBridge {
         if (end != msg.data.length) revert G.BadEncoding();
         next = GlauxState.bumpNonce(st);
         digest = GlauxDigest.spendDigest(uint64(GlauxState.nonceOf(st)), expiry, callsHash);
-        _requirePair(pair, digest);
+        // Each revealed pre-state key signs its own slot vote. Both votes require distinct key material.
+        if (GlauxCodec.sameKey(pair.opening.key0, pair.opening.key1, msg.data.length)) revert G.BadAuth();
+        _requireSpendVote(pair.opening.key0, pair.sig0, pair.opening.header.i0, digest, st, expiry, callsHash);
+        _requireSpendVote(pair.opening.key1, pair.sig1, pair.opening.header.i1, digest, st, expiry, callsHash);
     }
 
     function _executeSpend(uint256 next, uint256 callsAt, bytes32 digest) private {
@@ -309,7 +339,13 @@ contract GlauxAccount is GlauxChecksBridge {
             }
         }
         for (uint256 i; i < proofs.length; ++i) {
-            bytes32 digest = GlauxDigest.birthDigest(opening.c, uint8(i), opening.slotHashes[i]);
+            // A kind 4 seat signs the readable GlauxBirth struct, not its wrapped digest.
+            bytes32 digest;
+            if (proofs[i].key.kind == G.KIND_SECP256K1_EIP712) {
+                digest = GlauxDigest.birthStructHash(opening.c, uint8(i), opening.slotHashes[i]);
+            } else {
+                digest = GlauxDigest.birthDigest(opening.c, uint8(i), opening.slotHashes[i]);
+            }
             _requireSignature(proofs[i].key, proofs[i].sig, digest, limit);
         }
 
@@ -322,6 +358,7 @@ contract GlauxAccount is GlauxChecksBridge {
         _emitConfigured(opening);
     }
 
+    /// @dev For kind 4, `digest` is the struct hash of what the key signs.
     function _requireSignature(GlauxCodec.Key memory key, GlauxCodec.CurveSig memory sig, bytes32 digest, uint256 limit)
         private
         view
@@ -539,8 +576,8 @@ contract GlauxAccount is GlauxChecksBridge {
         if (GlauxCodec.sameKey(p.opening.key0, p.opening.key1, limit)) revert G.BadAuth();
         bytes32 digest =
             userOp ? GlauxDigest.userOpDigest(hash, p.validUntil) : GlauxDigest.messageDigest(hash, p.validUntil);
-        _requireVote(p.opening.key0, p.sig0, p.opening.header.i0, digest, limit);
-        _requireVote(p.opening.key1, p.sig1, p.opening.header.i1, digest, limit);
+        _requireValidationVote(p.opening.key0, p.sig0, p.opening.header.i0, digest, hash, p.validUntil, userOp, limit);
+        _requireValidationVote(p.opening.key1, p.sig1, p.opening.header.i1, digest, hash, p.validUntil, userOp, limit);
     }
 
     /// @notice Report support for ERC-165 and the ERC-721 and ERC-1155 receiver interfaces.

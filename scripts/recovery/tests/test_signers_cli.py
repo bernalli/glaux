@@ -28,6 +28,7 @@ SECP_SK_C = bytes.fromhex("33" * 32)
 SECP_SK_D = bytes.fromhex("44" * 32)
 SECP_SK_E = bytes.fromhex("55" * 32)
 P256_SK_F = int.from_bytes(bytes.fromhex("66" * 32), "big")
+SECP_SK_G = bytes.fromhex("77" * 32)
 
 SALT_1 = bytes.fromhex("a1" * 32)
 SALT_2 = bytes.fromhex("b2" * 32)
@@ -42,6 +43,35 @@ def _to_oracle_sig(sig: codec.CurveSig) -> oracle_encoding.CurveSig:
         sig.authenticator_data,
         sig.client_data_fields,
     )
+
+
+def _signed_word(kind: int, wrapped_digest: bytes, struct_hash: bytes) -> bytes:
+    """Return what a key of `kind` signs: the EIP-712 struct hash for kind 4, the EIP-191 digest for kinds 1–3."""
+    return struct_hash if kind == crypto.KIND_SECP256K1_EIP712 else wrapped_digest
+
+
+def _assert_signed(
+    account: bytes,
+    signer: signers.CurveSigner,
+    wrapped_digest: bytes,
+    struct_hash: bytes,
+    sig: codec.CurveSig,
+) -> None:
+    """Check `sig` with the local verifier and the reference oracle over exactly what `signer.kind` signs."""
+    key = signer.public_key
+    signed = _signed_word(signer.kind, wrapped_digest, struct_hash)
+    assert signers.verify_curve_sig(account, signer.kind, key, signed, sig) is True
+    assert oracle_signatures.verify(signer.kind, key, signed, _to_oracle_sig(sig), account) is True
+    if signer.kind != crypto.KIND_SECP256K1_EIP712:
+        return
+    # A kind 4 signature is a secp256k1 signature over the typed digest of the readable struct ...
+    raw_kind = crypto.KIND_SECP256K1_RAW
+    as_raw = dataclasses.replace(sig, kind=raw_kind)
+    typed = crypto.eip712_typed_digest(account, struct_hash)
+    assert signers.verify_curve_sig(account, raw_kind, key, typed, as_raw) is True
+    # ... and never one over the EIP-191 digest, whether taken bare or as a struct hash.
+    assert signers.verify_curve_sig(account, raw_kind, key, wrapped_digest, as_raw) is False
+    assert signers.verify_curve_sig(account, signer.kind, key, wrapped_digest, sig) is False
 
 
 def _four_signers() -> tuple[
@@ -77,8 +107,14 @@ def test_all_four_signers_match_local_and_oracle_verifiers_and_enforce_boundarie
             oracle_signatures.verify(signer.kind, signer.public_key, digest, _to_oracle_sig(bad_sig), account) is False
         )
 
-        # Kind 4 binds verifyingContract == account in EIP-712 domain.
+        # Kind 4 takes an EIP-712 struct hash and signs its typed digest, whose domain binds
+        # verifyingContract == account.
         if signer.kind == crypto.KIND_SECP256K1_EIP712:
+            raw_kind = crypto.KIND_SECP256K1_RAW
+            as_raw = dataclasses.replace(sig, kind=raw_kind)
+            typed = crypto.eip712_typed_digest(account, digest)
+            assert signers.verify_curve_sig(account, raw_kind, signer.public_key, typed, as_raw) is True
+            assert signers.verify_curve_sig(account, raw_kind, signer.public_key, digest, as_raw) is False
             assert signers.verify_curve_sig(other_account, signer.kind, signer.public_key, digest, sig) is False
 
         # Zero digest and curve-order digest are rejected by GlauxVerify.
@@ -120,10 +156,11 @@ def test_e2_exit_flow_birth_two_rotations_spend_and_catchup_transactions() -> No
     assert account == crypto.create2_address(c0, dep.init_hash, dep.deployer)
     birth_bytes = codec.encode_birth_segment(birth_seg)
 
-    # Verify every birth possession proof against the reference oracle.
+    # Verify every birth possession proof against the reference oracle (kind 4 signs the readable struct hash).
     for idx, proof in enumerate(birth_seg.curve_proofs):
-        _, d_birth = crypto.birth_digest(account, c0, idx, proof.slot_hash)
-        assert oracle_signatures.verify(proof.kind, proof.key, d_birth, _to_oracle_sig(proof.sig), account) is True
+        birth_struct, d_birth = crypto.birth_digest(account, c0, idx, proof.slot_hash)
+        d_signed = _signed_word(proof.kind, d_birth, birth_struct)
+        assert oracle_signatures.verify(proof.kind, proof.key, d_signed, _to_oracle_sig(proof.sig), account) is True
 
     base_desc = descriptor.RecoveryDescriptor(
         schema=descriptor.DESCRIPTOR_SCHEMA,
@@ -176,6 +213,7 @@ def test_e2_exit_flow_birth_two_rotations_spend_and_catchup_transactions() -> No
     assert descriptor.validate_descriptor(desc2) == state2
 
     # Verify b1 vote signatures & possession signature against reference oracle.
+    # Voter C (kind 3) signs the EIP-191 vote digest; voter D (kind 4) signs the readable `GlauxConfigVote` struct.
     op_d1 = crypto.config_digest(account, 1, crypto.OP_REPLACE, 0, s_e.slot_hash, SALT_1)
     assert (
         oracle_signatures.verify(
@@ -191,7 +229,7 @@ def test_e2_exit_flow_birth_two_rotations_spend_and_catchup_transactions() -> No
         oracle_signatures.verify(
             s_d.kind,
             s_d.public_key,
-            crypto.vote_digest(account, op_d1, 3, s_d.slot_hash),
+            crypto.config_vote_struct_hash(1, crypto.OP_REPLACE, 0, s_e.slot_hash, SALT_1, 3, s_d.slot_hash),
             _to_oracle_sig(b1.sig1),
             account,
         )
@@ -282,6 +320,146 @@ def test_e2_exit_flow_birth_two_rotations_spend_and_catchup_transactions() -> No
     )
     with pytest.raises(descriptor.EquivocationError, match="conflicting"):
         signers.merge_descriptors(desc_chain1, desc_conflict)
+
+
+def test_kind4_signs_readable_typed_structs_for_birth_config_and_spend() -> None:
+    dep = _deployment()
+    s_a, s_b, s_c, s_d = _four_signers()
+    s_g = signers.LocalSecp256k1Signer(SECP_SK_G, kind=crypto.KIND_SECP256K1_EIP712)
+    birth_signers: tuple[signers.CurveSigner, ...] = (s_a, s_b, s_c, s_d)
+
+    # Birth seats: kinds 1–3 sign the EIP-191 digest, the kind 4 seat signs the `GlauxBirth` struct as typed data.
+    account, c0, birth_seg = signers.build_birth_segment(birth_signers, deployment=dep)
+    for idx, (signer, proof) in enumerate(zip(birth_signers, birth_seg.curve_proofs, strict=True)):
+        birth_struct, d_birth = crypto.birth_digest(account, c0, idx, signer.slot_hash)
+        assert birth_struct == crypto.birth_struct_hash(c0, idx, signer.slot_hash)
+        _assert_signed(account, signer, d_birth, birth_struct, proof.sig)
+
+    state0 = descriptor.validate_descriptor(
+        descriptor.RecoveryDescriptor(
+            schema=descriptor.DESCRIPTOR_SCHEMA,
+            protocol_version="0.1.1",
+            account=account,
+            deployment=dep,
+            birth=descriptor.BirthRecord(
+                commitment=c0, segment_bytes=codec.encode_birth_segment(birth_seg), anchor=None
+            ),
+            updates=(),
+            snapshots=(),
+        )
+    )
+
+    def check_config_block(
+        block: codec.UpdateBlock,
+        nonce: int,
+        subject: bytes,
+        voters: tuple[tuple[int, signers.CurveSigner], tuple[int, signers.CurveSigner]],
+        candidate: signers.CurveSigner | None,
+    ) -> None:
+        op, index, salt = block.op, block.index, block.new_salt
+        op_digest = crypto.config_digest(account, nonce, op, index, subject, salt)
+        for (voter_index, voter), sig in zip(voters, (block.sig0, block.sig1), strict=True):
+            voter_slot = voter.slot_hash
+            _assert_signed(
+                account,
+                voter,
+                crypto.vote_digest(account, op_digest, voter_index, voter_slot),
+                crypto.config_vote_struct_hash(nonce, op, index, subject, salt, voter_index, voter_slot),
+                sig,
+            )
+        if candidate is None:
+            assert block.possession_sig is None
+            return
+        assert block.possession_sig is not None
+        config_struct = crypto.config_struct_hash(nonce, op, index, subject, salt)
+        _assert_signed(account, candidate, op_digest, config_struct, block.possession_sig)
+        # A candidate possession proof is never a vote of the seat it enters.
+        as_vote = _signed_word(
+            candidate.kind,
+            crypto.vote_digest(account, op_digest, index, candidate.slot_hash),
+            crypto.config_vote_struct_hash(nonce, op, index, subject, salt, index, candidate.slot_hash),
+        )
+        assert (
+            signers.verify_curve_sig(account, candidate.kind, candidate.public_key, as_vote, block.possession_sig)
+            is False
+        )
+
+    # REPLACE slot 0 -> G: kind 3 voter C, kind 4 voter D, kind 4 candidate G.
+    b1, state1 = signers.build_update_block(
+        state0,
+        voter0=(2, s_c),
+        voter1=(3, s_d),
+        op=crypto.OP_REPLACE,
+        index=0,
+        new_salt=SALT_1,
+        new_signer=s_g,
+    )
+    check_config_block(b1, 1, s_g.slot_hash, ((2, s_c), (3, s_d)), s_g)
+
+    # REMOVE slot 3: kind 4 voter G, WebAuthn voter B, zero subject and no candidate.
+    b2, state2 = signers.build_update_block(
+        state1,
+        voter0=(0, s_g),
+        voter1=(1, s_b),
+        op=crypto.OP_REMOVE,
+        index=3,
+        new_salt=SALT_2,
+    )
+    check_config_block(b2, 2, crypto.ZERO_WORD, ((0, s_g), (1, s_b)), None)
+
+    # ADD slot 3 -> D: kind 4 voter G, kind 3 voter C, kind 4 candidate D.
+    b3, state3 = signers.build_update_block(
+        state2,
+        voter0=(0, s_g),
+        voter1=(2, s_c),
+        op=crypto.OP_ADD,
+        index=3,
+        new_salt=SALT_3,
+        new_signer=s_d,
+    )
+    check_config_block(b3, 3, s_d.slot_hash, ((0, s_g), (2, s_c)), s_d)
+    assert (state3.n, state3.update_nonce) == (4, 3)
+
+    # A config vote is bound to the update nonce, the operation and the voter seat.
+    g_key = s_g.public_key
+    for other_struct in (
+        crypto.config_vote_struct_hash(4, crypto.OP_ADD, 3, s_d.slot_hash, SALT_3, 0, s_g.slot_hash),
+        crypto.config_vote_struct_hash(3, crypto.OP_REPLACE, 3, s_d.slot_hash, SALT_3, 0, s_g.slot_hash),
+        crypto.config_vote_struct_hash(3, crypto.OP_ADD, 3, s_d.slot_hash, SALT_3, 1, s_g.slot_hash),
+        crypto.config_struct_hash(3, crypto.OP_ADD, 3, s_d.slot_hash, SALT_3),
+    ):
+        assert signers.verify_curve_sig(account, s_g.kind, g_key, other_struct, b3.sig0) is False
+
+    # Spend voted by two kind 4 keys: each signs the readable `GlauxSpendVote` struct of its own seat.
+    calls = (crypto.CallSpec(to=s_c.public_key, value=1_000, min_call_gas=30_000, data=b"\x01\x02"),)
+    valid_until = 2_000_000_000
+    spend = signers.build_spend_payload(
+        state3,
+        chain_id=8453,
+        spend_nonce=0,
+        valid_until=valid_until,
+        voter0=(0, s_g),
+        voter1=(3, s_d),
+        calls=calls,
+    )
+    calls_digest = crypto.calls_hash(calls)
+    sp_d = crypto.spend_digest(account, 8453, 0, valid_until, calls_digest)
+    for (voter_index, voter), sig in zip(((0, s_g), (3, s_d)), (spend.sig0, spend.sig1), strict=True):
+        _assert_signed(
+            account,
+            voter,
+            crypto.vote_digest(account, sp_d, voter_index, voter.slot_hash),
+            crypto.spend_vote_struct_hash(8453, 0, valid_until, calls_digest, voter_index, voter.slot_hash),
+            sig,
+        )
+    for other_struct in (
+        crypto.spend_vote_struct_hash(1, 0, valid_until, calls_digest, 0, s_g.slot_hash),
+        crypto.spend_vote_struct_hash(8453, 1, valid_until, calls_digest, 0, s_g.slot_hash),
+        crypto.spend_vote_struct_hash(8453, 0, valid_until + 1, calls_digest, 0, s_g.slot_hash),
+        crypto.spend_vote_struct_hash(8453, 0, valid_until, crypto.calls_hash(()), 0, s_g.slot_hash),
+        crypto.spend_vote_struct_hash(8453, 0, valid_until, calls_digest, 3, s_d.slot_hash),
+    ):
+        assert signers.verify_curve_sig(account, s_g.kind, g_key, other_struct, spend.sig0) is False
 
 
 def test_cli_validate_inspect_export_discover_plan_and_sign_update(
@@ -480,6 +658,17 @@ def test_cli_validate_inspect_export_discover_plan_and_sign_update(
         assert secret_hex not in signed_file
     assert json.loads(signed_stdout)["update_nonce"] == 2
     assert descriptor.validate_descriptor(descriptor.load_descriptor_json(signed_file)).update_nonce == 2
+
+    # The kind 3 voter signed the EIP-191 vote digest; the kind 4 voter signed the readable `GlauxConfigVote` struct.
+    signed_record = descriptor.load_descriptor_json(signed_file).updates[-1]
+    assert signed_record.update_nonce == 2
+    signed_block, _ = codec.parse_update_block(signed_record.block_bytes, 0)
+    f_slot = signers.LocalP256Signer(P256_SK_F).slot_hash
+    op_d2 = crypto.config_digest(account, 2, crypto.OP_REPLACE, 1, f_slot, SALT_2)
+    vote_c = crypto.vote_digest(account, op_d2, 2, s_c.slot_hash)
+    vote_d = crypto.config_vote_struct_hash(2, crypto.OP_REPLACE, 1, f_slot, SALT_2, 3, s_d.slot_hash)
+    assert signers.verify_curve_sig(account, s_c.kind, s_c.public_key, vote_c, signed_block.sig0) is True
+    assert signers.verify_curve_sig(account, s_d.kind, s_d.public_key, vote_d, signed_block.sig1) is True
 
     # 6) inspect with descriptor on untouched chain2 and direct RPC on chain1
     rc = cli.main(["inspect", "--rpc", "http://chain2", "--descriptor", str(desc_out_2)], rpc_factory=rpc_factory)

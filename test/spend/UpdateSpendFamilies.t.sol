@@ -142,15 +142,16 @@ abstract contract UpdateSpendFamilyBase is UpdateSpendTwinBase {
         }
     }
 
-    /// @dev Block `r` encoded again from `u` (digest, nonce, subject and next commitment kept).
-    function _recWith(BlockRec memory r, EUpdate memory u) internal pure returns (BlockRec memory) {
+    /// @dev Block `r` encoded again from `u` (digest, voted operation, nonce, subject and next commitment kept).
+    function _recWith(BlockRec memory r, EUpdate memory u) internal pure returns (BlockRec memory o) {
         ConfigOp memory cop;
         cop.u = u;
         cop.updateNonce = r.un;
         cop.subject = r.subject;
         cop.digest = r.digest;
         cop.next.c = r.cNext;
-        return _recCurve(cop);
+        o = _recCurve(cop);
+        o.vote = r.vote;
     }
 
     function _copyUpdate(EUpdate memory u) internal pure returns (EUpdate memory v) {
@@ -1121,12 +1122,10 @@ contract UpdateSpendLimitsTest is UpdateSpendFamilyBase {
         uint256 mark = _reserveMemMark();
         require(f.sn.opening.kind1 == kind && f.sd.opening.kind1 == kind, "fixture: the second signer kind");
         SpendOp memory sn = _withSpendSig1(
-            f.sn,
-            _checkedBad(kind, f.sn.opening.key1, openingVote(acct, f.sn.digest, f.sn.opening, 1), f.sn.sig1, acct, c)
+            f.sn, _checkedBad(kind, f.sn.opening.key1, _spendVoteMessage(acct, f.sn, 1), f.sn.sig1, acct, c)
         );
         SpendOp memory sd = _withSpendSig1(
-            f.sd,
-            _checkedBad(kind, f.sd.opening.key1, openingVote(acct, f.sd.digest, f.sd.opening, 1), f.sd.sig1, acct, c)
+            f.sd, _checkedBad(kind, f.sd.opening.key1, _spendVoteMessage(acct, f.sd, 1), f.sd.sig1, acct, c)
         );
         _pairTraced(
             _attr(acct, f.c.recs, f.c.recs.length, sn),
@@ -1149,7 +1148,7 @@ contract UpdateSpendLimitsTest is UpdateSpendFamilyBase {
         BlockRec memory r = c.recs[b];
         require(r.u.opening.kind1 == kind, "fixture: the second signer kind");
         EUpdate memory u = _copyUpdate(r.u);
-        u.sig1 = _checkedBad(kind, r.u.opening.key1, openingVote(acct, r.digest, r.u.opening, 1), r.u.sig1, acct, cs);
+        u.sig1 = _checkedBad(kind, r.u.opening.key1, _blockVoteMessage(acct, r, 1), r.u.sig1, acct, cs);
         return _recsWith(c.recs, b, _recWith(r, u));
     }
 

@@ -49,6 +49,31 @@ USEROP_DIGEST_TYPE = "GlauxUserOp(bytes32 userOpHash,uint40 validUntil)"
 MESSAGE_TYPE = "GlauxMessage(uint256 chainId,bytes32 hash,uint40 validUntil)"
 CONFIG_TYPE = "GlauxConfig(uint16 updateNonce,uint8 op,uint8 index,bytes32 subject,bytes32 newSalt)"
 USEROP_TYPE = "(address,uint256,bytes,bytes,bytes32,uint256,bytes32,bytes,bytes)"
+BIRTH_TYPE = "GlauxBirth(bytes32 config,uint8 index,bytes32 subject)"
+VOTE_TYPE = "GlauxVote(bytes32 operationDigest,uint8 voterIndex,bytes32 voterSlotHash)"
+SPEND_VOTE_TYPE = (
+    "GlauxSpendVote(uint256 chainId,uint64 nonce,uint40 validUntil,bytes32 callsHash,"
+    "uint8 voterIndex,bytes32 voterSlotHash)"
+)
+USEROP_VOTE_TYPE = "GlauxUserOpVote(bytes32 userOpHash,uint40 validUntil,uint8 voterIndex,bytes32 voterSlotHash)"
+MESSAGE_VOTE_TYPE = (
+    "GlauxMessageVote(uint256 chainId,bytes32 hash,uint40 validUntil,uint8 voterIndex,bytes32 voterSlotHash)"
+)
+CONFIG_VOTE_TYPE = (
+    "GlauxConfigVote(uint16 updateNonce,uint8 op,uint8 index,bytes32 subject,bytes32 newSalt,"
+    "uint8 voterIndex,bytes32 voterSlotHash)"
+)
+RESERVE_CONFIG_VOTE_TYPE = (
+    "GlauxReserveConfigVote(uint16 updateNonce,bytes32 oldPqRoot,uint32 newPqEpoch,bytes32[4] newKeyIds,"
+    "bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)"
+)
+# The readable vote struct of each operation family: its own members, then the seat of the voter.
+READABLE_VOTE_TYPES = {
+    SPEND_TYPE: SPEND_VOTE_TYPE,
+    USEROP_DIGEST_TYPE: USEROP_VOTE_TYPE,
+    MESSAGE_TYPE: MESSAGE_VOTE_TYPE,
+    CONFIG_TYPE: CONFIG_VOTE_TYPE,
+}
 Call = tuple[bytes, int, bytes]
 
 
@@ -96,15 +121,24 @@ def create_address(c: bytes) -> bytes:
     return keccak(b"\xff" + NICK + c + keccak(clone_init_code()))[12:]
 
 
+# Preimage of every account digest built by `digest`, and the reserve vector behind every declared
+# INIT_RESERVE digest. A kind-4 key is handed a digest like every other kind; these tables let it sign the
+# readable struct of the operation the digest stands for.
+_PREIMAGES: dict[bytes, tuple[str, tuple[str, ...], tuple[Any, ...]]] = {}
+_RESERVES: dict[bytes, tuple[bytes, int, tuple[bytes, ...]]] = {}
+
+
 def digest(family: str, account: bytes, types: Sequence[str], values: Sequence[Any]) -> bytes:
     """Hash a typed struct inside the account-bound intended-validator envelope."""
     struct = keccak(encode(["bytes32", *types], [keccak(text=family), *values]))
-    return keccak(b"\x19\x00" + account + struct)
+    d = keccak(b"\x19\x00" + account + struct)
+    _PREIMAGES[d] = (family, tuple(types), tuple(values))
+    return d
 
 
-def authorize_digest(account: bytes, d: bytes) -> bytes:
-    """Construct the wallet authorization domain without a chain id."""
-    domain = keccak(
+def domain_separator(account: bytes) -> bytes:
+    """Construct the wallet domain of the account, which carries no chain id."""
+    return keccak(
         encode(
             ["bytes32", "bytes32", "bytes32", "address"],
             [
@@ -115,8 +149,71 @@ def authorize_digest(account: bytes, d: bytes) -> bytes:
             ],
         )
     )
-    struct = keccak(encode(["bytes32", "bytes32"], [keccak(text="GlauxAuthorize(bytes32 digest)"), d]))
-    return keccak(b"\x19\x01" + domain + struct)
+
+
+def typed_digest(account: bytes, family: str, types: Sequence[str], values: Sequence[Any]) -> bytes:
+    """Hash a readable struct under the wallet domain: the message of a kind-4 signature.
+
+    Every member must be atomic; a fixed array is passed already hashed, as a `bytes32` word.
+    """
+    struct = keccak(encode(["bytes32", *types], [keccak(text=family), *values]))
+    return keccak(b"\x19\x01" + domain_separator(account) + struct)
+
+
+def blind_authorize_digest(account: bytes, d: bytes) -> bytes:
+    """Construct the retired envelope of an opaque digest, which no verification accepts any more."""
+    return typed_digest(account, "GlauxAuthorize(bytes32 digest)", ["bytes32"], [d])
+
+
+def declare_reserve(d: bytes, old_root: bytes, new_epoch: int, new_key_ids: Sequence[bytes]) -> None:
+    """Record the reserve vector an INIT_RESERVE digest commits to, for its kind-4 voters."""
+    _RESERVES[d] = (old_root, new_epoch, tuple(new_key_ids))
+
+
+def reserve_vote_typed_digest(
+    account: bytes,
+    update_nonce: int,
+    old_root: bytes,
+    new_epoch: int,
+    new_key_ids: Sequence[bytes],
+    new_salt: bytes,
+    index: int,
+    slot: bytes,
+) -> bytes:
+    """Hash the readable INIT_RESERVE vote; the four identifiers enter as the hash of their concatenation."""
+    assert len(new_key_ids) == 4 and all(len(key_id) == 32 for key_id in new_key_ids)
+    return typed_digest(
+        account,
+        RESERVE_CONFIG_VOTE_TYPE,
+        ["uint16", "bytes32", "uint32", "bytes32", "bytes32", "uint8", "bytes32"],
+        [update_nonce, old_root, new_epoch, keccak(b"".join(new_key_ids)), new_salt, index, slot],
+    )
+
+
+def readable_digest(account: bytes, d: bytes) -> bytes:
+    """Return the message a kind-4 key signs in place of the account digest `d`.
+
+    A birth or a configuration change is signed as its own struct, a vote as the vote struct of the operation
+    it approves. A digest with no readable form falls back to the retired blind envelope, so its signature
+    stays well formed and is rejected.
+    """
+    family, types, values = _PREIMAGES.get(d, ("", (), ()))
+    if family in (BIRTH_TYPE, CONFIG_TYPE):
+        return typed_digest(account, family, types, values)
+    if family == VOTE_TYPE:
+        operation, index, slot = values
+        op_family, op_types, op_values = _PREIMAGES.get(operation, ("", (), ()))
+        if op_family == CONFIG_TYPE and op_values[1] == 4:
+            if operation in _RESERVES:
+                old_root, new_epoch, new_key_ids = _RESERVES[operation]
+                return reserve_vote_typed_digest(
+                    account, op_values[0], old_root, new_epoch, new_key_ids, op_values[4], index, slot
+                )
+        elif op_family in READABLE_VOTE_TYPES:
+            return typed_digest(
+                account, READABLE_VOTE_TYPES[op_family], [*op_types, "uint8", "bytes32"], [*op_values, index, slot]
+            )
+    return blind_authorize_digest(account, d)
 
 
 @dataclass(frozen=True)
@@ -140,9 +237,12 @@ class Key:
         return keccak(bytes([self.kind]) + self.key)
 
     def sign(self, d: bytes, account: bytes) -> bytes:
-        """Sign and verify using independent libraries before emitting compact bytes."""
+        """Sign and verify using independent libraries before emitting compact bytes.
+
+        Kind 4 signs the readable struct that `d` stands for, as typed data of the account.
+        """
         if self.kind in (3, 4):
-            message = authorize_digest(account, d) if self.kind == 4 else d
+            message = readable_digest(account, d) if self.kind == 4 else d
             private = keys.PrivateKey(word(self.secret))
             signature = private.sign_msg_hash(message)
             assert signature.verify_msg_hash(message, private.public_key)
@@ -296,12 +396,7 @@ def userop_digest(account: bytes, op_hash: bytes, valid_until: int = DEADLINE) -
 
 def vote_digest(account: bytes, operation: bytes, index: int, slot: bytes) -> bytes:
     """Independently ABI-encode the current voter's authorization."""
-    return digest(
-        "GlauxVote(bytes32 operationDigest,uint8 voterIndex,bytes32 voterSlotHash)",
-        account,
-        ["bytes32", "uint8", "bytes32"],
-        [operation, index, slot],
-    )
+    return digest(VOTE_TYPE, account, ["bytes32", "uint8", "bytes32"], [operation, index, slot])
 
 
 def wrapper(

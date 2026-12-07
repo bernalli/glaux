@@ -236,10 +236,15 @@ def _distinct(opening: CurveOpening) -> bool:
     return opening.key0 != opening.key1
 
 
-def _curve_pair(account: bytes, opening: CurveOpening, d: bytes, sig0: CurveSig, sig1: CurveSig) -> bool:
+def _curve_pair(account: bytes, opening: CurveOpening, ballot: digest.Ballot, sig0: CurveSig, sig1: CurveSig) -> bool:
+    """The two revealed keys vote on `ballot`, each bound to its own slot.
+
+    A key of kinds 1 to 3 signs the `GlauxVote` of the operation digest; a kind-4 key signs the readable vote
+    struct of the operation under the EIP-712 domain of the account.
+    """
     i0, i1 = opening.i0, opening.i1
-    vote0 = digest.vote_digest(account, d, i0, opening.slot_hashes[i0])
-    vote1 = digest.vote_digest(account, d, i1, opening.slot_hashes[i1])
+    vote0 = ballot.signed_word(account, opening.kind0, i0, opening.slot_hashes[i0])
+    vote1 = ballot.signed_word(account, opening.kind1, i1, opening.slot_hashes[i1])
     return verify(opening.kind0, opening.key0, vote0, sig0, account) and verify(
         opening.kind1, opening.key1, vote1, sig1, account
     )
@@ -331,8 +336,8 @@ def _birth_semantics(world: WorldState, account: bytes, segment: BirthSegment) -
             if proofs[first].key == proofs[second].key:
                 raise fail(ErrorCode.DUPLICATE, f"INIT 5: slots {first} and {second} hold the same key")
     for position, proof in enumerate(proofs):
-        _struct, d = digest.birth_digest(account, opening.c, position, opening.slot_hashes[position])
-        if not verify(proof.kind, proof.key, d, proof.sig, account):
+        struct_hash, d = digest.birth_digest(account, opening.c, position, opening.slot_hashes[position])
+        if not verify(proof.kind, proof.key, digest.signed_word(proof.kind, d, struct_hash), proof.sig, account):
             raise fail(ErrorCode.BAD_AUTH, f"INIT 6: birth signature of slot {position}")
     for proof in segment.pq_proofs:
         key_id = opening.key_ids[proof.index]
@@ -379,10 +384,10 @@ def _spend_steps(world: WorldState, ctx: WorldContext, account: bytes, reader: _
         raise fail(ErrorCode.OVERFLOW, "SPEND 7: nonce")
     if not _distinct(opening):
         raise fail(ErrorCode.BAD_AUTH, "SPEND 8: revealed keys are equal")
-    d = digest.spend_digest(account, ctx.chain_id, current, valid_until, digest.calls_hash(calls))
-    if not _curve_pair(account, opening, d, sig0, sig1):
+    ballot = digest.spend_ballot(account, ctx.chain_id, current, valid_until, digest.calls_hash(calls))
+    if not _curve_pair(account, opening, ballot, sig0, sig1):
         raise fail(ErrorCode.BAD_AUTH, "SPEND 9: signatures")
-    return calls, d
+    return calls, ballot.d
 
 
 def check_spend(
@@ -515,11 +520,21 @@ def _apply_update(world: WorldState, account: bytes, reader: _Reader, st: int, c
         proofs = _read_pq_proof_list(reader, reserve.additions)
     if not _distinct(opening):
         raise fail(ErrorCode.BAD_AUTH, "CONFIG 11: revealed keys are equal")
-    d = digest.config_digest(account, next_update, op, index, subject, new_salt)
-    if not _curve_pair(account, opening, d, sig0, sig1):
+    if reserve is not None:
+        # A kind-4 voter of INIT_RESERVE signs the vector it installs; `root_field` is the root before the block.
+        ballot = digest.reserve_config_ballot(
+            account, next_update, root_field, reserve.epoch, reserve.key_ids, reserve.root, new_salt
+        )
+    else:
+        ballot = digest.config_ballot(account, next_update, op, index, subject, new_salt)
+    d = ballot.d
+    if not _curve_pair(account, opening, ballot, sig0, sig1):
         raise fail(ErrorCode.BAD_AUTH, "CONFIG 11: signatures")
-    if possession is not None and not verify(new_kind, new_key, d, possession, account):
-        raise fail(ErrorCode.BAD_AUTH, "CONFIG 12: possession")
+    if possession is not None:
+        # The candidate signs the change itself: the account digest, or `GlauxConfig` as typed data for kind 4.
+        change = digest.config_struct_hash(next_update, op, index, subject, new_salt)
+        if not verify(new_kind, new_key, digest.signed_word(new_kind, d, change), possession, account):
+            raise fail(ErrorCode.BAD_AUTH, "CONFIG 12: possession")
     if reserve is not None:
         _reserve_proofs(account, d, root_field, reserve, proofs)
     new_c = commitment(new_n, hashes[:new_n], x_value(new_root, new_salt))
@@ -665,8 +680,8 @@ def _decode_user_op(
         raise fail(ErrorCode.BAD_CONFIG, "DECODE 4g: commitment")
     if not _distinct(opening):
         raise fail(ErrorCode.BAD_AUTH, "DECODE 4h: revealed keys are equal")
-    d = digest.userop_digest(account, user_op_hash, prefix.valid_until)
-    if not _curve_pair(account, opening, d, prefix.sig0, prefix.sig1):
+    ballot = digest.userop_ballot(account, user_op_hash, prefix.valid_until)
+    if not _curve_pair(account, opening, ballot, prefix.sig0, prefix.sig1):
         raise fail(ErrorCode.BAD_AUTH, "DECODE 4h: signatures")
     return _decode_result(prefix.valid_until << _DEADLINE_SHIFT)
 
@@ -687,8 +702,8 @@ def _decode_message(
         raise fail(ErrorCode.BAD_CONFIG, "DECODE 5d: commitment")
     if not _distinct(opening):
         raise fail(ErrorCode.BAD_AUTH, "DECODE 5e: revealed keys are equal")
-    d = digest.message_digest(account, ctx.chain_id, hash_value, prefix.valid_until)
-    if not _curve_pair(account, opening, d, prefix.sig0, prefix.sig1):
+    ballot = digest.message_ballot(account, ctx.chain_id, hash_value, prefix.valid_until)
+    if not _curve_pair(account, opening, ballot, prefix.sig0, prefix.sig1):
         raise fail(ErrorCode.BAD_AUTH, "DECODE 5e: signatures")
     return _decode_result(1)
 
@@ -930,6 +945,10 @@ def _upgrade_authority(world: WorldState, account: bytes, st: int, body: bytes) 
         d = digest.upgrade_digest(account, target, code_hash, n, root, opening.c)
         v0 = digest.vote_digest(account, d, opening.i0, opening.slot_hashes[opening.i0])
         v1 = digest.vote_digest(account, d, opening.i1, opening.slot_hashes[opening.i1])
+        # The upgrade family has no readable EIP-712 struct, and a kind-4 key signs nothing else: it has no vote
+        # here. Kinds 1 to 3 vote on the upgrade digest.
+        if consts.KIND_SECP256K1_EIP712 in (opening.kind0, opening.kind1):
+            raise fail(ErrorCode.BAD_AUTH)
         if not (
             _distinct(opening)
             and verify(opening.kind0, opening.key0, v0, sig0, account)

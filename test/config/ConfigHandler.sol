@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity =0.8.28;
 
-import {openingVote} from "../lib/Vote.sol";
+import {VoteOp, reserveVoteOp} from "../lib/Vote.sol";
 import {CoreFrames} from "../lib/CoreFrames.sol";
 import {Vm, VmSafe} from "forge-std/Vm.sol";
 import {Expect} from "../lib/Expect.sol";
@@ -924,9 +924,7 @@ contract ConfigHandler is CurveFixture {
             _raise(f, RANK_SPEND_SIGNATURE, errBadAuth());
         } else if (fault == SPEND_FAULT_FOREIGN_SIGNER || fault == SPEND_FAULT_SWAPPED_SIGNATURES) {
             // Step 9: sig1 by a key that is in no slot (V-01); also the swap fault when the two kinds differ.
-            op.sig1 = CurveSigner.sign(
-                op.opening.kind1, _freshSecret(), a.addr, openingVote(a.addr, op.digest, op.opening, 1)
-            );
+            op.sig1 = CurveSigner.signOpeningVote(_freshSecret(), a.addr, CurveOps.spendVote(a.addr, op), op.opening, 1);
             _raise(f, RANK_SPEND_SIGNATURE, errBadAuth());
         } else {
             _applySpendCallFault(a, op, fault, seed, f);
@@ -1036,8 +1034,7 @@ contract ConfigHandler is CurveFixture {
             _raise(f, RANK_CONFIG_ZERO_KEY, errBadConfig());
         } else if (fault == CONFIG_FAULT_FOREIGN_SIGNER) {
             // Step 11: sig1 by a key that is in no slot.
-            u.sig1 =
-                CurveSigner.sign(u.opening.kind1, _freshSecret(), a.addr, openingVote(a.addr, op.digest, u.opening, 1));
+            u.sig1 = CurveSigner.signOpeningVote(_freshSecret(), a.addr, CurveOps.configVote(a.addr, op), u.opening, 1);
             _raise(f, RANK_CONFIG_SIGNATURE, errBadAuth());
         } else if (fault == CONFIG_FAULT_STALE_UPDATE_NONCE) {
             // Step 11: signed for the current updateNonce (replay, S-01) or for current + 2 (skip, S-02).
@@ -1054,7 +1051,7 @@ contract ConfigHandler is CurveFixture {
             _raise(f, RANK_CONFIG_SIGNATURE, errBadAuth());
         } else if (fault == CONFIG_FAULT_FOREIGN_POSSESSION) {
             // Step 12: the possession signature is by another key of the same kind (V-15).
-            u.newSig = CurveSigner.sign(u.newKind, _freshSecret(), a.addr, op.digest);
+            u.newSig = CurveOps.signCandidate(a.addr, op, u.newKind, _freshSecret());
             _raise(f, RANK_CONFIG_POSSESSION, errBadAuth());
         }
     }
@@ -1195,9 +1192,7 @@ contract ConfigHandler is CurveFixture {
             _reserveDuplicateFault(a, op);
         } else if (fault == RESERVE_FAULT_FOREIGN_SIGNER) {
             // Step 11: sig1 by a key that is in no slot.
-            op.u.sig1 = CurveSigner.sign(
-                op.u.opening.kind1, _freshSecret(), a.addr, openingVote(a.addr, op.digest, op.u.opening, 1)
-            );
+            op.u.sig1 = CurveSigner.signOpeningVote(_freshSecret(), a.addr, _reserveVote(a.addr, op), op.u.opening, 1);
             _raise(f, RANK_CONFIG_SIGNATURE, errBadAuth());
         } else if (fault == RESERVE_FAULT_OTHER_ACCOUNT) {
             // Step 11: signatures and proofs over the digests of another account (V-04, another account).
@@ -1213,6 +1208,14 @@ contract ConfigHandler is CurveFixture {
             return _reserveProofFault(op, fault, seed, f);
         }
         return ReserveOps.encode(op);
+    }
+
+    /// @dev The INIT_RESERVE vote that `ReserveOps.sign` signs for `op` on `account`: the CONFIG digest with subject
+    /// newRoot for kinds 1-3, and the readable reserve body (old root, new epoch, W, newSalt) for kind 4.
+    function _reserveVote(address account, ReserveOp memory op) internal pure returns (VoteOp memory) {
+        return reserveVoteOp(
+            account, op.updateNonce, op.u.index, op.newRoot, op.u.newSalt, op.oldRoot, op.newEpoch, op.newKeyIds
+        );
     }
 
     /// @dev Step 8e (`changed`): W replaces the first non-zero position of V with a fresh key id. For a zero V, and

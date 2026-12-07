@@ -99,7 +99,11 @@ import {
     PQCERT_TYPEHASH,
     MIGRA_TYPEHASH,
     PQMODULE_TYPEHASH,
-    AUTHORIZE_TYPEHASH,
+    CONFIG_VOTE_TYPEHASH,
+    RESERVE_CONFIG_VOTE_TYPEHASH,
+    SPEND_VOTE_TYPEHASH,
+    USEROP_VOTE_TYPEHASH,
+    MESSAGE_VOTE_TYPEHASH,
     DOMAIN_TYPEHASH,
     DOMAIN_NAME_HASH,
     DOMAIN_VERSION_HASH,
@@ -341,9 +345,29 @@ contract GlauxConstantsTest is HarnessTest {
 
     /// @dev The exact type strings of spec 5.7 for the constants checked by this harness.
     function _typehashes() internal pure returns (bytes32[] memory v, string[] memory s) {
-        v = new bytes32[](11);
-        s = new string[](11);
+        v = new bytes32[](15);
+        s = new string[](15);
         (v[10], s[10]) = (VOTE_TYPEHASH, "GlauxVote(bytes32 operationDigest,uint8 voterIndex,bytes32 voterSlotHash)");
+        (v[11], s[11]) =
+        (
+            RESERVE_CONFIG_VOTE_TYPEHASH,
+            "GlauxReserveConfigVote(uint16 updateNonce,bytes32 oldPqRoot,uint32 newPqEpoch,bytes32[4] newKeyIds,bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)"
+        );
+        (v[12], s[12]) =
+        (
+            SPEND_VOTE_TYPEHASH,
+            "GlauxSpendVote(uint256 chainId,uint64 nonce,uint40 validUntil,bytes32 callsHash,uint8 voterIndex,bytes32 voterSlotHash)"
+        );
+        (v[13], s[13]) =
+        (
+            USEROP_VOTE_TYPEHASH,
+            "GlauxUserOpVote(bytes32 userOpHash,uint40 validUntil,uint8 voterIndex,bytes32 voterSlotHash)"
+        );
+        (v[14], s[14]) =
+        (
+            MESSAGE_VOTE_TYPEHASH,
+            "GlauxMessageVote(uint256 chainId,bytes32 hash,uint40 validUntil,uint8 voterIndex,bytes32 voterSlotHash)"
+        );
         (v[0], s[0]) = (SPEND_TYPEHASH, "GlauxSpend(uint256 chainId,uint64 nonce,uint40 validUntil,bytes32 callsHash)");
         (v[1], s[1]) = (CALL_TYPEHASH, "GlauxCall(address to,uint256 value,uint32 minCallGas,bytes32 dataHash)");
         (v[2], s[2]) = (USEROP_TYPEHASH, "GlauxUserOp(bytes32 userOpHash,uint40 validUntil)");
@@ -354,7 +378,11 @@ contract GlauxConstantsTest is HarnessTest {
         (v[6], s[6]) = (MIGRA_TYPEHASH, "GlauxMigra(bytes32 pqRoot,address module,bytes32 moduleCodeHash)");
         (v[7], s[7]) =
         (PQMODULE_TYPEHASH, "GlauxPqModule(bytes32 pqRoot,uint32 moduleEpoch,address module,bytes32 moduleCodeHash)");
-        (v[8], s[8]) = (AUTHORIZE_TYPEHASH, "GlauxAuthorize(bytes32 digest)");
+        (v[8], s[8]) =
+        (
+            CONFIG_VOTE_TYPEHASH,
+            "GlauxConfigVote(uint16 updateNonce,uint8 op,uint8 index,bytes32 subject,bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)"
+        );
         (v[9], s[9]) =
         (
             PQRESERVEKEY_TYPEHASH,
@@ -416,8 +444,28 @@ contract GlauxConstantsTest is HarnessTest {
         assertEq(PQCERT_TYPEHASH, 0x90d9ca7e5dd9feabba86ca92ec45e3c3aa54d87eda8d5d144d34cffe8ec2325d);
         assertEq(MIGRA_TYPEHASH, 0xd49158a393d79d17a2db487eb54fcd389ae2cb6ec5af7c64a72bde068cc3458a);
         assertEq(PQMODULE_TYPEHASH, 0xdf8a64349e1702f364cf72dc6082e1dc50a515bdd9cec3fb770035584a8200bc);
-        assertEq(AUTHORIZE_TYPEHASH, 0xfc88fd8f213faa0b22aceb654503206d9d044ca669f3825c874a4d694e1aeaf5);
         assertEq(PQRESERVEKEY_TYPEHASH, 0xeb0bf4e8c5f17accc57f9204dcbed327c24f1fe156aa079a01b1c238041f6f06);
+        // The readable structs a kind 4 seat signs.
+        assertEq(CONFIG_VOTE_TYPEHASH, 0x308c1621ac6540424bbe0556029e17580e7a5f79d7b14db51c7a46135b7b1124);
+        assertEq(RESERVE_CONFIG_VOTE_TYPEHASH, 0x82f8d2031ba97f8480e5af73ca9ea65f12ecc3e63de16a7afd24079b1e35feec);
+        assertEq(SPEND_VOTE_TYPEHASH, 0xbe80396576c65f0a937fdfdac0e06170da3e306fc77396d31d3e1d0f062d9d7d);
+        assertEq(USEROP_VOTE_TYPEHASH, 0xdf352cc7244650c110b9fe21b48637320f5a54d1541285ff930496f5e246793e);
+        assertEq(MESSAGE_VOTE_TYPEHASH, 0xbb91af2333443f3569fc28555ab5ca159836087bd70251b24d74dce3cd4f406e);
+    }
+
+    /// @dev The blind envelope `GlauxAuthorize(bytes32 digest)` is no longer a typehash of the account: no constant
+    /// equals it, so no kind 4 signature can be asked over an opaque digest.
+    function test_typehashes_blindAuthorizeRemoved() public pure {
+        bytes32 blind = keccak256("GlauxAuthorize(bytes32 digest)");
+        assertEq(blind, 0xfc88fd8f213faa0b22aceb654503206d9d044ca669f3825c874a4d694e1aeaf5);
+        (bytes32[] memory v,) = _typehashes();
+        for (uint256 i = 0; i < v.length; i++) {
+            assertTrue(v[i] != blind, "the blind authorize typehash is still declared");
+        }
+        assertTrue(BIRTH_TYPEHASH != blind);
+        assertTrue(BIRTHPQ_TYPEHASH != blind);
+        assertTrue(PQCERTKEY_TYPEHASH != blind);
+        assertTrue(PQSPEND_TYPEHASH != blind);
     }
 
     function test_V14_typehashesDistinct() public pure {
@@ -611,7 +659,7 @@ contract GlauxConstantsTest is HarnessTest {
             ILibHarness.migraDigest.selector,
             ILibHarness.pqModuleDigest.selector,
             ILibHarness.domainSeparator.selector,
-            ILibHarness.eip712Digest.selector,
+            ILibHarness.eip712TypedDigest.selector,
             ILibHarnessPure.clientDataJSON.selector,
             ILibHarnessPure.webauthnMessage.selector,
             ILibHarnessPure.webauthnMessageRaw.selector,
@@ -662,7 +710,7 @@ contract GlauxConstantsTest is HarnessTest {
     }
 }
 
-/// @notice Constants of the birth, reserve-tail and proof-list productions (interface 12.2, 12.6): the Birth typehash, V-14 with twelve typehashes,
+/// @notice Constants of the birth, reserve-tail and proof-list productions (interface 12.2, 12.6): the Birth typehash, V-14 with every typehash,
 /// selector surface with decodeValidation(uint8,bytes,bytes,bytes32), the combined raw-tag collision set of the three harnesses.
 /// @dev The production constants are checked against independent reference values.
 /// The birth digest known answers additionally bind the digest implementation to the specified typehash.
@@ -679,7 +727,7 @@ contract GlauxConstantsExtTest is ExtHarnessTest {
         assertEq(GlauxRef.BIRTH_TYPEHASH, 0xb8a949ea4a34424e3fa6b3f798781f439a466e864bdc8755899c842bc6aa9b9e);
     }
 
-    function _libraryTypehashes() internal pure returns (bytes32[15] memory) {
+    function _libraryTypehashes() internal pure returns (bytes32[19] memory) {
         return [
             SPEND_TYPEHASH,
             CALL_TYPEHASH,
@@ -690,7 +738,11 @@ contract GlauxConstantsExtTest is ExtHarnessTest {
             MIGRA_TYPEHASH,
             PQSPEND_TYPEHASH,
             PQMODULE_TYPEHASH,
-            AUTHORIZE_TYPEHASH,
+            CONFIG_VOTE_TYPEHASH,
+            RESERVE_CONFIG_VOTE_TYPEHASH,
+            SPEND_VOTE_TYPEHASH,
+            USEROP_VOTE_TYPEHASH,
+            MESSAGE_VOTE_TYPEHASH,
             BIRTH_TYPEHASH,
             PQRESERVEKEY_TYPEHASH,
             PQCERTKEY_TYPEHASH,
@@ -701,7 +753,7 @@ contract GlauxConstantsExtTest is ExtHarnessTest {
 
     /// @dev Every operation typehash differs from the others, the domain, and the third-party typehashes.
     function test_V14_libraryTypehashesDistinct() public pure {
-        bytes32[15] memory v = _libraryTypehashes();
+        bytes32[19] memory v = _libraryTypehashes();
         bytes32[5] memory t = [
             // EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)
             bytes32(0x8b73c3c69bb8fe3d512ecc4cf759cc79239f7b179b0ffacaa9a75d522b39400f),
@@ -887,7 +939,7 @@ contract GlauxConstantsExtTest is ExtHarnessTest {
             ILibHarness.migraDigest.selector,
             ILibHarness.pqModuleDigest.selector,
             ILibHarness.domainSeparator.selector,
-            ILibHarness.eip712Digest.selector,
+            ILibHarness.eip712TypedDigest.selector,
             ILibHarnessPure.clientDataJSON.selector,
             ILibHarnessPure.webauthnMessage.selector,
             ILibHarnessPure.webauthnMessageRaw.selector,

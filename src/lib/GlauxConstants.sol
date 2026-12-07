@@ -56,7 +56,20 @@ bytes32 constant PQSPEND_TYPEHASH =
     keccak256("GlauxPqSpend(bytes32 pqRoot,uint256 chainId,uint64 nonce,uint40 validUntil,bytes32 callsHash)");
 bytes32 constant PQMODULE_TYPEHASH =
     keccak256("GlauxPqModule(bytes32 pqRoot,uint32 moduleEpoch,address module,bytes32 moduleCodeHash)");
-bytes32 constant AUTHORIZE_TYPEHASH = keccak256("GlauxAuthorize(bytes32 digest)");
+bytes32 constant CONFIG_VOTE_TYPEHASH = keccak256(
+    "GlauxConfigVote(uint16 updateNonce,uint8 op,uint8 index,bytes32 subject,bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)"
+);
+bytes32 constant RESERVE_CONFIG_VOTE_TYPEHASH = keccak256(
+    "GlauxReserveConfigVote(uint16 updateNonce,bytes32 oldPqRoot,uint32 newPqEpoch,bytes32[4] newKeyIds,bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)"
+);
+bytes32 constant SPEND_VOTE_TYPEHASH = keccak256(
+    "GlauxSpendVote(uint256 chainId,uint64 nonce,uint40 validUntil,bytes32 callsHash,uint8 voterIndex,bytes32 voterSlotHash)"
+);
+bytes32 constant USEROP_VOTE_TYPEHASH =
+    keccak256("GlauxUserOpVote(bytes32 userOpHash,uint40 validUntil,uint8 voterIndex,bytes32 voterSlotHash)");
+bytes32 constant MESSAGE_VOTE_TYPEHASH = keccak256(
+    "GlauxMessageVote(uint256 chainId,bytes32 hash,uint40 validUntil,uint8 voterIndex,bytes32 voterSlotHash)"
+);
 bytes32 constant BIRTH_TYPEHASH = keccak256("GlauxBirth(bytes32 config,uint8 index,bytes32 subject)");
 bytes32 constant BIRTHPQ_TYPEHASH = keccak256("GlauxBirthPq(bytes32 config,uint8 index,bytes32 subject)");
 bytes32 constant DOMAIN_TYPEHASH = keccak256("EIP712Domain(string name,string version,address verifyingContract)");

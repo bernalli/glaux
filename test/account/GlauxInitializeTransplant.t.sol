@@ -15,9 +15,9 @@ import {CurveMath, WCurve} from "./CurveMath.sol";
 /// @dev Spec §11.3 V-22, lines 3182-3189; §5.8, lines 1402-1404 (the birth digest of slot j binds c, the index and
 /// slotHash[j]) and line 1419 (step 6); §5.2, lines 1096-1099 (the message each kind verifies). For kinds 2 and 4, e
 /// and h are the messages the curve actually signs: sha256(authenticatorData || sha256(clientDataJSON)) with the
-/// challenge base64url(d) for kind 2, keccak256(0x1901 || domain(account) || keccak256(abi.encode(AUTHORIZE_TYPEHASH,
-/// d))) for kind 4. Kinds 3 and 4 use the kit's low-s signature and take as key the address that ecrecover returns on
-/// h for the transplanted signature.
+/// challenge base64url(d) for kind 2, and for kind 4 the readable EIP-712 digest keccak256(0x1901 || domain(account) ||
+/// birthStructHash(c, j, slotHash[j])), which binds the same fields. Kinds 3 and 4 use the kit's low-s signature and
+/// take as key the address that ecrecover returns on h for the transplanted signature.
 /// Independent checks, before the account is called, with CurveMath (Jacobian arithmetic written from the textbook
 /// formulas; no precompile, no code shared with the vendored software verifier, the 0x100 precompile or ecrecover):
 /// (r, s) verifies under Q on e (a control of CurveMath itself), under Y on h, and not under Y on the message the
@@ -120,8 +120,7 @@ contract GlauxInitializeTransplantTest is InitMatrixKit {
     function _honest(Transplant memory t) private pure {
         BBirth memory a = makeBirth(t.n, _kinds(t, true), _seed(t, "A"));
         t.q = copyKey(a.keys[t.j]);
-        bytes32 d = birthDigest(a.c, t.j, a.h.slotHashes[t.j]);
-        t.e = uint256(_curveMessage(t.kind, a.acct, d));
+        t.e = uint256(_curveMessage(t.kind, a, t.j));
         t.curveSig = tailFrom(a.proofs[t.j], 1 + t.q.key.length);
         t.r = wordAt(t.curveSig, t.curveSig.length - 64);
         uint256 last = wordAt(t.curveSig, t.curveSig.length - 32);
@@ -136,8 +135,7 @@ contract GlauxInitializeTransplantTest is InitMatrixKit {
         b.keys[t.j] = copyKey(t.q);
         rebind(b);
         _assertDistinct(b, "with Q");
-        bytes32 d = birthDigest(b.c, t.j, b.h.slotHashes[t.j]);
-        t.h = uint256(_curveMessage(t.kind, b.acct, d));
+        t.h = uint256(_curveMessage(t.kind, b, t.j));
         assertTrue(t.h != t.e, "e and h must differ");
         t.withQ = b;
     }
@@ -198,8 +196,7 @@ contract GlauxInitializeTransplantTest is InitMatrixKit {
         assertFalse(CurveMath.verify(c, t.e ^ 1, t.r, t.s, t.qx, t.qy), "CurveMath: honest signature on another e");
         assertTrue(CurveMath.verify(c, t.h, t.r, t.s, t.yx, t.yy), "CurveMath: transplant under Y on h");
         BBirth memory b = t.withY;
-        bytes32 d = birthDigest(b.c, t.j, b.h.slotHashes[t.j]);
-        uint256 effective = uint256(_curveMessage(t.kind, b.acct, d));
+        uint256 effective = uint256(_curveMessage(t.kind, b, t.j));
         assertFalse(CurveMath.verify(c, effective, t.r, t.s, t.yx, t.yy), "CurveMath: transplant on the account digest");
     }
 
@@ -217,10 +214,14 @@ contract GlauxInitializeTransplantTest is InitMatrixKit {
         return uint256(keccak256(abi.encode("glaux.test.transplant", tag, t.kind, t.n, t.j)));
     }
 
-    /// @dev The value the curve signs for the birth digest d (spec §5.2, lines 1096-1099).
-    function _curveMessage(uint8 kind, address account, bytes32 d) private pure returns (bytes32) {
+    /// @dev The value the curve signs for the birth proof of slot j of `b` (spec §5.2, lines 1096-1099): the birth
+    /// digest d for kinds 1 and 3, the WebAuthn message of d for kind 2, and for kind 4 the EIP-712 typed digest of
+    /// the birth struct with the account as verifyingContract.
+    function _curveMessage(uint8 kind, BBirth memory b, uint8 j) private pure returns (bytes32) {
+        bytes32 subject = b.h.slotHashes[j];
+        if (kind == 4) return typedDigest(b.acct, birthStructHash(b.c, j, subject));
+        bytes32 d = birthDigest(b.c, j, subject);
         if (kind == 2) return webauthnHash(d, DEFAULT_AUTH_DATA, DEFAULT_CLIENT_FIELDS);
-        if (kind == 4) return authorizeDigest(account, d);
         return d;
     }
 

@@ -314,10 +314,14 @@ contract GlauxChecks {
         bytes32 digest = GlauxDigest.wrapFor(
             msg.sender, keccak256(abi.encode(G.CONFIG_TYPEHASH, updateNonce, f.op, f.index, reply.subject, f.newSalt))
         );
-        _requireCurrentPair(head, digest, limit);
+        _requireCurrentPair(head, reply, digest, limit);
         if (f.op == G.OP_REMOVE) {
             o.slotHashes[3] = 0;
         } else {
+            // A kind 4 candidate signs the readable GlauxConfig struct, not its wrapped digest.
+            if (tail.newKey.kind == G.KIND_SECP256K1_EIP712) {
+                digest = GlauxDigest.configStructHash(updateNonce, f.op, f.index, reply.subject, f.newSalt);
+            }
             _requireSignature(tail.newKey, tail.newSig, digest, limit);
             o.slotHashes[f.index] = reply.subject;
         }
@@ -339,26 +343,47 @@ contract GlauxChecks {
     }
 
     /// @dev Each revealed pre-state key signs its own slot vote. Both votes require distinct key material.
-    function _requireCurrentPair(GlauxCodec.UpdateHead memory head, bytes32 digest, uint256 limit) private view {
+    /// @param reply The reply under construction: it already carries every signed field of the change.
+    function _requireCurrentPair(
+        GlauxCodec.UpdateHead memory head,
+        ChangeReply memory reply,
+        bytes32 digest,
+        uint256 limit
+    ) private view {
         if (GlauxCodec.sameKey(head.opening.key0, head.opening.key1, limit)) revert G.BadAuth();
-        _requireVote(head.opening.key0, head.sig0, head.opening.header.i0, digest, limit);
-        _requireVote(head.opening.key1, head.sig1, head.opening.header.i1, digest, limit);
+        _requireVote(head.opening.key0, head.sig0, head.opening.header.i0, reply, digest, limit);
+        _requireVote(head.opening.key1, head.sig1, head.opening.header.i1, reply, digest, limit);
     }
 
+    /// @dev Kinds 1 to 3 sign the wrapped vote over the CONFIG digest. A kind 4 seat signs the readable
+    /// GlauxConfigVote struct instead: the fields of the change, then its own index and slot hash.
     function _requireVote(
         GlauxCodec.Key memory key,
         GlauxCodec.CurveSig memory sig,
         uint256 index,
+        ChangeReply memory reply,
         bytes32 digest,
         uint256 limit
     ) private view {
-        bytes32 vote = GlauxDigest.wrapFor(
-            msg.sender, keccak256(abi.encode(G.VOTE_TYPEHASH, digest, uint8(index), key.hash))
-        );
-        _requireSignature(key, sig, vote, limit);
+        if (key.kind == G.KIND_SECP256K1_EIP712) {
+            digest = GlauxDigest.configVoteStructHash(
+                uint16(reply.updateNonce),
+                uint8(reply.op),
+                uint8(reply.index),
+                reply.subject,
+                reply.newSalt,
+                uint8(index),
+                key.hash
+            );
+        } else {
+            digest =
+                GlauxDigest.wrapFor(msg.sender, keccak256(abi.encode(G.VOTE_TYPEHASH, digest, uint8(index), key.hash)));
+        }
+        _requireSignature(key, sig, digest, limit);
     }
 
-    /// @dev Curve backends of spec §5.2. The EIP-712 domain of kind 4 names the calling account.
+    /// @dev Curve backends of spec §5.2. The EIP-712 domain of kind 4 names the calling account, and for that kind
+    /// `digest` is the struct hash of what the key signs.
     function _requireSignature(GlauxCodec.Key memory key, GlauxCodec.CurveSig memory sig, bytes32 digest, uint256 limit)
         private
         view

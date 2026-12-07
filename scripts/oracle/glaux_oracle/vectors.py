@@ -1536,12 +1536,14 @@ _CHECKERS.update(
             ),
             digest.pqmodule_struct_hash,
         ),
+        # The kind-4 authorization envelope: `digest` is the hash of a readable EIP-712 struct of the account and
+        # `value` is `keccak256(0x1901 ‖ domainSeparator ‖ digest)`. No struct wraps `digest` a second time.
         "digest.authorize": _pure_checker(
             ("account", "digest"),
             lambda pre, path: (_address(pre["account"], (*path, "account")), _word(pre["digest"], (*path, "digest"))),
             lambda a: {
                 "domainSeparator": _rb(digest.eip712_domain_separator(a[0])),
-                "value": _rb(digest.authorize_digest(*a)),
+                "value": _rb(digest.eip712_typed_digest(*a)),
             },
         ),
         "digest.clientDataJson": _pure_checker(

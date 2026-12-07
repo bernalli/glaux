@@ -4,6 +4,7 @@ pragma solidity =0.8.28;
 import {Vm} from "forge-std/Vm.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 import {ECall, ECert, EPqOpening, EPqSig, GlauxEncoder, GlauxRef} from "../lib/GlauxEncoder.sol";
+import {VoteOp} from "../lib/Vote.sol";
 import {IGlauxAccount} from "../base/IGlauxAccount.sol";
 import {MigraKit, MigraWorld} from "./MigraKit.sol";
 
@@ -209,15 +210,13 @@ contract MigraConformanceTest is MigraKit {
         o.validUntil = uint40(block.timestamp + 1 days);
         ECall[] memory cs = new ECall[](1);
         cs[0] = ECall(RECIPIENT, 1 wei, 40_000, "");
-        bytes32 spend = wrapFor(
-            acct, keccak256(abi.encode(SPEND_TYPEHASH, block.chainid, uint64(0), o.validUntil, GlauxRef.callsHash(cs)))
-        );
+        VoteOp memory spend = spendVote(acct, block.chainid, uint64(0), o.validUntil, GlauxRef.callsHash(cs));
         o.spend = abi.encodePacked(SEL_SPEND, sigPrefix(w.b, 0, 1, o.validUntil, spend), GlauxEncoder.calls(cs));
         o.exec = abi.encodePacked(SEL_EXEC4337, w.b.c, uint16(0), GlauxEncoder.calls(cs));
         o.op.sender = acct;
         o.op.callData = o.exec;
-        o.op.signature = sigPrefix(w.b, 0, 1, o.validUntil, userOpDigest(acct, UOH, o.validUntil));
-        o.message = sigPrefix(w.b, 0, 1, o.validUntil, messageDigest(acct, block.chainid, HASH, o.validUntil));
+        o.op.signature = sigPrefix(w.b, 0, 1, o.validUntil, userOpVote(acct, UOH, o.validUntil));
+        o.message = sigPrefix(w.b, 0, 1, o.validUntil, messageVote(acct, block.chainid, HASH, o.validUntil));
     }
 
     function _isValid(address acct, bytes memory signature) private view returns (bytes4) {

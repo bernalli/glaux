@@ -79,6 +79,21 @@ abstract contract PqaKit is InitMatrixKit, TrailKit {
     bytes32 internal constant PQRESERVEKEY_TYPEHASH = keccak256(
         "GlauxPqReserveKey(bytes32 configDigest,bytes32 oldPqRoot,bytes32 newPqRoot,uint8 index,bytes32 keyId)"
     );
+    /// @dev Readable kind-4 vote types (spec §5.7): a kind-4 key signs keccak256(0x1901 || domain || structHash).
+    bytes32 internal constant CONFIG_VOTE_TYPEHASH = keccak256(
+        "GlauxConfigVote(uint16 updateNonce,uint8 op,uint8 index,bytes32 subject,bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)"
+    );
+    bytes32 internal constant RESERVE_CONFIG_VOTE_TYPEHASH = keccak256(
+        "GlauxReserveConfigVote(uint16 updateNonce,bytes32 oldPqRoot,uint32 newPqEpoch,bytes32[4] newKeyIds,bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)"
+    );
+    bytes32 internal constant SPEND_VOTE_TYPEHASH = keccak256(
+        "GlauxSpendVote(uint256 chainId,uint64 nonce,uint40 validUntil,bytes32 callsHash,uint8 voterIndex,bytes32 voterSlotHash)"
+    );
+    bytes32 internal constant USEROP_VOTE_TYPEHASH =
+        keccak256("GlauxUserOpVote(bytes32 userOpHash,uint40 validUntil,uint8 voterIndex,bytes32 voterSlotHash)");
+    bytes32 internal constant MESSAGE_VOTE_TYPEHASH = keccak256(
+        "GlauxMessageVote(uint256 chainId,bytes32 hash,uint40 validUntil,uint8 voterIndex,bytes32 voterSlotHash)"
+    );
 
     // ----------------------------------------------------------------------------------------------- constants
 
@@ -116,7 +131,11 @@ abstract contract PqaKit is InitMatrixKit, TrailKit {
         if (h == keccak256("MIGRA")) return MIGRA_TYPEHASH;
         if (h == keccak256("PQSPEND")) return PQSPEND_TYPEHASH;
         if (h == keccak256("PQMODULE")) return PQMODULE_TYPEHASH;
-        if (h == keccak256("AUTHORIZE")) return AUTHORIZE_TYPEHASH;
+        if (h == keccak256("CONFIG_VOTE")) return CONFIG_VOTE_TYPEHASH;
+        if (h == keccak256("RESERVE_CONFIG_VOTE")) return RESERVE_CONFIG_VOTE_TYPEHASH;
+        if (h == keccak256("SPEND_VOTE")) return SPEND_VOTE_TYPEHASH;
+        if (h == keccak256("USEROP_VOTE")) return USEROP_VOTE_TYPEHASH;
+        if (h == keccak256("MESSAGE_VOTE")) return MESSAGE_VOTE_TYPEHASH;
         if (h == keccak256("BIRTH")) return BIRTH_TYPEHASH;
         if (h == keccak256("BIRTHPQ")) return BIRTHPQ_TYPEHASH;
         if (h == keccak256("PQCERTKEY")) return PQCERTKEY_TYPEHASH;

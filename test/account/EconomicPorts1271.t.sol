@@ -100,8 +100,8 @@ contract EconomicPorts1271Test is EconomicPortsKit {
             0,
             1,
             vu,
-            castVote(b, 0, msgBase(b.acct, HASH, vu)),
-            castVote(b, 1, msgBase(b.acct, keccak256("another message"), vu))
+            castVote(b, 0, messageVote(b.acct, block.chainid, HASH, vu)),
+            castVote(b, 1, messageVote(b.acct, block.chainid, keccak256("another message"), vu))
         );
     }
 

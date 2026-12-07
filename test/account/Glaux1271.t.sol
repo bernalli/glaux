@@ -5,6 +5,7 @@ import {Vm, VmSafe} from "forge-std/Vm.sol";
 import {BKey, BBirth} from "../base/BirthKit.sol";
 import {IGlauxAccount} from "../base/IGlauxAccount.sol";
 import {GlauxEncoder} from "../lib/GlauxEncoder.sol";
+import {VoteOp} from "../lib/Vote.sol";
 import {GlauxWrapperKit} from "./GlauxDecode.t.sol";
 
 /// @notice isValidSignature (spec 7.3, lines 1861-1886; EIP1271 steps 1-2): 0x1626ba7e only for a well-formed, unexpired
@@ -75,7 +76,7 @@ contract Glaux1271Test is GlauxWrapperKit {
     function test_EIP1271_1_p256Malleability_bothForms() public {
         BBirth memory b = _born(3, _k(1, 2, 3, 0), 0xb4);
         uint40 vu = _vu();
-        bytes32 d = messageDigest(b.acct, block.chainid, HASH, vu);
+        VoteOp memory d = messageVote(b.acct, block.chainid, HASH, vu);
         bytes memory opening = curveOpeningOf(b, 0, 1);
         bytes memory s0 = signVote(b, 0, d);
         bytes memory s1 = signVote(b, 1, d);
@@ -145,13 +146,11 @@ contract Glaux1271Test is GlauxWrapperKit {
         BBirth memory b = _born(3, _k(3, 3, 4, 0), 0xb6);
         uint40 vu = _vu();
         _expect1271(b.acct, HASH, _msgSig(b, 0, 1, vu, keccak256("another message")), W_MAGIC_NO);
-        _expect1271(
-            b.acct, HASH, sigPrefix(b, 0, 1, vu, messageDigest(b.acct, block.chainid + 1, HASH, vu)), W_MAGIC_NO
-        );
-        bytes memory otherAcct = sigPrefix(b, 0, 1, vu, messageDigest(RECIPIENT, block.chainid, HASH, vu));
+        _expect1271(b.acct, HASH, sigPrefix(b, 0, 1, vu, messageVote(b.acct, block.chainid + 1, HASH, vu)), W_MAGIC_NO);
+        bytes memory otherAcct = sigPrefix(b, 0, 1, vu, messageVote(RECIPIENT, block.chainid, HASH, vu));
         _expect1271(b.acct, HASH, otherAcct, W_MAGIC_NO);
         _expect1271(b.acct, HASH, _uoSig(b, 0, 1, vu, HASH), W_MAGIC_NO);
-        bytes32 d = messageDigest(b.acct, block.chainid, HASH, vu);
+        VoteOp memory d = messageVote(b.acct, block.chainid, HASH, vu);
         bytes memory swapped = abi.encodePacked(vu, curveOpeningOf(b, 0, 1), signVote(b, 1, d), signVote(b, 0, d));
         _expect1271(b.acct, HASH, swapped, W_MAGIC_NO);
     }
@@ -274,7 +273,7 @@ contract Glaux1271Test is GlauxWrapperKit {
         bytes32[2] memory hashes = [bytes32(0), HASH];
         for (uint256 i = 0; i < hashes.length; i++) {
             _expect1271(b.acct, hashes[i], _msgSig(b, 1, 2, vu, hashes[i]), W_MAGIC_OK);
-            bytes memory sig = _forgedPrefix(b, forged, vu, messageDigest(b.acct, block.chainid, hashes[i], vu));
+            bytes memory sig = _forgedPrefix(b, forged, vu, messageVote(b.acct, block.chainid, hashes[i], vu));
             _expect1271(b.acct, hashes[i], sig, W_MAGIC_NO);
         }
     }

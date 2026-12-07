@@ -48,7 +48,13 @@ class CurveSigner(Protocol):
     @property
     def slot_hash(self) -> bytes: ...
 
-    def sign_digest(self, account: bytes, digest: bytes) -> codec.CurveSig: ...
+    def sign_digest(self, account: bytes, digest: bytes) -> codec.CurveSig:
+        """Sign the 32-byte `digest` for `account`.
+
+        Kinds 1–3 take the EIP-191 wrapped digest. Kind 4 takes the EIP-712 struct hash of the readable typed struct
+        and signs `eip712_typed_digest(account, digest)`.
+        """
+        ...
 
 
 def _webauthn_message_hash(digest: bytes, authenticator_data: bytes, client_data_fields: bytes) -> bytes:
@@ -171,7 +177,11 @@ class LocalWebAuthnP256Signer:
 
 
 class LocalSecp256k1Signer:
-    """In-memory secp256k1 signer for `KIND_SECP256K1_RAW` (3) and `KIND_SECP256K1_EIP712` (4)."""
+    """In-memory secp256k1 signer for `KIND_SECP256K1_RAW` (3) and `KIND_SECP256K1_EIP712` (4).
+
+    Kind 3 signs the supplied digest as is. Kind 4 treats it as an EIP-712 struct hash and signs
+    `eip712_typed_digest(account, struct_hash)`.
+    """
 
     def __init__(self, private_key_bytes: bytes, *, kind: int = crypto.KIND_SECP256K1_RAW) -> None:
         if kind not in (crypto.KIND_SECP256K1_RAW, crypto.KIND_SECP256K1_EIP712):
@@ -200,7 +210,7 @@ class LocalSecp256k1Signer:
     def sign_digest(self, account: bytes, digest: bytes) -> codec.CurveSig:
         crypto.require_bytes("account", account, crypto.ADDRESS_LEN)
         crypto.require_bytes("digest", digest, crypto.WORD_LEN)
-        target = crypto.authorize_digest(account, digest) if self._kind == crypto.KIND_SECP256K1_EIP712 else digest
+        target = crypto.eip712_typed_digest(account, digest) if self._kind == crypto.KIND_SECP256K1_EIP712 else digest
         if int.from_bytes(digest, "big") in (0, SECP256K1_N) or int.from_bytes(target, "big") in (0, SECP256K1_N):
             raise SignerError("secp256k1 digest cannot be 0 or SECP256K1_N")
         sig = self._priv.sign_msg_hash(target)
@@ -273,7 +283,11 @@ def verify_curve_sig(
     digest: bytes,
     sig: codec.CurveSig,
 ) -> bool:
-    """Locally verify a classical `CurveSig` under the exact rules of `GlauxVerify.sol`."""
+    """Locally verify a classical `CurveSig` under the exact rules of `GlauxVerify.sol`.
+
+    `digest` is the EIP-191 wrapped digest for kinds 1–3 and the EIP-712 struct hash of the readable typed struct for
+    kind 4, which is checked against `eip712_typed_digest(account, digest)`.
+    """
     crypto.require_bytes("account", account, crypto.ADDRESS_LEN)
     crypto.require_bytes("digest", digest, crypto.WORD_LEN)
     if type(sig) is not codec.CurveSig:
@@ -294,10 +308,10 @@ def verify_curve_sig(
         msg_hash = _webauthn_message_hash(digest, sig.authenticator_data, sig.client_data_fields)
         return _verify_p256_raw(public_key, msg_hash, sig.word0, sig.word1)
 
-    # secp256k1 raw (3) or EIP-712 (4)
+    # secp256k1 raw (3) or EIP-712 typed struct (4)
     if len(public_key) != crypto.ADDRESS_LEN or public_key == crypto.ZERO_ADDRESS:
         return False
-    target = crypto.authorize_digest(account, digest) if kind == crypto.KIND_SECP256K1_EIP712 else digest
+    target = crypto.eip712_typed_digest(account, digest) if kind == crypto.KIND_SECP256K1_EIP712 else digest
     if int.from_bytes(target, "big") in (0, SECP256K1_N):
         return False
     r_int = int.from_bytes(sig.word0, "big")
@@ -312,6 +326,12 @@ def verify_curve_sig(
     except (BadSignature, ValidationError, ValueError):
         return False
     return recovered != crypto.ZERO_ADDRESS and recovered == public_key
+
+
+def _sign_payload(signer: CurveSigner, account: bytes, wrapped_digest: bytes, struct_hash: bytes) -> codec.CurveSig:
+    """Sign the readable EIP-712 `struct_hash` with a kind 4 key, or the EIP-191 `wrapped_digest` with kinds 1–3."""
+    typed = signer.kind == crypto.KIND_SECP256K1_EIP712
+    return signer.sign_digest(account, struct_hash if typed else wrapped_digest)
 
 
 def build_birth_segment(
@@ -369,8 +389,8 @@ def build_birth_segment(
     )
     curve_proofs = []
     for idx, signer in enumerate(curve_signers):
-        _, digest = crypto.birth_digest(account, c0, idx, signer.slot_hash)
-        sig = signer.sign_digest(account, digest)
+        struct_hash, digest = crypto.birth_digest(account, c0, idx, signer.slot_hash)
+        sig = _sign_payload(signer, account, digest, struct_hash)
         curve_proofs.append(
             codec.BirthCurveProof(kind=signer.kind, key=signer.public_key, slot_hash=signer.slot_hash, sig=sig)
         )
@@ -465,9 +485,29 @@ def build_update_block(
             new_hashes.append(subject)
 
     op_digest = crypto.config_digest(state.account, next_nonce, op, index, subject, new_salt)
-    sig0 = s0.sign_digest(state.account, crypto.vote_digest(state.account, op_digest, i0, s0.slot_hash))
-    sig1 = s1.sign_digest(state.account, crypto.vote_digest(state.account, op_digest, i1, s1.slot_hash))
-    possession_sig = None if new_signer is None else new_signer.sign_digest(state.account, op_digest)
+
+    def _vote(voter_index: int, voter: CurveSigner) -> codec.CurveSig:
+        # Kinds 1–3 sign the slot-bound vote over the operation digest; kind 4 signs the readable `GlauxConfigVote`.
+        return _sign_payload(
+            voter,
+            state.account,
+            crypto.vote_digest(state.account, op_digest, voter_index, voter.slot_hash),
+            crypto.config_vote_struct_hash(next_nonce, op, index, subject, new_salt, voter_index, voter.slot_hash),
+        )
+
+    sig0 = _vote(i0, s0)
+    sig1 = _vote(i1, s1)
+    # The candidate proves possession over the operation itself: kind 4 signs the readable `GlauxConfig` struct.
+    possession_sig = (
+        None
+        if new_signer is None
+        else _sign_payload(
+            new_signer,
+            state.account,
+            op_digest,
+            crypto.config_struct_hash(next_nonce, op, index, subject, new_salt),
+        )
+    )
 
     block = codec.UpdateBlock(
         opening=opening,
@@ -518,9 +558,22 @@ def build_spend_payload(
         raise SignerError("valid_until must be positive")
     opening, i0, s0, i1, s1 = _build_curve_opening(state, voter0, voter1)
     calls_tuple = tuple(calls)
-    op_digest = crypto.spend_digest(state.account, chain_id, spend_nonce, valid_until, crypto.calls_hash(calls_tuple))
-    sig0 = s0.sign_digest(state.account, crypto.vote_digest(state.account, op_digest, i0, s0.slot_hash))
-    sig1 = s1.sign_digest(state.account, crypto.vote_digest(state.account, op_digest, i1, s1.slot_hash))
+    calls_digest = crypto.calls_hash(calls_tuple)
+    op_digest = crypto.spend_digest(state.account, chain_id, spend_nonce, valid_until, calls_digest)
+
+    def _vote(voter_index: int, voter: CurveSigner) -> codec.CurveSig:
+        # Kinds 1–3 sign the slot-bound vote over the operation digest; kind 4 signs the readable `GlauxSpendVote`.
+        return _sign_payload(
+            voter,
+            state.account,
+            crypto.vote_digest(state.account, op_digest, voter_index, voter.slot_hash),
+            crypto.spend_vote_struct_hash(
+                chain_id, spend_nonce, valid_until, calls_digest, voter_index, voter.slot_hash
+            ),
+        )
+
+    sig0 = _vote(i0, s0)
+    sig1 = _vote(i1, s1)
     return codec.SpendPayload(
         valid_until=valid_until,
         opening=opening,

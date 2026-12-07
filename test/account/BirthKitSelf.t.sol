@@ -3,6 +3,7 @@ pragma solidity =0.8.28;
 
 import {BirthKit, BKey, BBirth} from "../base/BirthKit.sol";
 import {GlauxRef, EHashOpening} from "../lib/GlauxEncoder.sol";
+import {VoteOp, voteStructHash} from "../lib/Vote.sol";
 import {GlauxCommit} from "../../src/lib/GlauxCommit.sol";
 import {GlauxDigest} from "../../src/lib/GlauxDigest.sol";
 import {
@@ -11,7 +12,6 @@ import {
     USEROP_TYPEHASH as SRC_USEROP_TYPEHASH,
     MESSAGE_TYPEHASH as SRC_MESSAGE_TYPEHASH,
     CONFIG_TYPEHASH as SRC_CONFIG_TYPEHASH,
-    AUTHORIZE_TYPEHASH as SRC_AUTHORIZE_TYPEHASH,
     DOMAIN_TYPEHASH as SRC_DOMAIN_TYPEHASH,
     DOMAIN_NAME_HASH as SRC_DOMAIN_NAME_HASH,
     DOMAIN_VERSION_HASH as SRC_DOMAIN_VERSION_HASH
@@ -26,6 +26,8 @@ import {
 bytes32 constant LIT_BIRTH_TYPEHASH = 0xb8a949ea4a34424e3fa6b3f798781f439a466e864bdc8755899c842bc6aa9b9e;
 bytes32 constant LIT_USEROP_TYPEHASH = 0x625174557498fa2348563db4f7f3c1d5c236529fe6a88de7a5200be2012b843c;
 bytes32 constant LIT_MESSAGE_TYPEHASH = 0x04541812a10320e839448a50ceafc965a1c919eb52b50d753ad2d41c08fc9877;
+// k("GlauxAuthorize(bytes32 digest)"): no longer a protocol type; its struct over d serves as a fixed struct hash for
+// the known answer of the EIP-712 envelope below.
 bytes32 constant LIT_AUTHORIZE_TYPEHASH = 0xfc88fd8f213faa0b22aceb654503206d9d044ca669f3825c874a4d694e1aeaf5;
 bytes32 constant LIT_DOMAIN_TYPEHASH = 0x91ab3d17e3a50a9d89e63fd30b92be7f5336b03b287bb946787a83a9d62a2766;
 bytes4 constant LIT_SEL_DECODE_VALIDATION = 0x5b9d295d;
@@ -60,6 +62,8 @@ bytes32 constant LIT_BIRTH_DIGEST_CF_2 = 0x15850fd98b4f73b1e45801067eb54b3fe3110
 // d = k("glaux.birthkit.d").
 bytes32 constant LIT_USEROP_DIGEST = 0x8ea105fc00a179dd7ee61a718c38c27a0b1012c31c07106727c99c73d9fdd417;
 bytes32 constant LIT_MESSAGE_DIGEST = 0xbb1ac663639fed1f2128ddb292a21e0ee414fad2238e648fa3841cc999c77679;
+// keccak256(0x1901 || domain(0x1234) || keccak256(abi.encode(LIT_AUTHORIZE_TYPEHASH, d))): the EIP-712 typed digest
+// of that struct hash for account 0x1234.
 bytes32 constant LIT_AUTHORIZE_DIGEST = 0x59b90c97d0389c93f488f47d7ba855733279c6dfafbb80614aff0a49478fd758;
 // clientDataJSON of d = k("glaux.birthkit.d") with the default fields, 131 bytes, and the kind-2 hash.
 bytes constant LIT_CLIENT_DATA_JSON = hex"7b2274797065223a22776562617574686e2e676574222c226368616c6c656e6765223a2279475031455149416f68725f"
@@ -134,7 +138,6 @@ contract BirthKitSelfTest is BirthKit {
         assertEq(BIRTH_TYPEHASH, LIT_BIRTH_TYPEHASH, "BIRTH_TYPEHASH");
         assertEq(USEROP_TYPEHASH, LIT_USEROP_TYPEHASH, "USEROP_TYPEHASH");
         assertEq(MESSAGE_TYPEHASH, LIT_MESSAGE_TYPEHASH, "MESSAGE_TYPEHASH");
-        assertEq(AUTHORIZE_TYPEHASH, LIT_AUTHORIZE_TYPEHASH, "AUTHORIZE_TYPEHASH");
         assertEq(EIP712_DOMAIN_TYPEHASH, LIT_DOMAIN_TYPEHASH, "EIP712 domain typehash");
         assertEq(bytes32(SEL_DECODE_VALIDATION), bytes32(LIT_SEL_DECODE_VALIDATION), "SEL_DECODE_VALIDATION");
         assertEq(KEY_TAG, LIT_KEY_TAG, "KEY_TAG");
@@ -149,7 +152,6 @@ contract BirthKitSelfTest is BirthKit {
         assertEq(USEROP_TYPEHASH, SRC_USEROP_TYPEHASH, "USEROP_TYPEHASH");
         assertEq(MESSAGE_TYPEHASH, SRC_MESSAGE_TYPEHASH, "MESSAGE_TYPEHASH");
         assertEq(CONFIG_TYPEHASH, SRC_CONFIG_TYPEHASH, "CONFIG_TYPEHASH");
-        assertEq(AUTHORIZE_TYPEHASH, SRC_AUTHORIZE_TYPEHASH, "AUTHORIZE_TYPEHASH");
         assertEq(EIP712_DOMAIN_TYPEHASH, SRC_DOMAIN_TYPEHASH, "DOMAIN_TYPEHASH");
         assertEq(EIP712_NAME_HASH, SRC_DOMAIN_NAME_HASH, "domain name hash");
         assertEq(EIP712_VERSION_HASH, SRC_DOMAIN_VERSION_HASH, "domain version hash");
@@ -240,12 +242,15 @@ contract BirthKitSelfTest is BirthKit {
         assertEq(d, wrapFor(cloneAddress(c), keccak256(abi.encode(LIT_BIRTH_TYPEHASH, c, uint256(2), s))), "layout");
     }
 
-    /// UserOp and 1271 digests (spec §5.7, lines 1167-1168) and the kind-4 message (§5.2, line 941).
-    function test_KIT_userOpMessageAuthorizeDigests_matchPython() public pure {
+    /// UserOp and 1271 digests (spec §5.7, lines 1167-1168) and the EIP-712 typed digest that a kind-4 key signs
+    /// (§5.2, line 941), on a fixed struct hash.
+    function test_KIT_userOpMessageTypedDigests_matchPython() public pure {
         address acct = address(0x1234);
         assertEq(userOpDigest(acct, keccak256("uop"), 0x0102030405), LIT_USEROP_DIGEST, "userOp digest");
         assertEq(messageDigest(acct, 31337, keccak256("msg"), 0x0102030405), LIT_MESSAGE_DIGEST, "message digest");
-        assertEq(authorizeDigest(acct, keccak256("glaux.birthkit.d")), LIT_AUTHORIZE_DIGEST, "authorize digest");
+        bytes32 structHash = keccak256(abi.encode(LIT_AUTHORIZE_TYPEHASH, keccak256("glaux.birthkit.d")));
+        assertEq(typedDigest(acct, structHash), LIT_AUTHORIZE_DIGEST, "typed digest");
+        assertTrue(typedDigest(address(0x1235), structHash) != LIT_AUTHORIZE_DIGEST, "the account is the domain");
     }
 
     /// The same digests against src/lib/GlauxDigest.sol, which binds address(this): the account is this contract.
@@ -254,7 +259,8 @@ contract BirthKitSelfTest is BirthKit {
         assertEq(wrapFor(address(this), h), GlauxDigest.wrap(h), "wrap");
         assertEq(userOpDigest(address(this), h, 77), GlauxDigest.userOpDigest(h, 77), "userOp");
         assertEq(messageDigest(address(this), block.chainid, h, 77), GlauxDigest.messageDigest(h, 77), "message");
-        assertEq(authorizeDigest(address(this), h), GlauxDigest.eip712Digest(h), "EIP-712");
+        bytes32 typed = keccak256(abi.encodePacked(hex"1901", GlauxDigest.domainSeparator(), h));
+        assertEq(typedDigest(address(this), h), typed, "EIP-712");
     }
 
     /// clientDataJSON and the kind-2 hash (spec §5.2, line 939) against Python; base64url against src.
@@ -311,16 +317,35 @@ contract BirthKitSelfTest is BirthKit {
         assertTrue(_recover(keccak256("other"), sig) != address(bytes20(k.key)), "other digest");
     }
 
-    /// Kind 4: recovers on the EIP-712 message of d with verifyingContract = account, not on d (§5.2, line 941).
+    /// Kind 4: signCurve takes a struct hash and recovers on its EIP-712 typed digest with verifyingContract =
+    /// account, not on the struct hash itself (§5.2, line 941).
     function test_KIT_signCurve_kind4_recoversOnEip712Only() public pure {
         BKey memory k = makeKey(4, 12);
-        bytes32 d = keccak256("d4");
+        bytes32 structHash = keccak256("d4");
         address acct = address(0xBEEF);
-        bytes memory sig = signCurve(k, acct, d);
+        bytes memory sig = signCurve(k, acct, structHash);
         _assertLowS(sig, SECP256K1_HALF_N);
-        assertEq(_recover(authorizeDigest(acct, d), sig), address(bytes20(k.key)), "EIP-712 message");
-        assertTrue(_recover(d, sig) != address(bytes20(k.key)), "raw digest");
-        assertTrue(_recover(authorizeDigest(address(0xCAFE), d), sig) != address(bytes20(k.key)), "other account");
+        assertEq(_recover(typedDigest(acct, structHash), sig), address(bytes20(k.key)), "EIP-712 message");
+        assertTrue(_recover(structHash, sig) != address(bytes20(k.key)), "raw struct hash");
+        assertTrue(_recover(wrapFor(acct, structHash), sig) != address(bytes20(k.key)), "wrapped digest");
+        assertTrue(_recover(typedDigest(address(0xCAFE), structHash), sig) != address(bytes20(k.key)), "other account");
+    }
+
+    /// signStruct and signBirth: kinds 1-3 sign the wrapped digest of the struct, kind 4 its EIP-712 typed digest; the
+    /// birth proof is signed for account = create2Address(c).
+    function test_KIT_signStruct_and_signBirth_perKind() public view {
+        bytes32 c = keccak256("glaux.birthkit.c");
+        bytes32 subject = keccak256("sh2");
+        address acct = cloneAddress(c);
+        bytes32 structHash = birthStructHash(c, 2, subject);
+        assertEq(structHash, keccak256(abi.encode(LIT_BIRTH_TYPEHASH, c, uint256(2), subject)), "birth struct");
+        assertEq(wrapFor(acct, structHash), LIT_BIRTH_DIGEST_CF_2, "wrapped birth struct");
+        for (uint8 kind = 1; kind <= 4; kind++) {
+            BKey memory k = makeKey(kind, 40 + kind);
+            bytes32 d = kind == 4 ? structHash : wrapFor(acct, structHash);
+            assertTrue(_verifies(k, acct, d, signStruct(k, acct, structHash)), "signStruct");
+            assertTrue(_verifies(k, acct, d, signBirth(k, c, 2, subject)), "signBirth");
+        }
     }
 
     /// Kind 1: r || s, low s, valid on d; the n - s twin is valid too (malleability accepted, §5.2, lines 945, 953).
@@ -433,7 +458,8 @@ contract BirthKitSelfTest is BirthKit {
     }
 
     /// Birth B (n = 4, kinds 1, 2, 4, 3): keys, c, account and opening against Python; every proof verifies under
-    /// its own kind on its birth digest; segment = 293 + 129 + 218 + 85 + 85 bytes.
+    /// its own kind on its birth digest (kind 4: the typed digest of the birth struct); segment = 293 + 129 + 218 +
+    /// 85 + 85 bytes.
     function test_KIT_makeBirth_n4_mixedKinds_matchesPython() public view {
         BBirth memory b = makeBirth(4, [uint8(1), 2, 4, 3], 7);
         assertEq(b.keys[0].key, LIT_B_KEY0, "key 0");
@@ -452,7 +478,10 @@ contract BirthKitSelfTest is BirthKit {
             uint256 kl = b.keys[j].key.length;
             assertEq(_slice(p, 0, 1 + kl), abi.encodePacked(b.keys[j].kind, b.keys[j].key), "kind || key");
             bytes memory sig = _slice(p, 1 + kl, p.length - 1 - kl);
-            assertTrue(_verifies(b.keys[j], b.acct, birthDigest(b.c, j, b.h.slotHashes[j]), sig), "proof");
+            bytes32 d = b.keys[j].kind == 4
+                ? birthStructHash(b.c, j, b.h.slotHashes[j])
+                : birthDigest(b.c, j, b.h.slotHashes[j]);
+            assertTrue(_verifies(b.keys[j], b.acct, d, sig), "proof");
         }
         assertEq(off, b.segment.length, "exact consumption");
     }
@@ -497,14 +526,37 @@ contract BirthKitSelfTest is BirthKit {
     /// validUntil(5) || CurveOpening || CurveSig || CurveSig (spec §5.6, lines 1143-1144): each key signs its slot vote.
     function test_KIT_sigPrefix_layout() public pure {
         BBirth memory a = makeBirth(3, [uint8(3), 3, 3, 0], 1);
-        bytes32 d = keccak256("prefix");
-        bytes memory p = sigPrefix(a, 0, 2, 0x0102030405, d);
+        VoteOp memory t = userOpVote(a.acct, keccak256("prefix"), 0x0102030405);
+        bytes memory p = sigPrefix(a, 0, 2, 0x0102030405, t);
         assertEq(p.length, 5 + 107 + 64 + 64, "length");
         assertEq(_slice(p, 0, 5), hex"0102030405", "validUntil");
         assertEq(_slice(p, 5, 107), LIT_A_OPENING_0_2, "opening");
-        assertTrue(keyVote(a, 0, d) != keyVote(a, 2, d));
-        assertEq(_recover(keyVote(a, 0, d), _slice(p, 112, 64)), address(LIT_A_KEY0), "signature of slot 0");
-        assertEq(_recover(keyVote(a, 2, d), _slice(p, 176, 64)), address(LIT_A_KEY2), "signature of slot 2");
+        assertEq(t.digest, userOpDigest(a.acct, keccak256("prefix"), 0x0102030405), "operation digest");
+        assertTrue(keyVote(a, 0, t) != keyVote(a, 2, t));
+        assertEq(_recover(keyVoteMessage(a, 0, t), _slice(p, 112, 64)), address(LIT_A_KEY0), "signature of slot 0");
+        assertEq(_recover(keyVoteMessage(a, 2, t), _slice(p, 176, 64)), address(LIT_A_KEY2), "signature of slot 2");
+    }
+
+    /// Kind 4 seats sign the readable vote: the EIP-712 typed digest of voteStructHash(t, index, slotHash) for the
+    /// account, not the wrapped vote of kinds 1-3; each seat binds its own index and slot hash.
+    function test_KIT_sigPrefix_kind4_signsReadableVote() public pure {
+        BBirth memory b = makeBirth(3, [uint8(4), 3, 4, 0], 5);
+        VoteOp memory t = messageVote(b.acct, 31337, keccak256("msg"), 0x0102030405);
+        assertEq(t.digest, messageDigest(b.acct, 31337, keccak256("msg"), 0x0102030405), "operation digest");
+        bytes memory p = sigPrefix(b, 0, 2, 0x0102030405, t);
+        uint256 at = 5 + curveOpeningOf(b, 0, 2).length;
+        assertEq(p.length, at + 64 + 64, "length");
+        uint8[2] memory seats = [uint8(0), 2];
+        for (uint256 s = 0; s < 2; s++) {
+            uint8 i = seats[s];
+            address signer = address(bytes20(b.keys[i].key));
+            bytes memory sig = _slice(p, at + 64 * s, 64);
+            bytes32 structHash = voteStructHash(t, i, slotHashOf(b.keys[i]));
+            assertEq(_recover(typedDigest(b.acct, structHash), sig), signer, "readable vote");
+            assertTrue(_recover(keyVote(b, i, t), sig) != signer, "not the wrapped vote");
+            assertTrue(structHash != voteStructHash(t, seats[1 - s], slotHashOf(b.keys[i])), "index bound");
+            assertTrue(structHash != voteStructHash(t, i, slotHashOf(b.keys[1])), "slot hash bound");
+        }
     }
 
     // ------------------------------------------------------------------------------------------ DIGEST-ZERO-1
@@ -548,7 +600,7 @@ contract BirthKitSelfTest is BirthKit {
         (BKey memory k, bytes memory sig) = forgedZeroDigest(4);
         assertEq(k.kind, 4, "kind");
         assertEq(_recover(bytes32(0), sig), FORGED_SECP_ADDR, "raw zero");
-        assertTrue(_recover(authorizeDigest(address(0xBEEF), bytes32(0)), sig) != FORGED_SECP_ADDR, "EIP-712 of 0");
+        assertTrue(_recover(typedDigest(address(0xBEEF), bytes32(0)), sig) != FORGED_SECP_ADDR, "EIP-712 of 0");
     }
 
     /// Spec §5.2, lines 938 and 940: ECDSA reduces the raw digest modulo the curve order.
@@ -572,10 +624,11 @@ contract BirthKitSelfTest is BirthKit {
         h.salt = keccak256("salt");
     }
 
-    /// @dev True when `sig` (CurveSig of k.kind) verifies on `d` under the rule of spec §5.2.
+    /// @dev True when `sig` (CurveSig of k.kind) verifies on `d` under the rule of spec §5.2. For kind 4, `d` is the
+    /// struct hash and the key signs its EIP-712 typed digest for `account`.
     function _verifies(BKey memory k, address account, bytes32 d, bytes memory sig) private view returns (bool) {
         if (k.kind == 3) return _recover(d, sig) == address(bytes20(k.key));
-        if (k.kind == 4) return _recover(authorizeDigest(account, d), sig) == address(bytes20(k.key));
+        if (k.kind == 4) return _recover(typedDigest(account, d), sig) == address(bytes20(k.key));
         (uint256 x, uint256 y) = _point(k);
         if (k.kind == 1) return _p256(d, _word(sig, 0), _word(sig, 32), x, y);
         (bytes memory ad, bytes memory fields, bytes32 r, bytes32 s) = _parseWebAuthn(sig);
