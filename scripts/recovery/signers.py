@@ -679,7 +679,7 @@ def export_descriptor_from_view(
     view: chain.ChainAccountView,
     *,
     deployment: descriptor.DeploymentRef,
-    protocol_version: str = "0.1.1",
+    protocol_version: str = "0.2.0",
 ) -> descriptor.RecoveryDescriptor:
     """Build and validate a non-secret `RecoveryDescriptor` from a reconstructed `ChainAccountView`."""
     descriptor.validate_deployment(deployment)

@@ -292,6 +292,9 @@ class _PrunedLogsRpcProxy:
     def latest_block(self) -> tuple[int, bytes]:
         return self._inner.latest_block()
 
+    def get_block(self, block_number: int) -> tuple[int, bytes]:
+        return self._inner.get_block(block_number)
+
     def get_code(self, address: bytes, *, block_number: int | None = None) -> bytes:
         return self._inner.get_code(address, block_number=block_number)
 
@@ -420,14 +423,17 @@ def test_e2e_two_chain_anvil_e2_exit_e3_untouched_receive_only_and_e4_discovery(
         for forged in (s_c.slot_hash, s_d.slot_hash):
             assert _send_tx(chain_a.web3, chain_a.funder, to=discover_spoofer_addr, data=forged)["status"] == 1
 
-        # Step 2a (E4 topic0 scan via CLI on live Chain A): the Configured spoofer is rejected as a non-clone.
+        # Step 2a (E4 topic0 scan via CLI on live Chain A): the Configured spoofer is rejected as a non-clone, and
+        # the account is authenticated at one fixed block before its Configured log is reported.
         rc_scan = cli.main(["discover", "--rpc", chain_a.rpc_url, "--deployment", str(dep_path), "--from-block", "0"])
         assert rc_scan == 0
         scan_out = json.loads(capsys.readouterr().out)
         assert scan_out["metrics"]["total_configured_logs"] == 2
         assert scan_out["metrics"]["valid_clones"] == 1
         assert scan_out["metrics"]["rejected_non_clones"] == 1
+        assert scan_out["metrics"]["rejected_unverified_clones"] == 0
         assert [cand["account"] for cand in scan_out["candidates"]] == ["0x" + account.hex()]
+        assert scan_out["candidates"][0]["matching_slot_indices"] == [0, 1, 2, 3]
 
         # Step 2b (E4 discovery by curve key via CLI): locate the account by C+D through authenticated Discover
         # logs at one fixed block, and reject the Discover spoofer.
@@ -587,6 +593,28 @@ def test_e2e_two_chain_anvil_e2_exit_e3_untouched_receive_only_and_e4_discovery(
         assert _send_tx(chain_a.web3, chain_a.funder, to=txs_a[0].to, data=txs_a[0].calldata)["status"] == 1
         assert chain_a.web3.eth.get_balance(to_checksum_address(bob)) == 3 * 10**17
         assert chain_a.web3.eth.get_balance(to_checksum_address(account)) == 7 * 10**17
+
+        # The topic0 scan matches current seats only: the retired keys A and B, still named by the birth
+        # Configured log, find nothing; their replacements E and F find the account.
+        retired_scan = chain.discover_accounts_by_topic0(
+            rpc_a, dep, candidate_slot_hashes=[s_a.slot_hash, s_b.slot_hash]
+        )
+        assert retired_scan.candidates == ()
+        assert retired_scan.metrics.rejected_unverified_clones == 0
+        current_scan = chain.discover_accounts_by_topic0(
+            rpc_a, dep, candidate_slot_hashes=[s_e.slot_hash, s_f.slot_hash], min_matching_keys=2
+        )
+        assert [(cand.account, cand.matching_slot_indices) for cand in current_scan.candidates] == [(account, (0, 1))]
+
+        # A view pinned below the head carries the number and the hash of that block, and the state read there.
+        birth_block = int(str(rc_birth["blockNumber"]))
+        assert birth_block < rpc_a.latest_block()[0]
+        view_at_birth = chain.reconstruct_chain_state(rpc_a, account, dep, to_block=birth_block)
+        assert view_at_birth.block_number == birth_block
+        assert view_at_birth.block_hash == bytes(chain_a.web3.eth.get_block(birth_block)["hash"])
+        assert view_at_birth.state is not None
+        assert (view_at_birth.state.nonce, view_at_birth.state.update_nonce) == (1, 0)
+        assert view_at_birth.updates == ()
 
         # Verify retired pair A+B is now rejected on Chain A. Every attempt uses the live spend nonce and an unexpired
         # validUntil, and a positive control with the same fields succeeds, so the only failure cause is authority.

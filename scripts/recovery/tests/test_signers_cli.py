@@ -14,6 +14,7 @@ from scripts.oracle.glaux_oracle import encoding as oracle_encoding
 from scripts.oracle.glaux_oracle import signatures as oracle_signatures
 from scripts.recovery import chain, cli, codec, crypto, descriptor, signers
 from scripts.recovery.tests.test_chain import (
+    BLOCK_HASH_HEAD,
     HASH_A,
     HASH_C,
     HASH_E,
@@ -22,6 +23,7 @@ from scripts.recovery.tests.test_chain import (
     _configured_log_data,
     _deployment,
     _discover_log,
+    _fake_block_hash,
     _key_changed_log_data,
     _pack_state_word,
     _seed_bare_clone,
@@ -596,6 +598,8 @@ def test_cli_validate_inspect_export_discover_plan_and_sign_update(
     exported_summary = json.loads(capsys.readouterr().out)
     assert exported_summary["update_nonce"] == 1
     assert desc_out.exists()
+    # Without --protocol-version the descriptor carries the current protocol version.
+    assert descriptor.load_descriptor_json(desc_out.read_text(encoding="utf-8")).protocol_version == "0.2.0"
 
     # 2) validate-descriptor
     rc = cli.main(["validate-descriptor", "--descriptor", str(desc_out)], rpc_factory=rpc_factory)
@@ -781,11 +785,22 @@ def test_export_descriptor_after_certificate_snapshots_the_live_pq_epoch() -> No
     assert view.pq_epoch == 1
 
     exported = signers.export_descriptor_from_view(view, deployment=dep)
+    # The default protocol version is the current one; an explicit version is kept as given.
+    assert exported.protocol_version == "0.2.0"
+    explicit = signers.export_descriptor_from_view(view, deployment=dep, protocol_version="0.1.1")
+    assert explicit.protocol_version == "0.1.1"
     (snap,) = exported.snapshots
     assert (snap.update_nonce, snap.pq_epoch, snap.pq_root, snap.mode_pq) == (3, 1, CERT_ROOT, False)
     assert snap.commitment == recommitted
+    assert (snap.block_number, snap.block_hash) == (45, BLOCK_HASH_HEAD)
     reloaded = descriptor.load_descriptor_json(descriptor.dump_descriptor_json(exported))
     assert descriptor.validate_descriptor(reloaded).update_nonce == 3
+
+    # A view pinned below the head exports a snapshot of that block, never of the head.
+    pinned_view = chain.reconstruct_chain_state(rpc, account, dep, to_block=42)
+    (pinned_snap,) = signers.export_descriptor_from_view(pinned_view, deployment=dep).snapshots
+    assert (pinned_snap.block_number, pinned_snap.block_hash) == (42, _fake_block_hash(42))
+    assert (pinned_snap.update_nonce, pinned_snap.pq_epoch) == (3, 1)
 
     # A moved root without a verified live epoch must fail closed instead of writing a contradictory snapshot.
     with pytest.raises(signers.SignerError, match="pq_epoch"):
@@ -1114,8 +1129,28 @@ def test_cli_discover_by_slot_hash_authenticates_emitters_and_rejects_unverified
         assert run("--slot-hash", hex_e, "--min-matching-keys", "0") == 2
         assert "min_matching_keys" in capsys.readouterr().err
 
-    # Without --slot-hash the command keeps the Configured topic0 scan and its output shape.
+    # Without --slot-hash the command keeps the Configured topic0 scan and its output shape. The scan authenticates
+    # its emitters too: the account is still under MODE_PQ, so its two genuine Configured logs yield no candidate.
     out = discover()
     assert "queries" not in out
+    assert out["candidates"] == []
     assert out["metrics"]["total_configured_logs"] == 2
     assert out["metrics"]["valid_clones"] == 1
+    assert out["metrics"]["rejected_unverified_clones"] == 1
+    assert out["metrics"]["matched_accounts"] == 0
+
+    # With MODE_PQ clear the account passes authentication and both logs are reported over its three current seats.
+    curve_word = _pack_state_word(
+        fx["states"][3][4],  # type: ignore[index]
+        spend_nonce=1,
+        update_nonce=3,
+        rotated=True,
+        anchored=True,
+    )
+    rpc.calls[(account, crypto.ABI_STATE)] = curve_word.to_bytes(32, "big")
+    out = discover()
+    assert [cand["account"] for cand in out["candidates"]] == ["0x" + account.hex()] * 2
+    assert [cand["is_birth_event"] for cand in out["candidates"]] == [True, False]
+    assert [cand["matching_slot_indices"] for cand in out["candidates"]] == [[0, 1, 2]] * 2
+    assert out["metrics"]["rejected_unverified_clones"] == 0
+    assert out["metrics"]["matched_accounts"] == 1

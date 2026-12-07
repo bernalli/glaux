@@ -291,6 +291,7 @@ def _cmd_discover(args: argparse.Namespace, rpc_factory: RpcFactory) -> int:
                 "valid_clones": res.metrics.valid_clones,
                 "rejected_non_clones": res.metrics.rejected_non_clones,
                 "rejected_malformed_logs": res.metrics.rejected_malformed_logs,
+                "rejected_unverified_clones": res.metrics.rejected_unverified_clones,
                 "matched_accounts": res.metrics.matched_accounts,
             },
         }
@@ -407,14 +408,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_exp.add_argument("--account", required=True)
     p_exp.add_argument("--deployment", required=True)
     p_exp.add_argument("--out", required=True)
-    p_exp.add_argument("--protocol-version", default="0.1.1")
+    p_exp.add_argument("--protocol-version", default="0.2.0")
     p_exp.add_argument("--from-block", type=int, default=0)
     p_exp.add_argument("--to-block", type=int, default=None)
     p_exp.add_argument("--chunk-size", type=int, default=2000)
 
     p_disc = sub.add_parser(
         "discover",
-        help="Find accounts holding --slot-hash keys through authenticated Discover logs, or scan Configured topic0.",
+        help="Find authenticated accounts holding --slot-hash keys through Discover logs, or scan Configured topic0.",
     )
     p_disc.add_argument("--rpc", required=True)
     p_disc.add_argument("--deployment", required=True)

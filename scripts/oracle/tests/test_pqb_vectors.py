@@ -2324,7 +2324,7 @@ def test_small_previous_document_bytes(sample: Path) -> None:
     for row in previous:
         assert hashlib.sha256((sample / row["path"]).read_bytes()).hexdigest() == row["sha256"]
     digest = hashlib.sha256(g._json(dict(files=previous, seed="7"))).hexdigest()
-    assert digest == "83022d87364c9f5e11be7b074bde9e223baec4bbc5a7e43958a9519296fde285"
+    assert digest == "5039b106c1c2ed7f38c7e271e5970e96c165fb0ef8fe785080b53f1a48362d86"
 
 
 def _exchange_witness(doc: g.Doc) -> None:

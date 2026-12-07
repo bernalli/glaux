@@ -73,7 +73,7 @@ Sign a classical key change once and deliver it in order on each network where y
 
 ### Which messages bind `chainId` and which do not
 
-Every glaux signature uses an EIP-191 `0x00` envelope bound to the account address, with distinct typehashes per operation family ([Specification §5.7](spec/spec-part-02.md#57-signature-domains)). Operations that move funds or sign messages bind `chainId` and a mandatory non-zero expiry; operations that define or update authority omit both so they stay valid on every network, including networks added later ([Specification §5.7](spec/spec-part-02.md#57-signature-domains)).
+Signatures of key types `1`–`3` and post-quantum keys use an EIP-191 `0x00` envelope bound to the account address, while `SECP256K1_EIP712` (`kind = 4`) keys sign flat readable EIP-712 (`0x19 0x01`) structs under the account's chainless domain, with distinct typehashes per operation family and role ([Specification §5.2](spec/spec-part-02.md#52-key-types), [Specification §5.7](spec/spec-part-02.md#57-signature-domains)). Operations that move funds or sign messages bind `chainId` and a mandatory non-zero expiry; operations that define or update authority omit both so they stay valid on every network, including networks added later ([Specification §5.7](spec/spec-part-02.md#57-signature-domains)).
 
 | Operation family | Binds `chainId` | Mandatory expiry | Ordering mechanism |
 |---|---|---|---|

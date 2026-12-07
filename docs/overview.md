@@ -270,7 +270,7 @@ Contract sources are released under the MIT licence, with offline-vendored depen
 - [docs/client-guidance.md](client-guidance.md) — Rules for wallets integrating glaux.
 - [Wallet comparison](comparison.md) — Personal wallet signing and recovery models, smart-account designs, and fee comparisons.
 - [docs/milestones.md](milestones.md) — Public roadmap and open problems.
-- [docs/spec/](spec/README.md) — Normative specification (English translation published at `v0.1.0`).
+- [docs/spec/](spec/README.md) — Normative specification (`v0.2.0`).
 
 ---
 

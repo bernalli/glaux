@@ -510,7 +510,7 @@ def test_V04_message_wrong_digest_dimension(kind: int, mutation: str) -> None:
     until = 2001 if mutation == "deadline" else 2000
     message = keccak(b"another message") if mutation == "message" else MESSAGE
     d = ws.message_digest(account, chain, message, until)
-    _message(cfg, ws.wrapper(cfg, d, account=cfg.address))
+    _message(cfg, ws.wrapper(cfg, d, account=account))
 
 
 @pytest.mark.parametrize("kind", [1, 2, 3, 4])
