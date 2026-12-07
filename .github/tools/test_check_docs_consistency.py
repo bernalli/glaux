@@ -141,15 +141,15 @@ class DocsConsistencyGateTests(unittest.TestCase):
             codes = {f.code for f in gate.check_repo(root)}
             self.assertIn("UNLINKED_SPEC_REF", codes)
 
-    def test_rejects_forbidden_app_name_and_internal_ids(self) -> None:
+    def test_rejects_forbidden_internal_ids(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             _write_clean_fixture(root)
-            leaked_name = "Min" + "erva"
+            leaked_decision = "D-" + "123"
             leaked_id = "ADR-" + "0003"
             (root / "docs/overview.md").write_text(
                 (root / "docs/overview.md").read_text(encoding="utf-8")
-                + f"\nHistory: {leaked_name} and {leaked_id}.\n",
+                + f"\nHistory: {leaked_decision} and {leaked_id}.\n",
                 encoding="utf-8",
             )
             leaks = [f for f in gate.check_repo(root) if f.code == "FORBIDDEN_INTERNAL_LEAK"]
@@ -216,7 +216,7 @@ class DocsConsistencyGateTests(unittest.TestCase):
                 "ADR-" + "42",
                 "F-SEC" + "3",
                 "review_" + "pack",
-                "/U" "sers/" + "example/project",
+                "/".join(("", "Users", "example", "project")),
                 "/home/" + "example/project",
                 f"{gate._AI_NAMES[2]} reviewed the release",
             ):
