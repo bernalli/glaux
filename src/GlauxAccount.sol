@@ -115,6 +115,16 @@ contract GlauxAccount is GlauxChecksBridge {
         }
         if (target.codehash != expected) return;
 
+        // An EIP-7702 delegation designator (0xef0100 || address) is never admissible: its code hash pins the
+        // designator, not the code that a DELEGATECALL to it would run. The three leading code bytes are copied
+        // to scratch memory, zero-padded for shorter code, and the shift drops the other 29 bytes of the word.
+        uint256 prefix;
+        assembly ("memory-safe") {
+            extcodecopy(target, 0, 0, 3)
+            prefix := shr(232, mload(0))
+        }
+        if (prefix == 0xef0100) return;
+
         bool ok;
         assembly ("memory-safe") {
             let buf := mload(0x40)

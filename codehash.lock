@@ -3,8 +3,8 @@
   "contracts": [
     {
       "name": "GlauxAccount",
-      "runtime_keccak": "0xec9aebbb3b8b51b1237ad72334e180e2f090c9770df9c5e76b454bc12977718a",
-      "initcode_keccak": "0xb6e3f7f860171dc6f8f766a4fc06e37750d1707eac97d325c81c873e04da60e9",
+      "runtime_keccak": "0x774f78ea93ef76846db13fae8927c7caedea50f13f3a60ed04bb9cc5ac9f5f3d",
+      "initcode_keccak": "0x662068d32a9acfc6f9c7a5a047d8ee0d825352773c8165f26679d303532fd0ae",
       "solc": "0.8.28+commit.7893614a",
       "via_ir": false,
       "canonical": false
