@@ -352,10 +352,15 @@ contract GlauxAccount is GlauxChecksBridge {
         emit Configured(uint8(opening.n), opening.slotHashes, opening.pqEpoch, opening.keyIds, opening.salt);
     }
 
+    /// @dev `_baseState` has already routed an upgraded account to its module. After MIGRA the port is served
+    /// by the admissible module only for the EntryPoint, on an anchored account with LOCK clear (spec §6.5).
     function _execute4337(uint256 st) private {
         if (msg.sender != G.ENTRYPOINT) revert G.BadState();
         GlauxState.requireAnchored(st);
-        GlauxState.requireClear(st, G.LOCK | G.MODE_PQ | G.UPGRADED);
+        if (st & (G.LOCK | G.MODE_PQ) != 0) {
+            GlauxState.requireClear(st, G.LOCK);
+            _forwardModule(st);
+        }
         (bytes32 config, uint16 updateNonce, uint256 callsAt) = _executionBody(4, msg.data.length);
         if (updateNonce != GlauxState.updateNonceOf(st)) revert G.BadConfig();
         GlauxCommit.checkCommitment(st, config, INIT_HASH);
@@ -375,7 +380,11 @@ contract GlauxAccount is GlauxChecksBridge {
             return 1;
         }
         if (msg.sender != G.ENTRYPOINT) return 1;
-        if (st & (G.LOCK | G.MODE_PQ) != 0) return 1;
+        if (st & (G.LOCK | G.MODE_PQ) != 0) {
+            // After MIGRA the EntryPoint reaches the admissible module, never under LOCK and never unanchored.
+            if (st & (G.LOCK | G.ANCHORED) == G.ANCHORED) _forwardIfAdmissible(st);
+            return 1;
+        }
 
         bytes calldata signature = op.signature;
         bool ok;
@@ -415,8 +424,9 @@ contract GlauxAccount is GlauxChecksBridge {
     /// @notice Return the ERC-1271 magic value for a valid message signature.
     function isValidSignature(bytes32 hash, bytes calldata signature) external returns (bytes4) {
         uint256 st = GlauxState.loadState();
-        if (st & G.UPGRADED != 0) {
-            _forwardIfAdmissible(st);
+        if (st & (G.MODE_PQ | G.UPGRADED) != 0) {
+            // An upgraded account always forwards; after MIGRA alone the account must also be anchored.
+            if (st & (G.UPGRADED | G.ANCHORED) != 0) _forwardIfAdmissible(st);
             return bytes4(0xffffffff);
         }
         (bool ok, uint256 result,,) =

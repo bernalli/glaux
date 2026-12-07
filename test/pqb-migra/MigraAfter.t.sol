@@ -82,7 +82,8 @@ contract MigraAfterTest is MigraBench {
     }
 
     /// @dev validateUserOp from EntryPoint answers 1 with no prefund (spec §7.2: MODE_PQ returns 1 before any
-    /// payment); execute4337 from EntryPoint is BadState. SLH: 4.
+    /// payment); execute4337 from EntryPoint selects the module and is NoModule, the MIGRA having installed none
+    /// (spec §6.5). SLH: 4.
     function test_MIGRA_after_4337Refused() public {
         _migrated();
         bytes32[5] memory before = fiveSlots(acct);
@@ -106,7 +107,7 @@ contract MigraAfterTest is MigraBench {
         vm.prank(ENTRYPOINT);
         (ok, ret) = acct.call(callData);
         assertFalse(ok, "execute4337 refused");
-        assertEq(ret, badState(), "execute4337: BadState");
+        assertEq(ret, errorOf("NoModule"), "execute4337: NoModule");
         _modePqKept(before, "after the 4337 entries");
     }
 

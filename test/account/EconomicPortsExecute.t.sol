@@ -37,13 +37,14 @@ contract EconomicPortsExecuteTest is EconomicPortsKit {
         // One byte after Calls, on top.
         bytes memory extra = bytes.concat(wrongBoth, hex"00");
         _refusedLot(ENTRYPOINT, b.acct, extra, errBadEncoding());
-        // State, on top: LOCK, MODE_PQ, both.
+        // State, on top: LOCK, MODE_PQ, both. MODE_PQ alone selects the module, and none is installed (spec §6.5).
         uint256 st0 = stateOf(b.acct);
         uint256[3] memory flags = [LOCK, MODE_PQ, LOCK | MODE_PQ];
         for (uint256 i = 0; i < flags.length; i++) {
             vm.store(b.acct, bytes32(STATE_SLOT), bytes32(st0 | flags[i]));
-            _refusedLot(ENTRYPOINT, b.acct, extra, errBadState());
-            _refusedLot(ENTRYPOINT, b.acct, GlauxEncoder.opExec4337(b.c, 0, lot), errBadState());
+            bytes memory closed = flags[i] == MODE_PQ ? errNoModule() : errBadState();
+            _refusedLot(ENTRYPOINT, b.acct, extra, closed);
+            _refusedLot(ENTRYPOINT, b.acct, GlauxEncoder.opExec4337(b.c, 0, lot), closed);
         }
         vm.store(b.acct, bytes32(STATE_SLOT), bytes32(st0));
         // Caller, on top of the encoding and configuration defects, and alone.

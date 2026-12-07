@@ -67,8 +67,9 @@ contract GlauxExecute4337Test is GlauxTestBase {
 
     // ============================================================================================= step 2: state
 
-    /// @notice Step 2 rejects a zero state even if expectedConfig matches the CREATE2 salt. LOCK and MODE_PQ
-    /// also give BadState. Upgraded dispatch gives NoModule if no module is installed (spec §8.1).
+    /// @notice Step 2 rejects a zero state even if expectedConfig matches the CREATE2 salt. LOCK also gives
+    /// BadState. MODE_PQ selects the module and gives NoModule if no module is installed (spec §6.5), as upgraded
+    /// dispatch does (spec §8.1).
     function test_EXEC_2_notAnchoredOrFlagged_badState() public {
         (address fresh, bytes32 salt) = freshClone();
         vm.deal(fresh, FUNDS);
@@ -78,7 +79,7 @@ contract GlauxExecute4337Test is GlauxTestBase {
         for (uint256 i = 0; i < flags.length; i++) {
             (address acct, bytes32 c, uint16 un) = _anchored();
             orState(acct, flags[i]);
-            bytes memory expected = flags[i] == UPGRADED ? errNoModule() : errBadState();
+            bytes memory expected = flags[i] == LOCK ? errBadState() : errNoModule();
             _rejected(ENTRYPOINT, acct, 0, GlauxEncoder.opExec4337(c, un, _pay()), expected);
             _rejected(ENTRYPOINT, acct, 1 wei, GlauxEncoder.opExec4337(c, un, _pay()), expected);
         }
