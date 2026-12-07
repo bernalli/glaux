@@ -264,9 +264,15 @@ class Tree:
         )
         self.put(
             "test/size/GlauxChecksHash.t.sol",
-            'import {Test} from "forge-std/Test.sol";\nimport {CHECKS_HASH} from "../../src/GlauxCold.sol";\n',
+            'import {Test} from "forge-std/Test.sol";\n'
+            'import {CHECKS_HASH} from "../../src/GlauxCold.sol";\n'
+            'import {BadState, P256_SOFT_HASH} from "../../src/lib/GlauxConstants.sol";\n',
         )
-        self.put("test/size/GlauxColdHash.t.sol", 'import {COLD_HASH} from "../../src/GlauxAccount.sol";\n')
+        self.put(
+            "test/size/GlauxColdHash.t.sol",
+            'import {COLD_HASH} from "../../src/GlauxAccount.sol";\n'
+            'import {BadState, P256_SOFT_HASH} from "../../src/lib/GlauxConstants.sol";\n',
+        )
         self.put("checks_hash_config.json", self.config)
 
 
@@ -501,11 +507,15 @@ class PinTests(GateTestCase):
 
     def test_pin_definition_forms(self):
         literal = hex0x(self.tree.pins["CHECKS_HASH"])
+        cold = hex0x(self.tree.pins["COLD_HASH"])
         cases = {
             'bytes32 constant CHECKS_HASH = keccak256("x");\n': "literal drift for CHECKS_HASH",
             f"bytes32 immutable CHECKS_HASH = {literal};\n": "literal drift for CHECKS_HASH",
             f"bytes32 internal constant CHECKS_HASH = {literal};\n": None,
             f"bytes32 constant CHECKS_HASH = 0x{'00' * 32};\n": "zero placeholder for CHECKS_HASH",
+            f"function CHECKS_HASH() internal pure returns (bytes32) {{ return {literal}; }}\n": "literal drift",
+            "contract C { bytes32 CHECKS_HASH; }\n": "literal drift for CHECKS_HASH",
+            f"bytes32 constant CHECKS_HASH = {literal};\n// note\rbytes32 constant COLD_HASH = {cold};\n": "differ",
         }
         for text, pattern in cases.items():
             with self.subTest(text=text):
@@ -544,16 +554,20 @@ class PinTests(GateTestCase):
                 self.assertFails(f"{owner}: {pin} in runtime code")
 
     def test_import_drift(self):
-        cases = {
-            "test/size/GlauxColdHash.t.sol": ("import {COLD_HASH}", "// import {COLD_HASH}"),
-            "test/size/GlauxChecksHash.t.sol": ("{CHECKS_HASH}", "{CHECKS_HASH as PINNED}"),
-            "src/GlauxAccount.sol": ('"./GlauxCold.sol"', '"./lib/GlauxCold.sol"'),
-        }
-        for path, (old, new) in cases.items():
-            with self.subTest(path=path):
+        cases = [
+            ("test/size/GlauxColdHash.t.sol", "import {COLD_HASH}", "// import {COLD_HASH}"),
+            ("test/size/GlauxChecksHash.t.sol", "{CHECKS_HASH}", "{CHECKS_HASH as PINNED}"),
+            ("test/size/GlauxChecksHash.t.sol", "P256_SOFT_HASH", "P256_SOFT_HASH as SOFT_PIN"),
+            ("src/GlauxAccount.sol", '"./GlauxCold.sol"', '"./lib/GlauxCold.sol"'),
+        ]
+        for path, old, new in cases:
+            with self.subTest(path=path, old=old):
                 self.tree.write()
                 self.edit_text(path, old, new)
                 self.assertFails(f"{path}: import drift")
+        self.tree.write()
+        self.tree.put("src/lib/Alias.sol", 'import {BadState as P256_SOFT_HASH} from "./GlauxConstants.sol";\n')
+        self.assertFails("src/lib/Alias.sol: import drift for P256_SOFT_HASH")
 
     def test_fixture_literals(self):
         literal = hex0x(self.tree.pins["CHECKS_HASH"])
@@ -565,6 +579,9 @@ class PinTests(GateTestCase):
         self.assertFails("test/Copy.t.sol: literal drift for CHECKS_HASH")
         self.tree.put("test/Copy.t.sol", "contract Copy {}\n")
         self.assertFails(r"test/Copy.t.sol: pin definitions \[\] differ")
+        for bad in ("test/./Copy.t.sol", "test//Copy.t.sol", "test/size/GlauxChecksHash.t.sol"):
+            self.tree.config["fixture_literals"] = {bad: ["CHECKS_HASH"]}
+            self.assertFails("(invalid path|invalid fixture_literals)")
 
 
 class ArtifactTests(GateTestCase):
@@ -603,6 +620,13 @@ class ArtifactTests(GateTestCase):
             lambda doc: doc["bytecode"].update(linkReferences={"src/lib/L.sol": {"L": []}}),
         )
         self.assertFails("unresolved links in bytecode")
+
+    def test_unexpected_compilation_target_source(self):
+        self.edit_json(
+            "out/P256Verifier.sol/P256Verifier.json",
+            lambda doc: doc["metadata"]["settings"].update(compilationTarget={"src/P256Verifier.sol": "P256Verifier"}),
+        )
+        self.assertFails("compilation target source")
 
 
 class BindingTests(GateTestCase):

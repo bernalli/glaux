@@ -54,6 +54,12 @@ from typing import Any
 ROLES = ("F", "V", "C", "R")
 CONTRACTS = ("P256Verifier", "GlauxChecks", "GlauxCold", "GlauxAccount")
 CORE = ("GlauxChecks", "GlauxCold", "GlauxAccount")
+SOURCES = {
+    "P256Verifier": "lib/p256-verifier/src/P256Verifier.sol",
+    "GlauxChecks": "src/GlauxChecks.sol",
+    "GlauxCold": "src/GlauxCold.sol",
+    "GlauxAccount": "src/GlauxAccount.sol",
+}
 MATERIALIZED = {"GlauxChecks": ("F", "V"), "GlauxCold": ("F", "C", "R")}
 DEFAULT_IMMUTABLES = {
     "GlauxChecks": {"P256_SOFT": "F", "SLH_VERIFIER": "V"},
@@ -68,8 +74,14 @@ PINS = {
 # Source: {pin: import path}. Each pin is imported exactly once, by name and without alias.
 IMPORTS = {
     "src/GlauxAccount.sol": {"CHECKS_HASH": "./GlauxCold.sol"},
-    "test/size/GlauxChecksHash.t.sol": {"CHECKS_HASH": "../../src/GlauxCold.sol"},
-    "test/size/GlauxColdHash.t.sol": {"COLD_HASH": "../../src/GlauxAccount.sol"},
+    "test/size/GlauxChecksHash.t.sol": {
+        "CHECKS_HASH": "../../src/GlauxCold.sol",
+        "P256_SOFT_HASH": "../../src/lib/GlauxConstants.sol",
+    },
+    "test/size/GlauxColdHash.t.sol": {
+        "COLD_HASH": "../../src/GlauxAccount.sol",
+        "P256_SOFT_HASH": "../../src/lib/GlauxConstants.sol",
+    },
 }
 MODES = {False: ("pre-canonical", "pre_canonical"), True: ("canonical", "canonical")}
 CONFIG_VERSION = 1
@@ -84,8 +96,9 @@ IDENTIFIER = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*")
 REF_ID = re.compile(r"[0-9]+")
 DECLARATION_MODIFIERS = frozenset({"constant", "immutable", "internal", "private", "public"})
 VISIBILITIES = frozenset({"internal", "private", "public"})
+EXPRESSION_KEYWORDS = frozenset({"return", "if", "switch"})
 TOKEN = re.compile(
-    r"""//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|"""
+    r"""//[^\r\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|"""
     r"0[xX][\w$]+|[A-Za-z_$][\w$]*|[=!<>]=|\S",
     re.S,
 )
@@ -159,10 +172,10 @@ def hex_bytes(value: Any, where: str, size: int | None = None) -> bytes:
 
 
 def relative_path(value: Any, where: str) -> str:
-    """Accept a relative POSIX path that stays inside the root."""
+    """Accept a canonical relative POSIX path that stays inside the root."""
     require(isinstance(value, str) and value, f"{where}: expected a path")
-    path = PurePosixPath(value)
-    require(not path.is_absolute() and ".." not in path.parts and "\\" not in value, f"{where}: invalid path")
+    parts = value.split("/")
+    require("\\" not in value and all(part not in ("", ".", "..") for part in parts), f"{where}: invalid path")
     return value
 
 
@@ -231,18 +244,18 @@ def parse_config(doc: Any, label: str) -> Config:
     require(isinstance(raw_fixtures, dict), f"{label}: fixture_literals must be an object")
     fixtures = {}
     for path, names in raw_fixtures.items():
-        parts = PurePosixPath(path).parts
+        clean = relative_path(path, f"{label}: fixture_literals")
         require(
-            parts[:1] == ("test",)
-            and ".." not in parts
-            and path.endswith(".sol")
+            clean.startswith("test/")
+            and clean.endswith(".sol")
             and isinstance(names, list)
             and names
             and all(isinstance(pin, str) and pin in PINS for pin in names)
-            and len(set(names)) == len(names),
+            and len(set(names)) == len(names)
+            and not (set(names) & set(IMPORTS.get(clean, ()))),
             f"{label}: invalid fixture_literals entry {path}",
         )
-        fixtures[relative_path(path, f"{label}: fixture_literals")] = tuple(names)
+        fixtures[clean] = tuple(names)
     return Config(lock, out, addresses, {k: dict(v) for k, v in immutables.items()}, fixtures)
 
 
@@ -296,6 +309,7 @@ class Build:
         require(isinstance(target, dict) and len(target) == 1, f"{label}: invalid compilationTarget")
         ((source, target_name),) = target.items()
         require(target_name == name, f"{label}: compilation target is {target_name!r}, not {name!r}")
+        require(source == SOURCES[name], f"{label}: compilation target source is {source!r}, not {SOURCES[name]!r}")
         creation = _code(doc, "bytecode", label)
         template = _code(doc, "deployedBytecode", label)
         raw_refs = doc["deployedBytecode"].get("immutableReferences", {})
@@ -575,14 +589,17 @@ def definitions(tokens: list[str], path: str) -> list[tuple[str, str]]:
     """Return (pin, literal) for every declaration of a pin; any other declaration form is drift."""
     found = []
     for index, token in enumerate(tokens):
-        if token not in PINS:
+        if token not in PINS or tokens[max(0, index - 1) : index] == ["."]:
             continue
         cursor = index - 1
         modifiers = []
         while cursor >= 0 and tokens[cursor] in DECLARATION_MODIFIERS:
             modifiers.append(tokens[cursor])
             cursor -= 1
-        if not modifiers and tokens[index + 1 : index + 2] != ["="]:
+        prev = tokens[cursor] if cursor >= 0 else ""
+        assigned = tokens[index + 1 : index + 2] == ["="] or tokens[index + 1 : index + 3] == [":", "="]
+        typed = prev == "]" or (IDENTIFIER.fullmatch(prev) is not None and prev not in EXPRESSION_KEYWORDS)
+        if not (modifiers or assigned or typed):
             continue
         literal = tokens[index + 2] if index + 2 < len(tokens) else ""
         require(
@@ -613,9 +630,14 @@ def check_sources(root: Path, fixtures: dict[str, tuple[str, ...]], pins: dict[s
         require(file.is_file(), f"{path}: missing source")
         tokens = tokenize(file.read_text(encoding="utf-8"))
         imported = named_imports(tokens)
-        for pin, target in sorted(IMPORTS.get(path, {}).items()):
-            matches = [entry for entry in imported if entry[0] == pin]
+        want_imports = IMPORTS.get(path, {})
+        pin_imports = [entry for entry in imported if entry[0] in PINS or entry[1] in PINS]
+        for pin, target in sorted(want_imports.items()):
+            matches = [entry for entry in pin_imports if entry[0] == pin or entry[1] == pin]
             require(matches == [(pin, None, target)], f"{path}: import drift for {pin}")
+        unexpected = [entry for entry in pin_imports if entry[0] not in want_imports or entry[1] is not None]
+        if unexpected:
+            raise CheckError(f"{path}: import drift for {unexpected[0][1] or unexpected[0][0]}")
         found = []
         for pin, literal in definitions(tokens, path):
             value = bytes.fromhex(literal[2:])
