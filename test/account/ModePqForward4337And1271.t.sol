@@ -93,6 +93,62 @@ contract ModePqForward4337And1271Test is UpgradedKit {
         assertPhoto(acct, before, "module reverts");
     }
 
+    // ================================================================================== value on the 4337 ports
+
+    /// @notice A positive value on validateUserOp and on the execution selector (spec §5.10, §7.2): the module
+    /// runs once with the original bytes, caller and value, its answer comes back and the account keeps the value.
+    function test_PQFWD_validateAndExecute4337_withValue_moduleSeesValue_valueCredited() public {
+        uint256 value = 7 wei;
+        for (uint8 port = PORT_VALIDATE; port <= PORT_EXEC4337; port++) {
+            (address acct, address module) = _migrated(conformantPlan(OUT));
+            PortCall memory pc = portCall(acct, port);
+            Photo memory before = photo(acct);
+
+            vm.recordLogs();
+            expectPropagated(acct, module, pc, value, false, OUT, portName(port));
+            Vm.Log[] memory logs = vm.getRecordedLogs();
+            assertEq(
+                reachedLogs(logs, acct, keccak256(pc.data), ENTRYPOINT, value),
+                1,
+                string.concat(portName(port), ": the module did not see the value")
+            );
+            assertEq(acct.balance, before.balance + value, string.concat(portName(port), ": value not credited"));
+        }
+    }
+
+    /// @notice A positive value without an admissible module: validateUserOp answers 1, keeps the value and pays
+    /// no prefund; the execution selector reverts with NoModule() and the value goes back. No module runs.
+    function test_PQFWD_inadmissibleModule_withValue_validateKeepsValue_executeNoModule() public {
+        uint256 value = 7 wei;
+        address acct = migratedAccount();
+        address good = deployModule(conformantPlan(OUT));
+        for (uint256 kind = 0; kind < 4; kind++) {
+            string memory name = _installInadmissible(acct, good, kind);
+
+            PortCall memory pc = validateCall(acct, PREFUND);
+            Photo memory before = photo(acct);
+            startDiff();
+            (bool ok, bytes memory ret) = send(acct, pc, value);
+            Vm.AccountAccess[] memory a = stopDiff();
+            assertTrue(ok, string.concat(name, ": validateUserOp with value reverted"));
+            assertEq(ret, abi.encode(uint256(1)), string.concat(name, ": validateUserOp with value"));
+            assertEq(delegateCalls(a), 1, string.concat(name, ": a DELEGATECALL beyond the clone's"));
+            before.balance += value;
+            before.entryPointBalance -= value;
+            assertPhoto(acct, before, string.concat(name, ": validateUserOp with value"));
+
+            pc = portCall(acct, PORT_EXEC4337);
+            before = photo(acct);
+            startDiff();
+            (ok, ret) = send(acct, pc, value);
+            a = stopDiff();
+            assertFalse(ok, string.concat(name, ": execute4337 with value succeeded"));
+            assertEq(ret, errNoModule(), string.concat(name, ": execute4337 with value"));
+            assertEq(delegateCalls(a), 1, string.concat(name, ": a DELEGATECALL beyond the clone's"));
+            assertPhoto(acct, before, string.concat(name, ": execute4337 with value"));
+        }
+    }
+
     // ================================================================================== through the EntryPoint
 
     /// @notice A user operation through the real EntryPoint: validation and execution both reach the module.
