@@ -382,7 +382,8 @@ contract ModuleEip7702GuardTest is UpgradedKit {
         uint256[5] memory expected = [uint256(0x600100), 0, 0x5b0000, 0, 0xef0100];
         for (uint256 i = 0; i < words.length; i++) {
             for (uint256 j = 0; j < targets.length; j++) {
-                assertEq(probe.prefixOf(targets[j], words[i]), expected[j], string.concat("target ", vm.toString(j)));
+                string memory tag = string.concat("word ", vm.toString(i), ", target ", vm.toString(j));
+                assertEq(probe.prefixOf(targets[j], words[i]), expected[j], tag);
             }
         }
         assertEq(probe.prefixOf(targets[4], bytes32(0)), 0xef0100, "designator, clean word");
