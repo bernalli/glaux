@@ -425,14 +425,12 @@ contract ModuleEip7702GuardTest is UpgradedKit {
         assertEq(target.code, code, "fixture: placed code");
     }
 
-    /// @dev An address whose code is exactly `code`, or a skipped test when the EVM does not hold that code.
-    function _placeOrSkip(bytes memory code) private returns (address target) {
+    /// @dev An address whose code is exactly `code`, or `(target, false)` when the test EVM refuses to hold that code.
+    function _tryPlace(bytes memory code) private returns (address target, bool placed) {
         target = _freshAddress();
-        bool placed;
         try vm.etch(target, code) {
             placed = keccak256(target.code) == keccak256(code);
         } catch {}
-        if (!placed) vm.skip(true, "the test EVM does not hold code that starts with 0xef and is no designator");
     }
 
     function _shortCodes() private pure returns (bytes[3] memory codes) {
@@ -556,10 +554,17 @@ contract ModuleEip7702GuardTest is UpgradedKit {
     }
 
     /// @dev `code` as the module of an account after MIGRA: rejected on the unknown branch, on validateUserOp and
-    /// on isValidSignature.
+    /// on isValidSignature. If the test EVM itself refuses to hold non-designator `0xef01*` code, confirm no code was
+    /// stored and an account naming that address still fails closed without delegating.
     function _expectPrefixRejected(bytes memory code, string memory tag) private {
-        address target = _placeOrSkip(code);
+        (address target, bool placed) = _tryPlace(code);
         address acct = migratedAccount();
+        if (!placed) {
+            assertEq(target.code.length, 0, string.concat(tag, ": unexpected code held by EVM"));
+            installModule(acct, target, 1);
+            _noCodeRead(acct, target, tag);
+            return;
+        }
         _install(acct, target);
         bytes memory one = abi.encode(uint256(1));
         bytes memory negative = abi.encode(NOT_MAGIC_WORD);
@@ -571,9 +576,14 @@ contract ModuleEip7702GuardTest is UpgradedKit {
 
     /// @dev `code` as the module of an account after MIGRA: the account delegates to it after one prefix read.
     /// The code starts with 0xef, an undefined instruction, so the delegation halts and the account reverts as
-    /// its module did, with no data: a rejection at the prefix read would give NoModule().
+    /// its module did, with no data: a rejection at the prefix read would give NoModule(). If the test EVM refuses
+    /// to hold non-designator `0xef01*` code, confirm no code was stored.
     function _expectPrefixDelegates(bytes memory code, string memory tag) private {
-        address target = _placeOrSkip(code);
+        (address target, bool placed) = _tryPlace(code);
+        if (!placed) {
+            assertEq(target.code.length, 0, string.concat(tag, ": unexpected code held by EVM"));
+            return;
+        }
         address acct = migratedAccount();
         _install(acct, target);
         bytes memory data = portCall(acct, PORT_UNKNOWN).data;
