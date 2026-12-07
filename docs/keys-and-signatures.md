@@ -2,7 +2,7 @@
 
 A glaux account is controlled by three or four equal classical keys in any mix of four specified key types, with a fixed threshold of two distinct keys, no roles, no waiting periods, and no seed phrase ([Specification §1.2](spec/spec-part-01.md#12-requirements), [Specification §5.2](spec/spec-part-02.md#52-key-types)). Alongside the classical key slots, an account can commit up to four post-quantum SLH-DSA-SHA2-128s fingerprints into its address at creation ([Specification §5.3](spec/spec-part-02.md#53-configuration-commitment), [Specification §6.1](spec/spec-part-02.md#61-reserve-at-creation)).
 
-> **Status.** glaux is an unaudited reference implementation running in the local test bench only at release `v0.1.2` (identical `src/` bytecode to `v0.1.0`; `COLD_HASH`/`CHECKS_HASH` bind test-world addresses; no canonical deployments or published salts yet). Do not use it to hold real funds. Broad compatibility with specific hardware devices and wallets has not been verified yet; see [Milestones](milestones.md).
+> **Status.** glaux is an unaudited reference implementation running in the local test bench only at release `v0.2.0` (`COLD_HASH`/`CHECKS_HASH` bind test-world addresses; no canonical deployments or published salts yet). Do not use it to hold real funds. Broad compatibility with specific hardware devices and wallets has not been verified yet; see [Milestones](milestones.md).
 
 ## Key types and device classes
 
@@ -35,6 +35,31 @@ One key cannot fill two slots or vote twice, even under sibling key types on the
 - On `REPLACE` or `ADD`, the account hashes the candidate key under both its declared `kind` and its sibling `kind` (`1 ↔ 2`, `3 ↔ 4`) and checks both against every other slot, reverting with `Duplicate` on a match ([Specification §7.4](spec/spec-part-03.md#74-key-replacement-and-deferred-delivery)).
 - During authentication, if the two revealed voters carry the same key material, the account reverts with `BadAuth` before calling any signature verifier ([Specification §5.2](spec/spec-part-02.md#52-key-types)).
 
+### Slot hashes as discovery topics (`Discover`)
+
+The account also publishes each classical slot hash it installs as an indexed log topic, so a holder of one classical key can find the account without knowing its address ([Specification §7.9](spec/spec-part-03.md#79-recovery), [§7.10](spec/spec-part-03.md#710-errors-and-events)):
+
+```solidity
+event Discover(bytes32 indexed slotHash); // LOG2(0, 0, DISCOVER_TOPIC, slotHash); zero data bytes
+// DISCOVER_TOPIC = keccak256("Discover(bytes32)")
+```
+
+| Path | `Discover` logs | Position | Added gas (before stack operations) |
+|---|---|---|---:|
+| Creation (`initialize`, directly, through `GlauxEntry`, or in the ERC-4337 creation self-call) | exactly `n`, one per slot in ascending order | immediately after `Configured` | `+3,375` at `n = 3`, `+4,500` at `n = 4` |
+| `REPLACE` or `ADD` block | exactly `1`, for the incoming key (`subject`) | immediately after that block's `KeyChanged` | `+1,125` |
+| `REMOVE`, `INIT_RESERVE`, `publishConfig`, classical spends, ERC-4337, ERC-1271, and every post-quantum path | `0` | — | `0` |
+
+Figures come from [Specification §4.6](spec/spec-part-01.md#46-derived-design-deltas) (`1,125` gas per zero-data `LOG2`). `Discover` authorizes nothing, enters no digest or commitment, and is never read on chain. Post-quantum fingerprints are never indexed.
+
+A client computes `slotHash(kind, key)` for every kind the key may occupy (both sibling kinds `1 ↔ 2` or `3 ↔ 4`) and queries `eth_getLogs` with `topics = [DISCOVER_TOPIC, slotHash]` and no address filter, which avoids a full-chain `Configured` `topic0` scan. Any contract can emit the same log, and a post-MIGRA module running by `DELEGATECALL` in a genuine clone's frame can emit it from the account address. Each emitter is therefore an untrusted candidate until, at one fixed block `B`, all three checks pass ([Specification §7.9](spec/spec-part-03.md#79-recovery)):
+
+1. `eth_getCode(acct, B)` equals the exact 52-byte glaux clone runtime of the canonical `GlauxAccount` address `I`.
+2. The state word (`STATE_SLOT`) at `B` has `ANCHORED` set and `MODE_PQ` clear. Classical slots authorize nothing under `MODE_PQ`, and rejecting `MODE_PQ` excludes accounts where module code could have forged `Discover` or `Configured` logs or rewritten `commitmentHigh`.
+3. The configuration rebuilt from the candidate's own `Configured`, `KeyChanged`, and `PqChanged` events up to `B` matches the state word and `pqRoot()` at `B`, and the queried `slotHash` occupies an active slot in `h[0..n-1]`. A `Discover` log of a replaced or removed key stays in history and fails this check.
+
+See [client guidance](client-guidance.md#rebuilding-configuration-and-post-quantum-state-from-the-chain) for the full procedure.
+
 ### Post-quantum reserve keys
 
 Independently of the classical key slots, an account can commit up to four fingerprints in its post-quantum reserve ([Specification §5.3](spec/spec-part-02.md#53-configuration-commitment), [Specification §6.1](spec/spec-part-02.md#61-reserve-at-creation)). Each fingerprint is `keyId = keccak256(pk)`, where `pk` is a 32-byte SLH-DSA-SHA2-128s public key (FIPS 205 final).
@@ -60,11 +85,13 @@ All compact wire integers are big-endian with no ABI padding ([Specification §5
 
 - **Curve and scalar checks.** The 64-byte key `x ‖ y` must be a finite point on NIST P-256 with coordinates in the base field, and scalars must satisfy `1 ≤ r, s < n`, where `n` is the curve order ([Specification §5.2](spec/spec-part-02.md#52-key-types)). Malformed points or scalars fail with `BadAuth`, and both verification backends must return the same verdict on invalid inputs.
 - **Malleability.** Both `s` and `n − s` are accepted on purpose ([Specification §5.2](spec/spec-part-02.md#52-key-types)). No signature byte is used as an identifier; replay protection relies on counters, roots, and domain-separated digests rather than signature uniqueness. Clients do not need to normalise P-256 `s` values.
-- **Precompile probe and fallback.** The account first calls the network's P-256 precompile at address `0x100` (EIP-7951 on Ethereum[^eip-7951], RIP-7212 on rollups) ([Specification §5.2](spec/spec-part-02.md#52-key-types)). A result counts as valid **only** if `0x100` returns exactly 32 bytes equal to `1`; malformed outputs are never accepted. If the call to `0x100` fails, the account tests `0x100` with a known valid vector; only if that check also fails does it fall back to the deterministically deployed software P-256 verifier (vendored from an MIT-licensed open-source verifier) ([Specification §5.1](spec/spec-part-02.md#51-components-and-addresses), [Specification §5.2](spec/spec-part-02.md#52-key-types)).
+- **Precompile first.** The account first calls the network's P-256 precompile at address `0x100` (EIP-7951 on Ethereum[^eip-7951], RIP-7212 on rollups) ([Specification §5.2](spec/spec-part-02.md#52-key-types)). A result counts as valid **only** if the call succeeds and returns exactly 32 bytes equal to `1`; a failed call, empty return, other length, or other word is a rejection. If `0x100` accepts the signature, the verdict is final after one call.
+- **Two-vector presence probe.** If `0x100` rejects the signature, the account checks whether `0x100` is a working verifier before treating that rejection as final ([Specification §5.2](spec/spec-part-02.md#52-key-types)). It first sends a fixed known valid test vector `(PV_H, PV_R, PV_S, PV_X, PV_Y)`. Only if `0x100` accepts it does the account send a negative probe: the same vector with the lowest digest bit flipped (`PV_H ^ 1`), which no conforming P-256 backend accepts. `0x100` counts as present only when it accepts the valid vector and rejects the flipped one; its rejection of the signature is then final. In every other case (valid vector rejected, or both vectors accepted), `0x100` decides nothing and the software verifier decides the original signature.
+- **Pinned software verifier.** The software P-256 verifier (vendored from an MIT-licensed open-source verifier) is deployed deterministically, and its runtime code hash is pinned by the constant `P256_SOFT_HASH`. The `GlauxAccount`, `GlauxCold`, and `GlauxChecks` constructors each revert with `BadState()` unless the supplied software verifier carries exactly that code hash, so a deployment cannot bind a substitute fallback verifier ([Specification §5.1](spec/spec-part-02.md#51-components-and-addresses), [Specification §5.2](spec/spec-part-02.md#52-key-types)).
 
 **Limits.**
 
-- **Precompile trust.** The account trusts each network's P-256 precompile: a network whose precompile at `0x100` wrongly returns `1` would accept any P-256 signature ([Specification §10.1](spec/spec-part-04.md#101-assets-and-adversaries)).
+- **Precompile trust.** The account trusts each network's P-256 precompile: a network whose precompile at `0x100` wrongly returns `1` would accept any P-256 signature ([Specification §10.1](spec/spec-part-04.md#101-assets-and-adversaries)). The two-vector probe decides only whether a rejection by `0x100` is final, so a broken or spoofed `0x100` that rejects everything, or accepts both probe vectors, cannot block a valid signature that the software verifier accepts. An acceptance by `0x100` at the first call is never re-checked, so the probe does not protect against a `0x100` that accepts invalid signatures ([Specification §5.2](spec/spec-part-02.md#52-key-types)).
 - **ERC-4337 bundler support.** Run-time bundler acceptance of a call to `0x100` during ERC-4337 validation is not established. In source reading of five open-source bundlers, four refused a call to `0x100` during validation under default settings and one accepted it. The native path is unaffected. Bundler acceptance per network is a public roadmap item ([Milestones](milestones.md)).
 - **Networks without the precompile.** Software P-256 verification costs substantially more than precompile verification; qualifying the software path per network is a public roadmap item ([Milestones](milestones.md)).
 
@@ -86,13 +113,15 @@ adLen(1) ‖ authenticatorData(adLen) ‖ cfLen(2) ‖ clientDataFields(cfLen) �
 The signed message is `authenticatorData ‖ sha256(clientDataJSON)` (verified under P-256 over its SHA-256 hash) ([Specification §5.2](spec/spec-part-02.md#52-key-types)). Because the prefix is built directly from `d`, whole classes of on-chain JSON challenge-parsing bugs do not apply. If an authenticator emits `clientDataJSON` in a different field order, verification fails closed (the signature is rejected) ([Specification §3](spec/spec-part-01.md#3-assumptions)).
 - **Mandatory flags and ignored fields.** Both User Presence (`UP`) and User Verification (`UV`) must be set in `authenticatorData` (`flags & 0x05 == 0x05`) ([Specification §5.2](spec/spec-part-02.md#52-key-types)). A signature missing either flag fails even if cryptographically valid. The account does not read `rpIdHash` or `signCount` ([Specification §5.2](spec/spec-part-02.md#52-key-types)).
 
-### secp256k1 raw (`SECP256K1_RAW`) and EIP-712 envelope (`SECP256K1_EIP712`)
+### secp256k1 raw (`SECP256K1_RAW`) and readable EIP-712 (`SECP256K1_EIP712`)
 
 Both secp256k1 key types use a 20-byte non-zero Ethereum address as key material and a 64-byte EIP-2098 compact signature `r ‖ vs` ([Specification §5.2](spec/spec-part-02.md#52-key-types), [Specification §5.6](spec/spec-part-02.md#56-compact-calldata-format)).
 
 - **Key and scalar checks.** A zero address at creation or on `REPLACE`/`ADD` is rejected with `BadConfig` before any signature check ([Specification §5.2](spec/spec-part-02.md#52-key-types), [Specification §5.8](spec/spec-part-02.md#58-atomic-creation-with-full-proofs), [Specification §7.4](spec/spec-part-03.md#74-key-replacement-and-deferred-delivery)). Signatures require `1 ≤ r < n` and `s` non-zero in the lower half of the secp256k1 order (`low-s`), after unpacking the parity bit from `vs` ([Specification §5.2](spec/spec-part-02.md#52-key-types)). If `ecrecover` returns `address(0)`, verification fails with `BadAuth`.
 - **`SECP256K1_RAW` (`kind = 3`).** Calls `ecrecover` directly on the 32-byte digest `d` and checks equality with the slot's 20-byte address ([Specification §5.2](spec/spec-part-02.md#52-key-types)).
-- **`SECP256K1_EIP712` (`kind = 4`).** Common software and hardware wallets do not sign raw 32-byte digests; the EIP-712 envelope wraps `d` as typed data so they can sign glaux operations directly ([Specification §5.2](spec/spec-part-02.md#52-key-types)). glaux implements EIP-712 with the domain:
+- **`SECP256K1_EIP712` (`kind = 4`).** Common software and hardware wallets do not sign raw 32-byte digests. A `kind = 4` slot therefore signs a standard EIP-712 typed-data request whose struct carries the operation's own parameters as named fields, so a hardware wallet or browser signer displays structured, human-readable fields instead of an opaque 32-byte digest ([Specification §5.2](spec/spec-part-02.md#52-key-types), [Specification §5.7](spec/spec-part-02.md#57-signature-domains)). `kind = 4` never verifies the digest `d` used by kinds 1–3; it verifies the EIP-712 digest of its role's flat struct, which carries the same operation fields as `d`.
+
+The EIP-712 domain is chain-agnostic and identical on every network:
 
 ```text
 EIP712Domain(string name,string version,address verifyingContract)
@@ -101,15 +130,31 @@ EIP712Domain(string name,string version,address verifyingContract)
   verifyingContract = <account address>
 ```
 
-The wrapped digest verified with `ecrecover` is:
+The digest verified with `ecrecover` is:
 
 ```text
-keccak256(0x19 ‖ 0x01 ‖ domainSeparator ‖ keccak256(abi.encode(AUTHORIZE_TYPEHASH, d)))
+keccak256(0x19 ‖ 0x01 ‖ domainSeparator ‖ structHash)
 ```
 
-where `AUTHORIZE_TYPEHASH = keccak256("GlauxAuthorize(bytes32 digest)")` ([Specification §5.2](spec/spec-part-02.md#52-key-types), [Specification §5.7](spec/spec-part-02.md#57-signature-domains)).
+where `structHash` is the hash of one of the following flat structs, signed directly with no further wrapping ([Specification §5.7](spec/spec-part-02.md#57-signature-domains)):
 
-**Why `chainId` is omitted from the EIP-712 domain.** Omitting `chainId` from the outer EIP-712 domain lets a wallet sign a chain-agnostic key change or creation proof once and deliver it on every EVM network ([Specification §5.2](spec/spec-part-02.md#52-key-types)). Operations that must stay bound to one network (`SPEND`, `USEROP`, `MESSAGE`) bind `chainId` inside their own inner digest `d` ([Specification §5.7](spec/spec-part-02.md#57-signature-domains)). Readable EIP-712 presentation on hardware wallets is listed as a candidate item on the roadmap ([Milestones](milestones.md)).
+| Role | Struct signed by a `kind = 4` slot |
+|---|---|
+| Creation proof for slot `index` | `GlauxBirth(bytes32 config,uint8 index,bytes32 subject)` |
+| Incoming key on `REPLACE` or `ADD` | `GlauxConfig(uint16 updateNonce,uint8 op,uint8 index,bytes32 subject,bytes32 newSalt)` |
+| Voter on `REPLACE`, `ADD`, or `REMOVE` | `GlauxConfigVote(uint16 updateNonce,uint8 op,uint8 index,bytes32 subject,bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)` |
+| Voter on `INIT_RESERVE` | `GlauxReserveConfigVote(uint16 updateNonce,bytes32 oldPqRoot,uint32 newPqEpoch,bytes32[4] newKeyIds,bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)` |
+| Voter on a native spend | `GlauxSpendVote(uint256 chainId,uint64 nonce,uint40 validUntil,bytes32 callsHash,uint8 voterIndex,bytes32 voterSlotHash)` |
+| Voter on an ERC-4337 user operation | `GlauxUserOpVote(bytes32 userOpHash,uint40 validUntil,uint8 voterIndex,bytes32 voterSlotHash)` |
+| Voter on an ERC-1271 message | `GlauxMessageVote(uint256 chainId,bytes32 hash,uint40 validUntil,uint8 voterIndex,bytes32 voterSlotHash)` |
+
+In every voter struct, `voterIndex` is the voter's absolute slot index and `voterSlotHash` is its pre-state slot hash, exactly as in the per-slot vote binding below. The `bytes32[4] newKeyIds` array is encoded under the EIP-712 rule for fixed-size arrays, as `keccak256(abi.encodePacked(newKeyIds[0], newKeyIds[1], newKeyIds[2], newKeyIds[3]))` ([Specification §5.7](spec/spec-part-02.md#57-signature-domains)). Distinct typehashes separate the roles: an incoming-key signature presented as a vote, a vote presented under another family, a vote moved to another slot, or a signature produced for `kind = 3` presented under `kind = 4` fails with `BadAuth`.
+
+The former blind `GlauxAuthorize(bytes32 digest)` wrapper is removed; `kind = 4` signs only the readable structs above. A `kind = 4` signature over `GlauxAuthorize` of any digest, or over a `GlauxVote` struct, fails with `BadAuth` on every path; ERC-4337 validation returns `1` and ERC-1271 returns `0xffffffff` without reverting ([Specification §5.7](spec/spec-part-02.md#57-signature-domains)).
+
+**Why `chainId` is omitted from the EIP-712 domain.** Omitting `chainId` from the EIP-712 domain lets a wallet sign a chain-agnostic key change or creation proof once and deliver it on every EVM network, including networks added later ([Specification §5.2](spec/spec-part-02.md#52-key-types), [Specification §5.7](spec/spec-part-02.md#57-signature-domains)). Operations that must stay bound to one network carry `chainId` explicitly inside their struct (`GlauxSpendVote`, `GlauxMessageVote`) or inside `userOpHash` (`GlauxUserOpVote`). A signature produced under any other domain, including one with a `chainId` field, fails with `BadAuth`.
+
+**Readability limit.** A readable display shows every signed field but does not reveal the preimages of hash-valued fields (`callsHash`, `subject`, `userOpHash`, `hash`, `voterSlotHash`, `newKeyIds`). Readable typed data narrows, but does not close, the dependence on the client to present the operation honestly ([Specification §5.7](spec/spec-part-02.md#57-signature-domains), [Specification §10.5](spec/spec-part-04.md#105-client-and-contract-obligations)). Compatibility with specific wallets has not been verified yet.
 
 ### Post-quantum signatures (SLH-DSA-SHA2-128s)
 
@@ -126,6 +171,7 @@ glaux implements ERC-4337 (through EntryPoint v0.7 at `0x0000000071727De22E5E9d8
 
 - **ERC-1271 (`isValidSignature`).** `signature = validUntil(5) ‖ CurveOpening ‖ CurveSig ‖ CurveSig` ([Specification §5.6](spec/spec-part-02.md#56-compact-calldata-format)). Returns `0x1626ba7e` only when the account is initialized, not in post-quantum mode, within `validUntil`, and both votes verify; returns `0xffffffff` otherwise, never reverting on bad input (except out-of-gas of its own frame or a value-bearing call) ([Specification §7.3](spec/spec-part-03.md#73-message-signatures)). Before creation, verification is designed to work with ERC-6492 verifiers simulating full creation through the entry contract; that path is not yet tested end to end, and accounts with post-quantum fingerprints stay outside ERC-6492 until post-quantum creation is qualified ([Specification §7.3](spec/spec-part-03.md#73-message-signatures)).
 - **ERC-4337 (`validateUserOp`).** `userOp.signature = validUntil(5) ‖ CurveOpening ‖ CurveSig ‖ CurveSig ‖ [BirthSegment]` ([Specification §5.6](spec/spec-part-02.md#56-compact-calldata-format), [Specification §7.2](spec/spec-part-03.md#72-erc-4337-spending)). The optional `BirthSegment` suffix initializes an uninitialized clone during validation for accounts without post-quantum fingerprints; creation with post-quantum fingerprints uses the native path via the entry contract only, because ERC-7562 mempool limits cannot admit it ([Specification §5.8](spec/spec-part-02.md#58-atomic-creation-with-full-proofs), [Specification §7.2](spec/spec-part-03.md#72-erc-4337-spending)). Validation checks `validUntil != 0` without reading `block.timestamp` (delegating expiry enforcement to EntryPoint), returns `1` on bad input without reverting, and execution rechecks the signed `expectedConfig` and `expectedUpdateNonce` before running any call ([Specification §7.2](spec/spec-part-03.md#72-erc-4337-spending)).
+- **After MIGRA (`MODE_PQ`).** The core no longer verifies these classical envelopes. `validateUserOp`, `execute4337WithCallGas`, and `isValidSignature` forward only to an admissible post-quantum module, each under its own state guard, and otherwise return `1`, revert, or return `0xffffffff` respectively ([Specification §5.10](spec/spec-part-02.md#510-dispatch-and-standard-interfaces)). See [Optional post-quantum module](post-quantum.md#optional-post-quantum-module).
 
 ## Signing domains
 
@@ -136,7 +182,7 @@ wrap_A(x) = keccak256(0x19 ‖ 0x00 ‖ account ‖ x)
 d_F       = wrap_A(structHash)
 ```
 
-Binding the account address and a distinct family typehash lets one backup key serve several glaux accounts without a signature for one account being valid on another ([Specification §5.7](spec/spec-part-02.md#57-signature-domains)).
+Binding the account address and a distinct family typehash lets one backup key serve several glaux accounts without a signature for one account being valid on another ([Specification §5.7](spec/spec-part-02.md#57-signature-domains)). Kinds 1–3 and post-quantum keys sign these `0x19 ‖ 0x00` digests; a `kind = 4` slot instead signs the readable EIP-712 struct of its role under the `0x19 ‖ 0x01` framing described above, whose domain binds the same account address.
 
 ### Per-slot vote binding
 
@@ -146,9 +192,9 @@ For every operation authorized by two current classical keys — `SPEND`, `CONFI
 vote_A(d_F, i, h) = wrap_A(keccak256(abi.encode(VOTE_TYPEHASH, bytes32(d_F), uint8(i), bytes32(h))))
 ```
 
-Here `i` is the voter's absolute slot index (`i0 < i1 < n`) and `h = slotHash(kind, key)` is the voter's authenticated slot hash in the **pre-state** opening ([Specification §5.7](spec/spec-part-02.md#57-signature-domains)). During a `REPLACE` where the replaced slot is one of the two voters, that slot's vote binds its previous slot hash, never the replacement hash ([Specification §7.4](spec/spec-part-03.md#74-key-replacement-and-deferred-delivery)). Each voter's verification backend (`P256_RAW`, `P256_WEBAUTHN`, `SECP256K1_RAW`, or `SECP256K1_EIP712`) is applied once to its `vote_A` digest ([Specification §5.7](spec/spec-part-02.md#57-signature-domains)).
+Here `i` is the voter's absolute slot index (`i0 < i1 < n`) and `h = slotHash(kind, key)` is the voter's authenticated slot hash in the **pre-state** opening ([Specification §5.7](spec/spec-part-02.md#57-signature-domains)). During a `REPLACE` where the replaced slot is one of the two voters, that slot's vote binds its previous slot hash, never the replacement hash ([Specification §7.4](spec/spec-part-03.md#74-key-replacement-and-deferred-delivery)). For kinds 1–3 (`P256_RAW`, `P256_WEBAUTHN`, `SECP256K1_RAW`), the verification backend is applied once to the `vote_A` digest. A `kind = 4` voter (`SECP256K1_EIP712`) signs no `vote_A` digest: it signs the readable vote struct of its family (`GlauxConfigVote`, `GlauxReserveConfigVote`, `GlauxSpendVote`, `GlauxUserOpVote`, or `GlauxMessageVote`), which carries the same operation fields plus the same `voterIndex = i` and `voterSlotHash = h`, so it has the same slot binding and replay properties ([Specification §5.7](spec/spec-part-02.md#57-signature-domains)).
 
-By contrast, an incoming candidate key on `REPLACE` or `ADD` signs the bare base digest `d_CONFIG`, and `INIT_RESERVE` embeds `d_CONFIG` inside `PQRESERVEKEY`. Creation proofs and post-quantum operations sign their own family digests directly without `vote_A` ([Specification §5.7](spec/spec-part-02.md#57-signature-domains)).
+By contrast, an incoming candidate key on `REPLACE` or `ADD` signs the bare base digest `d_CONFIG` (a `kind = 4` candidate signs the readable `GlauxConfig` struct with the same fields), and `INIT_RESERVE` embeds `d_CONFIG` inside `PQRESERVEKEY` whatever the voter kinds. Creation proofs and post-quantum operations sign their own family digests directly without `vote_A` (a `kind = 4` creation proof signs the readable `GlauxBirth` struct) ([Specification §5.7](spec/spec-part-02.md#57-signature-domains)).
 
 **Open assurance limit.** Per-slot vote binding separates the messages signed by the two voting slots and separates a current vote from an incoming key's possession proof ([Specification §10.4](spec/spec-part-04.md#104-limits-and-qualification-gates)). However, the threat model analyses a single owner who controls all keys; formal proof of signature independence and non-transferability for correlated or third-party-supplied keys remains open work required before an external audit ([Threat model](threat-model.md), [Milestones](milestones.md)).
 
@@ -170,11 +216,11 @@ By contrast, an incoming candidate key on `REPLACE` or `ADD` signs the bare base
 | `PQCERTKEY` | `(PQCERTKEY_TYPEHASH, oldPqRoot, newPqRoot, uint8 index, bytes32 subject)` | No | No | Each newly added fingerprint `index` (`subject = newKeyId[index]`) |
 | `PQRESERVEKEY` | `(PQRESERVEKEY_TYPEHASH, configDigest, oldPqRoot, newPqRoot, uint8 index, bytes32 keyId)` | No | No | Each added fingerprint `index` in `INIT_RESERVE` (`configDigest = d_CONFIG`) |
 
-In `SPEND` and `PQSPEND`, each call in the batch is hashed with `callHash = keccak256(abi.encode(CALL_TYPEHASH, to, value, minCallGas, keccak256(data)))`, and `callsHash = keccak256(callHash_0 ‖ … ‖ callHash_{count-1})` ([Specification §5.7](spec/spec-part-02.md#57-signature-domains)). In `CONFIG`, `subject` is the new `slotHash` for `REPLACE` and `ADD`, `0` for `REMOVE`, and the new `pqRoot` for `INIT_RESERVE` ([Specification §5.7](spec/spec-part-02.md#57-signature-domains), [Specification §7.4](spec/spec-part-03.md#74-key-replacement-and-deferred-delivery)).
+The `vote_A` entries in the Signers column apply to kinds 1–3; a `kind = 4` voter signs the corresponding readable vote struct listed under [secp256k1 raw and readable EIP-712](#secp256k1-raw-secp256k1_raw-and-readable-eip-712-secp256k1_eip712). In `SPEND` and `PQSPEND`, each call in the batch is hashed with `callHash = keccak256(abi.encode(CALL_TYPEHASH, to, value, minCallGas, keccak256(data)))`, and `callsHash = keccak256(callHash_0 ‖ … ‖ callHash_{count-1})` ([Specification §5.7](spec/spec-part-02.md#57-signature-domains)). In `CONFIG`, `subject` is the new `slotHash` for `REPLACE` and `ADD`, `0` for `REMOVE`, and the new `pqRoot` for `INIT_RESERVE` ([Specification §5.7](spec/spec-part-02.md#57-signature-domains), [Specification §7.4](spec/spec-part-03.md#74-key-replacement-and-deferred-delivery)).
 
 ### Typehashes
 
-The specification defines 16 exact typehash strings ([Specification §5.7](spec/spec-part-02.md#57-signature-domains)):
+The specification defines 20 exact operational typehash strings: 15 shared families and five vote typehashes used only by `kind = 4` voters ([Specification §5.7](spec/spec-part-02.md#57-signature-domains)). `AUTHORIZE_TYPEHASH` no longer exists. `UPGRADE_TYPEHASH` belongs to the code-update channel and is absent from the current bytecode, and the EIP-712 domain type `EIP712Domain(string name,string version,address verifyingContract)` is not counted among the 20.
 
 ```solidity
 VOTE_TYPEHASH         = keccak256("GlauxVote(bytes32 operationDigest,uint8 voterIndex,bytes32 voterSlotHash)");
@@ -188,11 +234,17 @@ MIGRA_TYPEHASH        = keccak256("GlauxMigra(bytes32 pqRoot,address module,byte
 PQSPEND_TYPEHASH      = keccak256("GlauxPqSpend(bytes32 pqRoot,uint256 chainId,uint64 nonce,uint40 validUntil,bytes32 callsHash)");
 PQMODULE_TYPEHASH     = keccak256("GlauxPqModule(bytes32 pqRoot,uint32 moduleEpoch,address module,bytes32 moduleCodeHash)");
 UPGRADE_TYPEHASH      = keccak256("GlauxUpgrade(address destination,bytes32 codeHash,uint32 n,bytes32 pqRoot,bytes32 curveConfig)");
-AUTHORIZE_TYPEHASH    = keccak256("GlauxAuthorize(bytes32 digest)");
 BIRTH_TYPEHASH        = keccak256("GlauxBirth(bytes32 config,uint8 index,bytes32 subject)");
 BIRTHPQ_TYPEHASH      = keccak256("GlauxBirthPq(bytes32 config,uint8 index,bytes32 subject)");
 PQCERTKEY_TYPEHASH    = keccak256("GlauxPqCertKey(bytes32 oldPqRoot,bytes32 newPqRoot,uint8 index,bytes32 subject)");
 PQRESERVEKEY_TYPEHASH = keccak256("GlauxPqReserveKey(bytes32 configDigest,bytes32 oldPqRoot,bytes32 newPqRoot,uint8 index,bytes32 keyId)");
+
+// kind = 4 voters only
+CONFIG_VOTE_TYPEHASH         = keccak256("GlauxConfigVote(uint16 updateNonce,uint8 op,uint8 index,bytes32 subject,bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)");
+RESERVE_CONFIG_VOTE_TYPEHASH = keccak256("GlauxReserveConfigVote(uint16 updateNonce,bytes32 oldPqRoot,uint32 newPqEpoch,bytes32[4] newKeyIds,bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)");
+SPEND_VOTE_TYPEHASH          = keccak256("GlauxSpendVote(uint256 chainId,uint64 nonce,uint40 validUntil,bytes32 callsHash,uint8 voterIndex,bytes32 voterSlotHash)");
+USEROP_VOTE_TYPEHASH         = keccak256("GlauxUserOpVote(bytes32 userOpHash,uint40 validUntil,uint8 voterIndex,bytes32 voterSlotHash)");
+MESSAGE_VOTE_TYPEHASH        = keccak256("GlauxMessageVote(uint256 chainId,bytes32 hash,uint40 validUntil,uint8 voterIndex,bytes32 voterSlotHash)");
 ```
 
 ### Why some messages carry `chainId` and expiry and others do not

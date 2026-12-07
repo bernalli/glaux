@@ -87,7 +87,7 @@ An `unverified` assumption affecting security or custody blocks the indicated qu
 | 16 | Key-change digests omit `chainId`; spend digests include `chainId`. | Verified on prototype source | — |
 | 17 | ERC-7562 admits the `P-256` precompile at `0x100` during validation (`OP-062`). | Reported in threat model (not re-executed) | ERC-4337 qualification |
 | 18 | EIP-7623/7976 calldata floor does not trigger on ordinary spends or `MIGRA`. | `derived` | — |
-| 19 | Per-transaction gas cap is `2^24` (EIP-7825); historical `MIGRA` measurement was `3,007,773` gas (`<< 2^24`). | `historical-measurement` | — |
+| 19 | Per-transaction gas cap is `2^24` (EIP-7825); historical `MIGRA` measurement was `3,007,773` gas (`<< 2^24`). | `historical-measurement`; superseded on `v0.2.0` by the measured Osaka grid of [§4.3](#43-continuous-integration-measurements) (`MIGRA (0, 0)` `2,043,765` gas; boundary at `2 + 2k + q <= 16` verifications) | — |
 | 20 | `SLH-DSA-SHA2-128s` parameters: 32 B public key, 7,856 B signature (FIPS 205 `n = 16`). | Verified on prototype constants | — |
 | 21 | Browsers and authenticators emit `clientDataJSON` starting with `{"type":"webauthn.get","challenge":"<43 chars>",`. Prototype uses synthetic data; fails closed (signature rejected) without compromising funds. | `unverified` on real hardware (security keys, passkey managers) | Device compatibility declaration ([§9](spec-part-03.md#9-device-compatibility)) |
 | 22 | Hardware and software wallets (MetaMask, Ledger, Trezor) sign EIP-712 typed data with a domain omitting `chainId`. | `unverified` live | Device compatibility declaration ([§9](spec-part-03.md#9-device-compatibility)) |
@@ -115,7 +115,7 @@ An `unverified` assumption affecting security or custody blocks the indicated qu
 | 39 | Canonical usage profile for annual cost disclosure. | `unverified` choice of single profile; all four profiles (minimum, light, medium, heavy) are published ([§4.4](#44-network-and-release-qualification)). | Cost disclosure |
 | 40 | Annual post-quantum authorization cadence vs annual cost. | `unverified` / in tension for frequent upgrades ([§8.5](spec-part-03.md#85-first-and-subsequent-upgrade-costs)); does not block upgrade-channel code. | Upgrade release disclosure |
 | 41 | Gas-guard constant `B` bounds pre-dispatch child-call costs across all served networks and forks (cold accesses, delegation, value, new account). | `unverified` per network and per fork. | Gas-guard code, network admission, release qualification ([§4.4](#44-network-and-release-qualification)) |
-| 42 | Per-seat vote framing fits within `GlauxAccount` bytecode margin alongside post-quantum modules. | Verified: integrated `GlauxAccount` runtime is `20,135 B` (initcode `20,664 B`) on the frozen `v0.1.0` build, identical on Prague and Osaka, below the `23,500 B` target with a `4,441 B` EIP-170 margin ([§4.1](#41-measurement-method)). | Release v0.1.0 (verified) |
+| 42 | Per-seat vote framing fits within `GlauxAccount` bytecode margin alongside post-quantum modules. | Verified: integrated `GlauxAccount` runtime is `21,040 B` (initcode `21,622 B`) on the frozen `v0.2.0` build, identical on Prague and Osaka, below the `23,500 B` target with a `3,536 B` EIP-170 margin ([§4.1](#41-measurement-method)). The `v0.1.0` build measured `20,135 B` (initcode `20,664 B`). | Release `v0.2.0` (verified) |
 | 43 | All 20 protocol typehashes of [§5.7](spec-part-02.md#57-signature-domains) are mutually distinct. | Verified live with two independent Keccak-256 implementations (`VOTE = 0x4a8a28f80b35ca86b34528fe5e1952b42b71474a6d061d1753f340f9fca4f1dc`, `UPGRADE = 0xf091746748441496ee9ea2c96649f55ac4872bbc7bb4148a401ad0b5889dc3fc`); distinctness from enumerated third-party typehashes is verified in `V-14`. | Domain-separation tests |
 | 44 | Gas cost of `publishConfig` (`0xe8fc1398`) on a clone. | `unverified` for full transactions (execution trace frames measured on the frozen build: first publish `59,171` clone / `33,170` delegatecall, `Duplicate` revert `34,546` / `8,543`, subsequent lazy-delivery write `48,455` `n=3` / `50,331` `n=4`; intrinsic/calldata rules and standalone post-`REPLACE` rewrite case still `pending`); MUST be measured via isolated transaction traces distinguishing first write, rewrite after `REPLACE`, and `Duplicate` revert, applying fork intrinsic and calldata rules (excluding test harness totals and `gasleft()` deltas). | `publishConfig` cost declaration ([§4.4](#44-network-and-release-qualification), [§7.9](spec-part-03.md#79-recovery)) |
 
@@ -145,6 +145,8 @@ Projected size budget (`historical-measurement` components combined with `estima
 - `GlauxCold` is estimated at `14,528–16,630 B` based on measured cold functions.
 - `GlauxChecks` measured `12,601 B` on initial gates and is estimated at `16,300–20,600 B` after full integration.
 
+Measured sizes on the frozen `v0.2.0` build (`measured`; Foundry `1.7.1`, `solc 0.8.28` legacy pipeline, identical on Prague and Osaka; strict Osaka `GlauxSize.t.sol` without `--code-size-limit`): `GlauxAccount` runtime `21,040 B` / initcode `21,622 B`; `GlauxChecks` `18,019 B` / `18,301 B`; `GlauxCold` `15,679 B` / `15,999 B`; `GlauxEntry` `5,428 B` / `5,710 B`; `GlauxSlhVerifier` `2,058 B` / `2,086 B`; `P256Verifier` (`solc 0.8.21`) `3,470 B` / `3,497 B`. `GlauxAccount` is below the `23,500 B` target and the `24,064 B` action threshold, with `3,536 B` of EIP-170 margin; every initcode is at least `27,530 B` below EIP-3860 (`49,152 B`).
+
 If measured runtime size exceeds `24,064 B`, size-reduction levers are applied sequentially while preserving the compiler settings of [§5.1](spec-part-02.md#51-components-and-addresses), measuring after each step: (1) code-only compaction preserving ABI and semantics (estimated `100–300 B`); (2) moving `publishConfig` into `GlauxCold` (`239 B` measured saving in `GlauxAccount`; moving to `GlauxChecks` does not save because custody verification shifts reading back into `GlauxAccount`, ~`217 B` per site); (3) moving the curve-signature pair verification of `INIT_RESERVE` into `GlauxChecks` (estimated `350–600 B` in `GlauxCold`). No lever is applied by default. Between the runtime target and the action threshold, any intervention requires an explicit decision based on measured size. Above the action threshold, further implementation MUST stop until the measured size has been reported and a decision has been made on how to proceed. Levers (2) and (3) each require a separate published amendment to this specification. Note that `via-IR` compilation ([§4.5](#45-cost-optimisations-considered)) is an execution-gas option, not a bytecode-size lever.
 
 #### Path isolation and execution gas rules
@@ -161,6 +163,7 @@ The measurement unit is the full transaction frame measured with `forge test --i
 
 Evidence labels used throughout [§4](#4-cost-measurement):
 - `historical-measurement`: frame or RPC reading from the archived prototype benchmark, not a fresh measurement of the final integrated build.
+- `measured`: local test-bench measurement of a frozen release build with stated toolchain, fork, and commit provenance (not a public-network measurement).
 - `derived`: deterministic arithmetic over measured inputs.
 - `estimate`: analytical projection without a compiled build measurement.
 - `pending`: unmeasured or unverified on the final build.
@@ -237,19 +240,60 @@ CI MUST measure and report total calldata bytes and actual non-zero bytes per op
 
 #### Post-quantum operations and the `2^24` transaction gas cap
 
-EIP-7825 imposes a `2^24` (`16,777,216`) gas cap per transaction. Post-quantum certificate and `MIGRA` sizing MUST enumerate `k` in `[0, 4]` and `q` in `[0, 4k]`, where `q` counts new fingerprints in each certificate absent from the entire predecessor vector (re-introductions count again). Using the analytical model (`derived` + unknown `U`, with historical per-fingerprint proxy `1,493,387` and delta `538,307 = 1,355,439 - 817,132`, not a guaranteed saving):
+EIP-7825 imposes a `2^24` (`16,777,216`) gas cap per transaction. Post-quantum certificate and `MIGRA` sizing MUST enumerate `k` in `[0, 4]` and `q` in `[0, 4k]`, where `q` counts new fingerprints in each certificate absent from the entire predecessor vector (re-introductions count again). A `MIGRA` with `k` certificates and `q` new fingerprints performs `2 + 2k + q` SLH-DSA verifications (`verifyPure` calls).
 
-`G(k, q) = 3,007,773 + 3,150,121k + 1,493,387q − (2 + 2k + q) × 538,307`
+**Historical analytical model (superseded by measurement).** Before integration, sizing used `G(k, q) = 3,007,773 + 3,150,121k + 1,493,387q − (2 + 2k + q) × 538,307` (`derived` + unknown `U`, with historical per-fingerprint proxy `1,493,387` and delta `538,307 = 1,355,439 - 817,132`). The model placed `(3, 9)` at `16,747,400` gas and `(4, 6)` at `15,955,667` gas, both above 95% of `2^24`. The measured grid below replaces these analytical qualifications.
 
-| `k` | Max `q` under `2^24` in model (`U = 0`) | Max `q` within 95% of `2^24` in model |
-|---:|---:|---:|
-| 0 | 0 | 0 |
-| 1 | 4 | 4 |
-| 2 | 8 | 8 |
-| 3 | 9 | 8 |
-| 4 | 6 | 5 |
+**Measured grid on `v0.2.0` (`measured`, Osaka).** Provenance: Foundry `1.7.1`; `solc 0.8.28+commit.7893614a`, legacy pipeline (`via_ir = false`), with `solc 0.8.21` for `P256Verifier`; `foundry.osaka.toml` (EVM Osaka, `isolate = true`); real `GlauxSlhVerifier`; `src/` bytecode frozen at commits `fa5b476` / `ef0267e`; `test/migra/MigraCapGrid2p24.t.sol` (`9/9` pass). Each cell reports `gasUsed`. `WITHIN_95_PCT` means `gasUsed <= 15,938,355` (95% of `2^24`), `OVER_95_PCT` means above that line but at most `2^24`, and `OVER_2P24` means above `2^24`. `capLimit` records whether the same transaction succeeds when sent with a gas limit of exactly `2^24` (`{gas: 16_777_216}`). `zeroFreeBound` is the cell's bound for signatures and keys without zero bytes ([§4.2](#42-operation-cost-comparison)).
 
-Pairs `(3, 9)` (`16,747,400` gas) and `(4, 6)` (`15,955,667` gas) exceed 95% of `16,777,216` and are NOT qualified in the model; pairs exceeding `2^24` are inadmissible. All remaining pairs MUST be measured in full end-to-end transactions—covering worst-case signatures with branch profiling, calldata, memory, forwarding, backend execution, integration overhead, and `gasLimit` margin under `2^24` and network limits (never raising the `2^24` cap). Status: `pending` for full-grid measurements, `INIT_RESERVE` conservative addition tests (`0→1/2/3/4` and `1→2/3/4`, `REPLACE + op=4 + spend`, and `0→1→2`), and all `m = 0..4` creation combinations across key types and maximum WebAuthn lengths.
+Measured boundary: every one of the `31` cells with `2 + 2k + q <= 16` is `WITHIN_95_PCT` and succeeds under a `2^24` gas limit (`capLimit = ok`). Every one of the `14` cells with `2 + 2k + q >= 17` fails under a `2^24` gas limit (`capLimit = fail`). This includes `(4, 7)`, whose `gasUsed` is below `2^24` but which fails because the 63/64 call-gas forwarding rule leaves the inner frame short of gas.
+
+| `k` | Max `q` under `2^24` in model | Max `q` within 95% in model | Measured max `q` (`WITHIN_95_PCT`, `capLimit = ok`) |
+|---:|---:|---:|---:|
+| 0 | 0 | 0 | 0 |
+| 1 | 4 | 4 | 4 |
+| 2 | 8 | 8 | 8 |
+| 3 | 9 | 8 | 8 |
+| 4 | 6 | 5 | 6 |
+
+| `MIGRA (k, q)` | Verifications | `gasUsed` | Class | `capLimit` | Notes |
+|---|---:|---:|---|---|---|
+| `(0, 0)` | 2 | 2,043,765 | `WITHIN_95_PCT` | ok | `execGas` 1,768,025; `zeroFreeBound` 2,044,497 |
+| `(1, 0)` | 4 | 3,987,529 | `WITHIN_95_PCT` | ok | |
+| `(1, 4)` | 8 | 7,912,940 | `WITHIN_95_PCT` | ok | |
+| `(2, 0)` | 6 | 6,029,523 | `WITHIN_95_PCT` | ok | |
+| `(2, 8)` | 14 | 13,865,285 | `WITHIN_95_PCT` | ok | |
+| `(3, 0)` | 8 | 7,905,764 | `WITHIN_95_PCT` | ok | |
+| `(3, 8)` | 16 | 15,836,348 | `WITHIN_95_PCT` | ok | `zeroFreeBound` 15,842,732 |
+| `(3, 9)` | 17 | 16,831,512 | `OVER_2P24` | fail | |
+| `(3, 12)` | 20 | 19,782,969 | `OVER_2P24` | fail | |
+| `(4, 0)` | 10 | 9,961,990 | `WITHIN_95_PCT` | ok | |
+| `(4, 6)` | 16 | 15,749,596 | `WITHIN_95_PCT` | ok | `zeroFreeBound` 15,755,536 |
+| `(4, 7)` | 17 | 16,637,264 | `OVER_95_PCT` | fail | Fails under `2^24` due to 63/64 forwarding |
+| `(4, 8)` | 18 | 17,871,053 | `OVER_2P24` | fail | |
+| `(4, 16)` | 26 | 25,699,646 | `OVER_2P24` | fail | |
+
+Standalone `SEL_PQ_CERT` with `q = 4k` (`6k` verifications), on a copy with `MODE_PQ` clear (`MODE_PQ = 0`) and set (`MODE_PQ = 1`):
+
+| `k` | Verifications | `gasUsed` (`MODE_PQ = 0`) | `gasUsed` (`MODE_PQ = 1`) | Class | `capLimit` |
+|---:|---:|---:|---:|---|---|
+| 1 | 6 | 5,901,026 | 5,884,779 | `WITHIN_95_PCT` | ok |
+| 2 | 12 | 11,873,244 | 11,843,695 | `WITHIN_95_PCT` | ok |
+| 3 | 18 | 17,806,897 | 17,763,139 | `OVER_2P24` | fail |
+| 4 | 24 | 23,740,565 | 23,681,798 | `OVER_2P24` | fail |
+
+Conservative `INIT_RESERVE` (`n = 4`, worst-case WebAuthn voters with `adLen = 255` and `cfLen = 1,966`): all `8` transitions are `WITHIN_95_PCT` with `capLimit = ok`: `0→1` `1,221,773`; `0→2` `2,227,531`; `0→3` `3,142,030`; `0→4` `4,127,212`; `1→2` `1,197,592`; `1→3` `2,164,154`; `1→4` `3,297,800`; batched `0→1→2` `2,544,644`.
+
+Worst-case WebAuthn creation (`initialize` through `GlauxEntry`, `adLen = 255`, `cfLen = 1,966`, curve signatures without zero bytes): all `10` `(n, m)` cells are `WITHIN_95_PCT` with `capLimit = ok`.
+
+| `n` | `m = 0` | `m = 1` | `m = 2` | `m = 3` | `m = 4` |
+|---:|---:|---:|---:|---:|---:|
+| 3 | 339,286 | 1,376,406 | 2,303,867 | 3,306,536 | 4,346,280 |
+| 4 | 413,306 | 1,459,141 | 2,446,085 | 3,396,118 | 4,357,715 |
+
+**SLH-DSA verification variance.** Real `GlauxSlhVerifier.verifyPure` cost varies with the signature (`MigraCapGrid2p24.t.sol`, `test/slh/SlhGas.t.sol`). Across `39` account-shape signatures: minimum `763,405`, maximum `899,985`, spread `136,580` gas. Across `14` NIST ACVP pure-mode signatures: minimum `783,519`, maximum `892,309`, spread `108,790` gas. `SlhGas.t.sol` (`41/41` pass) asserts exact thresholds: account shape `807,410`; boundary vectors `fors4095` `831,765`, `fors0` `836,560`, `leaf0` `836,710`, and `leaf511` `846,350`. The grid uses fixed signature vectors. The two `16`-verification boundary cells sit `95,623` gas (`(3, 8)`) and `182,819` gas (`(4, 6)`) below the 95% line by `zeroFreeBound` (`derived`). The `(3, 8)` margin is smaller than the measured spread of a single account-shape signature, so other signatures may move these cells across the 95% line.
+
+Cells with `2 + 2k + q >= 17` are inadmissible as a single transaction under `2^24`, and the `2^24` cap is never raised. Cells near the boundary need a `gasLimit` margin for signature-dependent variance. Still `pending`: the grid on networks and forks other than local Osaka and on real network inclusion, `REPLACE + op=4 + spend` bundles, and `m = 0..4` creation combinations for key types other than worst-case WebAuthn.
 
 #### Asset reception
 
@@ -267,7 +311,7 @@ The table below gives an analytical creation + first ETH send scenario for `n = 
 | 3 | 3,028,646 (7.79) | 0.557–4.562 | 0.0426–0.0456 | 0.1407–0.1417 | `pending` |
 | 4 | 3,977,057 (10.24) | 0.731–5.990 | 0.0559–0.0599 | 0.1848–0.1861 | `pending` |
 
-With `m = 0` no reserve exists; with `m = 1` post-quantum quorum is absent; with `m = 2/3/4` the reserve tolerates `0/1/2` lost post-quantum keys. Creation and first send execute together without protocol subsidies, and creation can proceed on first send on any supported network. For `n = 4, m = 4`, the scenario yields `3,994,487 + U` gas on Ethereum and `3,994,511 + U` gas on Base and Arbitrum (below `2^24` only when `U = 0`). Full fee totals, Optimism, and transaction gas-limit compliance across all key types and maximum WebAuthn lengths remain `pending`.
+With `m = 0` no reserve exists; with `m = 1` post-quantum quorum is absent; with `m = 2/3/4` the reserve tolerates `0/1/2` lost post-quantum keys. Creation and first send execute together without protocol subsidies, and creation can proceed on first send on any supported network. For `n = 4, m = 4`, the scenario yields `3,994,487 + U` gas on Ethereum and `3,994,511 + U` gas on Base and Arbitrum (below `2^24` only when `U = 0`). Transaction gas-limit compliance for worst-case WebAuthn creation is measured on `v0.2.0` (all `10` `(n, m)` cells within 95% of `2^24`, [§4.3](#43-continuous-integration-measurements) grid above). Full fee totals, Optimism, and gas-limit compliance for other key types remain `pending`.
 
 ### 4.4 Network and release qualification
 

@@ -2,9 +2,9 @@
 
 The 22 entries below describe the account mechanisms defined in the [specification](spec/README.md). Check each entry’s status before relying on it in an integration.
 
-glaux is an **unaudited reference implementation**. Release `v0.1.2` (identical `src/` bytecode to `v0.1.0`) runs in the local test bench only (`COLD_HASH`/`CHECKS_HASH` bind test-world addresses); do not use it with real funds. No network is qualified and no canonical deployment or published salts exist yet. Account creation is planned on Ethereum, Base and Arbitrum; the final set of networks depends on deployment and support. An independent external audit and a demonstration on several test networks are planned, seeking funding. See [milestones](milestones.md) and [evidence](evidence.md) for the full release scope, open evidence gates, and roadmap.
+glaux is an **unaudited reference implementation**. Release `v0.2.0` (pre-canonical hardening with a new `src/` bytecode tree) runs in the local test bench only (`COLD_HASH`/`CHECKS_HASH` bind test-world addresses); do not use it with real funds. No network is qualified and no canonical deployment or published salts exist yet. Account creation is planned on Ethereum, Base and Arbitrum; the final set of networks depends on deployment and support. An independent external audit and a demonstration on several test networks are planned, seeking funding. See [milestones](milestones.md) and [evidence](evidence.md) for the full release scope, open evidence gates, and roadmap.
 
-**Cost method.** No historical prototype or pre-release gas, fee, ratio or bytecode-size figures appear here. Where costs apply, comparable-operation measurements are pending publication. Release measurements run on the integrated release build under isolated execution, comparing the same operations against an equivalent Safe 2-of-3 account (Safe ECDSA for non-WebAuthn pairs; matching Safe passkey configurations for WebAuthn pairs) and an ordinary single-key wallet, recording execution gas, calldata, base-layer data fees and operator fees per network and fork, with the software P-256 path measured separately ([Specification §4.1](spec/spec-part-01.md#41-measurement-method)–[§4.4](spec/spec-part-01.md#44-network-and-release-qualification), [Specification §11.5](spec/spec-part-04.md#115-gas)). Ongoing fee reduction — including on rollups where base-layer data fees dominate — is a public roadmap item ([milestones](milestones.md)).
+**Cost method.** No historical prototype or pre-release gas, fee or ratio figures appear here; the only bytecode sizes cited are the `v0.2.0` runtime sizes in [section 19](#19-an-immutable-core-with-no-administrator). Where costs apply, comparable-operation measurements are pending publication. Release measurements run on the integrated release build under isolated execution, comparing the same operations against an equivalent Safe 2-of-3 account (Safe ECDSA for non-WebAuthn pairs; matching Safe passkey configurations for WebAuthn pairs) and an ordinary single-key wallet, recording execution gas, calldata, base-layer data fees and operator fees per network and fork, with the software P-256 path measured separately ([Specification §4.1](spec/spec-part-01.md#41-measurement-method)–[§4.4](spec/spec-part-01.md#44-network-and-release-qualification), [Specification §11.5](spec/spec-part-04.md#115-gas)). Ongoing fee reduction — including on rollups where base-layer data fees dominate — is a public roadmap item ([milestones](milestones.md)).
 
 **Prior-art classes.** Prior-art research reviewed nine core account mechanisms against public sources and an independent cross-check. Every entry carries one of five classes:
 
@@ -18,27 +18,27 @@ glaux is an **unaudited reference implementation**. Release `v0.1.2` (identical 
 
 | # | Primitive | Status | Prior-art class |
 |---:|---|---|---|
-| 1 | [Same address on every EVM network, by construction](#1-same-address-on-every-evm-network-by-construction) | Implemented in `v0.1.0`; formal audit and network admission pending | Known technique: glaux uses it |
-| 2 | [Account creation without a root key](#2-account-creation-without-a-root-key) | Implemented in `v0.1.0`; formal audit pending | Known technique: glaux uses it |
-| 3 | [Any two of three or four equal keys](#3-any-two-of-three-or-four-equal-keys) | Implemented in `v0.1.0`; formal audit pending | Known technique: glaux uses it |
-| 4 | [Free choice of key hardware: four key types](#4-free-choice-of-key-hardware-four-key-types) | Implemented in `v0.1.0`; device qualification pending | Known technique: glaux uses it |
-| 5 | [Optional fourth key](#5-optional-fourth-key) | Implemented in `v0.1.0`; formal audit pending | Known technique: glaux uses it |
-| 6 | [Configuration commitment with hash openings](#6-configuration-commitment-with-hash-openings) | Implemented in `v0.1.0`; formal audit pending | Not assessed |
-| 7 | [Proof of possession for every new key](#7-proof-of-possession-for-every-new-key) | Implemented in `v0.1.0`; formal audit pending | Known technique: glaux uses it |
-| 8 | [Key changes signed once and delivered to every network (lazy delivery)](#8-key-changes-signed-once-and-delivered-to-every-network-lazy-delivery) | Implemented in `v0.1.0`; formal audit pending | Known technique: glaux uses it |
-| 9 | [Recovery from the chain, without a project server](#9-recovery-from-the-chain-without-a-project-server) | Implemented in `v0.1.0`; client kit on roadmap | Known technique: glaux uses it |
-| 10 | [Post-quantum ready from day one: fingerprints in the address](#10-post-quantum-ready-from-day-one-fingerprints-in-the-address) | Implemented in `v0.1.0`; formal cryptographic qualification pending | Combination of known elements: glaux combines them |
-| 11 | [A post-quantum reserve with its own governance](#11-a-post-quantum-reserve-with-its-own-governance) | Implemented in `v0.1.0`; formal cryptographic qualification pending | Combination of known elements: glaux combines them |
-| 12 | [MIGRA: a post-quantum migration the user decides](#12-migra-a-post-quantum-migration-the-user-decides) | Implemented in `v0.1.0`; formal cryptographic qualification pending | Combination of known elements: glaux combines them |
+| 1 | [Same address on every EVM network, by construction](#1-same-address-on-every-evm-network-by-construction) | Implemented since `v0.1.0`; formal audit and network admission pending | Known technique: glaux uses it |
+| 2 | [Account creation without a root key](#2-account-creation-without-a-root-key) | Implemented since `v0.1.0`; formal audit pending | Known technique: glaux uses it |
+| 3 | [Any two of three or four equal keys](#3-any-two-of-three-or-four-equal-keys) | Implemented since `v0.1.0`; formal audit pending | Known technique: glaux uses it |
+| 4 | [Free choice of key hardware: four key types](#4-free-choice-of-key-hardware-four-key-types) | Implemented since `v0.1.0`; device qualification pending | Known technique: glaux uses it |
+| 5 | [Optional fourth key](#5-optional-fourth-key) | Implemented since `v0.1.0`; formal audit pending | Known technique: glaux uses it |
+| 6 | [Configuration commitment with hash openings](#6-configuration-commitment-with-hash-openings) | Implemented since `v0.1.0`; formal audit pending | Not assessed |
+| 7 | [Proof of possession for every new key](#7-proof-of-possession-for-every-new-key) | Implemented since `v0.1.0`; formal audit pending | Known technique: glaux uses it |
+| 8 | [Key changes signed once and delivered to every network (lazy delivery)](#8-key-changes-signed-once-and-delivered-to-every-network-lazy-delivery) | Implemented since `v0.1.0`; formal audit pending | Known technique: glaux uses it |
+| 9 | [Recovery from the chain, without a project server](#9-recovery-from-the-chain-without-a-project-server) | Implemented since `v0.1.0`; client kit on roadmap | Known technique: glaux uses it |
+| 10 | [Post-quantum ready from day one: fingerprints in the address](#10-post-quantum-ready-from-day-one-fingerprints-in-the-address) | Implemented since `v0.1.0`; formal cryptographic qualification pending | Combination of known elements: glaux combines them |
+| 11 | [A post-quantum reserve with its own governance](#11-a-post-quantum-reserve-with-its-own-governance) | Implemented since `v0.1.0`; formal cryptographic qualification pending | Combination of known elements: glaux combines them |
+| 12 | [MIGRA: a post-quantum migration the user decides](#12-migra-a-post-quantum-migration-the-user-decides) | Implemented since `v0.1.0`; formal cryptographic qualification pending | Combination of known elements: glaux combines them |
 | 13 | [After MIGRA: built-in post-quantum spending and an optional module](#13-after-migra-built-in-post-quantum-spending-and-an-optional-module) | Built-in spend implemented in `v0.1.0`; everyday module on roadmap | Not assessed |
-| 14 | [Votes bound to their slot](#14-votes-bound-to-their-slot) | Implemented in `v0.1.0`; formal cryptographic qualification pending | Not assessed |
-| 15 | [Signed batches with a per-call gas minimum](#15-signed-batches-with-a-per-call-gas-minimum) | Implemented in `v0.1.0`; per-network gas bound qualification pending | Not assessed |
-| 16 | [ERC-4337 support](#16-erc-4337-support) | Implemented in `v0.1.0`; runtime bundler acceptance on roadmap | Published standard: glaux implements it |
+| 14 | [Votes bound to their slot](#14-votes-bound-to-their-slot) | Implemented since `v0.1.0`; formal cryptographic qualification pending | Not assessed |
+| 15 | [Signed batches with a per-call gas minimum](#15-signed-batches-with-a-per-call-gas-minimum) | Implemented since `v0.1.0`; per-network gas bound qualification pending | Not assessed |
+| 16 | [ERC-4337 support](#16-erc-4337-support) | Implemented since `v0.1.0`; runtime bundler acceptance on roadmap | Published standard: glaux implements it |
 | 17 | [Message signatures and sign-in (ERC-1271, ERC-6492)](#17-message-signatures-and-sign-in-erc-1271-erc-6492) | ERC-1271 implemented in `v0.1.0`; ERC-6492 designed, end-to-end test pending | Published standard: glaux implements it |
-| 18 | [Receiving is always possible](#18-receiving-is-always-possible) | Implemented in `v0.1.0`; formal audit pending | Not assessed |
+| 18 | [Receiving is always possible](#18-receiving-is-always-possible) | Implemented since `v0.1.0`; formal audit pending | Not assessed |
 | 19 | [An immutable core with no administrator](#19-an-immutable-core-with-no-administrator) | Implemented across three immutable core contracts; formal audit pending | Not assessed |
-| 20 | [P-256 on any EVM network: precompile first, software fallback](#20-p-256-on-any-evm-network-precompile-first-software-fallback) | Implemented in `v0.1.0`; non-precompile network qualification on roadmap | Not assessed (standard precompile interface) |
-| 21 | [Code-update channel (specified, not active)](#21-code-update-channel-specified-not-active) | Specified, activation off in `v0.1.0` (public roadmap) | Explicitly outside scope |
+| 20 | [P-256 on any EVM network: precompile first, software fallback](#20-p-256-on-any-evm-network-precompile-first-software-fallback) | Implemented since `v0.1.0`; non-precompile network qualification on roadmap | Not assessed (standard precompile interface) |
+| 21 | [Code-update channel (specified, not active)](#21-code-update-channel-specified-not-active) | Specified, activation off in `v0.2.0` (public roadmap) | Explicitly outside scope |
 | 22 | [Client safeguards](#22-client-safeguards) | Specified in client guidance; client kit on roadmap | Known technique: glaux uses it |
 
 ---
@@ -49,7 +49,7 @@ glaux is an **unaudited reference implementation**. Release `v0.1.2` (identical 
 
 **Why it matters.** One address serves across networks with no per-network owner setup and no factory administrator. Who deploys the account or pays its gas never changes the address ([multichain](multichain.md)).
 
-**How it works.** In the canonical deployment design (salts not yet published in `v0.1.0`), every shared component — the account implementation (`GlauxAccount`), its cold runtime (`GlauxCold`), its pure verification contract (`GlauxChecks`), the entry contract (`GlauxEntry`), the software P-256 verifier (`P256SoftVerifier`), and the SLH-DSA verifier (`GlauxSlhVerifier`) — is deployed with `CREATE2` through the widely used deterministic deployment proxy using fixed published salts. No constructor reads the chain ID, block, balance or caller ([Specification §5.1](spec/spec-part-02.md#51-components-and-addresses)). Each user account is a 52-byte EIP-1167 minimal proxy clone whose `CREATE2` salt is the initial configuration commitment. The creation commitment requires a zero salt, so the address and initial opening can be recomputed from public key data alone ([Specification §5.3](spec/spec-part-02.md#53-configuration-commitment)).
+**How it works.** In the canonical deployment design (salts not yet published in `v0.2.0`), every shared component — the account implementation (`GlauxAccount`), its cold runtime (`GlauxCold`), its pure verification contract (`GlauxChecks`), the entry contract (`GlauxEntry`), the software P-256 verifier (`P256SoftVerifier`), and the SLH-DSA verifier (`GlauxSlhVerifier`) — is deployed with `CREATE2` through the widely used deterministic deployment proxy using fixed published salts. No constructor reads the chain ID, block, balance or caller ([Specification §5.1](spec/spec-part-02.md#51-components-and-addresses)). Each user account is a 52-byte EIP-1167 minimal proxy clone whose `CREATE2` salt is the initial configuration commitment. The creation commitment requires a zero salt, so the address and initial opening can be recomputed from public key data alone ([Specification §5.3](spec/spec-part-02.md#53-configuration-commitment)).
 
 **Guarantees.**
 
@@ -65,7 +65,7 @@ glaux is an **unaudited reference implementation**. Release `v0.1.2` (identical 
 - Replay isolation is not guaranteed between networks that share a chain ID ([Specification §5.7](spec/spec-part-02.md#57-signature-domains)).
 - Funds sent to an address before creation can become inaccessible if the required creation proofs can no longer be produced ([Specification §10.4](spec/spec-part-04.md#104-limits-and-qualification-gates)).
 
-**Status.** Implemented in `v0.1.0`; formal audit, canonical deployment, and network admission remain pending. Canonical deployment and network admission are on the public roadmap ([milestones](milestones.md)). Unaudited.
+**Status.** Implemented since `v0.1.0`; formal audit, canonical deployment, and network admission remain pending. Canonical deployment and network admission are on the public roadmap ([milestones](milestones.md)). Unaudited.
 
 **Cost.** Comparable-operation measurements pending publication ([cost comparison](comparison.md#cost-comparison)).
 
@@ -99,7 +99,7 @@ glaux is an **unaudited reference implementation**. Release `v0.1.2` (identical 
 - ERC-4337 creation without fingerprints can be griefed at most once per account and network by deploying the clone ahead of the user operation; the attacker pays, authority does not change, and the user re-signs one user operation ([Specification §5.8](spec/spec-part-02.md#58-atomic-creation-with-full-proofs)).
 - Creation proofs confirm key registration, not cryptographic independence between signers or future availability of the secrets ([Specification §5.3](spec/spec-part-02.md#53-configuration-commitment), [Specification §10.2](spec/spec-part-04.md#102-guarantees)).
 
-**Status.** Implemented in `v0.1.0` (reference core contracts, `GlauxEntry`, `GlauxSlhVerifier`, and test harness; creation, replacement, certificates, `MIGRA`, post-quantum spends, and module rotation); formal cryptographic and audit qualification remains pending, and `v0.1.0` is local-test-bench-only and unaudited ([milestones](milestones.md)).
+**Status.** Implemented since `v0.1.0` (reference core contracts, `GlauxEntry`, `GlauxSlhVerifier`, and test harness; creation, replacement, certificates, `MIGRA`, post-quantum spends, and module rotation); formal cryptographic and audit qualification remains pending, and `v0.2.0` is local-test-bench-only and unaudited ([milestones](milestones.md)).
 
 **Cost.** Comparable-operation measurements pending publication ([cost comparison](comparison.md#cost-comparison)).
 
@@ -131,7 +131,7 @@ glaux is an **unaudited reference implementation**. Release `v0.1.2` (identical 
 - Two compromised classical keys can spend funds and change the classical configuration; if the account has fewer than two post-quantum fingerprints, they can also add fingerprints to empty reserve positions ([Specification §10.1](spec/spec-part-04.md#101-assets-and-adversaries), [Specification §10.4](spec/spec-part-04.md#104-limits-and-qualification-gates)).
 - The threat model assumes one holder controlling all three or four keys; keys held by different people or supplied by third parties sit outside the analysed model, and general signature independence for correlated or third-party keys remains an open question before an audit ([Specification §10.1](spec/spec-part-04.md#101-assets-and-adversaries), [Specification §10.2](spec/spec-part-04.md#102-guarantees)).
 
-**Status.** Implemented in `v0.1.0`; formal audit pending, local-test-bench-only and unaudited.
+**Status.** Implemented since `v0.1.0`; formal audit pending, local-test-bench-only and unaudited.
 
 **Cost.** Comparable-operation measurements pending publication ([cost comparison](comparison.md#cost-comparison)).
 
@@ -151,10 +151,10 @@ glaux is an **unaudited reference implementation**. Release `v0.1.2` (identical 
 
 **How it works.** The contract embeds one verifier per key type ([Specification §5.2](spec/spec-part-02.md#52-key-types)):
 
-- **Raw P-256:** calls the network precompile at `0x100`, falling back to `P256SoftVerifier` only if a known valid test vector also fails on `0x100`.
+- **Raw P-256:** calls the network precompile at `0x100`. If `0x100` does not accept, `P256SoftVerifier` decides unless a two-vector probe shows that `0x100` is present: it must accept a known valid test vector and refuse the same vector with its lowest digest bit flipped.
 - **WebAuthn P-256:** reconstructs the `clientDataJSON` prefix around the base64url-encoded 32-byte digest, caps total `clientDataJSON` at 2,048 bytes, requires both user-presence and user-verification flags (`0x05`), and ignores `rpIdHash` and `signCount`.
 - **Raw secp256k1:** verifies low-`s` EIP-2098 compact signatures with `ecrecover` against a non-zero 20-byte address.
-- **secp256k1 with EIP-712 envelope:** wraps the 32-byte digest in typed data with domain name `"Glaux"`, version `"1"`, the account as `verifyingContract`, and no `chainId`, so common wallets can sign operations that remain deliverable across networks.
+- **secp256k1 with EIP-712 envelope:** signs a flat, readable typed struct for each role (`GlauxBirth`, `GlauxConfig`, `GlauxConfigVote`, `GlauxReserveConfigVote`, `GlauxSpendVote`, `GlauxUserOpVote`, `GlauxMessageVote`) under domain name `"Glaux"`, version `"1"`, the account as `verifyingContract`, and no `chainId` in the domain, so common wallets can display the operation fields and sign configuration changes that remain deliverable across networks ([client guidance](client-guidance.md#readable-typed-data-for-key-type-4)).
 
 **Guarantees.**
 
@@ -197,7 +197,7 @@ glaux is an **unaudited reference implementation**. Release `v0.1.2` (identical 
 
 - Two compromised classical keys can still spend in a four-key account, just as in a three-key account ([Specification §10.1](spec/spec-part-04.md#101-assets-and-adversaries)).
 
-**Status.** Implemented in `v0.1.0`; formal audit pending, local-test-bench-only and unaudited.
+**Status.** Implemented since `v0.1.0`; formal audit pending, local-test-bench-only and unaudited.
 
 **Cost.** Comparable-operation measurements pending publication ([cost comparison](comparison.md#cost-comparison)).
 
@@ -228,7 +228,7 @@ glaux is an **unaudited reference implementation**. Release `v0.1.2` (identical 
 - Clients must rebuild transport openings when delivering signed changes across networks whose state differs ([Specification §6.3](spec/spec-part-02.md#63-deferred-post-quantum-certificate)).
 - After a post-quantum certificate is applied inside MIGRA or in post-quantum mode, the classical commitment is no longer maintained; current post-quantum state is read from `pqRoot()` and events ([Specification §5.4](spec/spec-part-02.md#54-state-word), [Specification §7.9](spec/spec-part-03.md#79-recovery)).
 
-**Status.** Implemented in `v0.1.0`; formal audit pending, local-test-bench-only and unaudited.
+**Status.** Implemented since `v0.1.0`; formal audit pending, local-test-bench-only and unaudited.
 
 **Cost.** Comparable-operation measurements pending publication ([cost comparison](comparison.md#cost-comparison)).
 
@@ -306,7 +306,7 @@ glaux is an **unaudited reference implementation**. Release `v0.1.2` (identical 
 
 **Why it matters.** The account continues to work even if the wallet app, a device vendor or the glaux project disappears. Unlike custodial-assisted or guardian-based consumer wallets, recovery requires no provider share, guardian or waiting period ([comparison](comparison.md)).
 
-**How it works.** Initialization emits `Configured` with the full initial configuration, and every classical or reserve change emits `KeyChanged` or `PqChanged`. A permissionless `publishConfig` operation verifies a `HashOpening` against the current commitment and full post-quantum root and emits `Configured` at most once per `(updateNonce, pqEpoch)` state on each copy (replaying the same state reverts with `Duplicate`) ([Specification §5.4](spec/spec-part-02.md#54-state-word), [Specification §7.9](spec/spec-part-03.md#79-recovery)). Signed creation segments and change blocks sit in the calldata of the transactions that applied them, so a client can extract them and replay them on lagging or newly reached networks without new signatures. Current post-quantum state is reconstructed from `pqRoot()`, the initial `Configured` event and `PqChanged` events, verified against the full stored root ([Specification §7.9](spec/spec-part-03.md#79-recovery)).
+**How it works.** Initialization emits `Configured` with the full initial configuration, and every classical or reserve change emits `KeyChanged` or `PqChanged`. Initialization also emits `Discover(bytes32 indexed slotHash)` for each slot, and `REPLACE` and `ADD` emit it for the incoming key, so a holder who still controls a classical key can locate candidate accounts by slot hash; because any contract can emit a spoofed `Discover`, clients fix one block `B` and accept an emitter only if, at `B`, its code is the canonical 52-byte clone runtime, `ANCHORED` is set, `MODE_PQ` is clear, and the slot hash holds a seat in the active configuration reconstructed from the account's own events ([Specification §7.9](spec/spec-part-03.md#79-recovery), [client guidance](client-guidance.md#12-verify-discover-candidates-before-trusting-them)). A permissionless `publishConfig` operation verifies a `HashOpening` against the current commitment and full post-quantum root and emits `Configured` at most once per `(updateNonce, pqEpoch)` state on each copy (replaying the same state reverts with `Duplicate`) ([Specification §5.4](spec/spec-part-02.md#54-state-word), [Specification §7.9](spec/spec-part-03.md#79-recovery)). Signed creation segments and change blocks sit in the calldata of the transactions that applied them, so a client can extract them and replay them on lagging or newly reached networks without new signatures. Current post-quantum state is reconstructed from `pqRoot()`, the initial `Configured` event and `PqChanged` events, verified against the full stored root ([Specification §7.9](spec/spec-part-03.md#79-recovery)).
 
 **Guarantees.**
 
@@ -321,7 +321,7 @@ glaux is an **unaudited reference implementation**. Release `v0.1.2` (identical 
 - `publishConfig` must be sent on its own, never batched with value or other calls, because a concurrent first publication of the same state reverts the batch with `Duplicate` ([Specification §10.5](spec/spec-part-04.md#105-client-and-contract-obligations)).
 - After a post-quantum certificate is applied inside MIGRA or in post-quantum mode, `publishConfig` fails with `BadConfig` because the classical commitment is no longer updated; post-quantum state is read via `pqRoot()` and events instead ([Specification §7.9](spec/spec-part-03.md#79-recovery)).
 
-**Status.** On-chain recovery paths (`publishConfig`, events and calldata replay) are implemented in `v0.1.0`; formal audit remains pending. No public client kit ships in `v0.1.0`; the public client kit is on the roadmap ([milestones](milestones.md)). Unaudited.
+**Status.** On-chain recovery paths (`publishConfig`, events and calldata replay) are implemented in `v0.1.0`; formal audit remains pending. No public client kit ships in `v0.2.0`; the public client kit is on the roadmap ([milestones](milestones.md)). Unaudited.
 
 **Cost.** Comparable-operation measurements pending publication ([cost comparison](comparison.md#cost-comparison)).
 
@@ -356,7 +356,7 @@ glaux is an **unaudited reference implementation**. Release `v0.1.2` (identical 
 - Coverage depends on the user's hardware: the contract cannot certify whether a device can hold an SLH-DSA key ([Specification §6.1](spec/spec-part-02.md#61-reserve-at-creation)).
 - Creation with fingerprints uses the native path only; ERC-4337 mempool rules cannot admit it ([Specification §5.8](spec/spec-part-02.md#58-atomic-creation-with-full-proofs)).
 
-**Status.** Implemented in `v0.1.0` (creation with post-quantum fingerprints, conservative reserve additions, certificates, and MIGRA); formal cryptographic qualification remains pending, and `v0.1.0` is local-test-bench-only and unaudited ([milestones](milestones.md)).
+**Status.** Implemented since `v0.1.0` (creation with post-quantum fingerprints, conservative reserve additions, certificates, and MIGRA); formal cryptographic qualification remains pending, and `v0.2.0` is local-test-bench-only and unaudited ([milestones](milestones.md)).
 
 **Cost.** Comparable-operation measurements pending publication ([cost comparison](comparison.md#cost-comparison)).
 
@@ -426,7 +426,7 @@ glaux is an **unaudited reference implementation**. Release `v0.1.2` (identical 
 - Signing two conflicting MIGRA messages from the same root forks networks ([Specification §10.4](spec/spec-part-04.md#104-limits-and-qualification-gates)).
 - No proven quantum resistance is claimed ([Specification §6.7](spec/spec-part-02.md#67-consequences-of-broken-curves)).
 
-**Status.** Implemented in `v0.1.0` (post-quantum threshold migration and permanent classical spend cutoff); formal cryptographic qualification remains pending, and `v0.1.0` is local-test-bench-only and unaudited ([milestones](milestones.md)).
+**Status.** Implemented since `v0.1.0` (post-quantum threshold migration and permanent classical spend cutoff); formal cryptographic qualification remains pending, and `v0.2.0` is local-test-bench-only and unaudited ([milestones](milestones.md)).
 
 **Cost.** Comparable-operation measurements pending publication ([cost comparison](comparison.md#cost-comparison)).
 
@@ -442,12 +442,12 @@ glaux is an **unaudited reference implementation**. Release `v0.1.2` (identical 
 
 **Why it matters.** The account remains spendable immediately after migration with zero external module dependencies, while keeping a path to future everyday post-quantum schemes (such as a precompile-backed ML-DSA verifier) without changing the account address ([post-quantum](post-quantum.md)).
 
-**How it works.** The built-in post-quantum spend (`SEL_PQ_SPEND`) runs directly in `GlauxAccount` (delegating verification to `GlauxChecks`), binds the current `PQ_ROOT_SLOT`, chain ID, shared `nonce`, expiry and signed call batch, enforces the re-entrancy `LOCK` and per-call gas minimums, and serves as the permanent fallback ([Specification §5.1](spec/spec-part-02.md#51-components-and-addresses), [Specification §7.8](spec/spec-part-03.md#78-migra-spending-and-module-replacement)). Installing or changing the optional module (`SEL_PQ_MODULE`) requires two post-quantum signatures, carries no `chainId`, and increments a 32-bit `moduleEpoch` (even on removal). For unknown non-empty calldata with zero value when `MODE_PQ` is set and `LOCK` is clear, the account forwards by `DELEGATECALL` to the installed module only if its address is non-zero, its deployed code is non-empty, and its current `EXTCODEHASH` matches `MODULE_HASH_SLOT`; on return, the core verifies that protected state flags (`LOCK`, `ROTATED`, `UPGRADED`, `ANCHORED`, reserved bits, and non-downgrade of `MODE_PQ`) were not altered ([Specification §5.10](spec/spec-part-02.md#510-dispatch-and-standard-interfaces), [Specification §6.5](spec/spec-part-02.md#65-spending-after-migra)).
+**How it works.** The built-in post-quantum spend (`SEL_PQ_SPEND`) runs directly in `GlauxAccount` (delegating verification to `GlauxChecks`), binds the current `PQ_ROOT_SLOT`, chain ID, shared `nonce`, expiry and signed call batch, enforces the re-entrancy `LOCK` and per-call gas minimums, and serves as the permanent fallback ([Specification §5.1](spec/spec-part-02.md#51-components-and-addresses), [Specification §7.8](spec/spec-part-03.md#78-migra-spending-and-module-replacement)). Installing or changing the optional module (`SEL_PQ_MODULE`) requires two post-quantum signatures, carries no `chainId`, and increments a 32-bit `moduleEpoch` (even on removal). For unknown non-empty calldata with zero value when `MODE_PQ` is set and `LOCK` is clear, the account forwards by `DELEGATECALL` to the installed module only if its address is non-zero, its deployed code is non-empty, its current `EXTCODEHASH` matches `MODULE_HASH_SLOT`, and its first three code bytes are not the EIP-7702 delegation designator prefix `0xef0100`; on return, the core verifies that protected state flags (`LOCK`, `ROTATED`, `UPGRADED`, `ANCHORED`, reserved bits, and non-downgrade of `MODE_PQ`) were not altered ([Specification §5.10](spec/spec-part-02.md#510-dispatch-and-standard-interfaces), [Specification §6.5](spec/spec-part-02.md#65-spending-after-migra)).
 
 **Guarantees.**
 
 - Built-in post-quantum spending stays available as a fallback if the optional module is missing, un-deployed on a network, or removed, as long as the state word and reserve root are intact ([Specification §6.5](spec/spec-part-02.md#65-spending-after-migra), [Specification §10.4](spec/spec-part-04.md#104-limits-and-qualification-gates)).
-- The account checks non-empty code and exact `EXTCODEHASH` on every call forwarded to the module ([Specification §5.10](spec/spec-part-02.md#510-dispatch-and-standard-interfaces), [Specification §6.5](spec/spec-part-02.md#65-spending-after-migra)).
+- The account checks non-empty code, exact `EXTCODEHASH`, and the absence of an EIP-7702 `0xef0100` designator prefix on every call forwarded to the module, and fails closed on every port when any check fails (`NoModule()`, ERC-4337 validation `1` with zero prefund, ERC-1271 `0xffffffff`) ([Specification §5.10](spec/spec-part-02.md#510-dispatch-and-standard-interfaces), [Specification §6.5](spec/spec-part-02.md#65-spending-after-migra)).
 
 **Declared limits.**
 
@@ -480,7 +480,7 @@ glaux is an **unaudited reference implementation**. Release `v0.1.2` (identical 
 
 - Slot-bound voting does not by itself close the general question of signature independence for correlated keys or keys supplied by a third party; non-transferability of votes against a second adversarial key remains an open assurance item before an audit ([Specification §3](spec/spec-part-01.md#3-assumptions), [Specification §10.2](spec/spec-part-04.md#102-guarantees), [Specification §10.4](spec/spec-part-04.md#104-limits-and-qualification-gates)).
 
-**Status.** Implemented in `v0.1.0` ([Specification §5.2](spec/spec-part-02.md#52-key-types), [Specification §5.7](spec/spec-part-02.md#57-signature-domains)); formal cryptographic qualification remains pending ([milestones](milestones.md)), local-test-bench-only and unaudited.
+**Status.** Implemented since `v0.1.0` ([Specification §5.2](spec/spec-part-02.md#52-key-types), [Specification §5.7](spec/spec-part-02.md#57-signature-domains)); formal cryptographic qualification remains pending ([milestones](milestones.md)), local-test-bench-only and unaudited.
 
 **Cost.** Comparable-operation measurements pending publication ([cost comparison](comparison.md#cost-comparison)).
 
@@ -508,7 +508,7 @@ glaux is an **unaudited reference implementation**. Release `v0.1.2` (identical 
 - The overhead constant must be qualified per network and EVM fork; a network where it does not bound the pre-call costs is not qualified for spending ([Specification §7.1](spec/spec-part-03.md#71-native-spending)).
 - A submitter can censor or delay a signed spend within its expiry window ([Specification §10.1](spec/spec-part-04.md#101-assets-and-adversaries)).
 
-**Status.** Implemented in `v0.1.0`; per-network and per-fork gas-bound qualification and comparative fee measurements remain pending ([milestones](milestones.md)). Unaudited.
+**Status.** Implemented since `v0.1.0`; per-network and per-fork gas-bound qualification and comparative fee measurements remain pending ([milestones](milestones.md)). Unaudited.
 
 **Cost.** Comparable-operation measurements pending publication ([cost comparison](comparison.md#cost-comparison)).
 
@@ -537,7 +537,7 @@ glaux is an **unaudited reference implementation**. Release `v0.1.2` (identical 
 - Declared deviation from ERC-4337 factory rules: `GlauxEntry` does not restrict callers to `senderCreator`, because that check does not prevent front-running and would break native creation and ERC-6492 simulation ([Specification §5.8](spec/spec-part-02.md#58-atomic-creation-with-full-proofs)).
 - After MIGRA, classical ERC-4337 validation is closed: `validateUserOp` and `execute4337WithCallGas` delegate only to an admissible post-quantum module (EntryPoint caller, `ANCHORED` set, `LOCK` clear), and otherwise `validateUserOp` returns `1` while `execute4337WithCallGas` reverts with `BadState()` or `NoModule()` ([Specification §6.4](spec/spec-part-02.md#64-migra), [Specification §6.5](spec/spec-part-02.md#65-spending-after-migra), [Specification §7.2](spec/spec-part-03.md#72-erc-4337-spending)).
 
-**Status.** Implemented in `v0.1.0`; runtime bundler acceptance per network is on the public roadmap ([milestones](milestones.md)); local-test-bench-only and unaudited.
+**Status.** Implemented since `v0.1.0`; runtime bundler acceptance per network is on the public roadmap ([milestones](milestones.md)); local-test-bench-only and unaudited.
 
 **Cost.** Comparable-operation measurements pending publication ([cost comparison](comparison.md#cost-comparison)).
 
@@ -595,7 +595,7 @@ glaux is an **unaudited reference implementation**. Release `v0.1.2` (identical 
 - Funds sent before account creation can become inaccessible if the required creation proofs can no longer be produced ([Specification §10.4](spec/spec-part-04.md#104-limits-and-qualification-gates)).
 - Funds sent by mistake directly to the shared implementation address (`GlauxAccount`) cannot be recovered by any account, because no account can be initialized at that address; clients must display the clone address only ([Specification §10.5](spec/spec-part-04.md#105-client-and-contract-obligations)).
 
-**Status.** Implemented in `v0.1.0`; formal audit pending, local-test-bench-only and unaudited.
+**Status.** Implemented since `v0.1.0`; formal audit pending, local-test-bench-only and unaudited.
 
 **Cost.** Not applicable.
 
@@ -609,7 +609,7 @@ glaux is an **unaudited reference implementation**. Release `v0.1.2` (identical 
 
 **Why it matters.** Neither the project nor any third party can freeze, upgrade or redirect an account without the account's own authorized keys ([threat model](threat-model.md)).
 
-**How it works.** To stay within EVM bytecode-size constraints while keeping every critical path immutable, the core is split across three deterministically deployed contracts with no owners or proxy switches: `GlauxAccount` (dispatch, hot paths, `LOCK`, call execution, built-in post-quantum spending), `GlauxCold` (infrequent core transitions reached only via fixed `DELEGATECALL`, containing no `CALL`, `DELEGATECALL`, `CREATE` or `SELFDESTRUCT` opcodes), and `GlauxChecks` (pure verification predicates reached via `STATICCALL`, containing no storage, logging or value-transfer opcodes) ([Specification §5.1](spec/spec-part-02.md#51-components-and-addresses)). The constructors of `GlauxCold` and `GlauxAccount` bind `GlauxChecks` and `GlauxCold` by compile-time `EXTCODEHASH` literals, and CI locks all runtime code hashes against the source. The account exposes exactly 12 public ABI functions (`validateUserOp`, `isValidSignature`, `supportsInterface`, the three ERC-721/ERC-1155 hooks, `tokensReceived`, `state()`, `module()`, `initHash()`, `pqRoot()`, and `decodeValidation`); every other operation enters `fallback` under a closed compact binary grammar that rejects any trailing byte or unlisted construct ([Specification §5.6](spec/spec-part-02.md#56-compact-calldata-format), [Specification §5.10](spec/spec-part-02.md#510-dispatch-and-standard-interfaces)).
+**How it works.** To stay within EVM bytecode-size constraints while keeping every critical path immutable, the core is split across three deterministically deployed contracts with no owners or proxy switches: `GlauxAccount` (dispatch, hot paths, `LOCK`, call execution, built-in post-quantum spending), `GlauxCold` (infrequent core transitions reached only via fixed `DELEGATECALL`, containing no `CALL`, `DELEGATECALL`, `CREATE` or `SELFDESTRUCT` opcodes), and `GlauxChecks` (pure verification predicates reached via `STATICCALL`, containing no storage, logging or value-transfer opcodes) ([Specification §5.1](spec/spec-part-02.md#51-components-and-addresses)). The constructors of `GlauxChecks`, `GlauxCold`, and `GlauxAccount` bind `P256SoftVerifier` by the compile-time literal `P256_SOFT_HASH`, the constructors of `GlauxCold` and `GlauxAccount` also bind `GlauxChecks` and `GlauxCold` by compile-time `EXTCODEHASH` literals, and CI locks all runtime code hashes against the source. The account exposes exactly 12 public ABI functions (`validateUserOp`, `isValidSignature`, `supportsInterface`, the three ERC-721/ERC-1155 hooks, `tokensReceived`, `state()`, `module()`, `initHash()`, `pqRoot()`, and `decodeValidation`); every other operation enters `fallback` under a closed compact binary grammar that rejects any trailing byte or unlisted construct ([Specification §5.6](spec/spec-part-02.md#56-compact-calldata-format), [Specification §5.10](spec/spec-part-02.md#510-dispatch-and-standard-interfaces)).
 
 **Guarantees.**
 
@@ -619,12 +619,12 @@ glaux is an **unaudited reference implementation**. Release `v0.1.2` (identical 
 
 **Declared limits.**
 
-- Immutability means defects in deployed contracts can be addressed only through the specified code-update channel (which is off in `v0.1.0`, [section 21](#21-code-update-channel-specified-not-active)) or by moving funds to a fresh account.
+- Immutability means defects in deployed contracts can be addressed only through the specified code-update channel (which is off in `v0.2.0`, [section 21](#21-code-update-channel-specified-not-active)) or by moving funds to a fresh account.
 - The account trusts each network's P-256 precompile at `0x100` ([Specification §10.1](spec/spec-part-04.md#101-assets-and-adversaries)).
 
 **Status.** The immutable three-contract core split (`GlauxAccount`, `GlauxCold`, `GlauxChecks`) is implemented in `v0.1.0`; formal audit pending, local-test-bench-only and unaudited ([milestones](milestones.md)).
 
-**Cost.** Not applicable (deployed bytecode sizes are published in [Specification §4.4](spec/spec-part-01.md#44-network-and-release-qualification)).
+**Cost.** Not applicable. `v0.2.0` runtime sizes: `GlauxAccount` 21,040 B (initcode 21,622 B), `GlauxChecks` 18,019 B (initcode 18,301 B), `GlauxCold` 15,679 B (initcode 15,999 B), `GlauxEntry` 5,428 B, `GlauxSlhVerifier` 2,058 B, and the software P-256 verifier 3,470 B, all below the EIP-170 limit of 24,576 B and checked under Osaka in CI ([Specification §4.4](spec/spec-part-01.md#44-network-and-release-qualification)).
 
 **Prior art.** Not assessed: outside the scope of the prior-art research.
 
@@ -636,7 +636,7 @@ glaux is an **unaudited reference implementation**. Release `v0.1.2` (identical 
 
 **Why it matters.** Passkeys and device secure elements work across EVM networks without restricting the account to networks that already ship the precompile ([keys and signatures](keys-and-signatures.md)).
 
-**How it works.** On every P-256 verification, the account calls address `0x100` and accepts the result only if it returns exactly one 32-byte word equal to `1` ([Specification §5.2](spec/spec-part-02.md#52-key-types)). If the call fails, the account probes `0x100` with a known valid test vector; only if that probe also fails does it fall back to `P256SoftVerifier`, a deterministically deployed MIT-licensed open-source verifier using the same 160-byte input format as RIP-7212 ([Specification §5.1](spec/spec-part-02.md#51-components-and-addresses), [Specification §5.2](spec/spec-part-02.md#52-key-types)). Both backends must agree on malformed keys, coordinates and scalars; low-`s` normalization is not enforced on P-256, because replay protection relies on counters rather than signature bytes ([Specification §5.2](spec/spec-part-02.md#52-key-types)).
+**How it works.** On every P-256 verification, the account calls address `0x100` and accepts the result only if it returns exactly one 32-byte word equal to `1` ([Specification §5.2](spec/spec-part-02.md#52-key-types)). Otherwise, the account probes `0x100` with a known valid test vector and, only if `0x100` accepts it, probes again with the same vector after flipping the lowest digest bit. `0x100` is treated as present only if it accepts the first probe and refuses the second; in every other case `P256SoftVerifier` decides. `P256SoftVerifier` is a deterministically deployed MIT-licensed open-source verifier using the same 160-byte input format as RIP-7212, pinned in every core constructor by `P256_SOFT_HASH` ([Specification §5.1](spec/spec-part-02.md#51-components-and-addresses), [Specification §5.2](spec/spec-part-02.md#52-key-types)). Both backends must agree on malformed keys, coordinates and scalars; low-`s` normalization is not enforced on P-256, because replay protection relies on counters rather than signature bytes ([Specification §5.2](spec/spec-part-02.md#52-key-types)).
 
 **Guarantees.**
 
@@ -645,11 +645,11 @@ glaux is an **unaudited reference implementation**. Release `v0.1.2` (identical 
 
 **Declared limits.**
 
-- A hostile or broken network whose `0x100` precompile wrongly returns `1` would accept any P-256 signature; the account trusts the network's precompile ([Specification §10.1](spec/spec-part-04.md#101-assets-and-adversaries)).
+- A hostile or broken network whose `0x100` precompile wrongly returns `1` on the first call would accept any P-256 signature, because the probe runs only after a rejection; the account trusts the network's precompile ([Specification §10.1](spec/spec-part-04.md#101-assets-and-adversaries)).
 - On networks without `0x100`, software P-256 verification is substantially more expensive than precompile verification; the software path must be qualified and measured separately per network ([Specification §4.4](spec/spec-part-01.md#44-network-and-release-qualification), [milestones](milestones.md)).
 - Runtime ERC-4337 bundler support for `0x100` during validation is not established ([milestones](milestones.md)).
 
-**Status.** Implemented in `v0.1.0`; qualification of networks without the `0x100` precompile is on the public roadmap ([milestones](milestones.md)), local-test-bench-only and unaudited.
+**Status.** Implemented since `v0.1.0`; qualification of networks without the `0x100` precompile is on the public roadmap ([milestones](milestones.md)), local-test-bench-only and unaudited.
 
 **Cost.** Comparable-operation measurements pending publication ([cost comparison](comparison.md#cost-comparison)). The software P-256 path will be reported separately.
 
@@ -661,7 +661,7 @@ glaux is an **unaudited reference implementation**. Release `v0.1.2` (identical 
 
 ## 21. Code-update channel (specified, not active)
 
-**What it does.** The specification defines a user-authorized channel for replacing an account's execution module with a qualified replacement at the same address, with no administrator and no proxy chain. Activation is off in `v0.1.0` ([Specification §8](spec/spec-part-03.md#8-code-upgrades), [milestones](milestones.md)).
+**What it does.** The specification defines a user-authorized channel for replacing an account's execution module with a qualified replacement at the same address, with no administrator and no proxy chain. Activation is off in `v0.2.0` ([Specification §8](spec/spec-part-03.md#8-code-upgrades), [milestones](milestones.md)).
 
 **Why it matters.** It provides a documented path for fixing critical defects or adopting improvements without changing the account address or moving assets, governed strictly by the account's own keys ([Specification §8.1](spec/spec-part-03.md#81-upgrade-requirements)).
 
@@ -669,16 +669,16 @@ glaux is an **unaudited reference implementation**. Release `v0.1.2` (identical 
 
 **Guarantees.**
 
-- Specified authorization, single-hop replacement and local code-hash verification rules only; activation is off in `v0.1.0` ([Specification §8.1](spec/spec-part-03.md#81-upgrade-requirements), [milestones](milestones.md)).
+- Specified authorization, single-hop replacement and local code-hash verification rules only; activation is off in `v0.2.0` ([Specification §8.1](spec/spec-part-03.md#81-upgrade-requirements), [milestones](milestones.md)).
 
 **Declared limits.**
 
-- **Not active in `v0.1.0`:** the `UPGRADED` flag stays off until a future qualified activation ([Specification §5.4](spec/spec-part-02.md#54-state-word), [milestones](milestones.md)).
+- **Not active in `v0.2.0`:** the `UPGRADED` flag stays off until a future qualified activation ([Specification §5.4](spec/spec-part-02.md#54-state-word), [milestones](milestones.md)).
 - Any installed module executes via `DELEGATECALL` with full access to account storage ([Specification §8.1](spec/spec-part-03.md#81-upgrade-requirements), [Specification §10.4](spec/spec-part-04.md#104-limits-and-qualification-gates)).
 - Because the core does not bound the gap between versions, signing an update with the maximum 32-bit version (`2^32 - 1`) permanently exhausts the update channel on any copy that receives it ([Specification §8.5](spec/spec-part-03.md#85-first-and-subsequent-upgrade-costs)).
 - Activation and updated-account operating costs are unmeasured ([Specification §8.4](spec/spec-part-03.md#84-required-design-and-cost-model), [Specification §8.5](spec/spec-part-03.md#85-first-and-subsequent-upgrade-costs)).
 
-**Status.** Specified; activation is off in `v0.1.0` and deferred to the public roadmap ([milestones](milestones.md)). Unaudited.
+**Status.** Specified; activation is off in `v0.2.0` and deferred to the public roadmap ([milestones](milestones.md)). Unaudited.
 
 **Cost.** Comparable-operation measurements pending publication ([cost comparison](comparison.md#cost-comparison)).
 
@@ -699,6 +699,9 @@ glaux is an **unaudited reference implementation**. Release `v0.1.2` (identical 
 - Keep creation segments, signed changes and certificates outside the signing device, and deliver pending history in strict order before acting on a lagging network.
 - Warn before wiping a device when keys are lost or unusable, and warn before adding a single fingerprint to a one-fingerprint reserve or retiring a sole reserve signer before a replacement certificate exists.
 - Read nonces and confirm creation from an independent RPC view, present ERC-1271 signatures as authorizations, show fee caps before ERC-4337 submission, sign a gas budget per call (checking receipts and events afterward), and send `publishConfig` on its own rather than in a batch.
+- Read `eth_getCode(module)` before signing MIGRA or `pqSetModule` and refuse any target whose code starts with the EIP-7702 designator prefix `0xef0100`, while still accepting a target with empty code for signing before deployment on a network.
+- Treat every `Discover(slotHash)` emitter as a candidate only, accepting it at one fixed block `B` after its code matches the canonical clone runtime, `ANCHORED` is set, `MODE_PQ` is clear, and the slot hash holds a seat in the active configuration reconstructed from `Configured` and `KeyChanged`.
+- Before funding, require classical slots spanning at least two independent key kinds or devices, and warn when one device or sync account can sign for two slots.
 
 **Guarantees.**
 
@@ -707,7 +710,7 @@ glaux is an **unaudited reference implementation**. Release `v0.1.2` (identical 
 **Declared limits.**
 
 - Client safeguards hold only to the extent that the wallet software implements them.
-- No public client kit ships in `v0.1.0`; the public client kit is on the roadmap ([milestones](milestones.md)).
+- No public client kit ships in `v0.2.0`; the public client kit is on the roadmap ([milestones](milestones.md)).
 
 **Status.** Specified in the governing specification and [client guidance](client-guidance.md). Public client kit: planned on the public roadmap ([milestones](milestones.md)).
 
@@ -731,6 +734,6 @@ glaux is an **unaudited reference implementation**. Release `v0.1.2` (identical 
 
 **Positioning against the reviewed market.** The [comparison](comparison.md) gives the reviewed accounts, sources, and conditions for both positioning claims. Post-quantum multisignatures have precedents outside the EVM. QRL has supported them since 2020 ([QRL multisignature wallets](https://www.theqrl.org/blog/post-quantum-secure-multisignature-wallets/), [QRL Bromine hard fork](https://www.theqrl.org/blog/the-qrl-bromine-hardfork-a-look-inside), both accessed 2026-11-24).
 
-glaux is unaudited and has no canonical deployment. Release `v0.1.0` excludes a public client kit. Runtime ERC-4337 bundler acceptance of P-256 verification through `0x100` remains unverified ([milestones](milestones.md)). See the [comparison](comparison.md) for adoption, tooling and policy differences.
+glaux is unaudited and has no canonical deployment. Release `v0.2.0` excludes a public client kit. Runtime ERC-4337 bundler acceptance of P-256 verification through `0x100` remains unverified ([milestones](milestones.md)). See the [comparison](comparison.md) for adoption, tooling and policy differences.
 
 **Patents.** No patent has been filed for glaux. No patent review has been performed; this is not legal advice.
