@@ -4,8 +4,9 @@ pragma solidity =0.8.28;
 import {Vm, VmSafe} from "forge-std/Vm.sol";
 import {BKey, BBirth} from "../base/BirthKit.sol";
 import {IGlauxAccount} from "../base/IGlauxAccount.sol";
-import {GlauxEncoder, GlauxRef, ECall, ECert, EPqOpening, EPqSig} from "../lib/GlauxEncoder.sol";
+import {GlauxEncoder, GlauxRef, ECall, ECert, EHashOpening, EPqOpening, EPqSig} from "../lib/GlauxEncoder.sol";
 import {VoteOp} from "../lib/Vote.sol";
+import {ReserveRef} from "../config/InitReserveFixture.sol";
 import {EconomicPortsKit} from "./EconomicPortsKit.sol";
 
 /// @notice A third-party contract that emits an event with the Discover signature for any slot hash it is given.
@@ -30,22 +31,67 @@ contract DiscoverySpamImplementation {
     }
 }
 
-/// @notice A module target with code for SEL_PQ_MODULE. It is installed, never called.
+/// @notice A module target for SEL_PQ_MODULE and SEL_MIGRA. After MIGRA the zero-value unknown-selector branch reaches
+/// it by DELEGATECALL, so it runs in the frame of the account and its logs carry the account address.
+/// - 32 bytes of calldata: it emits Discover(bytes32(msg.data[0:32])) and nothing else.
+/// - abi.encode(slotHash, c, n, slotHashes, pqEpoch, keyIds, salt), 416 bytes: it rewrites commitmentHigh of the
+///   state word to the high 192 bits of c (outside the mask M, so the core accepts the return), emits a forged
+///   Configured of that opening, then Discover(slotHash).
+/// @dev It never touches the low 64 bits of the state word (nonce, updateNonce, flags), so the module-return check of
+/// spec §5.10 passes.
 contract DiscoveryModuleStub {
-    fallback() external {}
+    event Discover(bytes32 indexed slotHash);
+    event Configured(uint8 n, bytes32[4] slotHashes, uint32 pqEpoch, bytes32[4] keyIds, bytes32 salt);
+
+    uint256 private constant STATE_SLOT = uint256(keccak256("glaux.account.state")) - 1;
+    uint256 private constant LOW64 = 2 ** 64 - 1;
+
+    fallback() external {
+        if (msg.data.length == 32) {
+            emit Discover(bytes32(msg.data[0:32]));
+            return;
+        }
+        (
+            bytes32 slotHash,
+            bytes32 c,
+            uint8 n,
+            bytes32[4] memory slotHashes,
+            uint32 pqEpoch,
+            bytes32[4] memory keyIds,
+            bytes32 salt
+        ) = abi.decode(msg.data, (bytes32, bytes32, uint8, bytes32[4], uint32, bytes32[4], bytes32));
+        uint256 slot = STATE_SLOT;
+        uint256 st;
+        assembly ("memory-safe") {
+            st := sload(slot)
+        }
+        st = (st & LOW64) | ((uint256(c) >> 64) << 64);
+        assembly ("memory-safe") {
+            sstore(slot, st)
+        }
+        emit Configured(n, slotHashes, pqEpoch, keyIds, salt);
+        emit Discover(slotHash);
+    }
 }
 
 /// @notice EVENT-DISCOVERY-1, Option 4B: `event Discover(bytes32 indexed slotHash)`. A birth emits Configured and then
-/// one Discover(slotHashes[i]) for each slot i < n. A REPLACE or ADD block emits KeyChanged and then
-/// Discover(subject). No other operation emits Discover: REMOVE, INIT_RESERVE, SEL_SPEND, SEL_PUBLISH, SEL_PQ_SPEND,
-/// SEL_PQ_CERT, SEL_MIGRA, SEL_PQ_MODULE, validateUserOp without a birth, and isValidSignature. A client finds the
-/// accounts of a key by filtering topic 1 on its slot hash and keeping only the emitters whose runtime is the Glaux
-/// clone runtime.
+/// one Discover(slotHashes[i]) for each slot i < n, for every m = 0..4. A REPLACE or ADD block emits KeyChanged and
+/// then Discover(subject). No other operation emits Discover: REMOVE, INIT_RESERVE, SEL_SPEND, SEL_PUBLISH,
+/// SEL_EXEC4337, decodeValidation, reception, hooks, views, the unknown selector, SEL_PQ_SPEND, SEL_PQ_CERT,
+/// SEL_MIGRA, SEL_PQ_MODULE, validateUserOp without a birth, and isValidSignature.
+/// A client that filters topic 1 on a slot hash gets untrusted candidates. Spec §7.9 accepts a candidate at block B
+/// only when all of these hold:
+/// 1. its code is exactly the 52 B EIP-1167 clone runtime of the Glaux implementation;
+/// 2. STATE_SLOT has ANCHORED set and MODE_PQ clear (no module has ever run in the clone's frame);
+/// 3. the configuration reconstructed from its own Configured, KeyChanged and PqChanged logs passes checkCommitment
+///    on the state word, its root equals pqRoot(), and the slot hash sits in an active seat.
 /// @dev Blind tests: the account is reached through raw calls, and every expected value comes from the kits and the
-/// spec text. Every curve signer has kind 1, 2 or 3, so no test depends on the kind 4 (EIP-712) message.
+/// spec text. Kind 4 (EIP-712) signers appear in births, rotations and bundles through the kit signers.
 /// Foundry's log recorder also lists the logs of reverted frames. A rejection is therefore checked on a recording in
 /// which the failing check precedes every emission, so that nothing is recorded at all. The rollback of applied
 /// blocks is checked on the one reverted frame that emitted their logs (Scenario 3).
+/// Births with m >= 1 and the MIGRA of Scenario 5 run against the declared SLH verifier double (`installSlhDouble`).
+/// The double accepts only the binding tag of (pk, digest), so it checks what each proof binds, not possession.
 contract EventDiscoveryTest is EconomicPortsKit {
     /// @dev topic 0 of Discover(bytes32 indexed slotHash). topic 1 is the slot hash; the data is empty.
     bytes32 private constant D_DISCOVER_TOPIC = keccak256("Discover(bytes32)");
@@ -57,6 +103,23 @@ contract EventDiscoveryTest is EconomicPortsKit {
     bytes32 private constant D_UOH = keccak256("glaux.test.discover.userOpHash");
     /// @dev PUSH1 0, PUSH1 0, REVERT: a call target that always reverts with empty data.
     bytes private constant D_REVERT_RUNTIME = hex"60006000fd";
+    /// @dev Spec §5.7: the possession digest of a birth fingerprint.
+    bytes32 private constant D_BIRTHPQ_TYPEHASH = keccak256("GlauxBirthPq(bytes32 config,uint8 index,bytes32 subject)");
+    bytes32 private constant D_PQ_KEY_SEED = keccak256("glaux.test.discover.birth-slh");
+    /// @dev The largest SEL_UPDATE_SPEND batch: k is one byte (spec §5.6).
+    uint256 private constant D_MAX_BATCH = 255;
+    bytes4 private constant D_UNKNOWN_SELECTOR = bytes4(keccak256("glaux.test.discover.unknown()"));
+    /// @dev ERC-165 interface id of supportsInterface itself.
+    bytes4 private constant D_ERC165_ID = 0x01ffc9a7;
+
+    /// @dev The verdict of each step of the §7.9 rule for one candidate at the current block.
+    struct DVerdict {
+        bool runtime;
+        bool anchored;
+        bool modePqClear;
+        bool opens;
+        bool seated;
+    }
 
     /// @dev A SEL_UPDATE_SPEND bundle: its calldata, its blocks, the model after the last block and the spend digest.
     struct DBundle {
@@ -99,14 +162,31 @@ contract EventDiscoveryTest is EconomicPortsKit {
         _validateBirth(makeBirth(4, _k(1, 2, 3, 3), 0xd143), 1, 3);
     }
 
-    /// @notice Any n in {3, 4} and any curve kind 1 to 3 in each slot: exactly n Discover logs after Configured.
+    /// @notice Any n in {3, 4} and any curve kind 1 to 4 in each slot (kind 4 signs the readable GlauxBirth struct):
+    /// exactly n Discover logs after Configured.
     function testFuzz_S1_birthViaInit_anyCurveKinds_exactlyNDiscover(uint256 seed, bool four, uint32 kindBits) public {
         uint8 n = four ? uint8(4) : uint8(3);
         uint8[4] memory kinds;
         for (uint256 j = 0; j < n; j++) {
-            kinds[j] = uint8(1 + ((kindBits >> (8 * j)) & 0xff) % 3);
+            kinds[j] = uint8(1 + ((kindBits >> (8 * j)) & 0xff) % 4);
         }
         _initBirth(makeBirth(n, kinds, seed));
+    }
+
+    /// @notice Births with m = 1, 2, 3 and 4 PQ fingerprints (epoch 1, one BIRTHPQ proof each), n = 3 for odd m
+    /// through GlauxEntry and n = 4 for even m by SEL_INIT: Configured carries the vector, then exactly n Discover
+    /// logs follow, one per curve slot. The fingerprints add none.
+    function test_S1_birthWithPqFingerprints_m1To4_exactlyNDiscover() public {
+        installSlhDouble();
+        for (uint256 m = 1; m <= 4; m++) {
+            bool four = m % 2 == 0;
+            uint8[4] memory kinds = four ? _k(4, 2, 3, 1) : _k(1, 4, 2, 0);
+            (BBirth memory b,) = _pqBirth(four ? uint8(4) : uint8(3), kinds, 0xd150 + m, m);
+            assertEq(fingerprintCount(b.h.keyIds), m, "setup: m fingerprints");
+            if (four) _initBirth(b);
+            else _entryBirth(b);
+            assertEq(pqRootOf(b.acct), rootOf(b.h), "birth with fingerprints: PQ root");
+        }
     }
 
     // ============================================== Scenario 2: REPLACE and ADD emit, REMOVE and INIT_RESERVE do not
@@ -154,6 +234,18 @@ contract EventDiscoveryTest is EconomicPortsKit {
         chs[1] = replaceOf(2, 1, 3, makeKey(1, 0xd253), keccak256("glaux.test.discover.bundle.replace"));
         chs[2] = removeOf(0, 2, keccak256("glaux.test.discover.bundle.remove"));
         _bundleApplies(b, chs, 0, 1);
+    }
+
+    /// @notice SEL_UPDATE_SPEND with k = 255, the largest batch: 85 rounds of ADD (n = 3 to 4), REPLACE of slot
+    /// round % 4 and REMOVE (n = 4 to 3). Per block KeyChanged, then Discover(subject) after each ADD and REPLACE,
+    /// in block order, all before the Executed of the final spend: 170 Discover logs. Every key is secp256k1 (kinds
+    /// 3 and 4), so each block costs ecrecover calls, not software P-256 verifications, and the whole bundle stays
+    /// far below the test gas limit.
+    function test_S2_updateSpend_maxBatch255_mixedBlocksInOrderBeforeExecuted() public {
+        BBirth memory b = _born(3, _k(3, 4, 3, 0), 0xd261);
+        PChange[] memory chs = _maxBatchChanges(0xd262);
+        assertEq(chs.length, D_MAX_BATCH, "setup: k = 255");
+        _bundleApplies(b, chs, 0, 2);
     }
 
     // ================================================================ Scenario 3: atomicity on revert and rollback
@@ -368,12 +460,38 @@ contract EventDiscoveryTest is EconomicPortsKit {
         assertNoLogsFrom(logs, b.acct);
     }
 
+    /// @notice After a rotation (REPLACE of slot 1, which emits its one Discover), the later paths of the closed list
+    /// emit no Discover: SEL_PUBLISH of the rotated opening (Configured only), SEL_EXEC4337 from ENTRYPOINT on the
+    /// rotated configuration, decodeValidation in modes 1 and 2 under CALL, plain reception with value, the ERC-721,
+    /// ERC-1155 (single and batch) and ERC-777 hooks, the views state, pqRoot, module, initHash and supportsInterface
+    /// under CALL, and an unknown selector with value. Apart from SEL_PUBLISH and SEL_EXEC4337, none logs anything
+    /// from the account, and the state word is unchanged at the end.
+    function test_S4_closedNonEmittingPaths_laterPublishDecodeViewsHooksReception_noDiscover() public {
+        BBirth memory b = _born(3, _k(3, 4, 1, 0), 0xd481);
+        PChange memory ch = replaceOf(1, 0, 2, makeKey(3, 0xd482), keccak256("glaux.test.discover.closed"));
+        BBirth memory post = buildChange(b, updateNonceOf(b.acct), ch).post;
+        _configApplies(b, ch);
+        vm.deal(post.acct, P_FUNDS);
+        uint256 st = stateOf(post.acct);
+
+        Vm.Log[] memory logs = _recordOk(post.acct, abi.encodePacked(SEL_PUBLISH, encodeHashOpening(post.h)));
+        bytes memory configured = abi.encode(post.n, post.h.slotHashes, post.h.pqEpoch, post.h.keyIds, post.h.salt);
+        _assertOnlyAccountLog(logs, post.acct, W_CONFIGURED_TOPIC, configured, "SEL_PUBLISH after REPLACE");
+
+        _assertQuiet(ENTRYPOINT, post.acct, 0, GlauxEncoder.opExec4337(post.c, 1, calls1(payCall(3))), false, "exec");
+        _quietDecode(post);
+        _quietHooksAndReception(post.acct);
+        _quietViews(post.acct);
+        assertEq(stateOf(post.acct), st, "closed paths: state word");
+    }
+
     // ====================================================================== Scenario 5: hostile Discover spam
 
     /// @notice A contract spams Discover for every slot hash of an account, before and after its birth, and a clone of
-    /// a hostile implementation emits Discover for them too. The unfiltered query returns every emitter. The client
-    /// filter, which keeps an emitter only when keccak256(emitter.code) is the hash of the clone runtime of the Glaux
-    /// implementation, returns the genuine account alone for each slot hash.
+    /// a hostile implementation emits Discover for them too. The unfiltered query returns every emitter. Step 1 of
+    /// the §7.9 rule keeps an emitter only when keccak256(emitter.code) is the hash of the clone runtime of the Glaux
+    /// implementation, and here it already returns the genuine account alone for each slot hash. Steps 2 and 3 are
+    /// exercised by test_S5_section79Verification_rejectsUnanchoredReplacedRemovedAndMigratedModuleSpoof.
     function test_S5_hostileSpam_cloneRuntimeFilter_findsOnlyTheGlauxClone() public {
         BBirth memory b = makeBirth(3, _k(3, 1, 2, 0), 0xd501);
         DiscoverySpammer spammer = new DiscoverySpammer();
@@ -412,6 +530,42 @@ contract EventDiscoveryTest is EconomicPortsKit {
         _assertBirthLogs(logs, own);
     }
 
+    /// @notice The full §7.9 rule on one queried key. Five accounts held the key at some point, and two hostile
+    /// emitters claim it. Each candidate emitted Discover(target) from its own address, and the rule keeps only the
+    /// genuine account:
+    /// - genuine: born with the key in slot 0; every step holds.
+    /// - replaced: born with the key in slot 1, then REPLACE of slot 1. Step 3 fails: no active seat holds the key.
+    /// - removed: born n = 4 with the key in slot 3, then REMOVE. Step 3 fails the same way.
+    /// - unanchored: born with the key in slot 2, then ANCHORED cleared by a declared store. Step 2 fails.
+    /// - migrated: born with m = 2 and without the key. SEL_MIGRA installs DiscoveryModuleStub, and the module runs by
+    ///   DELEGATECALL in the clone's frame. It emits Discover(target), then rewrites commitmentHigh and emits a forged
+    ///   Configured that lists the key with the real PQ vector. Step 1, step 3 and the ANCHORED part of step 2 hold;
+    ///   only the MODE_PQ part of step 2 rejects it.
+    /// - a non-clone contract and a clone of another implementation: step 1 fails.
+    /// The clone-runtime filter alone would keep all five accounts.
+    function test_S5_section79Verification_rejectsUnanchoredReplacedRemovedAndMigratedModuleSpoof() public {
+        installSlhDouble();
+        BKey memory key = makeKey(3, 0xd5f0);
+        bytes32 target = slotHashOf(key);
+        vm.recordLogs();
+        address[7] memory c = _section79Candidates(key, target);
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+
+        _assertVerdict(logs, c[0], target, DVerdict(true, true, true, true, true), "genuine");
+        _assertVerdict(logs, c[1], target, DVerdict(true, true, true, true, false), "replaced key");
+        _assertVerdict(logs, c[2], target, DVerdict(true, true, true, true, false), "removed key");
+        _assertVerdict(logs, c[3], target, DVerdict(true, false, true, true, true), "unanchored clone");
+        _assertVerdict(logs, c[4], target, DVerdict(true, true, false, true, true), "post-MIGRA module spoof");
+        _assertVerdict(logs, c[5], target, DVerdict(false, false, true, false, false), "non-clone");
+        _assertVerdict(logs, c[6], target, DVerdict(false, false, true, false, false), "clone of another impl");
+
+        assertEq(_rawDiscoverers(logs, target).length, 8, "unfiltered: eight Discover(target) logs");
+        assertEq(_glauxDiscoverers(logs, target).length, 6, "runtime filter alone: five accounts, six logs");
+        address[] memory found = _verifiedSection79Discoverers(logs, target);
+        assertEq(found.length, 1, "section 7.9: one verified account");
+        assertEq(found[0], c[0], "section 7.9: the genuine account");
+    }
+
     // =================================================================================================== births
 
     function _entryBirth(BBirth memory b) private {
@@ -443,8 +597,9 @@ contract EventDiscoveryTest is EconomicPortsKit {
         _assertBirthLogs(r.logs, b);
     }
 
-    /// @dev A birth with m = 0 from explicit keys, each proof signed with the key's private key on its birth digest.
-    /// The revealed key material may belong to another private key: the proof then fails at the account.
+    /// @dev A birth with m = 0 from explicit keys, each proof signed with the key's private key on its birth message
+    /// (the wrapped birth digest for kinds 1 to 3, the readable GlauxBirth struct for kind 4). The revealed key
+    /// material may belong to another private key: the proof then fails at the account.
     function _birthOf(uint8 n, BKey[4] memory keys) private pure returns (BBirth memory b) {
         b.n = n;
         b.keys = keys;
@@ -452,10 +607,56 @@ contract EventDiscoveryTest is EconomicPortsKit {
         b.c = commitmentOf(b.h);
         b.acct = cloneAddress(b.c);
         for (uint256 j = 0; j < n; j++) {
-            bytes32 d = birthDigest(b.c, uint8(j), b.h.slotHashes[j]);
-            b.proofs[j] = curveProof(keys[j], signCurve(keys[j], b.acct, d));
+            b.proofs[j] = curveProof(keys[j], signBirth(keys[j], b.c, uint8(j), b.h.slotHashes[j]));
         }
         b.segment = rebuildSegment(b);
+    }
+
+    /// @dev A birth through GlauxEntry (m = 0) whose slot `slot` holds `key`; every other slot j holds a fresh key of
+    /// kind 1, 4, 2 or 3 for j = 0, 1, 2 or 3. It records no logs of its own, so a test can record one history over
+    /// several births.
+    function _bornHolding(uint8 n, uint8 slot, BKey memory key, uint256 seed) private returns (BBirth memory b) {
+        BKey[4] memory keys;
+        uint8[4] memory kinds = _k(1, 4, 2, 3);
+        for (uint256 j = 0; j < n; j++) {
+            keys[j] = j == slot ? key : makeKey(kinds[j], uint256(keccak256(abi.encode(seed, j))));
+        }
+        b = _birthOf(n, keys);
+        callOkValue(ENTRY_ADDR, 0, entryCalldata(b.c, b.segment, ""));
+        assertEq(stateOf(b.acct), birthWord(b.c), "setup: born state");
+    }
+
+    /// @dev A birth with m fingerprints at positions 0 .. m - 1, epoch 1 when m > 0. Curve slot j holds
+    /// makeKey(kinds[j], keccak256(abi.encode(seed, j))) as in makeBirth, and the SLH key of position i is pks[i].
+    /// Each BirthPqProof carries the binding tag of the declared verifier double over its BIRTHPQ digest
+    /// wrap(account, keccak256(abi.encode(BIRTHPQ_TYPEHASH, c, uint8 i, keyId))) (spec §5.7, §5.8).
+    function _pqBirth(uint8 n, uint8[4] memory kinds, uint256 seed, uint256 m)
+        private
+        pure
+        returns (BBirth memory b, bytes32[4] memory pks)
+    {
+        b.n = n;
+        for (uint256 j = 0; j < n; j++) {
+            b.keys[j] = makeKey(kinds[j], uint256(keccak256(abi.encode(seed, j))));
+        }
+        b.h = birthOpening(n, b.keys);
+        if (m > 0) b.h.pqEpoch = 1;
+        for (uint256 i = 0; i < m; i++) {
+            pks[i] = ReserveRef.slhPk(keccak256(abi.encode(D_PQ_KEY_SEED, seed)), i);
+            b.h.keyIds[i] = ReserveRef.keyIdOf(pks[i]);
+        }
+        b.c = commitmentOf(b.h);
+        b.acct = cloneAddress(b.c);
+        for (uint256 j = 0; j < n; j++) {
+            b.proofs[j] = curveProof(b.keys[j], signBirth(b.keys[j], b.c, uint8(j), b.h.slotHashes[j]));
+        }
+        bytes[] memory parts = new bytes[](1 + m);
+        parts[0] = rebuildSegment(b);
+        for (uint256 i = 0; i < m; i++) {
+            bytes32 d = wrapFor(b.acct, keccak256(abi.encode(D_BIRTHPQ_TYPEHASH, b.c, uint8(i), b.h.keyIds[i])));
+            parts[1 + i] = GlauxEncoder.pqSig(_boundLeg(uint8(i), pks[i], d));
+        }
+        b.segment = GlauxEncoder.concatAll(parts);
     }
 
     // ==================================================================================== configuration changes
@@ -488,22 +689,40 @@ contract EventDiscoveryTest is EconomicPortsKit {
         u.ks = new PBlock[](chs.length);
         BBirth memory cur = b;
         uint16 un = updateNonceOf(b.acct);
-        bytes memory blocks;
+        // One part per block, joined once: concatenating block by block would copy the batch k times.
+        bytes[] memory parts = new bytes[](chs.length + 3);
+        parts[0] = abi.encodePacked(SEL_UPDATE_SPEND, uint8(chs.length));
         for (uint256 i = 0; i < chs.length; i++) {
             u.ks[i] = buildChange(cur, un + uint16(i), chs[i]);
-            blocks = bytes.concat(blocks, u.ks[i].blockBytes);
+            parts[1 + i] = u.ks[i].blockBytes;
             cur = u.ks[i].post;
         }
         u.last = cur;
         uint40 vu = _vu();
         VoteOp memory sv = spendVote(b.acct, block.chainid, nonceOf(b.acct), vu, GlauxRef.callsHash(cs));
         u.base = sv.digest;
-        u.data = bytes.concat(
-            abi.encodePacked(SEL_UPDATE_SPEND, uint8(chs.length)),
-            blocks,
-            votedPrefix(cur, i0, i1, vu, sv),
-            GlauxEncoder.calls(cs)
-        );
+        parts[chs.length + 1] = votedPrefix(cur, i0, i1, vu, sv);
+        parts[chs.length + 2] = GlauxEncoder.calls(cs);
+        u.data = GlauxEncoder.concatAll(parts);
+    }
+
+    /// @dev D_MAX_BATCH blocks in rounds of three on an n = 3 account: ADD signed by slots 0 and 1, REPLACE of slot
+    /// round % 4 signed by two other slots, REMOVE of slot 3 signed by slots 0 and 2. Each new key is fresh, of kind
+    /// 3 or 4, and no voter is the slot its block changes.
+    function _maxBatchChanges(uint256 seed) private pure returns (PChange[] memory chs) {
+        chs = new PChange[](D_MAX_BATCH);
+        for (uint256 i = 0; i < D_MAX_BATCH; i++) {
+            bytes32 salt = keccak256(abi.encode("glaux.test.discover.max", seed, i));
+            BKey memory fresh = makeKey(uint8(3 + i % 2), seed + i);
+            if (i % 3 == 0) {
+                chs[i] = addOf(0, 1, fresh, salt);
+            } else if (i % 3 == 1) {
+                uint8 j = uint8((i / 3) % 4);
+                chs[i] = j < 2 ? replaceOf(j, 2, 3, fresh, salt) : replaceOf(j, 0, 1, fresh, salt);
+            } else {
+                chs[i] = removeOf(0, 2, salt);
+            }
+        }
     }
 
     /// @dev The bundle applies: k update nonces and one native nonce more, the payment made, and the logs of
@@ -568,6 +787,87 @@ contract EventDiscoveryTest is EconomicPortsKit {
         if (modePq) vm.store(acct, bytes32(STATE_SLOT), bytes32(stateOf(acct) | MODE_PQ));
     }
 
+    /// @dev A PqSig of `pk` at position `index` carrying the binding tag of the declared verifier double over `d`.
+    function _boundLeg(uint8 index, bytes32 pk, bytes32 d) private pure returns (EPqSig memory) {
+        return EPqSig(index, pk, ReserveRef.bindingTag(pk, d));
+    }
+
+    /// @dev SEL_MIGRA of `b` (m >= 2 at positions 0 and 1) with no certificate and the module pair (module, its code
+    /// hash): PqPair of positions 0 and 1 bound to wrap(account, keccak256(abi.encode(MIGRA_TYPEHASH, pqRoot, module,
+    /// moduleCodeHash))) (spec §5.7, §7.8).
+    function _migraTo(BBirth memory b, bytes32[4] memory pks, address module) private view returns (bytes memory) {
+        bytes32 codeHash = module.codehash;
+        bytes32 d = wrapFor(b.acct, keccak256(abi.encode(P_MIGRA_TYPEHASH, rootOf(b.h), module, codeHash)));
+        return GlauxEncoder.opMigra(
+            new ECert[](0),
+            EPqOpening(b.h.pqEpoch, b.h.keyIds),
+            module,
+            codeHash,
+            _boundLeg(0, pks[0], d),
+            _boundLeg(1, pks[1], d)
+        );
+    }
+
+    /// @dev A clone born with m = 2 and without `target`, migrated by a real SEL_MIGRA to DiscoveryModuleStub. The
+    /// module then runs twice in the clone's frame through the zero-value unknown-selector branch:
+    /// - Discover(target) alone;
+    /// - the rewrite of commitmentHigh to the commitment of a forged opening (target in slot 0, the other two slot
+    ///   hashes, the real PQ vector, a new salt), a forged Configured of that opening, then Discover(target).
+    /// ANCHORED stays set and the forged opening passes checkCommitment and the root check at the current block.
+    function _migratedSpoof(bytes32 target, uint256 seed) private returns (address) {
+        (BBirth memory b, bytes32[4] memory pks) = _pqBirth(3, _k(3, 1, 4, 0), seed, 2);
+        callOkValue(ENTRY_ADDR, 0, entryCalldata(b.c, b.segment, ""));
+        callOkValue(b.acct, 0, _migraTo(b, pks, address(new DiscoveryModuleStub())));
+        assertEq(stateOf(b.acct) & (ANCHORED | MODE_PQ), ANCHORED | MODE_PQ, "setup: MIGRA set MODE_PQ");
+        callOkValue(b.acct, 0, abi.encode(target));
+
+        EHashOpening memory f;
+        f.n = 3;
+        f.slotHashes[0] = target;
+        f.slotHashes[1] = b.h.slotHashes[1];
+        f.slotHashes[2] = b.h.slotHashes[2];
+        f.pqEpoch = b.h.pqEpoch;
+        for (uint256 i = 0; i < 4; i++) {
+            f.keyIds[i] = b.h.keyIds[i];
+        }
+        f.salt = keccak256("glaux.test.discover.forged-salt");
+        bytes32 c = commitmentOf(f);
+        callOkValue(b.acct, 0, abi.encode(target, c, f.n, f.slotHashes, f.pqEpoch, f.keyIds, f.salt));
+        assertEq((stateOf(b.acct) ^ uint256(c)) >> 64, 0, "setup: the module rewrote commitmentHigh");
+        assertEq(stateOf(b.acct) & (ANCHORED | MODE_PQ), ANCHORED | MODE_PQ, "setup: flags kept by the module");
+        assertEq(rootOf(f), pqRootOf(b.acct), "setup: the forged opening carries the real root");
+        return b.acct;
+    }
+
+    /// @dev The candidates of the §7.9 test, in order: genuine, replaced key, removed key, unanchored clone,
+    /// post-MIGRA module spoof, non-clone spammer, clone of another implementation. Each emits Discover(target).
+    function _section79Candidates(BKey memory key, bytes32 target) private returns (address[7] memory c) {
+        c[0] = _bornHolding(3, 0, key, 0xd5f1).acct;
+
+        BBirth memory b = _bornHolding(3, 1, key, 0xd5f2);
+        PChange memory ch = replaceOf(1, 0, 2, makeKey(4, 0xd5f3), keccak256("glaux.test.discover.s79.replace"));
+        callOkValue(b.acct, 0, configCalldata(buildChange(b, 0, ch)));
+        c[1] = b.acct;
+
+        b = _bornHolding(4, 3, key, 0xd5f4);
+        ch = removeOf(0, 1, keccak256("glaux.test.discover.s79.remove"));
+        callOkValue(b.acct, 0, configCalldata(buildChange(b, 0, ch)));
+        c[2] = b.acct;
+
+        // Declared state harness: the clone, its code and its logs stay; only ANCHORED leaves the state word.
+        b = _bornHolding(3, 2, key, 0xd5f5);
+        vm.store(b.acct, bytes32(STATE_SLOT), bytes32(stateOf(b.acct) & ~ANCHORED));
+        c[3] = b.acct;
+
+        c[4] = _migratedSpoof(target, 0xd5f6);
+
+        DiscoverySpammer spammer = new DiscoverySpammer();
+        spammer.spam(target, 1);
+        c[5] = address(spammer);
+        c[6] = createCloneOf(address(new DiscoverySpamImplementation()), keccak256("glaux.test.discover.s79.fake"));
+        callOkValue(c[6], 0, abi.encode(target));
+    }
+
     // =================================================================================================== calls
 
     /// @dev Calls `acct` with `data`; the call must succeed. Returns the logs recorded during the call.
@@ -575,6 +875,100 @@ contract EventDiscoveryTest is EconomicPortsKit {
         vm.recordLogs();
         callOkValue(acct, 0, data);
         return vm.getRecordedLogs();
+    }
+
+    /// @dev `data` sent by `sender` with `value` succeeds and no emitter logs a Discover; with `silent`, the account
+    /// logs nothing at all. Returns the returndata.
+    function _assertQuiet(
+        address sender,
+        address acct,
+        uint256 value,
+        bytes memory data,
+        bool silent,
+        string memory label
+    ) private returns (bytes memory ret) {
+        vm.recordLogs();
+        if (sender != address(this)) {
+            if (value != 0) vm.deal(sender, sender.balance + value);
+            vm.prank(sender);
+        }
+        bool ok;
+        (ok, ret) = acct.call{value: value}(data);
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        if (!ok) assertEq(ret, bytes(""), string.concat(label, ": reverted"));
+        assertTrue(ok, string.concat(label, ": reverted"));
+        assertEq(_discoverCount(logs), 0, string.concat(label, ": Discover logged"));
+        if (silent) assertEq(_logsOf(logs, acct).length, 0, string.concat(label, ": account log"));
+    }
+
+    /// @dev decodeValidation under CALL on the rotated model: mode 1 (userOp of the current configuration and
+    /// updateNonce) and mode 2 (ERC-1271 message), with the words of spec §7.2.
+    function _quietDecode(BBirth memory post) private {
+        uint40 vu = _vu();
+        bytes32 hash = keccak256("glaux.test.discover.closed.message");
+        bytes memory userOp = _decodeData(1, _exec(post.c, 1), pUoSig(post, 0, 1, vu, D_UOH), D_UOH);
+        bytes memory ret = _assertQuiet(address(this), post.acct, 0, userOp, true, "decodeValidation mode 1");
+        assertEq(ret, abi.encode(_vd(vu), uint256(0), uint256(0)), "decodeValidation mode 1: words");
+        bytes memory message = _decodeData(2, "", pMsgSig(post, 0, 1, vu, hash), hash);
+        ret = _assertQuiet(address(this), post.acct, 0, message, true, "decodeValidation mode 2");
+        assertEq(ret, abi.encode(uint256(1), uint256(0), uint256(0)), "decodeValidation mode 2: words");
+    }
+
+    /// @dev Plain reception and an unknown selector, both with value, then the ERC-721, ERC-1155 (single and batch)
+    /// and ERC-777 hooks.
+    function _quietHooksAndReception(address acct) private {
+        address me = address(this);
+        _assertQuiet(me, acct, 1 ether, "", true, "reception");
+        _assertQuiet(me, acct, 1, abi.encodePacked(D_UNKNOWN_SELECTOR, uint256(7)), true, "unknown selector, value");
+        uint256[] memory ids = new uint256[](1);
+        uint256[] memory amounts = new uint256[](1);
+        ids[0] = 7;
+        amounts[0] = 1;
+        bytes memory none = "";
+        _assertQuiet(
+            me,
+            acct,
+            0,
+            abi.encodeCall(IGlauxAccount.onERC721Received, (RECIPIENT, RECIPIENT, 7, none)),
+            true,
+            "onERC721Received"
+        );
+        _assertQuiet(
+            me,
+            acct,
+            0,
+            abi.encodeCall(IGlauxAccount.onERC1155Received, (RECIPIENT, RECIPIENT, 7, 1, none)),
+            true,
+            "onERC1155Received"
+        );
+        _assertQuiet(
+            me,
+            acct,
+            0,
+            abi.encodeCall(IGlauxAccount.onERC1155BatchReceived, (RECIPIENT, RECIPIENT, ids, amounts, none)),
+            true,
+            "onERC1155BatchReceived"
+        );
+        _assertQuiet(
+            me,
+            acct,
+            0,
+            abi.encodeCall(IGlauxAccount.tokensReceived, (RECIPIENT, RECIPIENT, acct, 1, none, none)),
+            true,
+            "tokensReceived"
+        );
+    }
+
+    /// @dev The five views of spec §5.10 under CALL.
+    function _quietViews(address acct) private {
+        address me = address(this);
+        _assertQuiet(me, acct, 0, abi.encodeCall(IGlauxAccount.state, ()), true, "state()");
+        _assertQuiet(me, acct, 0, abi.encodeCall(IGlauxAccount.pqRoot, ()), true, "pqRoot()");
+        _assertQuiet(me, acct, 0, abi.encodeCall(IGlauxAccount.module, ()), true, "module()");
+        _assertQuiet(me, acct, 0, abi.encodeCall(IGlauxAccount.initHash, ()), true, "initHash()");
+        _assertQuiet(
+            me, acct, 0, abi.encodeCall(IGlauxAccount.supportsInterface, (D_ERC165_ID)), true, "supportsInterface"
+        );
     }
 
     /// @dev The call reverts with exactly `err`, before any emission: nothing recorded from `acct`, no Discover from
@@ -818,5 +1212,109 @@ contract EventDiscoveryTest is EconomicPortsKit {
     function _isGlauxDiscover(Vm.Log memory l, bytes32 slotHash, bytes32 runtime) private view returns (bool) {
         return
             l.topics.length == 2 && l.data.length == 0 && _claims(l, slotHash) && keccak256(l.emitter.code) == runtime;
+    }
+
+    // ============================================================================== §7.9 client verification
+
+    /// @dev The rule of spec §7.9 at the current block B for candidate `acct` and `slotHash`, step by step:
+    /// 1. the code is exactly the 52 B clone runtime of IMPL_ADDR;
+    /// 2. STATE_SLOT has ANCHORED set and MODE_PQ clear;
+    /// 3. the configuration reconstructed from the candidate's own logs passes checkCommitment on the state word (the
+    ///    high 192 bits with ROTATED, the CREATE2 relation without) and its root equals pqRoot() (`opens`), and the
+    ///    slot hash sits in one of its n seats (`seated`).
+    function _section79(Vm.Log[] memory logs, address acct, bytes32 slotHash) private view returns (DVerdict memory v) {
+        v.runtime = keccak256(acct.code) == keccak256(cloneRuntime(IMPL_ADDR));
+        uint256 st = stateOf(acct);
+        v.anchored = st & ANCHORED != 0;
+        v.modePqClear = st & MODE_PQ == 0;
+        (bool found, EHashOpening memory h) = _reconstruct(logs, acct);
+        if (!found) return v;
+        bytes32 c = commitmentOf(h);
+        bool commits = st & ROTATED != 0 ? (uint256(c) ^ st) >> 64 == 0 : cloneAddress(c) == acct;
+        v.opens = commits && rootOf(h) == pqRootOf(acct);
+        for (uint256 j = 0; j < h.n && j < 4; j++) {
+            if (h.slotHashes[j] == slotHash) v.seated = true;
+        }
+    }
+
+    function _passesSection79(Vm.Log[] memory logs, address acct, bytes32 slotHash) private view returns (bool) {
+        DVerdict memory v = _section79(logs, acct, slotHash);
+        return v.runtime && v.anchored && v.modePqClear && v.opens && v.seated;
+    }
+
+    /// @dev The client query of spec §7.9: every distinct emitter of a LOG2 with empty data that claims `slotHash`,
+    /// in order of first claim, kept only when it passes `_passesSection79`.
+    function _verifiedSection79Discoverers(Vm.Log[] memory logs, bytes32 slotHash)
+        private
+        view
+        returns (address[] memory out)
+    {
+        address[] memory candidates = new address[](logs.length);
+        uint256 count;
+        for (uint256 i = 0; i < logs.length; i++) {
+            Vm.Log memory l = logs[i];
+            if (l.topics.length != 2 || l.data.length != 0 || !_claims(l, slotHash)) continue;
+            bool listed;
+            for (uint256 q = 0; q < count; q++) {
+                if (candidates[q] == l.emitter) listed = true;
+            }
+            if (!listed) candidates[count++] = l.emitter;
+        }
+        out = new address[](count);
+        uint256 k;
+        for (uint256 i = 0; i < count; i++) {
+            if (_passesSection79(logs, candidates[i], slotHash)) out[k++] = candidates[i];
+        }
+        assembly ("memory-safe") {
+            mstore(out, k)
+        }
+    }
+
+    /// @dev The configuration of `acct` from its own logs, in chain order. The last Configured is a snapshot. Each
+    /// later KeyChanged installs its subject (REPLACE at its index, ADD at slot 3) or clears slot 3 (REMOVE), and sets
+    /// the salt. Each later PqChanged sets the vector. `found` is false when the candidate logged no Configured.
+    function _reconstruct(Vm.Log[] memory logs, address acct) private pure returns (bool found, EHashOpening memory h) {
+        for (uint256 i = 0; i < logs.length; i++) {
+            Vm.Log memory l = logs[i];
+            if (l.emitter != acct || l.topics.length != 1) continue;
+            if (l.topics[0] == W_CONFIGURED_TOPIC) {
+                (h.n, h.slotHashes, h.pqEpoch, h.keyIds, h.salt) =
+                    abi.decode(l.data, (uint8, bytes32[4], uint32, bytes32[4], bytes32));
+                found = true;
+            } else if (found && l.topics[0] == P_KEY_CHANGED_TOPIC) {
+                (, uint8 op, uint8 index, bytes32 subject, bytes32 newSalt) =
+                    abi.decode(l.data, (uint16, uint8, uint8, bytes32, bytes32));
+                if (op == P_REPLACE) {
+                    h.slotHashes[index] = subject;
+                } else if (op == P_ADD) {
+                    h.n = 4;
+                    h.slotHashes[3] = subject;
+                } else if (op == P_REMOVE) {
+                    h.n = 3;
+                    h.slotHashes[3] = 0;
+                }
+                h.salt = newSalt;
+            } else if (found && l.topics[0] == P_PQ_CHANGED_TOPIC) {
+                (h.pqEpoch, h.keyIds) = abi.decode(l.data, (uint32, bytes32[4]));
+            }
+        }
+    }
+
+    /// @dev Every step of `_section79` for `acct` equals `want`, and the candidate passes exactly when every step does.
+    function _assertVerdict(
+        Vm.Log[] memory logs,
+        address acct,
+        bytes32 slotHash,
+        DVerdict memory want,
+        string memory label
+    ) private view {
+        DVerdict memory got = _section79(logs, acct, slotHash);
+        assertEq(got.runtime, want.runtime, string.concat(label, ": step 1, clone runtime"));
+        assertEq(got.anchored, want.anchored, string.concat(label, ": step 2, ANCHORED"));
+        assertEq(got.modePqClear, want.modePqClear, string.concat(label, ": step 2, MODE_PQ clear"));
+        assertEq(got.opens, want.opens, string.concat(label, ": step 3, commitment and root"));
+        assertEq(got.seated, want.seated, string.concat(label, ": step 3, active seat"));
+        bool all = want.runtime && want.anchored && want.modePqClear && want.opens && want.seated;
+        assertEq(_passesSection79(logs, acct, slotHash), all, string.concat(label, ": verdict"));
     }
 }

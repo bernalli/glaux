@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import json
 from pathlib import Path
+from typing import Any
 
 import eth_abi
 import pytest
@@ -13,13 +14,19 @@ from scripts.oracle.glaux_oracle import encoding as oracle_encoding
 from scripts.oracle.glaux_oracle import signatures as oracle_signatures
 from scripts.recovery import chain, cli, codec, crypto, descriptor, signers
 from scripts.recovery.tests.test_chain import (
+    HASH_A,
+    HASH_C,
+    HASH_E,
     FakeRpcClient,
     _build_three_step_account,
     _configured_log_data,
     _deployment,
+    _discover_log,
     _key_changed_log_data,
     _pack_state_word,
+    _seed_bare_clone,
     _seed_three_step_rpc,
+    _seeded_three_step_rpc,
 )
 
 P256_SK_A = int.from_bytes(bytes.fromhex("11" * 32), "big")
@@ -558,6 +565,9 @@ def test_cli_validate_inspect_export_discover_plan_and_sign_update(
             log_index=1,
         )
     )
+    # One Discover log per birth seat, then one for the key installed by the REPLACE.
+    for log_index, seat in enumerate((*birth_seg.opening.slot_hashes, s_e.slot_hash), start=2):
+        rpc_chain1.logs.append(_discover_log(account, 10, log_index, (crypto.TOPIC_DISCOVER, seat), tx_hash=tx_hash))
 
     # Untouched chain 8453.
     rpc_chain2 = FakeRpcClient(chain_id=8453, head_block=100)
@@ -594,7 +604,7 @@ def test_cli_validate_inspect_export_discover_plan_and_sign_update(
     assert validated["account"] == "0x" + account.hex()
     assert validated["update_nonce"] == 1
 
-    # 3) discover on chain1 filtering by C and D slot hashes
+    # 3) discover on chain1 by the C and D slot hashes: authenticated Discover lookups, one per slot hash
     rc = cli.main(
         [
             "discover",
@@ -616,7 +626,10 @@ def test_cli_validate_inspect_export_discover_plan_and_sign_update(
     assert rc == 0
     disc = json.loads(capsys.readouterr().out)
     assert disc["metrics"]["matched_accounts"] == 1
-    assert disc["candidates"][0]["account"] == "0x" + account.hex()
+    assert disc["metrics"]["to_block"] == 30
+    assert [cand["account"] for cand in disc["candidates"]] == ["0x" + account.hex()]
+    assert disc["candidates"][0]["matching_slot_hashes"] == ["0x" + s_c.slot_hash.hex(), "0x" + s_d.slot_hash.hex()]
+    assert [query["metrics"]["matched_accounts"] for query in disc["queries"]] == [1, 1]
 
     # 4) plan-exit on untouched chain2 using descriptor
     rc = cli.main(
@@ -964,3 +977,145 @@ def test_cli_rejects_ambiguous_deployment_files_and_conflicting_flags(
     )
     assert rc == 2 and "REMOVE takes no candidate key" in capsys.readouterr().err
     assert not (tmp_path / "out.json").exists()
+
+
+def test_cli_discover_by_slot_hash_authenticates_emitters_and_rejects_unverified_clones(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fx = _build_three_step_account()
+    dep: descriptor.DeploymentRef = fx["deployment"]  # type: ignore[assignment]
+    account: bytes = fx["account"]  # type: ignore[assignment]
+    rpc, txs = _seeded_three_step_rpc(fx, head_block=49)
+    dep_path = tmp_path / "deployment.json"
+    dep_path.write_text(_deployment_json(dep), encoding="utf-8")
+    hex_a, hex_c, hex_e = ("0x" + slot_hash.hex() for slot_hash in (HASH_A, HASH_C, HASH_E))
+    tx1_hex = "0x" + txs["tx1"].hex()
+
+    # A contract with foreign code emits Discover(E); a clone that was never born emits Discover(E) and Discover(C).
+    spoofer = bytes.fromhex("98" * 20)
+    rpc.codes[spoofer] = bytes.fromhex("6080604052")
+    rpc.logs.append(_discover_log(spoofer, 28, 0, (crypto.TOPIC_DISCOVER, HASH_E)))
+    bare = bytes.fromhex("91" * 20)
+    _seed_bare_clone(rpc, bare, dep)
+    rpc.logs.append(_discover_log(bare, 25, 0, (crypto.TOPIC_DISCOVER, HASH_E)))
+    rpc.logs.append(_discover_log(bare, 26, 0, (crypto.TOPIC_DISCOVER, HASH_C)))
+
+    def rpc_factory(url: str) -> chain.RpcClient:
+        return rpc
+
+    def run(*extra: str) -> int:
+        argv = ["discover", "--rpc", "http://x", "--deployment", str(dep_path), *extra]
+        return cli.main(argv, rpc_factory=rpc_factory)
+
+    def discover(*extra: str) -> dict[str, Any]:
+        assert run(*extra) == 0
+        return json.loads(capsys.readouterr().out)
+
+    lookups: list[tuple[bytes, dict[str, int]]] = []
+    real_lookup = chain.discover_accounts_by_slot_hash
+
+    def recording_lookup(
+        client: chain.RpcClient, deployment: descriptor.DeploymentRef, slot_hash: bytes, **bounds: int
+    ) -> chain.SlotHashDiscoveryResult:
+        lookups.append((slot_hash, bounds))
+        return real_lookup(client, deployment, slot_hash, **bounds)
+
+    def forbidden_scan(*args: object, **kwargs: object) -> chain.DiscoveryResult:
+        raise AssertionError("discover --slot-hash must not fall back to the Configured topic0 scan")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(chain, "discover_accounts_by_slot_hash", recording_lookup)
+        patch.setattr(chain, "discover_accounts_by_topic0", forbidden_scan)
+
+        # E and C are current seats, A was replaced; the repeated E is looked up once.
+        out = discover(
+            "--chunk-size",
+            "25",
+            "--slot-hash",
+            hex_e,
+            "--slot-hash",
+            hex_c,
+            "--slot-hash",
+            hex_a,
+            "--slot-hash",
+            hex_e,
+            "--min-matching-keys",
+            "2",
+        )
+        # Every lookup runs against the same fixed block: the head resolved once by the command.
+        bounds = {"from_block": 0, "to_block": 49, "chunk_size": 25}
+        assert lookups == [(HASH_E, bounds), (HASH_C, bounds), (HASH_A, bounds)]
+        assert out["candidates"] == [
+            {
+                "account": "0x" + account.hex(),
+                "matching_slot_hashes": [hex_e, hex_c],
+                "discover_logs": [
+                    {"slot_hash": hex_c, "block_number": 10, "tx_hash": tx1_hex, "log_index": 4},
+                    {"slot_hash": hex_e, "block_number": 10, "tx_hash": tx1_hex, "log_index": 6},
+                ],
+            }
+        ]
+        assert out["metrics"] == {
+            "from_block": 0,
+            "to_block": 49,
+            "blocks_scanned": 50,
+            "rpc_chunks": 6,
+            "total_discover_logs": 6,
+            "rejected_malformed_logs": 0,
+            "matched_accounts": 1,
+        }
+        assert [query["slot_hash"] for query in out["queries"]] == [hex_e, hex_c, hex_a]
+        counts = [
+            (
+                query["metrics"]["total_discover_logs"],
+                query["metrics"]["unique_emitters"],
+                query["metrics"]["valid_clones"],
+                query["metrics"]["rejected_non_clones"],
+                query["metrics"]["rejected_unverified_clones"],
+                query["metrics"]["matched_accounts"],
+            )
+            for query in out["queries"]
+        ]
+        # E: the account, the bare clone and the foreign contract. C: the account and the bare clone. A: the
+        # account alone, which no longer holds it.
+        assert counts == [(3, 3, 2, 1, 1, 1), (2, 2, 2, 0, 1, 1), (1, 1, 1, 0, 1, 0)]
+        assert set(rpc.recorded_code_blocks) == {49}
+        assert set(rpc.recorded_call_blocks) == {49}
+
+        # The account holds two of the three requested keys: a threshold of three matches nothing.
+        out = discover("--slot-hash", hex_e, "--slot-hash", hex_c, "--slot-hash", hex_a, "--min-matching-keys", "3")
+        assert out["candidates"] == []
+        assert out["metrics"]["matched_accounts"] == 0
+
+        # An explicit upper bound pins the lookup and every code and state read to that block.
+        lookups.clear()
+        rpc.recorded_code_blocks.clear()
+        rpc.recorded_call_blocks.clear()
+        out = discover("--to-block", "40", "--slot-hash", hex_e)
+        assert lookups == [(HASH_E, {"from_block": 0, "to_block": 40, "chunk_size": 2000})]
+        assert [cand["account"] for cand in out["candidates"]] == ["0x" + account.hex()]
+        assert out["metrics"]["blocks_scanned"] == 41
+        assert set(rpc.recorded_code_blocks) == {40}
+        assert set(rpc.recorded_call_blocks) == {40}
+
+        # Under MODE_PQ the curve seats authorize nothing: the genuine Discover log yields no candidate.
+        pq_word = _pack_state_word(
+            bytes.fromhex("77" * 32), spend_nonce=1, update_nonce=3, mode_pq=True, rotated=True, anchored=True
+        )
+        rpc.calls[(account, crypto.ABI_STATE)] = pq_word.to_bytes(32, "big")
+        out = discover("--slot-hash", hex_e)
+        assert out["candidates"] == []
+        assert out["queries"][0]["metrics"]["rejected_non_clones"] == 1
+        assert out["queries"][0]["metrics"]["rejected_unverified_clones"] == 2
+        assert out["queries"][0]["metrics"]["matched_accounts"] == 0
+
+        assert run("--slot-hash", "0x" + "00" * 32) == 2
+        assert "non-zero" in capsys.readouterr().err
+        assert run("--slot-hash", hex_e, "--min-matching-keys", "0") == 2
+        assert "min_matching_keys" in capsys.readouterr().err
+
+    # Without --slot-hash the command keeps the Configured topic0 scan and its output shape.
+    out = discover()
+    assert "queries" not in out
+    assert out["metrics"]["total_configured_logs"] == 2
+    assert out["metrics"]["valid_clones"] == 1

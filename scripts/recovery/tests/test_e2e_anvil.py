@@ -41,6 +41,13 @@ NICK_RUNTIME = bytes.fromhex(
 #   00                (stop)
 SPOOFER_RUNTIME = bytes.fromhex("3660006000377f") + crypto.TOPIC_CONFIGURED + bytes.fromhex("366000a100")
 
+# Minimal runtime contract that emits Discover(slotHash) with the first calldata word as slotHash on any call:
+#   6000 35           (calldataload(0), the forged topic1)
+#   7f <TOPIC_DISCOVER>
+#   6000 6000 a2      (log2(0, 0, topic0, topic1))
+#   00                (stop)
+DISCOVER_SPOOFER_RUNTIME = bytes.fromhex("6000357f") + crypto.TOPIC_DISCOVER + bytes.fromhex("60006000a200")
+
 P256_SK_A = int.from_bytes(bytes.fromhex("11" * 32), "big")
 P256_SK_B = int.from_bytes(bytes.fromhex("22" * 32), "big")
 SECP_SK_C = bytes.fromhex("33" * 32)
@@ -285,11 +292,11 @@ class _PrunedLogsRpcProxy:
     def latest_block(self) -> tuple[int, bytes]:
         return self._inner.latest_block()
 
-    def get_code(self, address: bytes) -> bytes:
-        return self._inner.get_code(address)
+    def get_code(self, address: bytes, *, block_number: int | None = None) -> bytes:
+        return self._inner.get_code(address, block_number=block_number)
 
-    def eth_call(self, to: bytes, data: bytes) -> bytes:
-        return self._inner.eth_call(to, data)
+    def eth_call(self, to: bytes, data: bytes, *, block_number: int | None = None) -> bytes:
+        return self._inner.eth_call(to, data, block_number=block_number)
 
     def get_logs(
         self,
@@ -405,7 +412,25 @@ def test_e2e_two_chain_anvil_e2_exit_e3_untouched_receive_only_and_e4_discovery(
         )
         assert _send_tx(chain_a.web3, chain_a.funder, to=spoofer_addr, data=spoof_data)["status"] == 1
 
-        # Step 2 (E4 unknown-address discovery via CLI on live Chain A): locate account by C+D, reject spoofer!
+        # Plant a second non-clone contract on Chain A that emits Discover(slotHash) for the C and D slot hashes.
+        discover_spoofer_addr = bytes.fromhex("0000000000000000000000000000000000009998")
+        chain_a.web3.provider.make_request(
+            "anvil_setCode", [to_checksum_address(discover_spoofer_addr), "0x" + DISCOVER_SPOOFER_RUNTIME.hex()]
+        )
+        for forged in (s_c.slot_hash, s_d.slot_hash):
+            assert _send_tx(chain_a.web3, chain_a.funder, to=discover_spoofer_addr, data=forged)["status"] == 1
+
+        # Step 2a (E4 topic0 scan via CLI on live Chain A): the Configured spoofer is rejected as a non-clone.
+        rc_scan = cli.main(["discover", "--rpc", chain_a.rpc_url, "--deployment", str(dep_path), "--from-block", "0"])
+        assert rc_scan == 0
+        scan_out = json.loads(capsys.readouterr().out)
+        assert scan_out["metrics"]["total_configured_logs"] == 2
+        assert scan_out["metrics"]["valid_clones"] == 1
+        assert scan_out["metrics"]["rejected_non_clones"] == 1
+        assert [cand["account"] for cand in scan_out["candidates"]] == ["0x" + account.hex()]
+
+        # Step 2b (E4 discovery by curve key via CLI): locate the account by C+D through authenticated Discover
+        # logs at one fixed block, and reject the Discover spoofer.
         rc_disc = cli.main(
             [
                 "discover",
@@ -425,10 +450,16 @@ def test_e2e_two_chain_anvil_e2_exit_e3_untouched_receive_only_and_e4_discovery(
         )
         assert rc_disc == 0
         disc_out = json.loads(capsys.readouterr().out)
-        assert disc_out["metrics"]["total_configured_logs"] == 2
-        assert disc_out["metrics"]["valid_clones"] == 1
-        assert disc_out["metrics"]["rejected_non_clones"] == 1
+        assert disc_out["metrics"]["total_discover_logs"] == 4
         assert disc_out["metrics"]["matched_accounts"] == 1
+        assert len(disc_out["queries"]) == 2
+        for query in disc_out["queries"]:
+            # Each slot hash has two emitters: the account at birth and the spoofer.
+            assert query["metrics"]["total_discover_logs"] == 2
+            assert query["metrics"]["valid_clones"] == 1
+            assert query["metrics"]["rejected_non_clones"] == 1
+            assert query["metrics"]["rejected_unverified_clones"] == 0
+            assert query["metrics"]["matched_accounts"] == 1
         assert len(disc_out["candidates"]) == 1
         discovered_account = disc_out["candidates"][0]["account"]
         assert discovered_account == "0x" + account.hex()

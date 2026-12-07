@@ -181,7 +181,7 @@ class DiscoveryResult:
 
 @dataclass(frozen=True, slots=True)
 class SlotHashCandidate:
-    """One `Discover(slotHash)` log emitted by a verified glaux clone."""
+    """One `Discover(slotHash)` log of an authenticated account that holds the slot hash in a current seat."""
 
     account: bytes
     slot_hash: bytes
@@ -203,6 +203,8 @@ class SlotHashDiscoveryMetrics:
     valid_clones: int
     rejected_non_clones: int
     rejected_malformed_logs: int
+    # Clones that emitted a well-formed log but are unanchored, under MODE_PQ, unverifiable, or no longer hold the key.
+    rejected_unverified_clones: int
     matched_accounts: int
 
 
@@ -216,15 +218,18 @@ class SlotHashDiscoveryResult:
 
 @runtime_checkable
 class RpcClient(Protocol):
-    """Minimal read-only RPC abstraction used by recovery state reconstruction."""
+    """Minimal read-only RPC abstraction used by recovery state reconstruction.
+
+    `get_code` and `eth_call` read at block `block_number`, or at the latest block when it is `None`.
+    """
 
     def chain_id(self) -> int: ...
 
     def latest_block(self) -> tuple[int, bytes]: ...
 
-    def get_code(self, address: bytes) -> bytes: ...
+    def get_code(self, address: bytes, *, block_number: int | None = None) -> bytes: ...
 
-    def eth_call(self, to: bytes, data: bytes) -> bytes: ...
+    def eth_call(self, to: bytes, data: bytes, *, block_number: int | None = None) -> bytes: ...
 
     def get_logs(
         self,
@@ -289,19 +294,25 @@ class Web3RpcClient:
             raise _translate_rpc_error(exc, "eth_getBlockByNumber") from exc
         return int(block["number"]), _to_bytes(block["hash"], "block.hash", crypto.WORD_LEN)
 
-    def get_code(self, address: bytes) -> bytes:
+    def get_code(self, address: bytes, *, block_number: int | None = None) -> bytes:
         crypto.require_bytes("address", address, crypto.ADDRESS_LEN)
         try:
-            code = self._w3.eth.get_code(to_checksum_address(address))
+            code = self._w3.eth.get_code(
+                to_checksum_address(address),
+                block_identifier=("latest" if block_number is None else block_number),
+            )
         except (Web3Exception, OSError, ValueError, TypeError) as exc:
             raise _translate_rpc_error(exc, "eth_getCode") from exc
         return bytes(code)
 
-    def eth_call(self, to: bytes, data: bytes) -> bytes:
+    def eth_call(self, to: bytes, data: bytes, *, block_number: int | None = None) -> bytes:
         crypto.require_bytes("to", to, crypto.ADDRESS_LEN)
         crypto.require_bytes("data", data)
         try:
-            out = self._w3.eth.call({"to": to_checksum_address(to), "data": "0x" + data.hex()})
+            out = self._w3.eth.call(
+                {"to": to_checksum_address(to), "data": "0x" + data.hex()},
+                block_identifier=("latest" if block_number is None else block_number),
+            )
         except (Web3Exception, OSError, ValueError, TypeError) as exc:
             raise _translate_rpc_error(exc, "eth_call") from exc
         return bytes(out)
@@ -573,10 +584,15 @@ def read_live_state(
     rpc: RpcClient,
     account: bytes,
     deployment: descriptor.DeploymentRef,
+    *,
+    block_number: int | None = None,
 ) -> tuple[bool, OnChainState | None]:
-    """Verify deterministic clone bytecode (when deployed) and read live `state()` + `pqRoot()`."""
+    """Verify deterministic clone bytecode (when deployed) and read live `state()` + `pqRoot()`.
+
+    The code and both words are read at block `block_number`, or at the latest block when it is `None`.
+    """
     crypto.require_bytes("account", account, crypto.ADDRESS_LEN)
-    code = rpc.get_code(account)
+    code = rpc.get_code(account, block_number=block_number)
     if not code:
         return False, None
     expected_code = clone_runtime_bytecode(deployment.implementation)
@@ -584,10 +600,10 @@ def read_live_state(
         raise InvalidCloneError(
             f"address 0x{account.hex()} runtime code disagrees with clone of 0x{deployment.implementation.hex()}"
         )
-    raw_state_bytes = rpc.eth_call(account, crypto.ABI_STATE)
+    raw_state_bytes = rpc.eth_call(account, crypto.ABI_STATE, block_number=block_number)
     if len(raw_state_bytes) != crypto.WORD_LEN:
         raise ChainError(f"state() returned {len(raw_state_bytes)} bytes, expected 32 bytes")
-    raw_pq_root = rpc.eth_call(account, crypto.ABI_PQ_ROOT)
+    raw_pq_root = rpc.eth_call(account, crypto.ABI_PQ_ROOT, block_number=block_number)
     if len(raw_pq_root) != crypto.WORD_LEN:
         raise ChainError(f"pqRoot() returned {len(raw_pq_root)} bytes, expected 32 bytes")
     return True, decode_state_word(int.from_bytes(raw_state_bytes, "big"), raw_pq_root)
@@ -830,14 +846,18 @@ def reconstruct_chain_state(
     to_block: int | None = None,
     chunk_size: int = 2000,
 ) -> ChainAccountView:
-    """Reconstruct account state solely from RPC logs and transaction calldata."""
+    """Reconstruct account state solely from RPC logs and transaction calldata.
+
+    Code, `state()` and `pqRoot()` are read at the same fixed block as the upper bound of the log scan: `to_block`,
+    or the head block when it is `None` (Specification §7.9).
+    """
     crypto.require_bytes("account", account, crypto.ADDRESS_LEN)
     descriptor.validate_deployment(deployment)
     chain_id = rpc.chain_id()
     head_num, head_hash = rpc.latest_block()
     target_to = head_num if to_block is None else to_block
 
-    deployed, live = read_live_state(rpc, account, deployment)
+    deployed, live = read_live_state(rpc, account, deployment, block_number=target_to)
     if not deployed or live is None:
         return ChainAccountView(
             chain_id=chain_id,
@@ -894,7 +914,7 @@ def reconstruct_chain_state(
 
     temp_desc = descriptor.RecoveryDescriptor(
         schema=descriptor.DESCRIPTOR_SCHEMA,
-        protocol_version="0.1.1",
+        protocol_version="0.2.0",
         account=account,
         deployment=deployment,
         birth=birth_record,
@@ -931,13 +951,17 @@ def reconstruct_with_descriptor(
     to_block: int | None = None,
     chunk_size: int = 2000,
 ) -> ChainAccountView:
-    """Reconcile a validated `RecoveryDescriptor` against live RPC state, computing pending updates."""
+    """Reconcile a validated `RecoveryDescriptor` against live RPC state, computing pending updates.
+
+    Code, `state()` and `pqRoot()` are read at the same fixed block as the upper bound of the log scan: `to_block`,
+    or the head block when it is `None` (Specification §7.9).
+    """
     descriptor.validate_descriptor(desc)
     chain_id = rpc.chain_id()
     head_num, head_hash = rpc.latest_block()
     target_to = head_num if to_block is None else to_block
 
-    deployed, live = read_live_state(rpc, desc.account, desc.deployment)
+    deployed, live = read_live_state(rpc, desc.account, desc.deployment, block_number=target_to)
     if not deployed or live is None or not live.anchored:
         return ChainAccountView(
             chain_id=chain_id,
@@ -1034,7 +1058,7 @@ def discover_accounts_by_topic0(
 
     for log in logs:
         if log.address not in emitter_valid:
-            emitter_valid[log.address] = rpc.get_code(log.address) == expected_code
+            emitter_valid[log.address] = rpc.get_code(log.address, block_number=target_to) == expected_code
         if not emitter_valid[log.address]:
             continue
         try:
@@ -1089,6 +1113,51 @@ def discover_accounts_by_topic0(
     return DiscoveryResult(candidates=tuple(candidates), metrics=metrics)
 
 
+def _holds_current_seat(
+    rpc: RpcClient,
+    account: bytes,
+    deployment: descriptor.DeploymentRef,
+    slot_hash: bytes,
+    *,
+    from_block: int,
+    to_block: int,
+    chunk_size: int,
+) -> bool:
+    """Authenticate one clone emitter of `Discover(slot_hash)` at fixed block `to_block` (Specification §7.9).
+
+    The account qualifies only when its code is the clone, its state word has `ANCHORED` set, its configuration
+    rebuilt from its own events passes the commitment and root checks against the state read at `to_block`, and
+    `slot_hash` occupies a current seat of that configuration. An emitter whose code, state or history fails
+    verification, or whose history the node no longer serves, is rejected here, so it cannot abort the discovery
+    of the other accounts. Any other RPC failure still propagates: it is not a verdict on the emitter.
+    """
+    try:
+        view = reconstruct_chain_state(
+            rpc, account, deployment, from_block=from_block, to_block=to_block, chunk_size=chunk_size
+        )
+        if view.state is None or not view.state.anchored or view.birth is None:
+            return False
+        if view.state.mode_pq:
+            # Curve seats authorize nothing under MODE_PQ (Specification §6.4). The curve commitment is no longer
+            # maintained there, and module code can emit Discover from the account address and rewrite the word.
+            return False
+        derived = descriptor.validate_descriptor(
+            descriptor.RecoveryDescriptor(
+                schema=descriptor.DESCRIPTOR_SCHEMA,
+                protocol_version="0.2.0",
+                account=account,
+                deployment=deployment,
+                birth=view.birth,
+                updates=view.updates,
+                snapshots=(),
+            )
+        )
+    except (InvalidCloneError, StateMismatchError, PrunedHistoryError, descriptor.DescriptorError):
+        return False
+    # A key that was replaced or removed keeps its Discover log in history but holds no seat.
+    return slot_hash in derived.slot_hashes[: derived.n]
+
+
 def discover_accounts_by_slot_hash(
     rpc: RpcClient,
     deployment: descriptor.DeploymentRef,
@@ -1098,16 +1167,23 @@ def discover_accounts_by_slot_hash(
     to_block: int | None = None,
     chunk_size: int = 2000,
 ) -> SlotHashDiscoveryResult:
-    """Find the clones that emitted `Discover(slot_hash)`, filtering on the indexed topic at the node.
+    """Find the accounts that hold `slot_hash` in a current seat, starting from their `Discover(slot_hash)` logs.
 
     The query is `eth_getLogs` with `topics=[TOPIC_DISCOVER, slot_hash]` and no address filter, so any contract
-    can answer it. An emitter is kept only when its runtime code is exactly the clone of
-    `deployment.implementation`; every other emitter is counted and dropped. A log of a verified clone is kept
-    only in the exact shape the account emits: two topics and empty data.
+    can answer it, and module code can emit the log from an account address. Every emitter is an untrusted
+    candidate, authenticated at one fixed block `B` (`to_block`, or the head block when it is `None`) by the three
+    steps of Specification §7.9:
 
-    A candidate states that the slot hash entered the configuration of that account, at birth or through a
-    REPLACE or ADD. It does not state that the slot still holds it: confirm each account with
-    `reconstruct_chain_state` before relying on it.
+    1. Its runtime code at `B` is exactly the clone of `deployment.implementation`.
+    2. Its state word at `B` has `ANCHORED` set.
+    3. Its configuration, rebuilt from its own events up to `B`, passes the commitment and root checks against the
+       state read at `B`, and `slot_hash` occupies a current seat. An account under `MODE_PQ` is rejected: its
+       curve seats authorize nothing.
+
+    A log of a clone is considered only in the exact shape the account emits: two topics and empty data. Every
+    emitter that fails a step is counted in the metrics and dropped; candidates are the logs of the accounts that
+    pass all three. The same block range bounds the authentication: `from_block` must not be later than the birth
+    of an account, or that account is rejected as unverified.
     """
     descriptor.validate_deployment(deployment)
     crypto.require_bytes("slot_hash", slot_hash, crypto.WORD_LEN)
@@ -1127,17 +1203,31 @@ def discover_accounts_by_slot_hash(
 
     expected_code = clone_runtime_bytecode(deployment.implementation)
     emitter_valid: dict[bytes, bool] = {}
+    emitter_authenticated: dict[bytes, bool] = {}
     rejected_malformed = 0
     candidates: list[SlotHashCandidate] = []
 
     for log in logs:
         if log.address not in emitter_valid:
-            emitter_valid[log.address] = rpc.get_code(log.address) == expected_code
+            emitter_valid[log.address] = rpc.get_code(log.address, block_number=target_to) == expected_code
         if not emitter_valid[log.address]:
             continue
         # The node filter is not trusted: the topics and the empty data are checked again here.
         if log.topics != (crypto.TOPIC_DISCOVER, slot_hash) or log.data:
             rejected_malformed += 1
+            continue
+        # Each clone with a well-formed log is authenticated once, at the same fixed block as the code read.
+        if log.address not in emitter_authenticated:
+            emitter_authenticated[log.address] = _holds_current_seat(
+                rpc,
+                log.address,
+                deployment,
+                slot_hash,
+                from_block=from_block,
+                to_block=target_to,
+                chunk_size=chunk_size,
+            )
+        if not emitter_authenticated[log.address]:
             continue
         candidates.append(
             SlotHashCandidate(
@@ -1160,6 +1250,7 @@ def discover_accounts_by_slot_hash(
         valid_clones=valid_clones,
         rejected_non_clones=len(emitter_valid) - valid_clones,
         rejected_malformed_logs=rejected_malformed,
-        matched_accounts=len({c.account for c in candidates}),
+        rejected_unverified_clones=sum(1 for ok in emitter_authenticated.values() if not ok),
+        matched_accounts=sum(1 for ok in emitter_authenticated.values() if ok),
     )
     return SlotHashDiscoveryResult(candidates=tuple(candidates), metrics=metrics)

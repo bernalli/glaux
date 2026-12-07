@@ -259,6 +259,8 @@ contract ConfigHandler is CurveFixture {
     uint256 internal constant PROOF_HEAD_LEN = 33;
     /// @dev Topic of Configured(n, slotHash[4], pqEpoch, keyId[4], salt) (spec §7.10), not anonymous.
     bytes32 internal constant CONFIGURED_TOPIC = keccak256("Configured(uint8,bytes32[4],uint32,bytes32[4],bytes32)");
+    /// @dev Topic 0 of Discover(bytes32 indexed slotHash) (spec §7.10); topic 1 is the slot hash, the data is empty.
+    bytes32 internal constant DISCOVER_LOG_TOPIC = keccak256("Discover(bytes32)");
     bytes32 internal constant PUBLISHER_SEED = keccak256("glaux.test.config-invariants.publisher");
     /// @dev Openings of the configurations the account has left, kept for publishConfig in a ring of this size.
     uint256 internal constant STALE_RING = 4;
@@ -295,7 +297,9 @@ contract ConfigHandler is CurveFixture {
 
     /// @dev A SEL_UPDATE_SPEND bundle planned on the model: its calldata, the model after its blocks (`end`, state word
     /// `st`), the block count and the INIT_RESERVE count, the predicted outcome, the final spend and its call shape,
-    /// and the account logs of an applied bundle in order (topic and data; Executed last, empty data).
+    /// and the account logs of an applied bundle in order (topic and data; Executed last, empty data). `installed`
+    /// holds the slot hash of the new key of each REPLACE and ADD block, in block order (`replaceAdds` of them), for
+    /// the §11.3 Discover parity ghosts.
     struct UpdatePlan {
         bytes data;
         Acct end;
@@ -311,6 +315,8 @@ contract ConfigHandler is CurveFixture {
         bytes32[9] topic1;
         uint8[9] topicCount;
         bytes[9] logData;
+        uint256 replaceAdds;
+        bytes32[3] installed;
     }
 
     /// @dev A publishConfig planned on the model: calldata, caller and value, the predicted outcome (spec §7.9 steps
@@ -394,6 +400,16 @@ contract ConfigHandler is CurveFixture {
     /// @dev The ring of left openings (`STALE_RING`) and the number of openings ever left.
     EHashOpening[STALE_RING] internal staleOpenings;
     uint256 public retiredOpenings;
+
+    /// @dev §11.3 `Discover` count parity ghosts. The account is injected, not born, so its history holds no birth
+    /// Discover and the birth term n of the invariant is 0 here (births are covered by EventDiscovery.t.sol).
+    /// `survivingReplaceAndAdd` counts the applied REPLACE and ADD blocks of SEL_CONFIG and SEL_UPDATE_SPEND, and
+    /// `expectedDiscoverTopics` holds the slot hash that each of them installed, in application order.
+    /// `recordedDiscoverTopics` holds topic 1 of every Discover that the account logged in a surviving action, in
+    /// log order. Rejected actions revert and commit no log, so they add to none of the three.
+    uint256 public survivingReplaceAndAdd;
+    bytes32[] internal expectedDiscoverTopics;
+    bytes32[] internal recordedDiscoverTopics;
 
     uint256 internal freshCount;
 
@@ -763,6 +779,7 @@ contract ConfigHandler is CurveFixture {
     /// Configured seen is counted for the pair of the publication (I-11: at most one per pair).
     function _checkPublishLog(PublishPlan memory p) internal {
         Vm.Log[] memory logs = _accountLogs(glauxAccount);
+        _noteDiscovers(logs);
         uint256 configured;
         for (uint256 i = 0; i < logs.length; i++) {
             if (logs[i].topics.length != 0 && logs[i].topics[0] == CONFIGURED_TOPIC) configured++;
@@ -819,6 +836,41 @@ contract ConfigHandler is CurveFixture {
     /// @notice Key of applied publication `i` (0 = the first).
     function publishedKeyAt(uint256 i) external view returns (uint256) {
         return publishedKeys[i];
+    }
+
+    /// @notice Number of slot hashes installed by applied REPLACE and ADD blocks (§11.3 Discover parity).
+    function expectedDiscoverCount() external view returns (uint256) {
+        return expectedDiscoverTopics.length;
+    }
+
+    /// @notice Slot hash installed by applied REPLACE or ADD block `i` (0 = the first).
+    function expectedDiscoverTopicAt(uint256 i) external view returns (bytes32) {
+        return expectedDiscoverTopics[i];
+    }
+
+    /// @notice Number of Discover logs that the account emitted in surviving actions.
+    function recordedDiscoverCount() external view returns (uint256) {
+        return recordedDiscoverTopics.length;
+    }
+
+    /// @notice Topic 1 of surviving Discover log `i` of the account (0 = the first).
+    function recordedDiscoverTopicAt(uint256 i) external view returns (bytes32) {
+        return recordedDiscoverTopics[i];
+    }
+
+    /// @dev §11.3 ghost: topic 1 of every Discover among the account logs of a surviving action, in log order. A
+    /// Discover without topic 1 is recorded as zero, which no installed slot hash equals.
+    function _noteDiscovers(Vm.Log[] memory logs) internal {
+        for (uint256 i = 0; i < logs.length; i++) {
+            if (logs[i].topics.length == 0 || logs[i].topics[0] != DISCOVER_LOG_TOPIC) continue;
+            recordedDiscoverTopics.push(logs[i].topics.length > 1 ? logs[i].topics[1] : bytes32(0));
+        }
+    }
+
+    /// @dev §11.3 ghost: an applied REPLACE or ADD block installed `slotHash`.
+    function _expectDiscover(bytes32 slotHash) internal {
+        survivingReplaceAndAdd++;
+        expectedDiscoverTopics.push(slotHash);
     }
 
     /// @dev publishKey of spec §5.4: (1 << 48) | (updateNonce(st) << 32) | pqEpoch.
@@ -995,6 +1047,7 @@ contract ConfigHandler is CurveFixture {
             changesRejected++;
             return;
         }
+        if (e.emitsDiscover) _expectDiscover(GlauxRef.slotHash(op.u.newKind, op.u.newKey));
         _commit(op.next);
         changesApplied++;
     }
@@ -1355,6 +1408,7 @@ contract ConfigHandler is CurveFixture {
             _planLog(p, KeyChanged.selector, abi.encode(op.updateNonce, op.u.op, op.u.index, op.subject, op.u.newSalt));
             if (opc == GlauxEncoder.REPLACE || opc == GlauxEncoder.ADD) {
                 _planDiscoverLog(p, op.subject);
+                p.installed[p.replaceAdds++] = GlauxRef.slotHash(op.u.newKind, op.u.newKey);
             }
             p.end = op.next;
             enc = GlauxEncoder.updateBlock(op.u);
@@ -1376,7 +1430,7 @@ contract ConfigHandler is CurveFixture {
     }
 
     function _planDiscoverLog(UpdatePlan memory p, bytes32 slotHash) internal pure {
-        p.topics[p.logCount] = keccak256("Discover(bytes32)");
+        p.topics[p.logCount] = DISCOVER_LOG_TOPIC;
         p.topic1[p.logCount] = slotHash;
         p.topicCount[p.logCount] = 2;
         p.logData[p.logCount] = "";
@@ -1423,6 +1477,9 @@ contract ConfigHandler is CurveFixture {
         if (!e.ok) {
             updateSpendsRejected++;
             return;
+        }
+        for (uint256 i = 0; i < p.replaceAdds; i++) {
+            _expectDiscover(p.installed[i]);
         }
         _commit(p.end);
         pqEpoch = p.end.pqEpoch;
@@ -1482,6 +1539,7 @@ contract ConfigHandler is CurveFixture {
     /// order, then Executed(d) of the spend (anonymous LOG1, empty data).
     function _checkUpdateSpendLogs(UpdatePlan memory p) internal {
         Vm.Log[] memory logs = _accountLogs(glauxAccount);
+        _noteDiscovers(logs);
         assertEq(logs.length, p.logCount, "updateAndSpend: account log count");
         for (uint256 i = 0; i < p.logCount; i++) {
             assertEq(logs[i].topics.length, p.topicCount[i], "updateAndSpend: account log topic count");
@@ -1621,6 +1679,7 @@ contract ConfigHandler is CurveFixture {
     function _checkLogs(Expected memory e) internal {
         if (!e.ok) return;
         Vm.Log[] memory logs = _accountLogs(glauxAccount);
+        _noteDiscovers(logs);
         if (!e.hasLog) {
             assertEq(logs.length, 0, "the account emitted a log on a path that emits none");
             return;
@@ -1640,7 +1699,7 @@ contract ConfigHandler is CurveFixture {
         assertEq(logs[k].data, e.logData, "account log data");
         if (e.emitsDiscover) {
             assertEq(logs[k + 1].topics.length, 2, "Discover: topic count");
-            assertEq(logs[k + 1].topics[0], keccak256("Discover(bytes32)"), "Discover: topic0");
+            assertEq(logs[k + 1].topics[0], DISCOVER_LOG_TOPIC, "Discover: topic0");
             assertEq(logs[k + 1].topics[1], e.discoverSlotHash, "Discover: slotHash");
             assertEq(logs[k + 1].data.length, 0, "Discover: empty data");
         }

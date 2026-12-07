@@ -67,6 +67,8 @@ import {
 /// - I-11 (LIJ-03): PUBLISHED_SLOT is 0 before the first surviving publication, otherwise the key of the last one, also
 ///   after later configuration changes; publishConfig emits at most one Configured per pair (updateNonce, pqEpoch);
 ///   every action other than publishConfig leaves PUBLISHED_SLOT unchanged, read before and after the action.
+/// - §11.3 Discover count parity: the account's surviving Discover logs are exactly one per applied REPLACE or ADD
+///   block (no birth term: the account is injected), in order, each with topic 1 the slot hash its block installed.
 /// - C.4, G-SEQ: the account holds tokens and an allowance on the ERC-20 fixture; valid spends approve and transfer,
 ///   rejected spends carry the same calls, and after every rejection token balances, allowance and ETH are as before.
 /// @dev The handler checks every action by itself (exact revert data, effects, storage diff, logs) and reverts on a
@@ -169,6 +171,26 @@ abstract contract ConfigInvariantsBase is CurveFixture {
         assertEq(vm.load(glauxAccount, bytes32(MODULE_HASH_SLOT)), bytes32(0), "I-07: MODULE_HASH_SLOT written");
         assertEq(glauxAccount.balance, handler.expectedBalance(), "account balance differs from the value accounting");
         _assertPublication();
+        _assertDiscoverParity();
+    }
+
+    /// @dev §11.3 `Discover` count parity on the surviving history of the account. The account emitted n Discover logs
+    /// at birth plus one per surviving REPLACE or ADD block. Here n is 0, because the account is injected and its birth
+    /// lies outside the run. Log i carries in topic 1 the slot hash that the i-th of those blocks installed, and no
+    /// other path (spends, INIT_RESERVE, REMOVE, publishConfig, receptions, hooks, unknown selectors, rejections)
+    /// adds a Discover.
+    function _assertDiscoverParity() internal view {
+        uint256 installed = handler.survivingReplaceAndAdd();
+        assertEq(handler.expectedDiscoverCount(), installed, "spec 11.3: one installed slot hash per REPLACE or ADD");
+        uint256 count = handler.recordedDiscoverCount();
+        assertEq(count, installed, "spec 11.3: Discover count differs from the surviving REPLACE and ADD blocks");
+        for (uint256 i = 0; i < count; i++) {
+            assertEq(
+                handler.recordedDiscoverTopicAt(i),
+                handler.expectedDiscoverTopicAt(i),
+                "spec 11.3: Discover topic 1 differs from the slot hash its block installed"
+            );
+        }
     }
 
     /// @dev I-11 against the ghost set of the handler. PUBLISHED_SLOT is 0 while no publication applied, otherwise the
@@ -289,6 +311,7 @@ abstract contract ConfigInvariantsBase is CurveFixture {
             }
         }
         assertEq(handler.changesApplied(), uint256(n0) * KINDS, "every REPLACE of the sweep applies");
+        assertEq(handler.survivingReplaceAndAdd(), uint256(n0) * KINDS, "spec 11.3: one Discover per REPLACE");
         assertEq(handler.n(), n0, "REPLACE keeps n");
         assertEq(_nonce(glauxAccount), CurveRef.nonceOf(initialState), "I-02: blocks kept the nonce");
         _assertAccountFollowsModel();
@@ -315,6 +338,7 @@ abstract contract ConfigInvariantsBase is CurveFixture {
             }
         }
         assertEq(handler.changesApplied(), rounds * 2, "every ADD and REMOVE of the sweep applies");
+        assertEq(handler.survivingReplaceAndAdd(), rounds, "spec 11.3: one Discover per ADD, none per REMOVE");
         _assertAccountFollowsModel();
     }
 
