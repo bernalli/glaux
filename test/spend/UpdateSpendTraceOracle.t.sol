@@ -114,9 +114,9 @@ contract UpdateSpendTraceOracleTest is UpdateSpendTwinBase {
         _assertTrace(d, b.acct, _wantWithInstalledBackend(b), false, "software verifier at 0x100");
     }
 
-    /// @dev r = 0 in the first spend signature: 0x100 rejects it and accepts the known vector, so the backend is
-    /// present and rejecting: BadAuth with no fallback call. Prague: the software verifier runtime is installed at
-    /// 0x100. Osaka: the native precompile answers as it is.
+    /// @dev r = 0 in the first spend signature: 0x100 rejects it, accepts the known vector and refuses the same vector
+    /// over another hash, so the backend is present and rejecting: BadAuth with no fallback call. Prague: the software
+    /// verifier runtime is installed at 0x100. Osaka: the native precompile answers as it is.
     function _runScalarZeroWithInstalledBackend(Bundle memory b, bool native) internal {
         (bytes memory bad, bytes memory badIn) = _spendSig0WithRZero(b);
         Before memory pre = _before(b.acct);
@@ -124,6 +124,9 @@ contract UpdateSpendTraceOracleTest is UpdateSpendTwinBase {
         _installP256Model(native);
         assertFalse(_answersValid(P256_PRECOMPILE, badIn), "trace: installed 0x100 accepts r = 0");
         assertTrue(_answersValid(P256_PRECOMPILE, b.pv), "trace: installed 0x100 rejects the known vector");
+        assertFalse(
+            _answersValid(P256_PRECOMPILE, _negativeVector()), "trace: installed 0x100 accepts the negative vector"
+        );
         VmSafe.AccountAccess[] memory d = _recordRejected(b.acct, bad, 0, pre);
         uint256 mark = _reserveMemMark();
         _restore(id, b.acct, pre);
@@ -186,7 +189,7 @@ contract UpdateSpendTraceOracleTest is UpdateSpendTwinBase {
     }
 
     function _wantScalarZero(Bundle memory b, bytes memory badIn) internal pure returns (Want[] memory w) {
-        w = new Want[](9);
+        w = new Want[](10);
         w[0] = Want(P256_PRECOMPILE, b.b1Sig0, F_C);
         w[1] = Want(ECRECOVER, b.b1Sig1, F_C);
         w[2] = Want(ECRECOVER, b.b1Possession, F_C);
@@ -196,6 +199,13 @@ contract UpdateSpendTraceOracleTest is UpdateSpendTwinBase {
         w[6] = Want(SLH_VERIFIER, b.slh1, F_C);
         w[7] = Want(P256_PRECOMPILE, badIn, F_I);
         w[8] = Want(P256_PRECOMPILE, b.pv, F_I);
+        w[9] = Want(P256_PRECOMPILE, _negativeVector(), F_I);
+    }
+
+    /// @dev The known vector with the lowest bit of its hash flipped: the input a backend that accepted the known
+    /// vector must refuse before its verdict on a signature counts (spec 5.2).
+    function _negativeVector() internal pure returns (bytes memory) {
+        return abi.encodePacked(UPD_PV_H ^ bytes32(uint256(1)), UPD_PV_R, UPD_PV_S, UPD_PV_X, UPD_PV_Y);
     }
 
     function _wantBothBackendsRevert(Bundle memory b) internal pure returns (Want[] memory w) {

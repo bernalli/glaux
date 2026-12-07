@@ -29,6 +29,9 @@ library GlauxVerify {
     /// @dev High `s` is accepted on purpose: no signature byte is an identifier, replay is closed by nonces. Scalars
     /// and coordinates are not checked here: both backends enforce them.
     /// A digest congruent to zero modulo n is rejected first: anyone can forge a signature over it from the key alone.
+    /// A signature that 0x100 accepts costs one call. Otherwise 0x100 is asked the known vector and, only if it
+    /// accepts it, the same vector over another digest: 0x100 is present, and its rejection final, when it accepts
+    /// the first and refuses the second. In every other case the software verifier decides.
     function p256(bytes32 h, bytes32 r, bytes32 s, bytes32 x, bytes32 y, address soft) internal view returns (bool ok) {
         if (h == 0 || uint256(h) == N_P256) return false;
         assembly ("memory-safe") {
@@ -49,6 +52,13 @@ library GlauxVerify {
                 mstore(add(p, 128), PV_Y)
                 success := staticcall(gas(), 0x100, p, 160, 0, 32)
                 let present := and(success, and(eq(returndatasize(), 32), eq(mload(0), 1)))
+                if present {
+                    // A backend that accepts the known vector must also refuse it over another digest: one that
+                    // answers 1 to both decides nothing. The other four words are still in place.
+                    mstore(p, xor(PV_H, 1))
+                    success := staticcall(gas(), 0x100, p, 160, 0, 32)
+                    if and(success, and(eq(returndatasize(), 32), eq(mload(0), 1))) { present := 0 }
+                }
                 if iszero(present) {
                     mstore(p, h)
                     mstore(add(p, 32), r)

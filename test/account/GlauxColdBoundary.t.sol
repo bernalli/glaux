@@ -76,6 +76,8 @@ contract GlauxColdBoundaryTest is Test {
     bytes internal coldRuntime;
 
     function setUp() public {
+        // The three constructors pin the runtime of the curve backend, so it is placed first.
+        deployCodeTo("P256Verifier.sol:P256Verifier", P256_SOFT_ADDR);
         deployCodeTo("GlauxChecks.sol:GlauxChecks", abi.encode(P256_SOFT_ADDR, SLH_VERIFIER_ADDR), CHECKS_ADDR);
         deployCodeTo("GlauxCold.sol:GlauxCold", abi.encode(P256_SOFT_ADDR, CHECKS_ADDR), COLD_ADDR);
         bytes memory args = abi.encode(P256_SOFT_ADDR, COLD_ADDR, CHECKS_ADDR);
@@ -309,10 +311,11 @@ contract GlauxColdBoundaryTest is Test {
     function test_cold_runtime_hasNoForbiddenInstruction() public view {
         (bool clean, uint256 forbiddenAt, uint256 staticCalls) = _scanColdRuntime(coldRuntime);
         assertTrue(clean, string.concat("forbidden instruction at ", vm.toString(forbiddenAt)));
-        // The read of the creation hash, the bridge to the checks contract and the six sites of the curve backends
-        // that verify the pair of an INIT_RESERVE block (spec §5.2): the P-256 precompile, its presence probe, the
-        // software verifier, the two SHA-256 calls of WebAuthn and ecrecover.
-        assertEq(staticCalls, 8, "outgoing call sites");
+        // The read of the creation hash, the bridge to the checks contract and the seven sites of the curve backends
+        // that verify the pair of an INIT_RESERVE block (spec §5.2): the P-256 precompile, the two probes of its
+        // presence (the known vector, then the same vector over another digest), the software verifier, the two
+        // SHA-256 calls of WebAuthn and ecrecover.
+        assertEq(staticCalls, 9, "outgoing call sites");
     }
 
     /// @notice Controls of the bytecode scanner (spec ES-14): reachable forbidden opcodes fail, PUSH immediates

@@ -14,7 +14,7 @@ import {GlauxVerify} from "./lib/GlauxVerify.sol";
 import {GlauxState} from "./lib/GlauxState.sol";
 
 // Runtime hash of GlauxCold with the test-world addresses. Recompute at release.
-bytes32 constant COLD_HASH = 0x3b69d661e0aa07732371a7b189d06d782359c7e908a9763d21323eb4d0aec989;
+bytes32 constant COLD_HASH = 0x2ff8e3e2fb93faa92b9302529f7b9332a61acf8a14744fd77c9bbe3d1fcc0964;
 
 /// @notice Account implementation for deterministic clones.
 contract GlauxAccount is GlauxChecksBridge {
@@ -39,9 +39,11 @@ contract GlauxAccount is GlauxChecksBridge {
     }
 
     /// @notice Bind the curve backend, the cold runtime, the checks contract and the creation hash of this
-    /// implementation's clones. Both runtimes must carry the pinned code (spec §5.1).
+    /// implementation's clones. The curve backend and both runtimes must carry the pinned code (spec §5.1).
     constructor(address p256Soft, address cold, address checks) GlauxChecksBridge(checks) {
-        if (cold.codehash != COLD_HASH || checks.codehash != CHECKS_HASH) revert G.BadState();
+        if (p256Soft.codehash != G.P256_SOFT_HASH || cold.codehash != COLD_HASH || checks.codehash != CHECKS_HASH) {
+            revert G.BadState();
+        }
         COLD = cold;
         P256_SOFT = p256Soft;
         INIT_HASH = GlauxCommit.initHash(address(this));

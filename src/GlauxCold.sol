@@ -12,7 +12,7 @@ import {GlauxState} from "./lib/GlauxState.sol";
 import {GlauxVerify} from "./lib/GlauxVerify.sol";
 
 // The runtime hash depends on the P-256 and SLH verifier addresses embedded in GlauxChecks.
-bytes32 constant CHECKS_HASH = 0xae2e26bdcec8efdda5273d34a75536d189d59fb79d78e0b913ed5d4f5ebf439b;
+bytes32 constant CHECKS_HASH = 0xc5f99b900704e498f4c7c5d31a5bb0e0242b4e0f84fb649ea0e15660f9c86958;
 
 /// @notice Cold account operations executed in the calling account's storage context (spec §5.1).
 contract GlauxCold is GlauxChecksBridge {
@@ -46,7 +46,7 @@ contract GlauxCold is GlauxChecksBridge {
     }
 
     constructor(address p256Soft, address checks) GlauxChecksBridge(checks) {
-        if (checks.codehash != CHECKS_HASH) revert G.BadState();
+        if (p256Soft.codehash != G.P256_SOFT_HASH || checks.codehash != CHECKS_HASH) revert G.BadState();
         P256_SOFT = p256Soft;
         SELF = address(this);
     }

@@ -25,6 +25,7 @@ enum P256SlotCond {
     Ret64, // success, 64 bytes, first word == 1
     Revert, // revert, 32 bytes equal to 1
     Echo, // success, returns its whole input (160 bytes)
+    AlwaysOneOnProbe, // 32 bytes equal to 1 on the known vector and on its negative twin, 32 zero bytes otherwise
     Equivalent // the software verifier runtime
 }
 
@@ -33,6 +34,10 @@ enum P256SlotCond {
 /// 0x100 is the native precompile, which forge refuses to etch. `nativePresent` is detected in `setUp` with the known
 /// vector PV (success, exactly 32 bytes, word 1) and every test that would etch 0x100 runs its "native present" variant
 /// with the same verdicts instead. No test is skipped.
+///
+/// Presence of 0x100 (interface 2.1 step 2). After a signature that 0x100 does not accept, the verifier sends the
+/// known vector PV and, only if 0x100 accepts it, the negative twin of PV (the lowest bit of its hash flipped). 0x100
+/// is present when it accepts the first and refuses the second; in every other case the software verifier decides.
 ///
 /// Native and software backend. Under Prague the native backend is simulated by the software verifier runtime etched
 /// at 0x100; under Osaka it is the precompile. `_assertBackends` sends one case to: the software verifier alone, the
@@ -240,6 +245,26 @@ abstract contract GlauxVerifyP256Base is Test {
         return abi.encodePacked(PV_H, PV_R, PV_S, PV_X, PV_Y);
     }
 
+    /// @dev The negative twin of the known vector: the lowest bit of its hash flipped, the other four words kept. A
+    /// backend that accepted the known vector is asked this one, and decides only if it refuses it (interface 2.1).
+    function _pvNegInput() internal pure returns (bytes memory) {
+        return abi.encodePacked(PV_H ^ bytes32(uint256(1)), PV_R, PV_S, PV_X, PV_Y);
+    }
+
+    /// @dev Runtime of a backend that lies on both probes: mstore(0, (calldataload(0) | 1) == (PV_H | 1));
+    /// return(0, 32). It answers the word 1 to the known vector and to its negative twin, and the word 0 to any
+    /// other hash, a valid signature included.
+    function _alwaysOneOnProbeRuntime() internal pure returns (bytes memory) {
+        return abi.encodePacked(hex"7f", PV_H | bytes32(uint256(1)), hex"6001600035171460005260206000f3");
+    }
+
+    /// @dev Runtime of a backend that knows the known vector only: the word 1 when calldataload(0) == PV_H, and no
+    /// return data otherwise, the way the native precompile answers an invalid signature. PUSH32 PV_H; PUSH1 0;
+    /// CALLDATALOAD; EQ; PUSH1 0x29; JUMPI; STOP; JUMPDEST; mstore(0, 1); return(0, 32).
+    function _pvOnlyRuntime() internal pure returns (bytes memory) {
+        return abi.encodePacked(hex"7f", PV_H, hex"60003514602957005b600160005260206000f3");
+    }
+
     /// @dev Affine curve equation y^2 = x^3 - 3x + b over the field; false for coordinates outside the field.
     function _onCurve(uint256 x, uint256 y) internal pure returns (bool) {
         if (x >= P || y >= P) return false;
@@ -296,6 +321,7 @@ abstract contract GlauxVerifyP256Base is Test {
         if (c == P256SlotCond.Ret64) return hex"600160005260406000f3";
         if (c == P256SlotCond.Revert) return hex"600160005260206000fd";
         if (c == P256SlotCond.Echo) return hex"366000600037366000f3";
+        if (c == P256SlotCond.AlwaysOneOnProbe) return _alwaysOneOnProbeRuntime();
         if (c == P256SlotCond.Equivalent) return soft.code;
         return "";
     }
@@ -318,6 +344,12 @@ abstract contract GlauxVerifyP256Base is Test {
             assertTrue(!success && ret.length == 32 && uint256(_word0(ret)) == 1, "shape: revert with 1 expected");
         } else if (c == P256SlotCond.Echo) {
             assertTrue(success && keccak256(ret) == keccak256(_pvInput()), "shape: echo expected");
+        } else if (c == P256SlotCond.AlwaysOneOnProbe) {
+            assertTrue(success && ret.length == 32 && uint256(_word0(ret)) == 1, "shape: lying probe must accept PV");
+            assertTrue(_okAt(at, _pvNegInput()), "shape: lying probe must accept the negative twin of PV");
+            // Any other hash, with the scalars and the key of the known vector: one word, zero.
+            (success, ret) = at.staticcall(abi.encodePacked(~PV_H, PV_R, PV_S, PV_X, PV_Y));
+            assertTrue(success && ret.length == 32 && uint256(_word0(ret)) == 0, "shape: lying probe must answer 0");
         } else {
             assertTrue(success && ret.length == 32 && uint256(_word0(ret)) == 1, "shape: equivalent must accept PV");
         }
@@ -355,7 +387,8 @@ contract GlauxVerifyP256V07Test is GlauxVerifyP256Base {
             _v07NativePresent(label);
             return;
         }
-        // 0x100 answers neither step 1 nor step 2 with "ok": only the software verifier decides.
+        // 0x100 answers neither step 1 nor step 2 with "ok", or answers "ok" to both probes of step 2 and so decides
+        // nothing: only the software verifier decides.
         assertTrue(_call(hv, good1), string.concat(label, ": good signature not accepted by software"));
         assertFalse(_call(hv, bad1), string.concat(label, ": bad signature accepted"));
         assertFalse(_call(hvZero, good1), string.concat(label, ": 0x100 answer taken as ok (soft == 0)"));
@@ -391,6 +424,12 @@ contract GlauxVerifyP256V07Test is GlauxVerifyP256Base {
 
     function test_V07_0x100EchoesInput_goodAcceptedBySoft_badRejected() public {
         _v07(P256SlotCond.Echo, "V07 echo");
+    }
+
+    /// @notice A 0x100 that answers 1 to the known vector and to its negative twin is not a P-256 backend: step 2
+    /// classifies it as absent, a good signature is accepted by the software verifier and a bad one rejected by it.
+    function test_V07_0x100AlwaysOneOnProbe_goodAcceptedBySoft_badRejected() public {
+        _v07(P256SlotCond.AlwaysOneOnProbe, "V07 always one on probe");
     }
 
     function test_V07_0x100Equivalent_goodAcceptedByNative_badRejected() public {
@@ -465,6 +504,7 @@ contract GlauxVerifyP256V07Test is GlauxVerifyP256Base {
         if (c == P256SlotCond.Ret64) return "64 bytes";
         if (c == P256SlotCond.Revert) return "revert";
         if (c == P256SlotCond.Echo) return "echo";
+        if (c == P256SlotCond.AlwaysOneOnProbe) return "always one on probe";
         return "equivalent";
     }
 
@@ -1564,6 +1604,7 @@ contract GlauxVerifyP256RoutingTest is GlauxVerifyP256Base {
         _installNative();
         vm.expectCall(P256_SLOT, _input(good1), uint64(1));
         vm.expectCall(P256_SLOT, _pvInput(), uint64(0));
+        vm.expectCall(P256_SLOT, _pvNegInput(), uint64(0));
         vm.expectCall(LIAR_SOFT, bytes(""), uint64(0));
         assertTrue(_call(hvLiar, good1));
     }
@@ -1572,8 +1613,121 @@ contract GlauxVerifyP256RoutingTest is GlauxVerifyP256Base {
         _installNative();
         vm.expectCall(P256_SLOT, _input(bad1), uint64(1));
         vm.expectCall(P256_SLOT, _pvInput(), uint64(1));
+        vm.expectCall(P256_SLOT, _pvNegInput(), uint64(1));
         vm.expectCall(LIAR_SOFT, bytes(""), uint64(0));
         assertFalse(_call(hvLiar, bad1));
+    }
+
+    // ------------------------------------------------------------------ step 2: the negative twin of PV
+
+    /// @dev Prague only: puts at 0x100 the backend that accepts the known vector alone, and checks its answers to the
+    /// known vector, to its negative twin and to a valid signature.
+    function _installPvOnly() internal {
+        vm.etch(P256_SLOT, _pvOnlyRuntime());
+        assertTrue(_okAt(P256_SLOT, _pvInput()), "fixture: the stub rejects the known vector");
+        _assertEmptySuccess(_pvNegInput(), "fixture: the stub answers the negative twin");
+        _assertEmptySuccess(_input(good1), "fixture: the stub answers a valid signature");
+    }
+
+    function _assertEmptySuccess(bytes memory input, string memory label) internal view {
+        (bool success, bytes memory ret) = P256_SLOT.staticcall(input);
+        assertTrue(success && ret.length == 0, label);
+    }
+
+    /// @notice A 0x100 that answers 1 to the known vector and to its negative twin does not decide: a valid signature
+    /// that it refuses makes exactly the four calls of the group and is accepted by the software verifier. Native
+    /// present: the precompile accepts the signature at step 1 and no probe is made.
+    function test_S21_lyingProbe_validSignature_acceptedBySoft() public {
+        if (nativePresent) {
+            vm.expectCall(P256_SLOT, _input(good1), uint64(1));
+            vm.expectCall(P256_SLOT, _pvInput(), uint64(0));
+            vm.expectCall(P256_SLOT, _pvNegInput(), uint64(0));
+            vm.expectCall(soft, bytes(""), uint64(0));
+            assertTrue(_call(hv, good1), "native: valid signature rejected");
+            return;
+        }
+        _set0x100(P256SlotCond.AlwaysOneOnProbe);
+        assertFalse(_okAt(P256_SLOT, _input(good1)), "fixture: the lying backend accepts the signature");
+        vm.expectCall(P256_SLOT, _input(good1), uint64(1));
+        vm.expectCall(P256_SLOT, _pvInput(), uint64(1));
+        vm.expectCall(P256_SLOT, _pvNegInput(), uint64(1));
+        vm.expectCall(soft, _input(good1), uint64(1));
+        assertTrue(_call(hv, good1), "lying probe: valid signature not accepted by the software verifier");
+    }
+
+    /// @notice The same lying 0x100 with an invalid signature: the four calls of the group, and the software verifier
+    /// rejects. Native present: the precompile refuses the negative twin, so its verdict stands and the software
+    /// verifier is not asked.
+    function test_S21_lyingProbe_invalidSignature_rejectedBySoft() public {
+        // The stub is placed and its answers are checked before any expectation is armed.
+        if (!nativePresent) _set0x100(P256SlotCond.AlwaysOneOnProbe);
+        vm.expectCall(P256_SLOT, _input(bad1), uint64(1));
+        vm.expectCall(P256_SLOT, _pvInput(), uint64(1));
+        vm.expectCall(P256_SLOT, _pvNegInput(), uint64(1));
+        if (nativePresent) {
+            vm.expectCall(soft, bytes(""), uint64(0));
+            assertFalse(_call(hv, bad1), "native: invalid signature accepted");
+            return;
+        }
+        vm.expectCall(soft, _input(bad1), uint64(1));
+        assertFalse(_call(hv, bad1), "lying probe: invalid signature accepted");
+    }
+
+    /// @notice The fallback after a lying probe is the software verifier and nothing else: with a software verifier
+    /// that answers 1 to everything, the invalid signature is accepted. Native present: the precompile verdict wins.
+    function test_S21_lyingProbe_softVerdictIsFinal() public {
+        if (!nativePresent) _set0x100(P256SlotCond.AlwaysOneOnProbe);
+        assertEq(_call(hvLiar, bad1), !nativePresent, "lying probe: verdict of the lying software verifier");
+        assertTrue(_call(hvLiar, good1), "lying probe: valid signature rejected");
+    }
+
+    /// @notice A conformant 0x100 accepts the known vector and refuses its negative twin: it is present, its verdict
+    /// on an invalid signature stands, and the software verifier, which would accept anything here, is not asked.
+    /// Prague: a backend that answers 1 to the known vector alone and nothing otherwise, as the precompile does on an
+    /// invalid signature, so only the length term keeps the word 1 left by the first probe from counting.
+    function test_S21_conformantProbe_invalidSignature_noSoft() public {
+        if (!nativePresent) _installPvOnly();
+        vm.expectCall(P256_SLOT, _input(bad1), uint64(1));
+        vm.expectCall(P256_SLOT, _pvInput(), uint64(1));
+        vm.expectCall(P256_SLOT, _pvNegInput(), uint64(1));
+        vm.expectCall(LIAR_SOFT, bytes(""), uint64(0));
+        assertFalse(_call(hvLiar, bad1), "conformant probe: the software verifier decided");
+    }
+
+    /// @notice Prague: the conformant backend that knows the known vector only refuses a valid signature, and that
+    /// verdict stands: no call reaches the software verifier, which would accept it. Native present: the precompile
+    /// cannot refuse a valid signature, so the variant is the invalid signature with the real software verifier.
+    function test_S21_conformantProbe_backendVerdictStands_noSoft() public {
+        if (nativePresent) {
+            vm.expectCall(soft, bytes(""), uint64(0));
+            assertFalse(_call(hv, bad1), "native: invalid signature accepted");
+            assertTrue(_call(hv, good1), "native: valid signature rejected");
+            return;
+        }
+        _installPvOnly();
+        assertTrue(_okAt(soft, _input(good1)), "fixture: the software verifier rejects the valid signature");
+        vm.expectCall(P256_SLOT, _input(good1), uint64(1));
+        vm.expectCall(P256_SLOT, _pvInput(), uint64(1));
+        vm.expectCall(P256_SLOT, _pvNegInput(), uint64(1));
+        vm.expectCall(soft, bytes(""), uint64(0));
+        assertFalse(_call(hv, good1), "conformant probe: fell back to the software verifier");
+    }
+
+    /// @notice A 0x100 that does not accept the known vector is absent, and the negative twin is never sent: absent,
+    /// empty return, 31 bytes, a word other than 1, 64 bytes, a revert and an echo. Native present: a valid signature
+    /// is accepted at step 1 with no probe at all.
+    function test_S21_absentBackend_noNegativeProbe() public {
+        vm.expectCall(P256_SLOT, _pvNegInput(), uint64(0));
+        if (nativePresent) {
+            assertTrue(_call(hv, good1), "native: valid signature rejected");
+            return;
+        }
+        for (uint256 i; i <= uint256(P256SlotCond.Echo); ++i) {
+            vm.etch(P256_SLOT, "");
+            _set0x100(P256SlotCond(i));
+            assertTrue(_call(hv, good1), "absent backend: valid signature not accepted by the software verifier");
+            assertFalse(_call(hv, bad1), "absent backend: invalid signature accepted");
+        }
     }
 
     function test_S21_sAndNMinusS_forwardedUnchanged() public {

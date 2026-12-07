@@ -14,7 +14,10 @@ contract GlauxChecks {
     address private immutable P256_SOFT;
     address private immutable SLH_VERIFIER;
 
+    /// @notice Bind the curve backend and the SLH verifier. The curve backend must carry the pinned code and the
+    /// SLH verifier must be another contract (spec §5.1).
     constructor(address p256Soft, address slhVerifier) {
+        if (p256Soft.codehash != G.P256_SOFT_HASH || slhVerifier == p256Soft) revert G.BadState();
         P256_SOFT = p256Soft;
         SLH_VERIFIER = slhVerifier;
     }
@@ -461,8 +464,8 @@ contract GlauxChecks {
 
     function _requireSlhProof(GlauxCodec.PqSig memory proof, bytes32 digest, uint256 limit) private view {
         address verifier = SLH_VERIFIER;
-        // Both backend identities belong to the pinned runtime. A curve backend cannot serve as the SLH verifier.
-        if (verifier == P256_SOFT) revert G.BadState();
+        // Both backend identities belong to the pinned runtime. The constructor refuses a curve backend as the SLH
+        // verifier once and for all, so no check is repeated here.
         bytes memory input = abi.encodeCall(
             GlauxSlhVerifier.verifyPure,
             (abi.encodePacked(proof.pk), "", abi.encodePacked(digest), GlauxCodec.bytesAt(proof.sig, limit))

@@ -1519,8 +1519,9 @@ abstract contract UpdateSpendBase is InitReserveFixture {
     }
 
     /// @dev Kinds 3, 4: (0x01, I). Kinds 1, 2 (spec 5.2): (0x100, I); if 0x100 does not answer I as valid, (0x100, PV);
-    /// if it does not answer PV as valid either, (P256_SOFT, I). The answers of 0x100 are asked by the test. Every call
-    /// of the group is made by the frame `from`.
+    /// if it answers PV as valid, (0x100, PV with the lowest bit of its hash flipped), and the group ends there unless
+    /// 0x100 answers that one as valid too; in every other case (P256_SOFT, I) ends the group. The answers of 0x100 are
+    /// asked by the test. Every call of the group is made by the frame `from`.
     function _verifierCalls(
         VList memory l,
         uint8 kind,
@@ -1539,7 +1540,14 @@ abstract contract UpdateSpendBase is InitReserveFixture {
         if (_p256AnswersValid(input)) return;
         bytes memory pv = abi.encodePacked(UPD_PV_H, UPD_PV_R, UPD_PV_S, UPD_PV_X, UPD_PV_Y);
         _vpush(l, address(0x100), pv, from);
-        if (_p256AnswersValid(pv)) return;
+        if (_p256AnswersValid(pv)) {
+            // A backend that accepts the known vector is asked the same vector over another hash, and decides only
+            // if it refuses that one.
+            bytes memory pvNeg =
+                abi.encodePacked(UPD_PV_H ^ bytes32(uint256(1)), UPD_PV_R, UPD_PV_S, UPD_PV_X, UPD_PV_Y);
+            _vpush(l, address(0x100), pvNeg, from);
+            if (!_p256AnswersValid(pvNeg)) return;
+        }
         _vpush(l, P256_SOFT, input, from);
     }
 

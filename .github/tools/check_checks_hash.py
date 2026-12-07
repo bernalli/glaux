@@ -1,209 +1,714 @@
 #!/usr/bin/env python3
-"""Verify canonical constructor codehash pins and the release manifest."""
+"""Verify the constructor code-hash pins of the account core against a Forge build.
+
+Three runtime hashes are compile-time literals of creation code:
+
+* `P256_SOFT_HASH`: keccak256 of the vendored P-256 verifier runtime. Defined in
+  `src/lib/GlauxConstants.sol`; embedded in the creation code of `GlauxChecks`,
+  `GlauxCold` and `GlauxAccount`.
+* `CHECKS_HASH`: keccak256 of the `GlauxChecks` runtime with the curve backend `F`
+  and the SLH verifier `V` embedded. Defined in `src/GlauxCold.sol`; embedded in the
+  creation code of `GlauxCold` and `GlauxAccount`.
+* `COLD_HASH`: keccak256 of the `GlauxCold` runtime with `F`, the checks contract `C`
+  and its own address `R` embedded. Defined in `src/GlauxAccount.sol`; embedded in
+  the creation code of `GlauxAccount`.
+
+None of them may occupy a byte of any runtime code.
+
+The gate reads `<out>/<Name>.sol/<Name>.json` for `P256Verifier`, `GlauxChecks`,
+`GlauxCold` and `GlauxAccount` and checks, in order:
+
+1. `codehash.lock`: `initcode_keccak` is keccak256 of the creation code and
+   `runtime_keccak` is keccak256 of the runtime template, every immutable slot zero,
+   exactly as `scripts/tools/codehash_lock.py` records it. Every immutable slot of
+   the template must be zero, 32 bytes long and disjoint from the others.
+2. The runtimes of `GlauxChecks` and `GlauxCold`, materialized from the template and
+   the configured addresses. Immutable slots are bound to roles by declaration name.
+   The names are resolved to compiler AST node ids through the build-info unit that
+   produced the artifact or, without build-info, through the `ast` field of the
+   artifacts. Numeric node ids never appear in the configuration, so adding a line to
+   a source file cannot break the binding.
+3. Creation-code inclusion and runtime exclusion of the three hashes.
+4. The Solidity literals and the imports of the three hashes in `src/` and in the
+   configured test fixtures.
+
+Usage::
+
+    check_checks_hash.py CONFIG [--pre-canonical | --require-canonical] [--manifest FILE | --emit] [--root DIR]
+
+`--pre-canonical` uses the `pre_canonical` addresses and accepts lock entries that are
+not canonical. Every other run uses the `canonical` addresses and requires
+`canonical: true` on the four lock entries. `--emit` prints the deterministic
+`checks_hash` manifest section; `--manifest` compares the build with a saved one.
+"""
 
 import argparse
+import glob
 import json
 import re
 import sys
-from pathlib import Path
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+from typing import Any
 
-PINS = {"CHECKS_HASH": "GlauxCold", "COLD_HASH": "GlauxAccount"}
-IMPORTS = {"CHECKS_HASH": "GlauxChecksHash", "COLD_HASH": "GlauxColdHash"}
-ROLES = {"GlauxChecks": {"F", "V"}, "GlauxCold": {"F", "C", "R"}}
+ROLES = ("F", "V", "C", "R")
+CONTRACTS = ("P256Verifier", "GlauxChecks", "GlauxCold", "GlauxAccount")
+CORE = ("GlauxChecks", "GlauxCold", "GlauxAccount")
+MATERIALIZED = {"GlauxChecks": ("F", "V"), "GlauxCold": ("F", "C", "R")}
+DEFAULT_IMMUTABLES = {
+    "GlauxChecks": {"P256_SOFT": "F", "SLH_VERIFIER": "V"},
+    "GlauxCold": {"P256_SOFT": "F", "CHECKS": "C", "SELF": "R"},
+}
+# Pin: (contract whose runtime it hashes, defining source, creation codes that embed it).
+PINS = {
+    "P256_SOFT_HASH": ("P256Verifier", "src/lib/GlauxConstants.sol", ("GlauxChecks", "GlauxCold", "GlauxAccount")),
+    "CHECKS_HASH": ("GlauxChecks", "src/GlauxCold.sol", ("GlauxCold", "GlauxAccount")),
+    "COLD_HASH": ("GlauxCold", "src/GlauxAccount.sol", ("GlauxAccount",)),
+}
+# Source: {pin: import path}. Each pin is imported exactly once, by name and without alias.
+IMPORTS = {
+    "src/GlauxAccount.sol": {"CHECKS_HASH": "./GlauxCold.sol"},
+    "test/size/GlauxChecksHash.t.sol": {"CHECKS_HASH": "../../src/GlauxCold.sol"},
+    "test/size/GlauxColdHash.t.sol": {"COLD_HASH": "../../src/GlauxAccount.sol"},
+}
+MODES = {False: ("pre-canonical", "pre_canonical"), True: ("canonical", "canonical")}
+CONFIG_VERSION = 1
+CONFIG_KEYS = frozenset({"version", "lock", "out", "addresses", "immutables", "fixture_literals"})
+LOCK_VERSION = 1
+MANIFEST_VERSION = 2
+LOCK_FIELDS = ("initcode_keccak", "runtime_keccak")
+SLOT = 32
+HEX = re.compile(r"0x(?:[0-9a-fA-F]{2})*")
+HASH_LITERAL = re.compile(r"0[xX][0-9a-fA-F]{64}")
+IDENTIFIER = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*")
+REF_ID = re.compile(r"[0-9]+")
+DECLARATION_MODIFIERS = frozenset({"constant", "immutable", "internal", "private", "public"})
+VISIBILITIES = frozenset({"internal", "private", "public"})
 TOKEN = re.compile(
     r"""//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|"""
-    r"0[xX][\w$]+|[A-Za-z_$][\w$]*|==|\S",
+    r"0[xX][\w$]+|[A-Za-z_$][\w$]*|[=!<>]=|\S",
     re.S,
 )
 
 
-def require(ok, message):
+class CheckError(ValueError):
+    """The build, the lock, the sources or the configuration break a code-hash pin."""
+
+
+def require(ok: Any, message: str) -> None:
+    """Raise `CheckError(message)` unless `ok` is truthy."""
     if not ok:
-        raise ValueError(message)
+        raise CheckError(message)
 
 
-def read_json(read, path):
-    def unique_pairs(pairs):
-        result = dict(pairs)
-        require(len(result) == len(pairs), f"{path}: duplicate JSON key")
+def keccak256(data: bytes) -> bytes:
+    """Return the keccak256 digest of `data` (pycryptodome)."""
+    from Crypto.Hash import keccak
+
+    return keccak.new(digest_bits=256, data=data).digest()
+
+
+def hex0x(data: bytes) -> str:
+    """Format bytes as `0x` followed by lowercase hex."""
+    return "0x" + data.hex()
+
+
+def same(left: Any, right: Any) -> bool:
+    """Compare two JSON values, keeping the distinction between `true` and `1`."""
+    return json.dumps(left, sort_keys=True) == json.dumps(right, sort_keys=True)
+
+
+def dig(value: Any, *keys: str) -> Any:
+    """Return `value[k0][k1]...`, or None when a level is missing or not an object."""
+    for key in keys:
+        if not isinstance(value, dict) or key not in value:
+            return None
+        value = value[key]
+    return value
+
+
+def read_json(path: Path, label: str) -> Any:
+    """Decode a JSON file, rejecting duplicate keys and non-finite constants."""
+
+    def unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        for key, value in pairs:
+            require(key not in result, f"{label}: duplicate JSON key {key!r}")
+            result[key] = value
         return result
 
-    return json.loads(read(path), object_pairs_hook=unique_pairs)
+    def constant(token: str) -> Any:
+        raise CheckError(f"{label}: invalid JSON constant {token}")
+
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError as error:
+        raise CheckError(f"{label}: missing file") from error
+    try:
+        return json.loads(text, object_pairs_hook=unique, parse_constant=constant)
+    except json.JSONDecodeError as error:
+        raise CheckError(f"{label}: invalid JSON ({error.msg})") from error
 
 
-def hex_bytes(value, location, size=None):
-    require(isinstance(value, str) and re.fullmatch(r"0x(?:[0-9a-fA-F]{2})+", value), f"{location}: invalid hex")
+def hex_bytes(value: Any, where: str, size: int | None = None) -> bytes:
+    """Decode a `0x` hex string, optionally of an exact byte length."""
+    require(isinstance(value, str) and HEX.fullmatch(value) is not None, f"{where}: invalid hex")
     data = bytes.fromhex(value[2:])
-    require(size is None or len(data) == size, f"{location}: invalid length")
-    require(any(data), f"{location}: zero placeholder")
+    require(size is None or len(data) == size, f"{where}: expected {size} bytes")
     return data
 
 
-def bytecode(record, location):
-    require(not record.get("linkReferences"), f"{location}: unresolved links")
-    return hex_bytes(record["object"], location)
+def relative_path(value: Any, where: str) -> str:
+    """Accept a relative POSIX path that stays inside the root."""
+    require(isinstance(value, str) and value, f"{where}: expected a path")
+    path = PurePosixPath(value)
+    require(not path.is_absolute() and ".." not in path.parts and "\\" not in value, f"{where}: invalid path")
+    return value
 
 
-def materialize(name, record, roles, addresses):
-    refs = record["immutableReferences"]
+# Configuration.
+
+
+@dataclass(frozen=True, slots=True)
+class Config:
+    """A validated gate configuration."""
+
+    lock: str
+    out: str
+    addresses: dict[str, dict[str, bytes]]
+    immutables: dict[str, dict[str, str]]
+    fixtures: dict[str, tuple[str, ...]]
+
+
+def parse_config(doc: Any, label: str) -> Config:
+    """Validate the decoded configuration file."""
+    require(isinstance(doc, dict), f"{label}: the configuration must be an object")
+    unknown = sorted(set(doc) - CONFIG_KEYS)
+    require(not unknown, f"{label}: unknown keys {unknown}")
+    version = doc.get("version")
+    require(type(version) is int and version == CONFIG_VERSION, f"{label}: version must be {CONFIG_VERSION}")
+    lock = relative_path(doc.get("lock", "codehash.lock"), f"{label}: lock")
+    out = relative_path(doc.get("out", "out"), f"{label}: out")
+
+    sets = doc.get("addresses")
+    allowed = {key for _, key in MODES.values()}
     require(
-        isinstance(roles, dict)
-        and isinstance(refs, dict)
-        and set(roles) == set(refs)
-        and len(roles) == len(ROLES[name])
-        and set(roles.values()) == ROLES[name],
-        f"{name}: immutable binding mismatch",
+        isinstance(sets, dict) and sets and set(sets) <= allowed,
+        f"{label}: addresses must hold a pre_canonical and/or a canonical set",
     )
-    code = bytearray(bytecode(record, name))
-    occupied = set()
-    for ref, role in sorted(roles.items()):
-        spans = refs[ref]
-        require(isinstance(spans, list) and spans, f"{name}: missing immutable {ref}")
+    addresses: dict[str, dict[str, bytes]] = {}
+    for key, roles in sets.items():
+        where = f"{label}: addresses.{key}"
+        require(
+            isinstance(roles, dict) and set(roles) == set(ROLES), f"{where}: expected exactly the roles F, V, C, R"
+        )
+        parsed = {}
+        for role in ROLES:
+            value = hex_bytes(roles[role], f"{where}.{role}", 20)
+            require(any(value), f"{where}.{role}: zero address")
+            parsed[role] = value
+        require(len(set(parsed.values())) == len(ROLES), f"{where}: duplicate address")
+        addresses[key] = parsed
+
+    immutables = doc.get("immutables", DEFAULT_IMMUTABLES)
+    require(
+        isinstance(immutables, dict) and set(immutables) == set(MATERIALIZED),
+        f"{label}: immutables must bind {', '.join(MATERIALIZED)}",
+    )
+    for name, binding in immutables.items():
+        where = f"{label}: immutables.{name}"
+        require(
+            isinstance(binding, dict) and all(IDENTIFIER.fullmatch(key) for key in binding),
+            f"{where}: bind immutables by declaration name, not by AST node id",
+        )
+        require(
+            all(isinstance(role, str) for role in binding.values())
+            and sorted(binding.values()) == sorted(MATERIALIZED[name]),
+            f"{where}: must bind each of {', '.join(MATERIALIZED[name])} exactly once",
+        )
+
+    raw_fixtures = doc.get("fixture_literals", {})
+    require(isinstance(raw_fixtures, dict), f"{label}: fixture_literals must be an object")
+    fixtures = {}
+    for path, names in raw_fixtures.items():
+        parts = PurePosixPath(path).parts
+        require(
+            parts[:1] == ("test",)
+            and ".." not in parts
+            and path.endswith(".sol")
+            and isinstance(names, list)
+            and names
+            and all(isinstance(pin, str) and pin in PINS for pin in names)
+            and len(set(names)) == len(names),
+            f"{label}: invalid fixture_literals entry {path}",
+        )
+        fixtures[relative_path(path, f"{label}: fixture_literals")] = tuple(names)
+    return Config(lock, out, addresses, {k: dict(v) for k, v in immutables.items()}, fixtures)
+
+
+# Forge artifacts.
+
+
+@dataclass(frozen=True, slots=True)
+class Artifact:
+    """The fields of one Forge artifact that the gate reads."""
+
+    name: str
+    label: str
+    source: str
+    creation: bytes
+    template: bytes
+    slots: dict[str, tuple[int, ...]]
+    raw_refs: dict[str, Any]
+    ast: dict[str, Any] | None
+
+
+class Build:
+    """Read-only, cached view of one Forge output directory."""
+
+    def __init__(self, root: Path, out: str) -> None:
+        self.root = root
+        self.out = out
+        self._json: dict[Path, Any] = {}
+        self._index: dict[str, tuple[dict, dict]] = {}
+
+    def label(self, path: Path) -> str:
+        """Return `path` relative to the root, for messages."""
+        try:
+            return path.relative_to(self.root).as_posix()
+        except ValueError:
+            return path.as_posix()
+
+    def json(self, path: Path) -> Any:
+        """Decode a JSON file once."""
+        if path not in self._json:
+            self._json[path] = read_json(path, self.label(path))
+        return self._json[path]
+
+    def artifact(self, name: str) -> Artifact:
+        """Load and validate `<out>/<name>.sol/<name>.json`."""
+        label = f"{self.out}/{name}.sol/{name}.json"
+        path = self.root / label
+        require(path.is_file(), f"{label}: missing artifact")
+        doc = self.json(path)
+        require(isinstance(doc, dict), f"{label}: the artifact must be an object")
+        target = dig(doc, "metadata", "settings", "compilationTarget")
+        require(isinstance(target, dict) and len(target) == 1, f"{label}: invalid compilationTarget")
+        ((source, target_name),) = target.items()
+        require(target_name == name, f"{label}: compilation target is {target_name!r}, not {name!r}")
+        creation = _code(doc, "bytecode", label)
+        template = _code(doc, "deployedBytecode", label)
+        raw_refs = doc["deployedBytecode"].get("immutableReferences", {})
+        slots = _immutable_slots(raw_refs, template, name)
+        ast = doc.get("ast")
+        if ast is not None:
+            require(
+                isinstance(ast, dict) and ast.get("absolutePath") == source, f"{label}: AST of another source unit"
+            )
+        return Artifact(name, label, source, creation, template, slots, raw_refs, ast)
+
+    def ast_index(self, key: str, asts: list[dict]) -> tuple[dict, dict]:
+        """Index the contract and variable declarations of ASTs sharing one node-id space."""
+        if key not in self._index:
+            self._index[key] = _index_asts(key, asts)
+        return self._index[key]
+
+    def build_info_spaces(self, art: Artifact) -> list[tuple[str, list[dict]]]:
+        """Return the ASTs of every build-info unit that produced exactly this runtime template."""
+        directory = self.root / self.out / "build-info"
+        if not directory.is_dir():
+            return []
+        spaces = []
+        for path in sorted(directory.glob("*.json")):
+            label = self.label(path)
+            output = dig(self.json(path), "output")
+            deployed = dig(output, "contracts", art.source, art.name, "evm", "deployedBytecode")
+            code = dig(deployed, "object")
+            if not isinstance(code, str):
+                continue
+            code = code[2:] if code.startswith("0x") else code
+            if code.lower() != art.template.hex() or not same(deployed.get("immutableReferences", {}), art.raw_refs):
+                continue
+            sources = dig(output, "sources")
+            require(isinstance(sources, dict) and sources, f"{label}: missing output.sources")
+            asts = [dig(entry, "ast") for entry in sources.values()]
+            require(all(isinstance(ast, dict) for ast in asts), f"{label}: missing source AST")
+            spaces.append((label, asts))
+        return spaces
+
+    def artifact_spaces(self, art: Artifact) -> list[tuple[str, list[dict]]]:
+        """Return the artifact ASTs reachable through imports from the contract's own source unit."""
+        if art.ast is None:
+            return []
+        asts: dict[str, dict] = {}
+        pending = [art.ast]
+        while pending:
+            ast = pending.pop()
+            path = ast.get("absolutePath")
+            require(isinstance(path, str), f"{art.label}: AST without absolutePath")
+            if path in asts:
+                continue
+            asts[path] = ast
+            nodes = ast.get("nodes")
+            for node in nodes if isinstance(nodes, list) else []:
+                imported = dig(node, "absolutePath") if dig(node, "nodeType") == "ImportDirective" else None
+                if isinstance(imported, str) and imported not in asts:
+                    found = self._source_unit_ast(imported)
+                    if found is not None:
+                        pending.append(found)
+        return [(f"{art.label} ast", [asts[path] for path in sorted(asts)])]
+
+    def _source_unit_ast(self, source: str) -> dict | None:
+        """Return the `ast` of any artifact compiled from `source`, or None."""
+        filename = glob.escape(PurePosixPath(source).name)
+        base = self.root / self.out
+        for path in sorted(base.glob(f"{filename}/*.json")) + sorted(base.glob(f"*/{filename}/*.json")):
+            ast = dig(self.json(path), "ast")
+            if isinstance(ast, dict) and ast.get("absolutePath") == source:
+                return ast
+        return None
+
+
+def _code(doc: dict, field: str, label: str) -> bytes:
+    """Return the linked, non-empty bytes of one bytecode object."""
+    record = doc.get(field)
+    require(isinstance(record, dict), f"{label}: missing {field}")
+    links = record.get("linkReferences", {})
+    require(isinstance(links, dict) and not links, f"{label}: unresolved links in {field}")
+    data = hex_bytes(record.get("object"), f"{label} {field}")
+    require(data, f"{label}: empty {field}")
+    return data
+
+
+def _immutable_slots(raw: Any, template: bytes, name: str) -> dict[str, tuple[int, ...]]:
+    """Validate `immutableReferences`: 32-byte, in-bounds, disjoint and zero slots."""
+    require(isinstance(raw, dict), f"{name}: invalid immutableReferences")
+    slots: dict[str, tuple[int, ...]] = {}
+    occupied: set[int] = set()
+    for ref in raw:
+        require(isinstance(ref, str) and REF_ID.fullmatch(ref), f"{name}: invalid immutable reference {ref!r}")
+    for ref in sorted(raw, key=int):
+        spans = raw[ref]
+        require(isinstance(spans, list) and spans, f"{name}: immutable {ref} has no slot")
+        starts = []
         for span in spans:
+            require(isinstance(span, dict) and set(span) == {"start", "length"}, f"{name}: invalid immutable span")
             start, length = span["start"], span["length"]
             require(
-                type(start) is int and type(length) is int and length == 32 and 0 <= start <= len(code) - length,
+                type(start) is int and type(length) is int and length == SLOT and 0 <= start <= len(template) - SLOT,
                 f"{name}: invalid immutable span",
             )
-            indices = set(range(start, start + length))
-            require(
-                not (indices & occupied) and not any(code[start : start + length]),
-                f"{name}: overlapping or nonzero immutable slot",
-            )
-            occupied.update(indices)
-            code[start : start + length] = addresses[role].rjust(length, b"\0")
+            cells = set(range(start, start + SLOT))
+            require(not cells & occupied, f"{name}: overlapping immutable slot at {start}")
+            require(not any(template[start : start + SLOT]), f"{name}: nonzero immutable slot at {start}")
+            occupied |= cells
+            starts.append(start)
+        slots[ref] = tuple(starts)
+    return slots
+
+
+def _index_asts(label: str, asts: list[dict]) -> tuple[dict, dict]:
+    """Map node ids to contract definitions (with their source) and to variable declarations."""
+    contracts: dict[int, tuple[Any, dict]] = {}
+    declarations: dict[int, dict] = {}
+    seen: set[int] = set()
+    for ast in asts:
+        source = ast.get("absolutePath")
+        stack: list[Any] = [ast]
+        while stack:
+            node = stack.pop()
+            if isinstance(node, list):
+                stack.extend(node)
+                continue
+            if not isinstance(node, dict):
+                continue
+            kind, node_id = node.get("nodeType"), node.get("id")
+            if isinstance(kind, str) and type(node_id) is int:
+                # One compilation numbers its nodes uniquely: a repeated id means mixed compilations.
+                require(node_id not in seen, f"{label}: AST node id {node_id} appears twice")
+                seen.add(node_id)
+                if kind == "ContractDefinition":
+                    contracts[node_id] = (source, node)
+                elif kind == "VariableDeclaration":
+                    declarations[node_id] = node
+            stack.extend(value for value in node.values() if isinstance(value, (dict, list)))
+    return contracts, declarations
+
+
+def bind_names(build: Build, art: Artifact, label: str, asts: list[dict], names: dict[str, str]) -> dict[str, str]:
+    """Resolve each immutable reference of `art` to a declaration name, then to its configured role."""
+    contracts, declarations = build.ast_index(label, asts)
+    targets = [node for source, node in contracts.values() if source == art.source and node.get("name") == art.name]
+    require(len(targets) == 1, f"{label}: no unique definition of {art.name} in {art.source}")
+    linearized = targets[0].get("linearizedBaseContracts")
+    require(
+        isinstance(linearized, list) and linearized and all(type(i) is int and i in contracts for i in linearized),
+        f"{label}: the linearized base contracts of {art.name} are not in the same AST",
+    )
+    found: dict[str, str] = {}
+    for ref in art.slots:
+        node = declarations.get(int(ref))
+        type_string = dig(node, "typeDescriptions", "typeString")
+        require(
+            node is not None
+            and node.get("mutability") == "immutable"
+            and node.get("stateVariable") is True
+            and node.get("scope") in linearized
+            and isinstance(type_string, str)
+            and type_string.startswith("address"),
+            f"{label}: immutable reference {ref} of {art.name} is not an address immutable of the contract",
+        )
+        name = node.get("name")
+        require(isinstance(name, str) and name not in found, f"{label}: {art.name} declares immutable {name} twice")
+        found[name] = ref
+    require(
+        set(found) == set(names),
+        f"{art.name}: immutable binding mismatch: runtime reads {sorted(found)}, configuration binds {sorted(names)}",
+    )
+    return {found[name]: role for name, role in sorted(names.items())}
+
+
+def resolve_immutables(build: Build, art: Artifact, names: dict[str, str]) -> dict[str, str]:
+    """Return {immutable reference id: role} for `art`, resolved by declaration name."""
+    spaces = build.build_info_spaces(art) or build.artifact_spaces(art)
+    require(spaces, f"{art.name}: no compiler AST in {build.out}: build with --build-info or with ast = true")
+    bindings = [bind_names(build, art, label, asts, names) for label, asts in spaces]
+    require(all(binding == bindings[0] for binding in bindings), f"{art.name}: build-info units disagree on immutables")
+    return bindings[0]
+
+
+def materialize(art: Artifact, binding: dict[str, str], addresses: dict[str, bytes]) -> bytes:
+    """Write each role's address, left-padded to 32 bytes, into every slot of its immutable."""
+    code = bytearray(art.template)
+    for ref, role in binding.items():
+        word = addresses[role].rjust(SLOT, b"\0")
+        for start in art.slots[ref]:
+            code[start : start + SLOT] = word
     return bytes(code)
 
 
-def select(record, path):
-    require(isinstance(path, list) and path, "invalid lock selector")
-    for key in path:
-        require(type(key) is str or (type(key) is int and key >= 0), "invalid lock key")
-        record = record[key]
-    return record
+# Lock.
 
 
-def check_pins(read, sources, extras, pins):
-    expected = {f"src/{name}.sol": {pin} for pin, name in PINS.items()}
-    for path, names in extras.items():
-        p = Path(path)
-        require(
-            p.parts[:1] == ("test",)
-            and ".." not in p.parts
-            and p.suffix == ".sol"
-            and isinstance(names, list)
-            and names
-            and set(names) <= PINS.keys(),
-            f"{path}: invalid fixture configuration",
-        )
-        expected[path] = set(names)
-    imports = {f"test/size/{test}.t.sol": pin for pin, test in IMPORTS.items()}
-    imports["src/GlauxAccount.sol"] = "CHECKS_HASH"
-    for path in sorted(set(sources) | expected.keys() | imports.keys()):
-        tokens = [t for t in TOKEN.findall(read(path)) if not t.startswith(("//", "/*"))]
-        if path in imports:
-            pin = imports[path]
-            prefix = "./" if path.startswith("src/") else "../../src/"
-            target = f'"{prefix}{PINS[pin]}.sol"'
-            statement = ["import", "{", pin, "}", "from", target, ";"]
-            require(
-                sum(tokens[i : i + 7] == statement for i in range(len(tokens))) == 1, f"{path}: import drift for {pin}"
-            )
-        found = []
-        for i, pin in enumerate(tokens):
-            if pin not in pins or (tokens[i + 1 : i + 2] != ["="] and tokens[max(0, i - 1) : i] != ["constant"]):
-                continue
-            rhs = tokens[i + 1 : i + 4]
-            require(
-                tokens[max(0, i - 2) : i] == ["bytes32", "constant"]
-                and len(rhs) == 3
-                and rhs[0] == "="
-                and rhs[2] == ";",
-                f"{path}: literal drift for {pin}",
-            )
-            digest = hex_bytes(rhs[1], f"{path} {pin}", 32)
-            require(digest.hex() == pins[pin][2:], f"{path}: literal drift for {pin}")
-            found.append(pin)
-        require(sorted(found) == sorted(expected.get(path, set())), f"{path}: missing, extra or duplicate pin")
+def load_lock(root: Path, label: str) -> dict[str, dict]:
+    """Return the `codehash.lock` entries by contract name."""
+    path = root / label
+    require(path.is_file(), f"{label}: missing lock")
+    doc = read_json(path, label)
+    version = dig(doc, "version")
+    require(type(version) is int and version == LOCK_VERSION, f"{label}: version must be {LOCK_VERSION}")
+    contracts = doc.get("contracts")
+    require(isinstance(contracts, list), f"{label}: contracts must be a list")
+    entries: dict[str, dict] = {}
+    for index, entry in enumerate(contracts):
+        name = dig(entry, "name")
+        require(isinstance(name, str), f"{label}: contracts[{index}] has no name")
+        require(name not in entries, f"{label}: duplicate entry {name}")
+        entries[name] = entry
+    return entries
 
 
-def build_section(read, sources, config, keccak):
-    addresses = {role: hex_bytes(config["addresses"][role], role, 20) for role in "FVCR"}
-    require(len(set(addresses.values())) == 4, "canonical addresses must be distinct")
-    lock = read_json(read, "codehash.lock")
-    records, creation, pins = {}, {}, {}
-    fields = config["lock_fields"]
-    require(fields["creation"] != fields["runtime"], "lock fields must differ")
-    for name in (*ROLES, "GlauxAccount"):
-        path = f"out/{name}.sol/{name}.json"
-        try:
-            art = read_json(read, path)
-            capture = f"out/k1/{name}.runtime.hex"
-            runtime = hex_bytes(read(capture).strip(), capture)
-        except FileNotFoundError as error:
-            raise ValueError(f"{error.filename or error}: missing artifact") from error
-        creation[name] = bytecode(art["bytecode"], name)
-        if name in ROLES:
-            require(
-                runtime == materialize(name, art["deployedBytecode"], config["immutables"][name], addresses),
-                f"{name}: runtime mismatch",
-            )
-        values = {"creation": keccak(creation[name]), "runtime": keccak(runtime)}
-        entry = select(lock, config["lock_records"][name])
-        require(entry["canonical"] is True, f"{name}: noncanonical lock entry")
-        for field, digest in values.items():
-            value = select(entry, fields[field])
-            if isinstance(value, str) and not value.startswith("0x"):
-                value = "0x" + value
-            pinned = hex_bytes(value, f"codehash.lock {name} {field}", 32)
-            require(pinned.hex() == digest[2:], f"codehash.lock: {name} {field} mismatch")
-        records[name] = values
-    for pin, target, owners in (
-        ("CHECKS_HASH", "GlauxChecks", ("GlauxCold", "GlauxAccount")),
-        ("COLD_HASH", "GlauxCold", ("GlauxAccount",)),
-    ):
-        pins[pin] = records[target]["runtime"]
+def check_lock(entries: dict[str, dict], label: str, name: str, record: dict[str, str], canonical: bool) -> None:
+    """Compare one contract with its lock entry."""
+    entry = entries.get(name)
+    require(entry is not None, f"{label}: missing entry {name}")
+    for field in LOCK_FIELDS:
+        pinned = entry.get(field)
+        require(pinned == record[field], f"{label}: {name}.{field} mismatch: lock {pinned} build {record[field]}")
+    flag = entry.get("canonical")
+    require(type(flag) is bool, f"{label}: {name}.canonical must be a boolean")
+    require(flag or not canonical, f"{label}: {name} is not canonical")
+
+
+# Embedding.
+
+
+def check_embedding(arts: dict[str, Artifact], runtimes: dict[str, bytes], pins: dict[str, bytes]) -> None:
+    """Each pin is in the creation code of its owners and in no runtime code of the core."""
+    for pin, (_, _, owners) in PINS.items():
+        word = pins[pin]
         for owner in owners:
-            require(bytes.fromhex(pins[pin][2:]) in creation[owner], f"{owner}: {pin} initcode drift")
-    check_pins(read, sources, config["fixture_literals"], pins)
+            require(word in arts[owner].creation, f"{owner}: {pin} missing from creation code")
+        for name in CORE:
+            require(word not in arts[name].template, f"{name}: {pin} in runtime code")
+            require(word not in runtimes.get(name, b""), f"{name}: {pin} in materialized runtime code")
+
+
+# Sources.
+
+
+def tokenize(text: str) -> list[str]:
+    """Split Solidity text into tokens, dropping comments."""
+    return [token for token in TOKEN.findall(text) if not token.startswith(("//", "/*"))]
+
+
+def named_imports(tokens: list[str]) -> list[tuple[str, str | None, str]]:
+    """Return (symbol, alias, path) for every `import {...} from "path";` statement."""
+    found = []
+    for start, token in enumerate(tokens):
+        if token != "import" or tokens[start + 1 : start + 2] != ["{"]:
+            continue
+        try:
+            close = tokens.index("}", start + 2)
+        except ValueError:
+            continue
+        tail = tokens[close + 1 : close + 4]
+        if len(tail) != 3 or tail[0] != "from" or tail[2] != ";" or tail[1][:1] not in ('"', "'"):
+            continue
+        path = tail[1][1:-1]
+        group: list[str] = []
+        for item in [*tokens[start + 2 : close], ","]:
+            if item != ",":
+                group.append(item)
+                continue
+            if len(group) == 1:
+                found.append((group[0], None, path))
+            elif len(group) == 3 and group[1] == "as":
+                found.append((group[0], group[2], path))
+            elif group:
+                found.append((" ".join(group), None, path))
+            group = []
+    return found
+
+
+def definitions(tokens: list[str], path: str) -> list[tuple[str, str]]:
+    """Return (pin, literal) for every declaration of a pin; any other declaration form is drift."""
+    found = []
+    for index, token in enumerate(tokens):
+        if token not in PINS:
+            continue
+        cursor = index - 1
+        modifiers = []
+        while cursor >= 0 and tokens[cursor] in DECLARATION_MODIFIERS:
+            modifiers.append(tokens[cursor])
+            cursor -= 1
+        if not modifiers and tokens[index + 1 : index + 2] != ["="]:
+            continue
+        literal = tokens[index + 2] if index + 2 < len(tokens) else ""
+        require(
+            modifiers.count("constant") == 1
+            and len(set(modifiers) & VISIBILITIES) == len(modifiers) - 1
+            and cursor >= 0
+            and tokens[cursor] == "bytes32"
+            and tokens[index + 1 : index + 2] == ["="]
+            and tokens[index + 3 : index + 4] == [";"]
+            and HASH_LITERAL.fullmatch(literal),
+            f"{path}: literal drift for {token}",
+        )
+        found.append((token, literal))
+    return found
+
+
+def check_sources(root: Path, fixtures: dict[str, tuple[str, ...]], pins: dict[str, bytes]) -> None:
+    """Check the literal and import of each pin in `src/`, the test imports and the fixture copies."""
+    expected: dict[str, list[str]] = {}
+    for pin, (_, path, _) in PINS.items():
+        expected.setdefault(path, []).append(pin)
+    for path, names in fixtures.items():
+        expected.setdefault(path, []).extend(names)
+    src = root / "src"
+    sources = {path.relative_to(root).as_posix() for path in src.rglob("*.sol")} if src.is_dir() else set()
+    for path in sorted(sources | expected.keys() | IMPORTS.keys()):
+        file = root / path
+        require(file.is_file(), f"{path}: missing source")
+        tokens = tokenize(file.read_text(encoding="utf-8"))
+        imported = named_imports(tokens)
+        for pin, target in sorted(IMPORTS.get(path, {}).items()):
+            matches = [entry for entry in imported if entry[0] == pin]
+            require(matches == [(pin, None, target)], f"{path}: import drift for {pin}")
+        found = []
+        for pin, literal in definitions(tokens, path):
+            value = bytes.fromhex(literal[2:])
+            require(any(value), f"{path}: zero placeholder for {pin}")
+            require(value == pins[pin], f"{path}: literal drift for {pin}")
+            found.append(pin)
+        want = sorted(expected.get(path, []))
+        require(sorted(found) == want, f"{path}: pin definitions {sorted(found)} differ from expected {want}")
+
+
+# Gate.
+
+
+def build_section(root: Path, config: Config, canonical: bool) -> dict[str, Any]:
+    """Run every check and return the deterministic `checks_hash` manifest section."""
+    mode, key = MODES[canonical]
+    build = Build(root, config.out)
+    arts = {name: build.artifact(name) for name in CONTRACTS}
+
+    entries = load_lock(root, config.lock)
+    contracts: dict[str, dict[str, str]] = {}
+    for name, art in arts.items():
+        record = {
+            "initcode_keccak": hex0x(keccak256(art.creation)),
+            "runtime_keccak": hex0x(keccak256(art.template)),
+        }
+        check_lock(entries, config.lock, name, record, canonical)
+        contracts[name] = record
+    require(not arts["P256Verifier"].slots, "P256Verifier: unexpected immutable references")
+
+    require(key in config.addresses, f"configuration: no {key} addresses for {mode} mode")
+    addresses = config.addresses[key]
+    runtimes = {}
+    for name in MATERIALIZED:
+        binding = resolve_immutables(build, arts[name], config.immutables[name])
+        runtimes[name] = materialize(arts[name], binding, addresses)
+        contracts[name]["materialized_runtime_keccak"] = hex0x(keccak256(runtimes[name]))
+
+    pins = {
+        "P256_SOFT_HASH": keccak256(arts["P256Verifier"].template),
+        "CHECKS_HASH": keccak256(runtimes["GlauxChecks"]),
+        "COLD_HASH": keccak256(runtimes["GlauxCold"]),
+    }
+    check_embedding(arts, runtimes, pins)
+    check_sources(root, config.fixtures, pins)
     return {
         "checks_hash": {
-            "version": 1,
-            "addresses": {k: "0x" + v.hex() for k, v in addresses.items()},
-            "contracts": records,
-            "pins": pins,
+            "version": MANIFEST_VERSION,
+            "mode": mode,
+            "addresses": {role: hex0x(addresses[role]) for role in ROLES},
+            "contracts": contracts,
+            "pins": {pin: hex0x(value) for pin, value in pins.items()},
         }
     }
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("config", type=Path)
-    mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--manifest", type=Path)
-    mode.add_argument("--emit", action="store_true")
-    args = parser.parse_args()
+def parse_args(argv: list[str] | None) -> argparse.Namespace:
+    """Parse the command line."""
+    parser = argparse.ArgumentParser(
+        description="Verify the P256_SOFT_HASH, CHECKS_HASH and COLD_HASH pins against a Forge build."
+    )
+    parser.add_argument("config", type=Path, help="gate configuration (JSON)")
+    stage = parser.add_mutually_exclusive_group()
+    stage.add_argument(
+        "--pre-canonical", action="store_true", help="use the pre_canonical addresses; allow canonical: false"
+    )
+    stage.add_argument(
+        "--require-canonical", action="store_true", help="use the canonical addresses; require canonical: true"
+    )
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument("--manifest", type=Path, help="compare with the checks_hash section of a saved manifest")
+    output.add_argument("--emit", action="store_true", help="print the checks_hash manifest section")
+    parser.add_argument("--root", type=Path, default=Path("."), help="repository root (default: .)")
+    args = parser.parse_args(argv)
+    if not (args.pre_canonical or args.require_canonical or args.manifest or args.emit):
+        parser.error("select --pre-canonical, --require-canonical, --manifest or --emit")
+    return args
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run the gate and return its exit status."""
+    args = parse_args(argv)
     try:
-        from Crypto.Hash import keccak
-
-        def read(path):
-            return Path(path).read_text(encoding="utf-8")
-
-        sources = [p.as_posix() for p in Path("src").rglob("*.sol")]
-        section = build_section(
-            read,
-            sources,
-            read_json(read, args.config),
-            lambda data: "0x" + keccak.new(digest_bits=256, data=data).hexdigest(),
-        )
-        if args.manifest:
-            saved = read_json(read, args.manifest)["checks_hash"]
-            section = section["checks_hash"]
-            require(
-                json.dumps(saved, sort_keys=True) == json.dumps(section, sort_keys=True), "manifest: checks_hash drift"
-            )
-        print("check_checks_hash: OK" if args.manifest else json.dumps(section, indent=2, sort_keys=True))
-    except (ImportError, OSError, ValueError, KeyError, TypeError, IndexError, AttributeError) as error:
+        label = args.config.as_posix()
+        config = parse_config(read_json(args.config, label), label)
+        section = build_section(args.root, config, canonical=not args.pre_canonical)
+        if args.manifest is not None:
+            manifest = args.manifest.as_posix()
+            saved = dig(read_json(args.manifest, manifest), "checks_hash")
+            require(saved is not None, f"{manifest}: missing checks_hash section")
+            require(same(saved, section["checks_hash"]), "manifest: checks_hash drift")
+        print(json.dumps(section, indent=2, sort_keys=True) if args.emit else "check_checks_hash: OK")
+    except (ValueError, OSError, ImportError, RecursionError) as error:
         print(f"check_checks_hash: {error}", file=sys.stderr)
         return 1
     return 0

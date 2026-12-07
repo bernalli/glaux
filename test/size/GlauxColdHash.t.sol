@@ -4,13 +4,15 @@ pragma solidity =0.8.28;
 import {Test} from "forge-std/Test.sol";
 import {COLD_HASH} from "../../src/GlauxAccount.sol";
 import {GlauxCold} from "../../src/GlauxCold.sol";
-import {BadState} from "../../src/lib/GlauxConstants.sol";
+import {BadState, P256_SOFT_HASH} from "../../src/lib/GlauxConstants.sol";
 
 contract GlauxColdHashTest is Test {
     address internal constant P256_SOFT_ADDR = address(0xA003);
     address internal constant SLH_VERIFIER_ADDR = address(0xA004);
     address internal constant CHECKS_ADDR = address(0xA005);
     address internal constant COLD_ADDR = address(0xA006);
+    /// @dev A second address for a curve backend: empty until a test places code there.
+    address internal constant OTHER_SOFT_ADDR = address(0xA013);
     string internal constant ACCOUNT_ARTIFACT = "GlauxAccount.sol:GlauxAccount";
 
     function setUp() public {
@@ -51,7 +53,10 @@ contract GlauxColdHashTest is Test {
     /// @notice The pinned hash covers the three addresses embedded in the cold runtime: its curve backend, its
     /// checks contract and its own address.
     function test_accountConstructor_rejectsColdBoundToOtherAddresses() public {
-        deployCodeTo("GlauxCold.sol:GlauxCold", abi.encode(address(0xA013), CHECKS_ADDR), COLD_ADDR);
+        // The other curve backend carries the pinned runtime at another address, so the cold constructor accepts it
+        // and only the embedded address moves the runtime hash.
+        vm.etch(OTHER_SOFT_ADDR, P256_SOFT_ADDR.code);
+        deployCodeTo("GlauxCold.sol:GlauxCold", abi.encode(OTHER_SOFT_ADDR, CHECKS_ADDR), COLD_ADDR);
         assertTrue(COLD_ADDR.codehash != COLD_HASH, "another curve backend, same hash");
         _expectAccountBadState(COLD_ADDR);
 
@@ -76,12 +81,83 @@ contract GlauxColdHashTest is Test {
         new GlauxCold(P256_SOFT_ADDR, CHECKS_ADDR);
     }
 
+    // ------------------------------------------------------------------------------------- curve backend pin
+
+    /// @notice The account constructor refuses a curve backend without code while the cold runtime and the checks
+    /// contract are the pinned ones: the zero address, an untouched address and an address with a balance (spec
+    /// §5.1). Control: the same constructor accepts the pinned triple.
+    function test_accountConstructor_rejectsCurveBackendWithoutCode() public {
+        address account = deployCode(ACCOUNT_ARTIFACT, abi.encode(P256_SOFT_ADDR, COLD_ADDR, CHECKS_ADDR));
+        assertGt(account.code.length, 0, "control: the pinned triple is refused");
+
+        _expectAccountBadState(address(0), COLD_ADDR);
+
+        assertEq(OTHER_SOFT_ADDR.code.length, 0, "fixture: the empty address has code");
+        _expectAccountBadState(OTHER_SOFT_ADDR, COLD_ADDR);
+
+        _fundWithoutCode(OTHER_SOFT_ADDR);
+        _expectAccountBadState(OTHER_SOFT_ADDR, COLD_ADDR);
+    }
+
+    /// @notice The account constructor refuses a curve backend whose runtime differs from the pinned one by one
+    /// bit. Control: the unchanged runtime at the same address is accepted.
+    function test_accountConstructor_rejectsCurveBackendWithOneChangedBit() public {
+        vm.etch(OTHER_SOFT_ADDR, P256_SOFT_ADDR.code);
+        address account = deployCode(ACCOUNT_ARTIFACT, abi.encode(OTHER_SOFT_ADDR, COLD_ADDR, CHECKS_ADDR));
+        assertGt(account.code.length, 0, "control: the pinned copy is refused");
+
+        _etchChangedBackend(OTHER_SOFT_ADDR);
+        _expectAccountBadState(OTHER_SOFT_ADDR, COLD_ADDR);
+    }
+
+    /// @notice The cold constructor refuses a curve backend without code, or with one changed bit, while the checks
+    /// contract is the pinned one (spec §5.1). Control: the same constructor accepts the pinned pair.
+    function test_coldConstructor_rejectsCurveBackendWithoutCodeOrChanged() public {
+        assertGt(address(new GlauxCold(P256_SOFT_ADDR, CHECKS_ADDR)).code.length, 0, "control: the pinned pair");
+
+        vm.expectRevert(BadState.selector);
+        new GlauxCold(address(0), CHECKS_ADDR);
+
+        assertEq(OTHER_SOFT_ADDR.code.length, 0, "fixture: the empty address has code");
+        vm.expectRevert(BadState.selector);
+        new GlauxCold(OTHER_SOFT_ADDR, CHECKS_ADDR);
+
+        _fundWithoutCode(OTHER_SOFT_ADDR);
+        vm.expectRevert(BadState.selector);
+        new GlauxCold(OTHER_SOFT_ADDR, CHECKS_ADDR);
+
+        _etchChangedBackend(OTHER_SOFT_ADDR);
+        vm.expectRevert(BadState.selector);
+        new GlauxCold(OTHER_SOFT_ADDR, CHECKS_ADDR);
+    }
+
+    /// @dev Gives `at` a balance and requires that it stays an account without code.
+    function _fundWithoutCode(address at) private {
+        vm.deal(at, 1 wei);
+        assertEq(at.code.length, 0, "fixture: the funded address has code");
+        assertEq(at.codehash, keccak256(""), "fixture: the funded address is not a codeless account");
+    }
+
+    /// @dev Places at `at` the pinned curve backend runtime with the lowest bit of its first byte flipped.
+    function _etchChangedBackend(address at) private {
+        bytes memory runtime = P256_SOFT_ADDR.code;
+        assertEq(keccak256(runtime), P256_SOFT_HASH, "fixture: the source runtime is not the pinned one");
+        runtime[0] ^= bytes1(0x01);
+        vm.etch(at, runtime);
+        assertEq(at.code.length, P256_SOFT_ADDR.code.length, "fixture: the changed runtime has another length");
+        assertTrue(at.codehash != P256_SOFT_HASH, "fixture: the changed runtime keeps the pinned hash");
+    }
+
     function _expectAccountBadState() private {
         _expectAccountBadState(COLD_ADDR);
     }
 
     function _expectAccountBadState(address cold) private {
-        bytes memory args = abi.encode(P256_SOFT_ADDR, cold, CHECKS_ADDR);
+        _expectAccountBadState(P256_SOFT_ADDR, cold);
+    }
+
+    function _expectAccountBadState(address p256Soft, address cold) private {
+        bytes memory args = abi.encode(p256Soft, cold, CHECKS_ADDR);
         bytes memory initcode = abi.encodePacked(vm.getCode(ACCOUNT_ARTIFACT), args);
         address target = vm.computeCreateAddress(address(this), vm.getNonce(address(this)));
         // Issue CREATE directly, without a revert cheatcode, so the EVM result and the constructor's original revert
