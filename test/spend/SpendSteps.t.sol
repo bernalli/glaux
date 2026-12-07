@@ -2258,6 +2258,33 @@ abstract contract SpendWorldBase is CurveTokenWorld {
         return VmSafe.Log(t, abi.encode(op.updateNonce, op.u.op, op.u.index, op.subject, op.u.newSalt), account);
     }
 
+    function _configLogs(address account, ConfigOp memory op) internal pure returns (Vm.Log[] memory out) {
+        bool emitsDiscover = op.u.op == GlauxEncoder.REPLACE || op.u.op == GlauxEncoder.ADD;
+        out = new Vm.Log[](emitsDiscover ? 2 : 1);
+        out[0] = _keyChangedLog(account, op);
+        if (emitsDiscover) {
+            out[1] = WorldBirth.discoverLog(account, op.subject);
+        }
+    }
+
+    function _concatLogs(Vm.Log[] memory a, Vm.Log[] memory b) internal pure returns (Vm.Log[] memory out) {
+        out = new Vm.Log[](a.length + b.length);
+        for (uint256 i = 0; i < a.length; i++) {
+            out[i] = a[i];
+        }
+        for (uint256 i = 0; i < b.length; i++) {
+            out[a.length + i] = b[i];
+        }
+    }
+
+    function _birthLogs(WorldBirth.Birth memory w) internal pure returns (Vm.Log[] memory out) {
+        out = new Vm.Log[](1 + w.n);
+        out[0] = WorldBirth.configuredLog(w);
+        for (uint256 j = 0; j < w.n; j++) {
+            out[1 + j] = WorldBirth.discoverLog(w.account, w.slotHashes[j]);
+        }
+    }
+
     function _noLogs() internal pure returns (Vm.Log[] memory) {
         return new Vm.Log[](0);
     }
@@ -2496,7 +2523,7 @@ contract SpendWorldStepsTest is SpendWorldBase {
         WorldActionRunner.Action memory act =
             _action(world, WorldBirth.ENTRY, bytes.concat(f.w.data, _spendCalldata(sp)));
         act.gas = WorldBirth.BIRTH_GAS;
-        WorldBirth.expectOutcome(act, true, "", _payLogs(_logs(WorldBirth.configuredLog(f.w)), f.a.addr, sp.digest));
+        WorldBirth.expectOutcome(act, true, "", _payLogs(_birthLogs(f.w), f.a.addr, sp.digest));
         WorldBirth.expectPost(act, p);
         WorldSwap.applyAction(f.s, world, act);
         assertEq(_state(f.a.addr), st, "born with first spend: state word");

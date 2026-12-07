@@ -374,6 +374,8 @@ TOPIC_PQ_CHANGED: Final = keccak(text="PqChanged(uint32,bytes32[4])")
 TOPIC_MIGRATED: Final = keccak(text="Migrated(address,bytes32)")
 TOPIC_MODULE_CHANGED: Final = keccak(text="ModuleChanged(uint32,address,bytes32)")
 TOPIC_CONFIGURED: Final = keccak(text="Configured(uint8,bytes32[4],uint32,bytes32[4],bytes32)")
+#: `Discover(bytes32 indexed slotHash)`: topic0 of a LOG2 whose second topic is the slot hash; the data is empty.
+TOPIC_DISCOVER: Final = keccak(text="Discover(bytes32)")
 
 # ---------------------------------------------------------------------------
 # Clone code: the EIP-1167 variant that returns at once on empty calldata.

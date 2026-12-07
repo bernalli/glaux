@@ -360,10 +360,10 @@ abstract contract PqaKit is InitMatrixKit, TrailKit {
         assertEq(pqRootOf(acct), bytes32(0), string.concat(label, ": PQ_ROOT_SLOT written"));
     }
 
-    /// @notice Exactly one log: Configured from the account with the opening of b (spec §5.8, line 1511; n = 3
-    /// leaves slotHashes[3] = 0).
+    /// @notice Configured from the account with the opening of b, followed by n Discover(slotHash) logs in ascending
+    /// slot order (spec §5.8, §7.10; n = 3 leaves slotHashes[3] = 0 with no Discover).
     function assertConfiguredOnly(Vm.Log[] memory logs, BBirth memory b, string memory label) internal pure {
-        assertEq(logs.length, 1, string.concat(label, ": exactly one log"));
+        assertEq(logs.length, 1 + b.n, string.concat(label, ": Configured plus n Discover logs"));
         assertEq(logs[0].emitter, b.acct, string.concat(label, ": log emitter"));
         assertEq(logs[0].topics.length, 1, string.concat(label, ": Configured has no indexed field"));
         assertEq(logs[0].topics[0], PQA_CONFIGURED_TOPIC, string.concat(label, ": Configured topic"));
@@ -372,6 +372,14 @@ abstract contract PqaKit is InitMatrixKit, TrailKit {
             abi.encode(b.n, b.h.slotHashes, b.h.pqEpoch, b.h.keyIds, b.h.salt),
             string.concat(label, ": Configured data")
         );
+        bytes32 discoverTopic = keccak256("Discover(bytes32)");
+        for (uint256 j = 0; j < b.n; j++) {
+            assertEq(logs[1 + j].emitter, b.acct, string.concat(label, ": Discover emitter"));
+            assertEq(logs[1 + j].topics.length, 2, string.concat(label, ": Discover topics length"));
+            assertEq(logs[1 + j].topics[0], discoverTopic, string.concat(label, ": Discover topic0"));
+            assertEq(logs[1 + j].topics[1], b.h.slotHashes[j], string.concat(label, ": Discover slotHash"));
+            assertEq(logs[1 + j].data.length, 0, string.concat(label, ": Discover data empty"));
+        }
     }
 
     /// @notice A native birth through GlauxEntry with no accountCallData and value `value` succeeds: the factory

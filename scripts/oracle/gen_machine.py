@@ -2653,7 +2653,7 @@ def _publish_in_bundle(name: str, ops: tuple[int, ...], marker: int) -> Run:
     st = run.state("A", account)
     openings = [w]
     blocks = []
-    topics = []
+    topics: list[tuple[bytes, ...]] = []
     for i, op in enumerate(ops):
         if op == consts.OP_REPLACE:
             block, w, st = update_block(w, account, st, op, 2, curve_key(3, "s29 bundle"))
@@ -2661,10 +2661,13 @@ def _publish_in_bundle(name: str, ops: tuple[int, ...], marker: int) -> Run:
             ids = list(w.key_ids)
             ids[i] = slh_id(i)
             block, w, st = update_block(w, account, st, op, 0, new_key_ids=tuple(ids))
-            topics.append(consts.TOPIC_PQ_CHANGED)
+            topics.append((consts.TOPIC_PQ_CHANGED,))
         blocks.append(block)
         openings.append(w)
-        topics.append(consts.TOPIC_KEY_CHANGED)
+        topics.append((consts.TOPIC_KEY_CHANGED,))
+        if op == consts.OP_REPLACE:
+            # A replacement announces its new slot hash right after KeyChanged; a reserve block announces none.
+            topics.append((consts.TOPIC_DISCOVER, w.slot_hashes[2]))
     before = dict(run.worlds["A"][0].accounts[account].storage)
     for opening in openings:
         final = opening == w
@@ -2676,7 +2679,7 @@ def _publish_in_bundle(name: str, ops: tuple[int, ...], marker: int) -> Run:
             _require(storage[consts.PUBLISHED_SLOT] == marker, "S-29: final bundle marker")
             d = digest.spend_digest(account, CHAIN_A, nonce(st), DEADLINE, digest.calls_hash(Calls((call,))))
             _require(
-                [event.topics for event in result.events] == [(t,) for t in (*topics, consts.TOPIC_CONFIGURED, d)],
+                [event.topics for event in result.events] == [*topics, (consts.TOPIC_CONFIGURED,), (d,)],
                 "S-29: final bundle events",
             )
         else:

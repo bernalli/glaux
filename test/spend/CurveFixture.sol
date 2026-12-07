@@ -1070,11 +1070,19 @@ abstract contract CurveFixture is Test {
         _assertExecutedLog(logs[0], d);
     }
 
-    /// @notice After `_recordLogs` and the noted calls: `account` emitted exactly one log, the KeyChanged of `op`.
+    /// @notice After `_recordLogs` and the noted calls: `account` emitted KeyChanged of `op`, followed by Discover(subject)
+    /// when `op` is REPLACE or ADD.
     function _expectKeyChanged(address account, ConfigOp memory op) internal {
         Vm.Log[] memory logs = _accountLogs(account);
-        assertEq(logs.length, 1, "KeyChanged: account log count");
+        bool emitsDiscover = op.u.op == GlauxEncoder.REPLACE || op.u.op == GlauxEncoder.ADD;
+        assertEq(logs.length, emitsDiscover ? 2 : 1, "KeyChanged: account log count");
         _assertKeyChangedLog(logs[0], op.updateNonce, op.u.op, op.u.index, op.subject, op.u.newSalt);
+        if (emitsDiscover) {
+            assertEq(logs[1].topics.length, 2, "Discover: topic count");
+            assertEq(logs[1].topics[0], keccak256("Discover(bytes32)"), "Discover: topic0");
+            assertEq(logs[1].topics[1], op.subject, "Discover: slotHash");
+            assertEq(logs[1].data.length, 0, "Discover: empty data");
+        }
     }
 
     /// @notice After `_recordLogs` and the noted calls: `account` emitted nothing.

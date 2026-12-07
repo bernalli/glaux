@@ -28,6 +28,7 @@ EVENTS = {
     "MIGRATED": "Migrated(address,bytes32)",
     "MODULE_CHANGED": "ModuleChanged(uint32,address,bytes32)",
     "CONFIGURED": "Configured(uint8,bytes32[4],uint32,bytes32[4],bytes32)",
+    "DISCOVER": "Discover(bytes32)",
 }
 INTEGERS = {
     "TAG_COMMIT": 16,

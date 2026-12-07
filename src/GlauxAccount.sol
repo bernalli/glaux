@@ -4,7 +4,7 @@ pragma solidity =0.8.28;
 import {PackedUserOperation} from "./interfaces/PackedUserOperation.sol";
 import {GlauxChecks} from "./GlauxChecks.sol";
 import {CHECKS_HASH} from "./GlauxCold.sol";
-import {Configured, Executed} from "./lib/GlauxConstants.sol";
+import {Configured, Discover, Executed} from "./lib/GlauxConstants.sol";
 import "./lib/GlauxConstants.sol" as G;
 import {GlauxCommit} from "./lib/GlauxCommit.sol";
 import {GlauxChecksBridge} from "./lib/GlauxChecksBridge.sol";
@@ -14,7 +14,7 @@ import {GlauxVerify} from "./lib/GlauxVerify.sol";
 import {GlauxState} from "./lib/GlauxState.sol";
 
 // Runtime hash of GlauxCold with the test-world addresses. Recompute at release.
-bytes32 constant COLD_HASH = 0x64e468825dddfd2dd599126798d6642f8505f671ec5cf0b914422115e5147b91;
+bytes32 constant COLD_HASH = 0x3276a531791a6d70ec3fcc6d6f95d32509fa4983b24b3a621f974936ae07e274;
 
 /// @notice Account implementation for deterministic clones.
 contract GlauxAccount is GlauxChecksBridge {
@@ -356,6 +356,10 @@ contract GlauxAccount is GlauxChecksBridge {
         GlauxState.storePqRoot(opening.pqRoot);
         GlauxState.storeState(GlauxCommit.withCommitment(G.ANCHORED, opening.c));
         _emitConfigured(opening);
+        // One discovery log per active slot, in ascending slot order. Only a birth emits them here.
+        for (uint256 i; i < opening.n; ++i) {
+            emit Discover(opening.slotHashes[i]);
+        }
     }
 
     /// @dev For kind 4, `digest` is the struct hash of what the key signs.

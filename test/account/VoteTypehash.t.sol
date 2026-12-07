@@ -145,7 +145,7 @@ contract VoteAuthorizationTest is InitReserveFixture {
         _assertUnchanged(a.addr, before);
         _recordLogs();
         _callOk(a.addr, 0, control);
-        _assertExecutedLog(_accountLogs(a.addr)[2], sp.digest);
+        _assertExecutedLog(_accountLogs(a.addr)[3], sp.digest);
         assertEq(_updateNonce(a.addr), second.updateNonce);
         assertEq(_nonce(a.addr), sp.nonce + 1);
     }

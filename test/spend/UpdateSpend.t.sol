@@ -731,11 +731,15 @@ abstract contract UpdateSpendBase is InitReserveFixture {
         assertEq(last, p.fin, "bundle: last state write is not the final state word");
     }
 
+    function _blockEmitsDiscover(BlockRec memory r) internal pure returns (bool) {
+        return !r.reserve && (r.op == GlauxEncoder.REPLACE || r.op == GlauxEncoder.ADD);
+    }
+
     function _assertBundleLogs(address acct, UpdChain memory c, bytes32 d) internal {
         Vm.Log[] memory got = _accountLogs(acct);
         uint256 expected = 1;
         for (uint256 b = 0; b < c.recs.length; b++) {
-            expected += c.recs[b].reserve ? 2 : 1;
+            expected += (c.recs[b].reserve || _blockEmitsDiscover(c.recs[b])) ? 2 : 1;
         }
         assertEq(got.length, expected, "bundle: account log count");
         uint256 p;
@@ -749,6 +753,13 @@ abstract contract UpdateSpendBase is InitReserveFixture {
             }
             _assertKeyChangedLog(got[p], r.un, r.op, r.index, r.subject, r.newSalt);
             p++;
+            if (_blockEmitsDiscover(r)) {
+                assertEq(got[p].topics.length, 2, "Discover: topic count");
+                assertEq(got[p].topics[0], keccak256("Discover(bytes32)"), "Discover: topic0");
+                assertEq(got[p].topics[1], r.subject, "Discover: slotHash");
+                assertEq(got[p].data.length, 0, "Discover: empty data");
+                p++;
+            }
         }
         _assertExecutedLog(got[p], d);
     }
@@ -2376,18 +2387,23 @@ contract UpdateSpendTwinKeysTest is UpdateSpendTwinBase {
     function _assertEarlierEvents(Vm.Log[] memory logs, address acct, UpdChain memory c, uint256 jb) internal pure {
         uint256 expected;
         for (uint256 b = 0; b < jb; b++) {
-            expected += c.recs[b].reserve ? 2 : 1;
+            expected += (c.recs[b].reserve || _blockEmitsDiscover(c.recs[b])) ? 2 : 1;
         }
         uint256 p;
         for (uint256 i = 0; i < logs.length; i++) {
             if (logs[i].emitter != acct) continue;
             assertLt(p, expected, "CO-08: an event of block j or later in the frame");
-            (uint256 b, bool pq) = _eventAt(c, p);
+            (uint256 b, uint8 kind) = _eventAt(c, p);
             BlockRec memory r = c.recs[b];
-            if (pq) {
+            if (kind == 1) {
                 assertEq(logs[i].topics.length, 1, "CO-08: PqChanged topic count");
                 assertEq(logs[i].topics[0], PqChanged.selector, "CO-08: PqChanged expected");
                 assertEq(logs[i].data, abi.encode(r.newEpoch, r.newKeyIds), "CO-08: PqChanged data");
+            } else if (kind == 2) {
+                assertEq(logs[i].topics.length, 2, "CO-08: Discover topic count");
+                assertEq(logs[i].topics[0], keccak256("Discover(bytes32)"), "CO-08: Discover expected");
+                assertEq(logs[i].topics[1], r.subject, "CO-08: Discover slotHash");
+                assertEq(logs[i].data.length, 0, "CO-08: Discover data");
             } else {
                 _assertKeyChangedLog(logs[i], r.un, r.op, r.index, r.subject, r.newSalt);
             }
@@ -2396,11 +2412,16 @@ contract UpdateSpendTwinKeysTest is UpdateSpendTwinBase {
         assertEq(p, expected, "CO-08: the earlier blocks did not run in the frame");
     }
 
-    /// @dev Event `p` (0-based) of the blocks of `c` in emission order: its block and whether it is a PqChanged.
-    function _eventAt(UpdChain memory c, uint256 p) internal pure returns (uint256 b, bool pq) {
+    /// @dev Event `p` (0-based) of the blocks of `c` in emission order: kind 0 = KeyChanged, 1 = PqChanged, 2 = Discover.
+    function _eventAt(UpdChain memory c, uint256 p) internal pure returns (uint256 b, uint8 kind) {
         for (b = 0; b < c.recs.length; b++) {
-            uint256 count = c.recs[b].reserve ? 2 : 1;
-            if (p < count) return (b, c.recs[b].reserve && p == 0);
+            bool disc = _blockEmitsDiscover(c.recs[b]);
+            uint256 count = (c.recs[b].reserve || disc) ? 2 : 1;
+            if (p < count) {
+                if (c.recs[b].reserve) return (b, p == 0 ? uint8(1) : uint8(0));
+                if (disc) return (b, p == 0 ? uint8(0) : uint8(2));
+                return (b, uint8(0));
+            }
             p -= count;
         }
         revert("fixture: no such event");

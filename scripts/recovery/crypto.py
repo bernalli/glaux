@@ -129,6 +129,7 @@ TOPIC_PQ_CHANGED: Final = keccak(text="PqChanged(uint32,bytes32[4])")
 TOPIC_MIGRATED: Final = keccak(text="Migrated(address,bytes32)")
 TOPIC_MODULE_CHANGED: Final = keccak(text="ModuleChanged(uint32,address,bytes32)")
 TOPIC_CONFIGURED: Final = keccak(text="Configured(uint8,bytes32[4],uint32,bytes32[4],bytes32)")
+TOPIC_DISCOVER: Final = keccak(text="Discover(bytes32)")
 
 _CLONE_CREATION: Final = bytes.fromhex("3d603480600a3d3981f3")
 _CLONE_RUNTIME_HEAD: Final = bytes.fromhex("3615603257363d3d373d3d3d363d73")

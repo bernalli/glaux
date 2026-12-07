@@ -300,6 +300,15 @@
             ],
             "data": "0x000000000000000000000000000000000000000000000000000000000000ffff000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000022a60a627ee79dcca2e36f9a5b35aab9e5b64e4c567dc4f9a10c9ee0f7313bdaa7d7882df5b0784139ee6aca1e9dc9f95a29788620fe0f1158e72ba9c0322fdcc",
             "unmodelledWords": []
+          },
+          {
+            "address": "0x59c7c11fe674116f39a6f2a147c7cf30ee5f6053",
+            "topics": [
+              "0xb2d220d958e076a9ef1d8a68558cbfb454cf06b81b45a22ac23a1311da61b759",
+              "0x2a60a627ee79dcca2e36f9a5b35aab9e5b64e4c567dc4f9a10c9ee0f7313bdaa"
+            ],
+            "data": "0x",
+            "unmodelledWords": []
           }
         ],
         "frames": [

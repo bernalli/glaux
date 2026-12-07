@@ -39,14 +39,17 @@ def _rollback(result: ActionResult, before: WorldState, data: bytes) -> None:
 
 def _configured(result: ActionResult, cfg: w.Config) -> None:
     logs = [event for event in result.events if event.address == cfg.address]
-    assert len(logs) == 1
-    assert logs[0].unmodelled_words == ()
+    assert len(logs) == 1 + len(cfg.keys)
+    assert all(log.unmodelled_words == () for log in logs)
     assert logs[0].topics == (keccak(text="Configured(uint8,bytes32[4],uint32,bytes32[4],bytes32)"),)
     padded = cfg.slot_hashes + (w.word(0),) * (4 - len(cfg.keys))
     assert logs[0].data == encode(
         ["uint8", "bytes32[4]", "uint32", "bytes32[4]", "bytes32"],
         [len(cfg.keys), padded, cfg.pq_epoch, cfg.key_ids, cfg.salt],
     )
+    # One Discover log per active slot follows Configured, in ascending slot order.
+    discover = keccak(text="Discover(bytes32)")
+    assert [(log.topics, log.data) for log in logs[1:]] == [((discover, h), b"") for h in cfg.slot_hashes]
 
 
 @pytest.mark.parametrize("count", [3, 4])

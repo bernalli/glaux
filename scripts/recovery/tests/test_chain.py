@@ -694,6 +694,103 @@ def test_discover_accounts_by_topic0_chunked_rejects_spoofers_and_malformed_logs
     )
 
 
+def test_discover_accounts_by_slot_hash_filters_on_topic_and_rejects_spoofers() -> None:
+    dep = _deployment()
+    clone_code = crypto.clone_runtime(dep.implementation)
+    wanted = crypto.slot_hash(crypto.KIND_SECP256K1_RAW, KEY_E)
+    other = crypto.slot_hash(crypto.KIND_SECP256K1_RAW, KEY_F)
+    rpc = FakeRpcClient(head_block=49)
+
+    def discover_log(
+        address: bytes, block_number: int, log_index: int, topics: tuple[bytes, ...], data: bytes = b""
+    ) -> chain.RpcLog:
+        return chain.RpcLog(
+            address=address,
+            topics=topics,
+            data=data,
+            block_number=block_number,
+            tx_hash=bytes([block_number]) * 32,
+            log_index=log_index,
+        )
+
+    # Two verified clones carry the wanted slot hash; the first one emitted it twice.
+    first = bytes.fromhex("91" * 20)
+    second = bytes.fromhex("92" * 20)
+    rpc.codes[first] = clone_code
+    rpc.codes[second] = clone_code
+    rpc.logs.append(discover_log(first, 35, 0, (crypto.TOPIC_DISCOVER, wanted)))
+    rpc.logs.append(discover_log(second, 25, 3, (crypto.TOPIC_DISCOVER, wanted)))
+    rpc.logs.append(discover_log(first, 10, 1, (crypto.TOPIC_DISCOVER, wanted)))
+
+    # A verified clone with another slot hash never reaches the client: the node filters on the second topic.
+    unrelated = bytes.fromhex("93" * 20)
+    rpc.codes[unrelated] = clone_code
+    rpc.logs.append(discover_log(unrelated, 12, 0, (crypto.TOPIC_DISCOVER, other)))
+
+    # A contract with foreign code and an address without code both emit the exact wanted log.
+    spoofer = bytes.fromhex("98" * 20)
+    rpc.codes[spoofer] = bytes.fromhex("6080604052")
+    rpc.logs.append(discover_log(spoofer, 28, 0, (crypto.TOPIC_DISCOVER, wanted)))
+    codeless = bytes.fromhex("99" * 20)
+    rpc.logs.append(discover_log(codeless, 30, 0, (crypto.TOPIC_DISCOVER, wanted)))
+
+    # A proxy to another implementation is not a clone of this deployment.
+    foreign_clone = bytes.fromhex("96" * 20)
+    rpc.codes[foreign_clone] = crypto.clone_runtime(bytes.fromhex("f2" * 20))
+    rpc.logs.append(discover_log(foreign_clone, 31, 0, (crypto.TOPIC_DISCOVER, wanted)))
+
+    # Logs of a verified clone in a shape the account never emits: a third topic, then non-empty data.
+    bad_clone = bytes.fromhex("97" * 20)
+    rpc.codes[bad_clone] = clone_code
+    rpc.logs.append(discover_log(bad_clone, 42, 0, (crypto.TOPIC_DISCOVER, wanted, wanted)))
+    rpc.logs.append(discover_log(bad_clone, 43, 0, (crypto.TOPIC_DISCOVER, wanted), wanted))
+
+    result = chain.discover_accounts_by_slot_hash(rpc, dep, wanted, from_block=0, to_block=49, chunk_size=20)
+    assert rpc.recorded_log_ranges == [(0, 19), (20, 39), (40, 49)]
+    assert [(c.account, c.block_number, c.log_index) for c in result.candidates] == [
+        (first, 10, 1),
+        (second, 25, 3),
+        (first, 35, 0),
+    ]
+    assert all(c.slot_hash == wanted for c in result.candidates)
+    assert result.candidates[0].tx_hash == bytes([10]) * 32
+    assert result.metrics == chain.SlotHashDiscoveryMetrics(
+        from_block=0,
+        to_block=49,
+        blocks_scanned=50,
+        rpc_chunks=3,
+        total_discover_logs=8,
+        unique_emitters=6,
+        valid_clones=3,
+        rejected_non_clones=3,
+        rejected_malformed_logs=2,
+        matched_accounts=2,
+    )
+
+    # The default upper bound is the head block.
+    assert chain.discover_accounts_by_slot_hash(rpc, dep, other).candidates == (
+        chain.SlotHashCandidate(
+            account=unrelated, slot_hash=other, block_number=12, tx_hash=bytes([12]) * 32, log_index=0
+        ),
+    )
+
+
+def test_discover_accounts_by_slot_hash_rejects_bad_inputs_before_rpc_reads() -> None:
+    dep = _deployment()
+    rpc = FakeRpcClient()
+    wanted = crypto.slot_hash(crypto.KIND_SECP256K1_RAW, KEY_E)
+
+    with pytest.raises(ValueError, match="non-zero"):
+        chain.discover_accounts_by_slot_hash(rpc, dep, crypto.ZERO_WORD)
+    with pytest.raises(ValueError, match="32 bytes"):
+        chain.discover_accounts_by_slot_hash(rpc, dep, wanted[:31])
+    with pytest.raises(TypeError, match="slot_hash"):
+        chain.discover_accounts_by_slot_hash(rpc, dep, "0x" + wanted.hex())  # type: ignore[arg-type]
+    with pytest.raises(descriptor.DescriptorError, match="init_hash"):
+        chain.discover_accounts_by_slot_hash(rpc, dataclasses.replace(dep, init_hash=bytes.fromhex("34" * 32)), wanted)
+    assert rpc.recorded_log_ranges == []
+
+
 def test_verify_live_mode_pq_and_pq_changed_events() -> None:
     fx = _build_three_step_account()
     rpc = FakeRpcClient(head_block=45)

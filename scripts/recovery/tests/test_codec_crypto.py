@@ -150,6 +150,7 @@ def test_constants_match_reference_oracle() -> None:
     assert crypto.TOPIC_MIGRATED == oracle_consts.TOPIC_MIGRATED
     assert crypto.TOPIC_MODULE_CHANGED == oracle_consts.TOPIC_MODULE_CHANGED
     assert crypto.TOPIC_CONFIGURED == oracle_consts.TOPIC_CONFIGURED
+    assert crypto.TOPIC_DISCOVER == oracle_consts.TOPIC_DISCOVER
     assert crypto.MODE_PQ == oracle_consts.MODE_PQ
     assert crypto.LOCK == oracle_consts.LOCK
     assert crypto.ROTATED == oracle_consts.ROTATED

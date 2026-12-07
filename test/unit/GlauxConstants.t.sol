@@ -9,6 +9,7 @@ import {ILibHarness} from "../harness/ILibHarness.sol";
 import {ILibHarnessPure} from "../harness/ILibHarnessPure.sol";
 import {ILibHarnessPq} from "../harness/ILibHarnessPq.sol";
 import {ILibHarnessExt} from "../harness/ILibHarnessExt.sol";
+import {Discover} from "../../src/lib/GlauxConstants.sol";
 import {
     HTAG_PQ_OPENING,
     HTAG_OP_MODE_PQ,
@@ -119,7 +120,7 @@ import {
 } from "../../src/lib/GlauxConstants.sol";
 
 /// @notice Plan D.2: constants (spec 5.3, 5.4, 5.6, 5.7), selector uniqueness selector surface, typehash distinction V-14,
-/// the eight errors byte-exact and the six events of spec 7.10.
+/// the eight errors byte-exact and the seven events of spec 7.10.
 /// @dev Known-answer literals in this file were computed outside Solidity with Python: `eth_utils.keccak` over the
 /// UTF-8 bytes of the quoted string (selectors: first 4 bytes; slots: the 256-bit integer minus 1).
 contract GlauxConstantsTest is HarnessTest {
@@ -602,6 +603,25 @@ contract GlauxConstantsTest is HarnessTest {
         assertEq(l.topics.length, 1);
         assertEq(l.topics[0], topic0);
         assertEq(l.data, abi.encode(uint8(3), sh, uint32(1), k, keccak256("salt")));
+    }
+
+    /// @notice EVENT-DISCOVERY-1, Option 4B: Discover(bytes32 indexed slotHash) is not anonymous and has one indexed
+    /// field, so it is a LOG2 with topic 0 = keccak256("Discover(bytes32)"), topic 1 = the slot hash and empty data.
+    /// @dev The library harness has no emitter for this event, so the declaration from src is emitted here directly.
+    function test_D2_event_Discover_indexedSlotHash() public {
+        bytes32 topic0 = keccak256("Discover(bytes32)");
+        assertEq(Discover.selector, topic0, "Discover selector");
+        bytes32 slotHash = keccak256("slot");
+        vm.recordLogs();
+        emit Discover(slotHash);
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        assertEq(logs.length, 1, "exactly one log");
+        Vm.Log memory l = logs[0];
+        assertEq(l.emitter, address(this));
+        assertEq(l.topics.length, 2, "Discover is a LOG2");
+        assertEq(l.topics[0], topic0);
+        assertEq(l.topics[1], slotHash);
+        assertEq(l.data.length, 0, "Discover has no data");
     }
 
     // ------------------------------------------------------------------ harness tags

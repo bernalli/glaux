@@ -1182,12 +1182,8 @@ contract SpendWorldSequencesTest is SpendWorldBase {
         assertEq(x.op.updateNonce, 1, "S-03: X is not the first change");
         assertEq(y.op.updateNonce, 1, "S-03: Y is not the first change");
         assertTrue(x.op.next.c != y.op.next.c, "S-03: the two changes install one configuration");
-        _worldAccept(
-            f, WORLD_A, _configCalldata(x.op), _logs(_keyChangedLog(f.a.addr, x.op)), _configs(x.op.next.c), false
-        );
-        _worldAccept(
-            f, WORLD_B, _configCalldata(y.op), _logs(_keyChangedLog(f.a.addr, y.op)), _configs(y.op.next.c), false
-        );
+        _worldAccept(f, WORLD_A, _configCalldata(x.op), _configLogs(f.a.addr, x.op), _configs(x.op.next.c), false);
+        _worldAccept(f, WORLD_B, _configCalldata(y.op), _configLogs(f.a.addr, y.op), _configs(y.op.next.c), false);
         _worldReject(f, WORLD_A, _configCalldata(y.op), errBadConfig());
         _worldReject(f, WORLD_B, _configCalldata(x.op), errBadConfig());
 
@@ -1223,7 +1219,7 @@ contract SpendWorldSequencesTest is SpendWorldBase {
         SpendOp memory spB = _spendFor(z.next, 1, 2, 0, WORLD_B);
         _worldReject(f, WORLD_B, _updateAndSpend(_blocks(z), spB), errBadConfig());
         _worldReject(f, WORLD_B, _configCalldata(z), errBadConfig());
-        Vm.Log[] memory kc = _logs2(_keyChangedLog(f.a.addr, x), _keyChangedLog(f.a.addr, z));
+        Vm.Log[] memory kc = _concatLogs(_configLogs(f.a.addr, x), _configLogs(f.a.addr, z));
         _worldAccept(
             f,
             WORLD_B,
@@ -1246,7 +1242,7 @@ contract SpendWorldSequencesTest is SpendWorldBase {
         _bear(f, WORLD_A);
         _bear(f, WORLD_B);
         _applyXThenZ(f, x, z);
-        _worldAccept(f, WORLD_B, _configCalldata(y), _logs(_keyChangedLog(f.a.addr, y)), _configs(y.next.c), false);
+        _worldAccept(f, WORLD_B, _configCalldata(y), _configLogs(f.a.addr, y), _configs(y.next.c), false);
 
         SpendOp memory spB = _spendFor(z.next, 1, 2, 0, WORLD_B);
         _worldReject(f, WORLD_B, _updateAndSpend(_blocks(z), spB), errBadConfig());
@@ -1270,9 +1266,9 @@ contract SpendWorldSequencesTest is SpendWorldBase {
         assertEq(zB.next.c, z.next.c, "fixture: the twins install different configurations");
         _bear(f, WORLD_A);
         _bear(f, WORLD_B);
-        _worldAccept(f, WORLD_A, _configCalldata(x), _logs(_keyChangedLog(f.a.addr, x)), _configs(x.next.c), false);
-        _worldAccept(f, WORLD_B, _configCalldata(x), _logs(_keyChangedLog(f.a.addr, x)), _configs(x.next.c), false);
-        _worldAccept(f, WORLD_B, _configCalldata(w), _logs(_keyChangedLog(f.a.addr, w)), _configs(w.next.c), false);
+        _worldAccept(f, WORLD_A, _configCalldata(x), _configLogs(f.a.addr, x), _configs(x.next.c), false);
+        _worldAccept(f, WORLD_B, _configCalldata(x), _configLogs(f.a.addr, x), _configs(x.next.c), false);
+        _worldAccept(f, WORLD_B, _configCalldata(w), _configLogs(f.a.addr, w), _configs(w.next.c), false);
 
         SpendOp memory spA = _spendFor(z.next, 1, 2, 0, WORLD_A);
         SpendOp memory spB = _spendFor(z.next, 1, 2, 0, WORLD_B);
@@ -1283,7 +1279,7 @@ contract SpendWorldSequencesTest is SpendWorldBase {
             f,
             WORLD_A,
             _updateAndSpend(_blocks(z), spA),
-            _payLogs(_logs(_keyChangedLog(f.a.addr, z)), f.a.addr, spA.digest),
+            _payLogs(_configLogs(f.a.addr, z), f.a.addr, spA.digest),
             _configs(z.next.c),
             true
         );
@@ -1291,7 +1287,7 @@ contract SpendWorldSequencesTest is SpendWorldBase {
             f,
             WORLD_B,
             _updateAndSpend(_blocks(zB), spB),
-            _payLogs(_logs(_keyChangedLog(f.a.addr, zB)), f.a.addr, spB.digest),
+            _payLogs(_configLogs(f.a.addr, zB), f.a.addr, spB.digest),
             _configs(zB.next.c),
             true
         );
@@ -1306,13 +1302,13 @@ contract SpendWorldSequencesTest is SpendWorldBase {
 
     /// @dev World A: X as SEL_CONFIG, then Z inside an updateAndSpend with a spend on Z's configuration.
     function _applyXThenZ(Worlds memory f, ConfigOp memory x, ConfigOp memory z) internal {
-        _worldAccept(f, WORLD_A, _configCalldata(x), _logs(_keyChangedLog(f.a.addr, x)), _configs(x.next.c), false);
+        _worldAccept(f, WORLD_A, _configCalldata(x), _configLogs(f.a.addr, x), _configs(x.next.c), false);
         SpendOp memory spA = _spendFor(z.next, 1, 2, 0, WORLD_A);
         _worldAccept(
             f,
             WORLD_A,
             _updateAndSpend(_blocks(z), spA),
-            _payLogs(_logs(_keyChangedLog(f.a.addr, z)), f.a.addr, spA.digest),
+            _payLogs(_configLogs(f.a.addr, z), f.a.addr, spA.digest),
             _configs(z.next.c),
             true
         );
@@ -1398,7 +1394,7 @@ contract SpendWorldSequencesTest is SpendWorldBase {
                 f,
                 world,
                 _updateAndSpend(_blocks(x), sp),
-                _payLogs(_logs(_keyChangedLog(f.a.addr, x)), f.a.addr, sp.digest),
+                _payLogs(_configLogs(f.a.addr, x), f.a.addr, sp.digest),
                 _configs(x.next.c),
                 true
             );

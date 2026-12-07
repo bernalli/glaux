@@ -286,6 +286,11 @@ def _configured(opening: HashOpening) -> Emit:
     return Emit((consts.TOPIC_CONFIGURED,), data)
 
 
+def _discover(slot_hash_word: bytes) -> Emit:
+    """`Discover(bytes32 indexed slotHash)`: LOG2 with the slot hash as its second topic and empty data."""
+    return Emit((consts.TOPIC_DISCOVER, slot_hash_word), b"")
+
+
 def _pq_changed(epoch: int, key_ids: tuple[bytes, ...]) -> Emit:
     return Emit((consts.TOPIC_PQ_CHANGED,), abi_encode(["uint32", "bytes32[4]"], [epoch, list(key_ids)]))
 
@@ -350,7 +355,7 @@ def _birth_semantics(world: WorldState, account: bytes, segment: BirthSegment) -
 def check_init(
     world: WorldState, ctx: WorldContext, account: bytes, calldata: bytes, value: int, sender: bytes
 ) -> Plan:
-    """INIT (`SEL_INIT ‖ BirthSegment`)."""
+    """INIT (`SEL_INIT ‖ BirthSegment`): `Configured`, then one `Discover` per active slot in ascending order."""
     if _sload(world, account, consts.STATE_SLOT) != 0:
         raise fail(ErrorCode.BAD_STATE, "INIT 1: already initialised")
     reader = _reader(calldata)
@@ -363,6 +368,7 @@ def check_init(
             Store(consts.PQ_ROOT_SLOT, int.from_bytes(opening.pq_root, "big")),
             Store(consts.STATE_SLOT, with_commitment(consts.ANCHORED, opening.c)),
             _configured(opening),
+            *(_discover(opening.slot_hashes[i]) for i in range(opening.n)),
         )
     )
 
@@ -543,6 +549,9 @@ def _apply_update(world: WorldState, account: bytes, reader: _Reader, st: int, c
     )
     events: tuple[Emit, ...] = () if reserve is None else (_pq_changed(reserve.epoch, reserve.key_ids),)
     events += (Emit((consts.TOPIC_KEY_CHANGED,), key_changed),)
+    if op in (consts.OP_REPLACE, consts.OP_ADD):
+        # The new slot hash follows KeyChanged at once. REMOVE (zero subject) and INIT_RESERVE emit none.
+        events += (_discover(subject),)
     return _Update(with_commitment(st + _UPDATE_NONCE_STEP, new_c), new_root, events)
 
 

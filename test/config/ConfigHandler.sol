@@ -289,6 +289,8 @@ contract ConfigHandler is CurveFixture {
         bytes32 root;
         bool reserve;
         bytes pqChangedData;
+        bool emitsDiscover;
+        bytes32 discoverSlotHash;
     }
 
     /// @dev A SEL_UPDATE_SPEND bundle planned on the model: its calldata, the model after its blocks (`end`, state word
@@ -305,8 +307,10 @@ contract ConfigHandler is CurveFixture {
         uint256 shape;
         SpendOp sp;
         uint256 logCount;
-        bytes32[7] topics;
-        bytes[7] logData;
+        bytes32[9] topics;
+        bytes32[9] topic1;
+        uint8[9] topicCount;
+        bytes[9] logData;
     }
 
     /// @dev A publishConfig planned on the model: calldata, caller and value, the predicted outcome (spec §7.9 steps
@@ -983,6 +987,8 @@ contract ConfigHandler is CurveFixture {
             e.hasLog = true;
             e.topic0 = KeyChanged.selector;
             e.logData = abi.encode(op.updateNonce, op.u.op, op.u.index, op.subject, op.u.newSalt);
+            e.emitsDiscover = op.u.op == GlauxEncoder.REPLACE || op.u.op == GlauxEncoder.ADD;
+            e.discoverSlotHash = op.subject;
         }
         _execute(data, value, e);
         if (!e.ok) {
@@ -1347,6 +1353,9 @@ contract ConfigHandler is CurveFixture {
                 else if (keccak256(op.u.opening.key0) == keccak256(op.u.opening.key1)) _planFail(p, errBadAuth());
             }
             _planLog(p, KeyChanged.selector, abi.encode(op.updateNonce, op.u.op, op.u.index, op.subject, op.u.newSalt));
+            if (opc == GlauxEncoder.REPLACE || opc == GlauxEncoder.ADD) {
+                _planDiscoverLog(p, op.subject);
+            }
             p.end = op.next;
             enc = GlauxEncoder.updateBlock(op.u);
         }
@@ -1361,7 +1370,16 @@ contract ConfigHandler is CurveFixture {
 
     function _planLog(UpdatePlan memory p, bytes32 topic, bytes memory data) internal pure {
         p.topics[p.logCount] = topic;
+        p.topicCount[p.logCount] = 1;
         p.logData[p.logCount] = data;
+        p.logCount++;
+    }
+
+    function _planDiscoverLog(UpdatePlan memory p, bytes32 slotHash) internal pure {
+        p.topics[p.logCount] = keccak256("Discover(bytes32)");
+        p.topic1[p.logCount] = slotHash;
+        p.topicCount[p.logCount] = 2;
+        p.logData[p.logCount] = "";
         p.logCount++;
     }
 
@@ -1466,8 +1484,11 @@ contract ConfigHandler is CurveFixture {
         Vm.Log[] memory logs = _accountLogs(glauxAccount);
         assertEq(logs.length, p.logCount, "updateAndSpend: account log count");
         for (uint256 i = 0; i < p.logCount; i++) {
-            assertEq(logs[i].topics.length, 1, "updateAndSpend: account log topic count");
+            assertEq(logs[i].topics.length, p.topicCount[i], "updateAndSpend: account log topic count");
             assertEq(logs[i].topics[0], p.topics[i], "updateAndSpend: account log topic");
+            if (p.topicCount[i] == 2) {
+                assertEq(logs[i].topics[1], p.topic1[i], "updateAndSpend: Discover slotHash");
+            }
             assertEq(logs[i].data, p.logData[i], "updateAndSpend: account log data");
         }
     }
@@ -1612,11 +1633,17 @@ contract ConfigHandler is CurveFixture {
             assertEq(logs[0].data, e.pqChangedData, "PqChanged: data");
             k = 1;
         } else {
-            assertEq(logs.length, 1, "account log count");
+            assertEq(logs.length, e.emitsDiscover ? 2 : 1, "account log count");
         }
         assertEq(logs[k].topics.length, 1, "account log topic count");
         assertEq(logs[k].topics[0], e.topic0, "account log topic");
         assertEq(logs[k].data, e.logData, "account log data");
+        if (e.emitsDiscover) {
+            assertEq(logs[k + 1].topics.length, 2, "Discover: topic count");
+            assertEq(logs[k + 1].topics[0], keccak256("Discover(bytes32)"), "Discover: topic0");
+            assertEq(logs[k + 1].topics[1], e.discoverSlotHash, "Discover: slotHash");
+            assertEq(logs[k + 1].data.length, 0, "Discover: empty data");
+        }
     }
 
     /// @dev I-02: the nonce grows by one on an applied spend only, the updateNonce by one on an applied block only.

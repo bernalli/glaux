@@ -1,4 +1,4 @@
-"""Independent RPC client, live account reconstruction, and topic0 discovery."""
+"""Independent RPC client, live account reconstruction, and discovery by topic0 or by indexed slot hash."""
 
 from __future__ import annotations
 
@@ -177,6 +177,41 @@ class DiscoveryResult:
 
     candidates: tuple[DiscoveryCandidate, ...]
     metrics: DiscoveryMetrics
+
+
+@dataclass(frozen=True, slots=True)
+class SlotHashCandidate:
+    """One `Discover(slotHash)` log emitted by a verified glaux clone."""
+
+    account: bytes
+    slot_hash: bytes
+    block_number: int
+    tx_hash: bytes
+    log_index: int
+
+
+@dataclass(frozen=True, slots=True)
+class SlotHashDiscoveryMetrics:
+    """Log scan and validation metrics for discovery by indexed slot hash."""
+
+    from_block: int
+    to_block: int
+    blocks_scanned: int
+    rpc_chunks: int
+    total_discover_logs: int
+    unique_emitters: int
+    valid_clones: int
+    rejected_non_clones: int
+    rejected_malformed_logs: int
+    matched_accounts: int
+
+
+@dataclass(frozen=True, slots=True)
+class SlotHashDiscoveryResult:
+    """Candidates and metrics returned by `discover_accounts_by_slot_hash`."""
+
+    candidates: tuple[SlotHashCandidate, ...]
+    metrics: SlotHashDiscoveryMetrics
 
 
 @runtime_checkable
@@ -1052,3 +1087,79 @@ def discover_accounts_by_topic0(
         matched_accounts=len({c.account for c in candidates}),
     )
     return DiscoveryResult(candidates=tuple(candidates), metrics=metrics)
+
+
+def discover_accounts_by_slot_hash(
+    rpc: RpcClient,
+    deployment: descriptor.DeploymentRef,
+    slot_hash: bytes,
+    *,
+    from_block: int = 0,
+    to_block: int | None = None,
+    chunk_size: int = 2000,
+) -> SlotHashDiscoveryResult:
+    """Find the clones that emitted `Discover(slot_hash)`, filtering on the indexed topic at the node.
+
+    The query is `eth_getLogs` with `topics=[TOPIC_DISCOVER, slot_hash]` and no address filter, so any contract
+    can answer it. An emitter is kept only when its runtime code is exactly the clone of
+    `deployment.implementation`; every other emitter is counted and dropped. A log of a verified clone is kept
+    only in the exact shape the account emits: two topics and empty data.
+
+    A candidate states that the slot hash entered the configuration of that account, at birth or through a
+    REPLACE or ADD. It does not state that the slot still holds it: confirm each account with
+    `reconstruct_chain_state` before relying on it.
+    """
+    descriptor.validate_deployment(deployment)
+    crypto.require_bytes("slot_hash", slot_hash, crypto.WORD_LEN)
+    if slot_hash == crypto.ZERO_WORD:
+        raise ValueError("slot_hash must be non-zero: the account never emits Discover for an empty slot")
+    head_num, _ = rpc.latest_block()
+    target_to = head_num if to_block is None else to_block
+
+    logs, rpc_chunks = _query_logs_chunked(
+        rpc,
+        address=None,
+        topics=(crypto.TOPIC_DISCOVER, slot_hash),
+        from_block=from_block,
+        to_block=target_to,
+        chunk_size=chunk_size,
+    )
+
+    expected_code = clone_runtime_bytecode(deployment.implementation)
+    emitter_valid: dict[bytes, bool] = {}
+    rejected_malformed = 0
+    candidates: list[SlotHashCandidate] = []
+
+    for log in logs:
+        if log.address not in emitter_valid:
+            emitter_valid[log.address] = rpc.get_code(log.address) == expected_code
+        if not emitter_valid[log.address]:
+            continue
+        # The node filter is not trusted: the topics and the empty data are checked again here.
+        if log.topics != (crypto.TOPIC_DISCOVER, slot_hash) or log.data:
+            rejected_malformed += 1
+            continue
+        candidates.append(
+            SlotHashCandidate(
+                account=log.address,
+                slot_hash=slot_hash,
+                block_number=log.block_number,
+                tx_hash=log.tx_hash,
+                log_index=log.log_index,
+            )
+        )
+
+    valid_clones = sum(1 for ok in emitter_valid.values() if ok)
+    metrics = SlotHashDiscoveryMetrics(
+        from_block=from_block,
+        to_block=target_to,
+        blocks_scanned=target_to - from_block + 1,
+        rpc_chunks=rpc_chunks,
+        total_discover_logs=len(logs),
+        unique_emitters=len(emitter_valid),
+        valid_clones=valid_clones,
+        rejected_non_clones=len(emitter_valid) - valid_clones,
+        rejected_malformed_logs=rejected_malformed,
+        matched_accounts=len({c.account for c in candidates}),
+    )
+    return SlotHashDiscoveryResult(candidates=tuple(candidates), metrics=metrics)

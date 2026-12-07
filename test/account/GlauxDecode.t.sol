@@ -402,21 +402,31 @@ abstract contract GlauxWrapperKit is SigCorpus {
         if (r.value == 0) assertEq(ENTRYPOINT.balance, r.epBefore, "EntryPoint balance changed");
     }
 
-    /// @dev One Configured log from the account, with the birth opening (spec 5.8 step 8; 7.10, line 2206).
+    /// @dev One Configured log from the account, followed by n Discover(slotHash) logs (spec 5.8 step 8; 7.10).
     function _assertConfigured(Vm.Log[] memory logs, BBirth memory b) internal pure {
         bytes32[4] memory sh;
         for (uint256 j = 0; j < b.n; j++) {
             sh[j] = b.h.slotHashes[j];
         }
+        bytes32 discoverTopic = keccak256("Discover(bytes32)");
         uint256 n;
         for (uint256 i = 0; i < logs.length; i++) {
             if (logs[i].emitter != b.acct) continue;
+            if (n == 0) {
+                assertEq(logs[i].topics.length, 1, "Configured: one topic");
+                assertEq(logs[i].topics[0], W_CONFIGURED_TOPIC, "Configured: topic");
+                assertEq(logs[i].data, abi.encode(b.n, sh, b.h.pqEpoch, b.h.keyIds, b.h.salt), "Configured: data");
+            } else {
+                uint256 slotIdx = n - 1;
+                assertLt(slotIdx, b.n, "unexpected extra log from account");
+                assertEq(logs[i].topics.length, 2, "Discover: two topics");
+                assertEq(logs[i].topics[0], discoverTopic, "Discover: topic0");
+                assertEq(logs[i].topics[1], b.h.slotHashes[slotIdx], "Discover: slotHash");
+                assertEq(logs[i].data.length, 0, "Discover: empty data");
+            }
             n++;
-            assertEq(logs[i].topics.length, 1, "Configured: one topic");
-            assertEq(logs[i].topics[0], W_CONFIGURED_TOPIC, "Configured: topic");
-            assertEq(logs[i].data, abi.encode(b.n, sh, b.h.pqEpoch, b.h.keyIds, b.h.salt), "Configured: data");
         }
-        assertEq(n, 1, "one log from the account");
+        assertEq(n, 1 + b.n, "Configured plus n Discover logs from the account");
     }
 
     // ------------------------------------------------------------------------------ observed isValidSignature

@@ -106,6 +106,8 @@ event PqChanged(uint32 pqEpoch, bytes32[4] keyIds);
 event Migrated(address module, bytes32 moduleCodeHash);
 event ModuleChanged(uint32 moduleEpoch, address module, bytes32 moduleCodeHash);
 event Configured(uint8 n, bytes32[4] slotHashes, uint32 pqEpoch, bytes32[4] keyIds, bytes32 salt);
+// Discovery index: one log per curve slot hash entering the configuration, at birth and on REPLACE or ADD.
+event Discover(bytes32 indexed slotHash);
 
 bytes32 constant PQRESERVEKEY_TYPEHASH =
     keccak256("GlauxPqReserveKey(bytes32 configDigest,bytes32 oldPqRoot,bytes32 newPqRoot,uint8 index,bytes32 keyId)");

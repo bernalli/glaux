@@ -276,7 +276,16 @@ abstract contract PublishPathKit is BirthKit {
         assertEq(logs[at].topics.length, 1, "KeyChanged: topic count");
         assertEq(logs[at].topics[0], KEY_CHANGED_TOPIC, "KeyChanged: signature");
         assertEq(logs[at].data, abi.encode(blk.un, blk.op, blk.index, blk.subject, blk.newSalt), "KeyChanged: data");
-        return at + 1;
+        at++;
+        if (!blk.reserve && (blk.op == GlauxEncoder.REPLACE || blk.op == GlauxEncoder.ADD)) {
+            assertEq(logs[at].emitter, acct, "Discover: emitter");
+            assertEq(logs[at].topics.length, 2, "Discover: topic count");
+            assertEq(logs[at].topics[0], keccak256("Discover(bytes32)"), "Discover: topic0");
+            assertEq(logs[at].topics[1], blk.subject, "Discover: slotHash");
+            assertEq(logs[at].data.length, 0, "Discover: empty data");
+            at++;
+        }
+        return at;
     }
 
     /// @notice The logs of `all` emitted by `emitter`, in order.

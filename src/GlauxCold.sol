@@ -2,7 +2,7 @@
 pragma solidity =0.8.28;
 
 import {GlauxChecks} from "./GlauxChecks.sol";
-import {KeyChanged, Migrated, ModuleChanged, PqChanged} from "./lib/GlauxConstants.sol";
+import {Discover, KeyChanged, Migrated, ModuleChanged, PqChanged} from "./lib/GlauxConstants.sol";
 import "./lib/GlauxConstants.sol" as G;
 import {GlauxChecksBridge} from "./lib/GlauxChecksBridge.sol";
 import {GlauxCodec} from "./lib/GlauxCodec.sol";
@@ -207,6 +207,8 @@ contract GlauxCold is GlauxChecksBridge {
         bytes32 c = GlauxCommit.commitC(n, o.slotHashes, GlauxCommit.commitX(s.root, f.newSalt));
         if (uint256(reply[0]) != updateNonce || reply[3] != subject || reply[5] != c || uint256(reply[6]) != end - s.p) revert G.BadState();
         emit KeyChanged(updateNonce, f.op, f.index, subject, f.newSalt);
+        // REPLACE and ADD bring a new slot hash into the configuration. REMOVE has a zero subject and no log.
+        if (f.op != G.OP_REMOVE) emit Discover(subject);
         s.st = GlauxCommit.withCommitment(st, c);
         s.p = end;
     }

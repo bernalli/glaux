@@ -204,7 +204,7 @@ contract PqaAtomicityTest is PqaKit {
         if (!ok) assertEq(ret, bytes(""), "birth from the published dossier rejected, revert data");
         assertTrue(ok, "birth from the published dossier rejected");
         assertEq(ret, abi.encode(acct), "factory return");
-        assertEq(vm.getRecordedLogs().length, 1, "one Configured");
+        assertEq(vm.getRecordedLogs().length, 1 + v.n, "Configured plus n Discover");
         assertEq(stateOf(acct), birthWord(c), "STATE_SLOT");
         assertEq(pqRootOf(acct), v.pqRoot, "PQ_ROOT_SLOT");
         assertEq(acct.balance, DEPOSIT, "earlier deposit intact");

@@ -17,6 +17,9 @@ contract GlauxInitializeTest is BirthKit {
     /// @dev Spec §7.10, line 2206. No indexed field: the topic list holds only the signature hash.
     bytes32 private constant INIT_T_CONFIGURED_TOPIC =
         keccak256("Configured(uint8,bytes32[4],uint32,bytes32[4],bytes32)");
+    /// @dev EVENT-DISCOVERY-1, Option 4B: Discover(bytes32 indexed slotHash), topics = signature hash and slot hash,
+    /// empty data.
+    bytes32 private constant INIT_T_DISCOVER_TOPIC = keccak256("Discover(bytes32)");
     /// @dev Spec §5.7, lines 1192-1193, written from the spec text (not taken from the kit).
     bytes32 private constant INIT_T_BIRTH_TYPEHASH =
         keccak256("GlauxBirth(bytes32 config,uint8 index,bytes32 subject)");
@@ -1018,14 +1021,23 @@ contract GlauxInitializeTest is BirthKit {
         }
     }
 
-    /// @dev Exactly one log: Configured from the account, not anonymous, with the arguments of the opening (spec
-    /// r2.8 §5.8, line 1303; §7.10, line 2206: n = 3 leaves slotHashes[3] = 0).
+    /// @dev Exactly 1 + n logs. First Configured from the account, not anonymous, with the arguments of the opening
+    /// (spec r2.8 §5.8, line 1303; §7.10, line 2206: n = 3 leaves slotHashes[3] = 0). Then one Discover(slotHashes[j])
+    /// from the account for each slot j < n, in slot order (EVENT-DISCOVERY-1, Option 4B).
     function _assertConfigured(Vm.Log[] memory logs, address acct, EHashOpening memory h) private pure {
-        assertEq(logs.length, 1, "exactly one log expected");
+        assertEq(logs.length, 1 + uint256(h.n), "exactly 1 + n logs expected: Configured, then n Discover");
         assertEq(logs[0].emitter, acct, "Configured emitter");
         assertEq(logs[0].topics.length, 1, "Configured topics");
         assertEq(logs[0].topics[0], INIT_T_CONFIGURED_TOPIC, "Configured signature");
         assertEq(logs[0].data, abi.encode(h.n, _padded(h), h.pqEpoch, h.keyIds, h.salt), "Configured data");
+        for (uint256 j = 0; j < h.n; j++) {
+            Vm.Log memory d = logs[1 + j];
+            assertEq(d.emitter, acct, "Discover emitter");
+            assertEq(d.topics.length, 2, "Discover topics");
+            assertEq(d.topics[0], INIT_T_DISCOVER_TOPIC, "Discover signature");
+            assertEq(d.topics[1], h.slotHashes[j], "Discover slot hash");
+            assertEq(d.data.length, 0, "Discover data");
+        }
     }
 
     /// @dev The full positive check of INIT step 8 on a fresh clone of b.c.

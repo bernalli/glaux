@@ -238,12 +238,19 @@ library WorldBirth {
         return VmSafe.Log(topics, abi.encode(b.n, sh, b.pqEpoch, b.keyIds, b.salt), b.account);
     }
 
+    function discoverLog(address account, bytes32 slotHash) internal pure returns (Vm.Log memory) {
+        bytes32[] memory topics = new bytes32[](2);
+        topics[0] = keccak256("Discover(bytes32)");
+        topics[1] = slotHash;
+        return VmSafe.Log(topics, "", account);
+    }
+
     // ---------------------------------------------------------------------------------------------------------------
     // Actions
     // ---------------------------------------------------------------------------------------------------------------
 
     /// @notice The birth action: ACTION_CALL from `sender` (tx.origin `origin`) to b.entry with value 0, gas
-    /// BIRTH_GAS and data b.data. Oracle: success, returndata abi.encode(b.account), the one Configured event,
+    /// BIRTH_GAS and data b.data. Oracle: success, returndata abi.encode(b.account), Configured plus n Discover events,
     /// no unmodelled word, no projection check (set one with expectPost).
     function birthAction(Birth memory b, WorldActionRunner.Context memory ctx, address sender, address origin)
         internal
@@ -251,8 +258,11 @@ library WorldBirth {
         returns (WorldActionRunner.Action memory a)
     {
         a = _baseAction(ctx, sender, origin, b.entry, 0, b.data, BIRTH_GAS);
-        Vm.Log[] memory events = new Vm.Log[](1);
+        Vm.Log[] memory events = new Vm.Log[](1 + b.n);
         events[0] = configuredLog(b);
+        for (uint256 j = 0; j < b.n; j++) {
+            events[1 + j] = discoverLog(b.account, b.slotHashes[j]);
+        }
         expectOutcome(a, true, abi.encode(b.account), events);
     }
 

@@ -411,6 +411,9 @@ def test_CONFIG_14_success_exactWritesAndEvents(op: int, index: int) -> None:
             encode(["uint16", "uint8", "uint8", "bytes32", "bytes32"], [1, op, index, subject, following.salt]),
         )
     ]
+    if op in (1, 2):
+        # REPLACE and ADD announce the new slot hash right after KeyChanged; REMOVE and INIT_RESERVE do not.
+        expected_events.append((cfg.address, (keccak(text="Discover(bytes32)"), subject), b""))
     if op == 4:
         expected_events.insert(
             0,
@@ -534,12 +537,15 @@ def test_UPDSPEND_5_success_stagedPredecessors(k: int) -> None:
         allowed_slots=(w.STATE_SLOT, w.ROOT_SLOT),
         root=cfg.pq_root,
     )
-    topics = [e.topics[0] for e in result.events]
-    assert topics == [
-        keccak(text="PqChanged(uint32,bytes32[4])"),
-        keccak(text="KeyChanged(uint16,uint8,uint8,bytes32,bytes32)"),
-        *([keccak(text="KeyChanged(uint16,uint8,uint8,bytes32,bytes32)")] * (k - 1)),
-        w.spend_digest(initial.address, 1, 0, w.DEADLINE, ()),
+    key_changed = keccak(text="KeyChanged(uint16,uint8,uint8,bytes32,bytes32)")
+    discover = keccak(text="Discover(bytes32)")
+    # The reserve block logs PqChanged then KeyChanged; each later replacement logs KeyChanged then Discover.
+    replacements = [[(key_changed,), (discover, w.Key(3, i + 5).slot_hash)] for i in range(1, k)]
+    assert [e.topics for e in result.events] == [
+        (keccak(text="PqChanged(uint32,bytes32[4])"),),
+        (key_changed,),
+        *(topics for pair in replacements for topics in pair),
+        (w.spend_digest(initial.address, 1, 0, w.DEADLINE, ()),),
     ]
 
 

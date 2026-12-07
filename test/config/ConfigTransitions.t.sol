@@ -1437,9 +1437,16 @@ contract ConfigTransitionsTest is CurveFixture {
         _load(s, world);
         uint256 st = _state(a.addr);
         bytes32 root = _pqRootStored(a.addr);
-        VmSafe.Log[] memory events = new VmSafe.Log[](1);
+        bool emitsDiscover = op.u.op == GlauxEncoder.REPLACE || op.u.op == GlauxEncoder.ADD;
+        VmSafe.Log[] memory events = new VmSafe.Log[](emitsDiscover ? 2 : 1);
         bytes memory data = abi.encode(op.updateNonce, op.u.op, op.u.index, op.subject, op.u.newSalt);
         events[0] = _accountLog(a.addr, KeyChanged.selector, data);
+        if (emitsDiscover) {
+            bytes32[] memory dt = new bytes32[](2);
+            dt[0] = keccak256("Discover(bytes32)");
+            dt[1] = op.subject;
+            events[1] = VmSafe.Log(dt, "", a.addr);
+        }
         _journal(s, world, a.addr, _configCalldata(op), true, "", events);
         assertEq(_state(a.addr), CurveRef.stateAfterConfig(st, op.next.c), "S-08: state word after the change");
         assertEq(_pqRootStored(a.addr), root, "S-08: a curve change moved PQ_ROOT_SLOT");

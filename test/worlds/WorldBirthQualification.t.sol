@@ -112,8 +112,10 @@ contract WorldBirthQualificationTest is BirthKit {
             assertTrue(a.expected.success, "oracle: success");
             assertEq(a.expected.returndata, abi.encode(b.acct), "oracle: factory return");
             _assertConfigured(a.expected.events, b);
-            assertEq(a.expected.unmodelledWords.length, 1, "oracle: one unmodelled list");
-            assertEq(a.expected.unmodelledWords[0].length, 0, "oracle: no unmodelled word");
+            assertEq(a.expected.unmodelledWords.length, 1 + b.n, "oracle: unmodelled list count");
+            for (uint256 j = 0; j < 1 + b.n; j++) {
+                assertEq(a.expected.unmodelledWords[j].length, 0, "oracle: no unmodelled word");
+            }
             assertFalse(a.expected.checkProjection, "oracle: no projection until set");
             assertEq(WorldActionRunner.validateAction(a, POS_NEW), bytes(""), "action valid");
 
@@ -785,16 +787,18 @@ contract WorldBirthQualificationTest is BirthKit {
         _assertConfigured(o.events, b);
     }
 
-    /// @notice Exactly one event: Configured from the account with the birth opening (spec §5.8, line 1303).
+    /// @notice Configured from the account with the birth opening, followed by n Discover(slotHash) events.
     function _assertConfigured(Vm.Log[] memory events, BBirth memory b) internal pure {
         Vm.Log[] memory want = _configuredRef(b.acct, b.h);
-        assertEq(events.length, 1, "Configured: one event");
-        assertEq(events[0].emitter, want[0].emitter, "Configured: emitter");
-        assertEq(events[0].topics, want[0].topics, "Configured: topics");
-        assertEq(events[0].data, want[0].data, "Configured: data");
+        assertEq(events.length, want.length, "Configured: event count");
+        for (uint256 i = 0; i < want.length; i++) {
+            assertEq(events[i].emitter, want[i].emitter, "Configured/Discover: emitter");
+            assertEq(events[i].topics, want[i].topics, "Configured/Discover: topics");
+            assertEq(events[i].data, want[i].data, "Configured/Discover: data");
+        }
     }
 
-    /// @dev The Configured event of `acct` for opening `h`, slot hashes padded to 4 with zero.
+    /// @dev Configured(h) followed by n Discover(slotHashes[j]) events from `acct`.
     function _configuredRef(address acct, EHashOpening memory h) internal pure returns (Vm.Log[] memory l) {
         bytes32[4] memory sh;
         for (uint256 j = 0; j < h.n; j++) {
@@ -802,8 +806,15 @@ contract WorldBirthQualificationTest is BirthKit {
         }
         bytes32[] memory topics = new bytes32[](1);
         topics[0] = CONFIGURED_REF;
-        l = new Vm.Log[](1);
+        l = new Vm.Log[](1 + h.n);
         l[0] = VmSafe.Log(topics, abi.encode(h.n, sh, h.pqEpoch, h.keyIds, h.salt), acct);
+        bytes32 discoverTopic = keccak256("Discover(bytes32)");
+        for (uint256 j = 0; j < h.n; j++) {
+            bytes32[] memory dt = new bytes32[](2);
+            dt[0] = discoverTopic;
+            dt[1] = h.slotHashes[j];
+            l[1 + j] = VmSafe.Log(dt, "", acct);
+        }
     }
 
     function _assertOpeningFields(WorldBirth.Birth memory w, EHashOpening memory h) internal pure {
