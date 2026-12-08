@@ -33,9 +33,13 @@ python -m scripts.bundler.probe_bundler --dry-run
 
 # Probe a live bundler; optionally also write the JSON report to a file.
 python -m scripts.bundler.probe_bundler --rpc-url https://bundler.example --json-out report.json
+
+# Probe a live bundler with real signed UserOperations against a deployed or counterfactual account.
+python -m scripts.bundler.probe_bundler --rpc-url https://bundler.example --ops-json signed-ops.json
 ```
 
 - `--rpc-url` must start with `http://` or `https://`, and is required unless `--dry-run` is given.
+- `--ops-json` supplies custom signed `PackedUserOperation` entries (`[{"profile": ..., "phase": ..., "operation": {...}}]`, or wrapped under `"operations"`) so a live bundler actually executes `validateUserOp` (including P-256 `0x100` checks) instead of stopping at placeholder `AA13`/`AA20` errors.
 - `--json-out` writes the same JSON document that is printed to standard output.
 - The exit status is `0` when the bundler serves EntryPoint v0.7 and `1` otherwise. A dry run exits `0`.
 

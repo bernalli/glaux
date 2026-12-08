@@ -10,7 +10,7 @@ Each subsection below specifies who signs, what the contract verifies in exact o
 
 ### 7.1 Native spending
 
-With `UPGRADED` set, the core forwards `SEL_SPEND` before the base guards below. Upgrade module `A` enforces `ANCHORED`, mode, `LOCK`, expiration, nonce, and quorum before spending ([§8.1](#81-upgrade-requirements), items 3–4).
+In `v0.3.0`, the [§8](#8-code-upgrades) code-update channel is inactive and `UPGRADED` stays reserved-zero: `SEL_SPEND` reverts with `BadState()` whenever `st & UPGRADED != 0` rather than forwarding. Once [§8.1](#81-upgrade-requirements) (items 3–4) is activated in a future release, an upgraded copy forwards `SEL_SPEND` to upgrade module `A`, which enforces `ANCHORED`, mode, `LOCK`, expiration, nonce, and quorum before spending.
 
 **Signers:** Two curve keys from distinct seats, each signing its per-seat vote ([§5.7](spec-part-02.md#57-signature-domains)): `vote_A(d_SPEND, i, h)` for kinds 1–3, or the readable `GlauxSpendVote` typed data for `kind = 4`. The transaction sender pays gas; any reimbursement to the sender is an ordinary call inside the signed batch (no dedicated reimbursement mechanism exists).
 
@@ -40,7 +40,7 @@ Expected gas: rows 2–4, 6–8, and 10–12 of [§4.2](spec-part-01.md#42-opera
 
 ### 7.2 ERC-4337 spending
 
-With `UPGRADED` set, `validateUserOp` and `execute4337` forward to `A` before the two base bodies' guards, even under `LOCK`. In `validateUserOp`, `A`'s first check MUST be `msg.sender == ENTRYPOINT`; otherwise it returns `uint256(1)` without prefund, decoding, or any other action. In `execute4337`, `A` rejects any caller other than `ENTRYPOINT` with `BadState()`. For `ENTRYPOINT`, the upgraded path enforces the state and authority checks of each entrypoint. The core's public `decodeValidation` preserves the domains of modes `0/1/2` below; `A` does not use base modes `1/2` to validate the upgraded copy.
+In `v0.3.0`, the [§8](#8-code-upgrades) code-update channel is inactive and `UPGRADED` stays reserved-zero: `validateUserOp` returns `uint256(1)` with zero prefund and `execute4337` reverts with `BadState()` whenever `st & UPGRADED != 0`. Once [§8.1](#81-upgrade-requirements) is activated in a future release, an upgraded copy forwards `validateUserOp` and `execute4337` to upgrade module `A` before the base guards (with `A` enforcing `msg.sender == ENTRYPOINT`, returning `uint256(1)` without prefund in `validateUserOp` and reverting with `BadState()` in `execute4337` for non-`ENTRYPOINT` callers). The core's public `decodeValidation` preserves the domains of modes `0/1/2` below; `A` does not use base modes `1/2` to validate the upgraded copy.
 
 With `UPGRADED` clear and `MODE_PQ` set, both entrypoints reach the admissible `MODULE_SLOT` module of [§6.5](spec-part-02.md#65-spending-after-migra) after the core's own caller and state guards ([§5.10](spec-part-02.md#510-dispatch-and-standard-interfaces)): `execute4337` delegates only for `ENTRYPOINT` on an `ANCHORED` account with `LOCK` clear (`BadState()` otherwise, `NoModule()` for a missing or inadmissible module), and `validateUserOp` delegates only for `ENTRYPOINT` with `ANCHORED` set and `LOCK` clear, returning `1` with zero prefund in every other case. The module inherits the `ENTRYPOINT` caller discipline of [§8.1](#81-upgrade-requirements), item 4, and `decodeValidation` stays closed (`BadState()`).
 
@@ -81,11 +81,12 @@ decodeValidation(mode, callData, signature, digest) view returns (uint256 a, uin
 
 validateUserOp(op, userOpHash, missing) returns (uint256 validationData):
   st = sload(STATE_SLOT)
-  if st & UPGRADED != 0: forwardIfAdmissible(st); return 1    // before the sender check (§8.1 item 3)
   if msg.sender != ENTRYPOINT: return 1
-  if st & (LOCK | MODE_PQ) != 0:
-    if st & (LOCK | ANCHORED) == ANCHORED: forwardIfAdmissible(st)   // MODE_PQ set (§6.5)
-    return 1                                                  // LOCK set, unanchored, or no admissible module; zero prefund
+  if st & (LOCK | MODE_PQ | UPGRADED) != 0:
+    // In v0.3.0 UPGRADED stays reserved-zero and fails closed (future §8 forwarding is inactive).
+    // With MODE_PQ set, ANCHORED set, and LOCK/UPGRADED clear, forward to the admissible §6.5 module.
+    if st & (LOCK | ANCHORED | UPGRADED) == G.ANCHORED: forwardIfAdmissible(st)
+    return 1                                                  // LOCK/UPGRADED set, unanchored, or no admissible module; zero prefund
   try this.decodeValidation(0, emptyBytes, op.signature, bytes32(0)) returns (a,b,c):
     prefixEnd = a; birthLength = b
   catch: return 1  // generic catch, including empty revert and internal OOG
@@ -109,11 +110,11 @@ validateUserOp(op, userOpHash, missing) returns (uint256 validationData):
 
 isValidSignature(hash, signature) nonpayable returns (bytes4):
   st = sload(STATE_SLOT)
-  if st & (MODE_PQ | UPGRADED) != 0:
-    // UPGRADED on: direct DELEGATECALL to A before base guards (§7.3, §8.1 items 3-4); MODE_PQ on with
-    // UPGRADED off: same delegation to the §6.5 module only when ANCHORED, LOCK set or clear; §5.10 check
-    if st & (UPGRADED | ANCHORED) != 0: forwardIfAdmissible(st)
-    return 0xffffffff                                          // unanchored or no admissible module
+  if st & G.MODE_PQ != 0:
+    // In v0.3.0 UPGRADED stays reserved-zero and fails closed (future §8 forwarding is inactive).
+    // With MODE_PQ set, ANCHORED set, and UPGRADED clear, delegate to the §6.5 module (LOCK set or clear); §5.10 check.
+    if st & (ANCHORED | UPGRADED) == ANCHORED: forwardIfAdmissible(st)
+    return 0xffffffff                                          // unanchored, UPGRADED set, or no admissible module
   try this.decodeValidation(2, emptyBytes, signature, hash) returns (a,b,c):
     return a == 1 ? 0x1626ba7e : 0xffffffff
   catch: return 0xffffffff
@@ -124,11 +125,10 @@ The split decodes the ordinary prefix using `GlauxCodec` parsers (`validUntil`, 
 ```text
 execute4337(expectedConfig, expectedUpdateNonce, Calls):   // SEL_EXEC4337
   st = sload(STATE_SLOT)
-  if st & UPGRADED != 0: forwardModule(st)                    // A, or NoModule (§8.1 item 3)
   require msg.sender == ENTRYPOINT else BadState
-  require st & ANCHORED != 0 else BadState
-  if st & (LOCK | MODE_PQ) != 0:
-    require st & LOCK == 0 else BadState
+  // In v0.3.0 UPGRADED stays reserved-zero and fails closed (future §8 forwarding is inactive).
+  require st & (ANCHORED | LOCK | UPGRADED) == ANCHORED else BadState
+  if st & MODE_PQ != 0:
     forwardModule(st)                                         // MODE_PQ set: §6.5 module, or NoModule
   parse expectedConfig, expectedUpdateNonce, Calls
   require end == calldatasize else BadEncoding
@@ -149,7 +149,7 @@ execute4337(expectedConfig, expectedUpdateNonce, Calls):   // SEL_EXEC4337
 
 ### 7.3 Message signatures
 
-For admitted ABI calldata on an upgraded account, the core forwards `isValidSignature` before the base guards. Module `A` checks mode, `ANCHORED`, expiration, and quorum. An already-set `LOCK` permits the ERC-1271 callback with `LOCK` unchanged. For inadmissible `A`, see [§8.1](#81-upgrade-requirements), item 3.
+In `v0.3.0`, the [§8](#8-code-upgrades) code-update channel is inactive and `UPGRADED` stays reserved-zero: `isValidSignature` returns `0xffffffff` without delegating whenever `st & UPGRADED != 0` (via `decodeValidation` reverting `BadState()` when `MODE_PQ` is clear, or directly when `MODE_PQ` is set). Once [§8.1](#81-upgrade-requirements) (items 3–4) is activated in a future release, an upgraded account forwards `isValidSignature` to module `A`, which checks mode, `ANCHORED`, expiration, and quorum and permits an already-set `LOCK` with `LOCK` unchanged.
 
 Forwarding is a direct `DELEGATECALL` from the account frame to `A` without a self-call, so `A` sees the original caller. Under `STATICCALL`, `A`'s context is static; under `CALL` with `callvalue == 0`, it is non-static. Hence the closed obligation of [§8.1](#81-upgrade-requirements), item 4(g) applies: `A`'s `isValidSignature` MUST NOT write storage (including same-value `SSTORE`), emit logs, or transfer value in any context. On an un-upgraded account with `MODE_PQ` clear, the base wrapper writes nothing by construction.
 
