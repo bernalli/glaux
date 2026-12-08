@@ -8,19 +8,26 @@ calldata is `salt || initcode`, in dependency order::
     I = GlauxAccount(F, R, C)     Entry = GlauxEntry(I)
 
 Every address follows from the creation code, the constructor arguments and
-the salt alone, so the manifest is computed offline. `CHECKS_HASH` and
-`COLD_HASH` are the keccak256 of the runtimes of `C` and `R` with their address
-immutables written in. Each is computed twice, by patching the immutable spans
-in place and by reassembling the runtime from its untouched slices, and the two
-results must agree. A pin is deployable only once the creation code of every
-contract that checks it embeds the materialized value; `deployable` reports it.
+the salt alone, so the manifest is computed offline. `P256_SOFT_HASH` and
+`SLH_VERIFIER_HASH` are the keccak256 of the runtimes of `F` and `V`, which
+carry no immutables. `CHECKS_HASH` and `COLD_HASH` are the keccak256 of the
+runtimes of `C` and `R` with their address immutables written in. Each of the
+latter two is computed twice, by patching the immutable spans in place and by
+reassembling the runtime from its untouched slices, and the two results must
+agree. A pin is deployable only once the creation code of every contract that
+checks it embeds the materialized value; `deployable` reports it.
+
+The salt is either one bytes32 value used on every step (`--salt`) or a named
+scheme with one salt per role (`--salt-scheme`). Scheme `v1` gives each role
+the salt `keccak256("glaux/deploy/v1/" || label)`, where the label is the role
+and `Entry` is labelled `E`.
 
 The manifest carries unsigned calldata and `cast send` templates that name a
 keystore account. No key material is read, derived or written here.
 
 Usage::
 
-    python -m scripts.testnet.manifest --salt 0x<bytes32> [--out DIR] [--json-out FILE]
+    python -m scripts.testnet.manifest (--salt 0x<bytes32> | --salt-scheme v1) [--out DIR] [--json-out FILE]
 
 The return code is 0 for a deployable manifest, 1 when a pin is not embedded
 yet and 2 on an input error.
@@ -39,8 +46,19 @@ from eth_utils import keccak, to_checksum_address
 
 SCHEMA = "create2-dag-manifest/1"
 NICK = "0x4e59b44847b379578588920cA78FbF26c0B4956C"
-#: Placeholder addresses of the pre-canonical hash pins: a deployed `C` or `R` is never one of them.
-PLACEHOLDERS = frozenset({"0x000000000000000000000000000000000000a005", "0x000000000000000000000000000000000000a006"})
+#: Placeholder addresses of the pre-canonical test world: a deployed `F`, `V`, `C` or `R` is never one of them.
+PLACEHOLDERS = frozenset(
+    {
+        "0x000000000000000000000000000000000000a003",
+        "0x000000000000000000000000000000000000a004",
+        "0x000000000000000000000000000000000000a005",
+        "0x000000000000000000000000000000000000a006",
+    }
+)
+#: Roles whose deployed address is checked against `PLACEHOLDERS`.
+PLACEHOLDER_ROLES = ("F", "V", "C", "R")
+#: Prefix of the `v1` salt scheme; the label of the role follows it.
+SALT_PREFIX_V1 = "glaux/deploy/v1/"
 SLOT = 32
 #: Deployment order: (role, contract, roles of the constructor arguments).
 DAG = (
@@ -55,7 +73,12 @@ CONTRACT = {role: contract for role, contract, _ in DAG}
 #: Address immutables of the materialized runtimes: role -> {declaration name: role written in}.
 IMMUTABLES = {"C": {"P256_SOFT": "F", "SLH_VERIFIER": "V"}, "R": {"P256_SOFT": "F", "CHECKS": "C", "SELF": "R"}}
 #: Hash pins: (name, role whose runtime is hashed, roles whose creation code must embed the hash).
-PINS = (("P256_SOFT_HASH", "F", ("C", "R", "I")), ("CHECKS_HASH", "C", ("R", "I")), ("COLD_HASH", "R", ("I",)))
+PINS = (
+    ("P256_SOFT_HASH", "F", ("C", "R", "I")),
+    ("SLH_VERIFIER_HASH", "V", ("C",)),
+    ("CHECKS_HASH", "C", ("R", "I")),
+    ("COLD_HASH", "R", ("I",)),
+)
 
 
 class ManifestError(ValueError):
@@ -140,10 +163,15 @@ def materialized_hash(artifact: Artifact, words: Mapping[str, bytes]) -> bytes:
 
 
 def check_no_placeholder(addresses: Mapping[str, str]) -> None:
-    """Refuse a `C` or an `R` that is a placeholder address of the pre-canonical pins."""
-    for role in IMMUTABLES:
+    """Refuse an `F`, a `V`, a `C` or an `R` that is a placeholder address of the pre-canonical test world."""
+    for role in PLACEHOLDER_ROLES:
         if addresses[role].lower() in PLACEHOLDERS:
             raise ManifestError(f"{role} collides with the placeholder address {addresses[role].lower()}")
+
+
+def v1_salts() -> dict[str, bytes]:
+    """Return the `v1` salt of every role: `keccak256("glaux/deploy/v1/" || label)`, with `Entry` labelled `E`."""
+    return {role: keccak(f"{SALT_PREFIX_V1}{'E' if role == 'Entry' else role}".encode()) for role in CONTRACT}
 
 
 def _pin_embedded(creation: bytes, digest: bytes) -> bool:
@@ -192,12 +220,19 @@ def compute_dag_manifest(
         raise ManifestError("two roles share one address")
     check_no_placeholder(addresses)
 
-    if artifacts[CONTRACT["F"]].immutables:
-        raise ManifestError(f"{CONTRACT['F']}: unexpected immutables")
-    hashes = {"F": keccak(artifacts[CONTRACT["F"]].runtime)}
+    for fixed_role in ("F", "V"):
+        if artifacts[CONTRACT[fixed_role]].immutables:
+            raise ManifestError(f"{CONTRACT[fixed_role]}: unexpected immutables")
+    hashes = {
+        "F": keccak(artifacts[CONTRACT["F"]].runtime),
+        "V": keccak(artifacts[CONTRACT["V"]].runtime),
+    }
     for role, binding in IMMUTABLES.items():
         words = {name: _word(addresses[target]) for name, target in binding.items()}
         hashes[role] = materialized_hash(artifacts[CONTRACT[role]], words)
+    # The runtimes of `I` and `Entry` carry immutables that are not materialized here, so their code hash is null.
+    for step in steps:
+        step["runtime_codehash"] = "0x" + hashes[step["role"]].hex() if step["role"] in hashes else None
     pins = {
         name: {
             "value": "0x" + hashes[role].hex(),
@@ -275,13 +310,18 @@ def load_forge_artifacts(out: Path) -> dict[str, Artifact]:
 def main(argv: list[str] | None = None) -> int:
     """Compute the manifest of a Forge build and return the exit code."""
     parser = argparse.ArgumentParser(description="Compute the deterministic CREATE2 deployment manifest.")
-    parser.add_argument("--salt", required=True, help="bytes32 salt (0x hex) used for every deployment step")
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--salt", help="bytes32 salt (0x hex) used for every deployment step")
+    source.add_argument("--salt-scheme", choices=("v1",), help="named scheme that derives one salt per role")
     parser.add_argument("--out", type=Path, default=Path("out"), help="Forge output directory (default: out)")
     parser.add_argument("--json-out", type=Path, help="write the manifest to this file instead of stdout")
     args = parser.parse_args(argv)
     try:
-        salt = bytes.fromhex(args.salt.removeprefix("0x"))
-        manifest = compute_dag_manifest(load_forge_artifacts(args.out), dict.fromkeys(CONTRACT, salt))
+        if args.salt is None:  # the group is required, so the only scheme, `v1`, was chosen
+            salts = v1_salts()
+        else:
+            salts = dict.fromkeys(CONTRACT, bytes.fromhex(args.salt.removeprefix("0x")))
+        manifest = compute_dag_manifest(load_forge_artifacts(args.out), salts)
     except (ValueError, OSError, KeyError, TypeError, AttributeError) as exc:
         print(f"manifest: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 2

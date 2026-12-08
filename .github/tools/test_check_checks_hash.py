@@ -18,6 +18,7 @@ PRE = {role: f"0x{0xA003 + index:040x}" for index, role in enumerate(gate.ROLES)
 CANON = {role: "0x" + (bytes([0x51 + index]) * 20).hex() for index, role in enumerate(gate.ROLES)}
 SOURCES = {
     "P256Verifier": "lib/p256-verifier/src/P256Verifier.sol",
+    "GlauxSlhVerifier": "src/GlauxSlhVerifier.sol",
     "GlauxChecks": "src/GlauxChecks.sol",
     "GlauxCold": "src/GlauxCold.sol",
     "GlauxAccount": "src/GlauxAccount.sol",
@@ -159,10 +160,18 @@ class Tree:
             ),
             "GlauxAccount": (b"\x60\x04", [(n["account_x"], None)]),
         }
-        hashed = {"GlauxChecks": "CHECKS_HASH", "GlauxCold": "COLD_HASH"}
-        templates = {"P256Verifier": b"\x60\x01\x5b\xfe" + b"p256 verifier"}
-        refs: dict[str, dict] = {"P256Verifier": {}}
-        pins = {"P256_SOFT_HASH": digest(templates["P256Verifier"])}
+        hashed = {name: pin for pin, (name, _, _) in gate.PINS.items()}
+        # Fixed-code verifiers: no immutable, one zero word that a test can claim as a slot.
+        templates = {
+            "P256Verifier": b"\x60\x01\x5b\xfe" + bytes(32) + b"p256 verifier",
+            "GlauxSlhVerifier": b"\x60\x05\x5b\xfe" + bytes(32) + b"slh verifier",
+        }
+        refs: dict[str, dict] = {}
+        pins: dict[str, bytes] = {}
+        for name in gate.FIXED:
+            templates[name] += b"".join(pins[pin] for owner, pin in sorted(self.leak) if owner == name)
+            refs[name] = {}
+            pins[hashed[name]] = digest(templates[name])
         for name in gate.CORE:
             prefix, layout = layouts[name]
             tail = b"".join(pins[pin] for owner, pin in sorted(self.leak) if owner == name)
@@ -175,7 +184,7 @@ class Tree:
             if name in hashed:
                 runtime = prefix + b"".join(word(self.addresses[role]) for _, role in layout) + tail
                 pins[hashed[name]] = digest(runtime)
-        creations = {"P256Verifier": b"\x60\x80" + templates["P256Verifier"]}
+        creations = {name: b"\x60\x80" + templates[name] for name in gate.FIXED}
         for name in gate.CORE:
             embedded = [
                 pins[pin]
@@ -243,15 +252,23 @@ class Tree:
             )
         self.put("codehash.lock", {"version": 1, "contracts": sorted(entries, key=lambda entry: entry["name"])})
 
-        p256, checks, cold = (hex0x(pins[pin]) for pin in ("P256_SOFT_HASH", "CHECKS_HASH", "COLD_HASH"))
+        p256, slh, checks, cold = (
+            hex0x(pins[pin]) for pin in ("P256_SOFT_HASH", "SLH_VERIFIER_HASH", "CHECKS_HASH", "COLD_HASH")
+        )
         self.put(
-            "src/lib/GlauxConstants.sol", f"pragma solidity =0.8.28;\n\nbytes32 constant P256_SOFT_HASH = {p256};\n"
+            "src/lib/GlauxConstants.sol",
+            "pragma solidity =0.8.28;\n\n"
+            f"bytes32 constant P256_SOFT_HASH = {p256};\n"
+            f"bytes32 constant SLH_VERIFIER_HASH = {slh};\n",
         )
         self.put(BRIDGE, "abstract contract GlauxChecksBridge {}\n")
         self.put(
             "src/GlauxChecks.sol",
             'import "./lib/GlauxConstants.sol" as G;\n\ncontract GlauxChecks {\n'
-            "    constructor(address f) {\n        if (f.codehash != G.P256_SOFT_HASH) revert();\n    }\n}\n",
+            "    constructor(address f, address v) {\n"
+            "        if (f.codehash != G.P256_SOFT_HASH) revert();\n"
+            "        if (v.codehash != G.SLH_VERIFIER_HASH) revert();\n"
+            "    }\n}\n",
         )
         self.put(
             "src/GlauxCold.sol",
@@ -266,7 +283,7 @@ class Tree:
             "test/size/GlauxChecksHash.t.sol",
             'import {Test} from "forge-std/Test.sol";\n'
             'import {CHECKS_HASH} from "../../src/GlauxCold.sol";\n'
-            'import {BadState, P256_SOFT_HASH} from "../../src/lib/GlauxConstants.sol";\n',
+            'import {BadState, P256_SOFT_HASH, SLH_VERIFIER_HASH} from "../../src/lib/GlauxConstants.sol";\n',
         )
         self.put(
             "test/size/GlauxColdHash.t.sol",
@@ -358,9 +375,14 @@ class ModeTests(GateTestCase):
         section = self.section()["checks_hash"]
         self.assertEqual(section["pins"], {pin: hex0x(value) for pin, value in self.tree.pins.items()})
         contracts, pins = section["contracts"], section["pins"]
+        self.assertEqual(set(contracts), set(gate.CONTRACTS))
+        self.assertEqual(set(pins), {"P256_SOFT_HASH", "SLH_VERIFIER_HASH", "CHECKS_HASH", "COLD_HASH"})
         self.assertEqual(contracts["GlauxChecks"]["materialized_runtime_keccak"], pins["CHECKS_HASH"])
         self.assertEqual(contracts["GlauxCold"]["materialized_runtime_keccak"], pins["COLD_HASH"])
         self.assertEqual(contracts["P256Verifier"]["runtime_keccak"], pins["P256_SOFT_HASH"])
+        self.assertEqual(contracts["GlauxSlhVerifier"]["runtime_keccak"], pins["SLH_VERIFIER_HASH"])
+        for name in gate.FIXED:
+            self.assertNotIn("materialized_runtime_keccak", contracts[name])
         self.assertEqual(section["addresses"], PRE)
 
     def test_require_canonical_rejects_noncanonical_lock(self):
@@ -415,13 +437,22 @@ class ManifestTests(GateTestCase):
         def drift_pin(doc):
             doc["checks_hash"]["pins"]["COLD_HASH"] = doc["checks_hash"]["pins"]["CHECKS_HASH"]
 
+        def drift_slh_pin(doc):
+            doc["checks_hash"]["pins"]["SLH_VERIFIER_HASH"] = doc["checks_hash"]["pins"]["P256_SOFT_HASH"]
+
+        def drop_slh_pin(doc):
+            del doc["checks_hash"]["pins"]["SLH_VERIFIER_HASH"]
+
+        def drop_slh_contract(doc):
+            del doc["checks_hash"]["contracts"]["GlauxSlhVerifier"]
+
         def drift_mode(doc):
             doc["checks_hash"]["mode"] = "canonical"
 
         def drift_address(doc):
             doc["checks_hash"]["addresses"]["R"] = CANON["R"]
 
-        for change in (drift_pin, drift_mode, drift_address):
+        for change in (drift_pin, drift_slh_pin, drop_slh_pin, drop_slh_contract, drift_mode, drift_address):
             with self.subTest(change=change.__name__):
                 doc = json.loads(emitted)
                 change(doc)
@@ -454,6 +485,12 @@ class LockTests(GateTestCase):
             "codehash.lock: version must be 1": lambda doc: doc.update(version=2),
             "missing entry P256Verifier": lambda doc: doc.update(
                 contracts=[e for e in doc["contracts"] if e["name"] != "P256Verifier"]
+            ),
+            "missing entry GlauxSlhVerifier": lambda doc: doc.update(
+                contracts=[e for e in doc["contracts"] if e["name"] != "GlauxSlhVerifier"]
+            ),
+            r"GlauxSlhVerifier\.runtime_keccak mismatch": lambda doc: lock_entry(doc, "GlauxSlhVerifier").update(
+                runtime_keccak=lock_entry(doc, "P256Verifier")["runtime_keccak"]
             ),
             "duplicate entry GlauxCold": lambda doc: doc["contracts"].append(dict(lock_entry(doc, "GlauxCold"))),
             r"GlauxCold\.runtime_keccak mismatch": lambda doc: lock_entry(doc, "GlauxCold").update(
@@ -495,8 +532,31 @@ class PinTests(GateTestCase):
         self.tree.put("src/lib/Extra.sol", f"bytes32 constant P256_SOFT_HASH = {literal};\n")
         self.assertFails("src/lib/Extra.sol: pin definitions")
 
+    def test_slh_verifier_hash_literal_drift(self):
+        pins = self.tree.pins
+        self.edit_text("src/lib/GlauxConstants.sol", hex0x(pins["SLH_VERIFIER_HASH"]), hex0x(pins["P256_SOFT_HASH"]))
+        self.assertFails("src/lib/GlauxConstants.sol: literal drift for SLH_VERIFIER_HASH")
+        status, out, err = self.cli("--pre-canonical")
+        self.assertEqual((status, out), (1, ""))
+        self.assertIn("literal drift for SLH_VERIFIER_HASH", err)
+
+    def test_slh_verifier_hash_zero_placeholder(self):
+        self.edit_text("src/lib/GlauxConstants.sol", hex0x(self.tree.pins["SLH_VERIFIER_HASH"]), "0x" + "00" * 32)
+        self.assertFails("src/lib/GlauxConstants.sol: zero placeholder for SLH_VERIFIER_HASH")
+
+    def test_slh_verifier_hash_missing_definition(self):
+        literal = hex0x(self.tree.pins["SLH_VERIFIER_HASH"])
+        self.edit_text("src/lib/GlauxConstants.sol", f"bytes32 constant SLH_VERIFIER_HASH = {literal};\n", "")
+        self.assertFails(r"src/lib/GlauxConstants.sol: pin definitions \['P256_SOFT_HASH'\] differ")
+
+    def test_slh_verifier_hash_defined_outside_constants(self):
+        literal = hex0x(self.tree.pins["SLH_VERIFIER_HASH"])
+        self.tree.put("src/GlauxSlhVerifier.sol", f"bytes32 constant SLH_VERIFIER_HASH = {literal};\n")
+        self.assertFails("src/GlauxSlhVerifier.sol: pin definitions")
+
     def test_pin_literal_drift(self):
         for pin, source, other in (
+            ("SLH_VERIFIER_HASH", "src/lib/GlauxConstants.sol", "COLD_HASH"),
             ("CHECKS_HASH", "src/GlauxCold.sol", "COLD_HASH"),
             ("COLD_HASH", "src/GlauxAccount.sol", "CHECKS_HASH"),
         ):
@@ -530,6 +590,7 @@ class PinTests(GateTestCase):
             ("GlauxChecks", "P256_SOFT_HASH"),
             ("GlauxCold", "P256_SOFT_HASH"),
             ("GlauxAccount", "P256_SOFT_HASH"),
+            ("GlauxChecks", "SLH_VERIFIER_HASH"),
             ("GlauxCold", "CHECKS_HASH"),
             ("GlauxAccount", "CHECKS_HASH"),
             ("GlauxAccount", "COLD_HASH"),
@@ -539,11 +600,22 @@ class PinTests(GateTestCase):
                 self.tree.write()
                 self.assertFails(f"{owner}: {pin} missing from creation code")
 
+    def test_slh_verifier_hash_missing_from_checks_creation_code(self):
+        self.tree.omit = {("GlauxChecks", "SLH_VERIFIER_HASH")}
+        self.tree.write()
+        status, out, err = self.cli("--pre-canonical")
+        self.assertEqual((status, out), (1, ""))
+        self.assertIn("GlauxChecks: SLH_VERIFIER_HASH missing from creation code", err)
+
     def test_pin_leaks_into_runtime_code(self):
         for owner, pin in (
             ("GlauxChecks", "P256_SOFT_HASH"),
             ("GlauxCold", "P256_SOFT_HASH"),
             ("GlauxAccount", "P256_SOFT_HASH"),
+            ("GlauxSlhVerifier", "P256_SOFT_HASH"),
+            ("GlauxChecks", "SLH_VERIFIER_HASH"),
+            ("GlauxCold", "SLH_VERIFIER_HASH"),
+            ("GlauxAccount", "SLH_VERIFIER_HASH"),
             ("GlauxCold", "CHECKS_HASH"),
             ("GlauxAccount", "CHECKS_HASH"),
             ("GlauxAccount", "COLD_HASH"),
@@ -553,11 +625,56 @@ class PinTests(GateTestCase):
                 self.tree.write()
                 self.assertFails(f"{owner}: {pin} in runtime code")
 
+    def test_slh_verifier_hash_leaks_into_any_runtime(self):
+        for owner in gate.CORE:
+            with self.subTest(owner=owner):
+                self.tree.leak = {(owner, "SLH_VERIFIER_HASH")}
+                self.tree.write()
+                status, out, err = self.cli("--pre-canonical")
+                self.assertEqual((status, out), (1, ""))
+                self.assertIn(f"{owner}: SLH_VERIFIER_HASH in runtime code", err)
+
+    def test_slh_verifier_hash_leaks_into_a_materialized_runtime(self):
+        # Addresses written into immutable slots must not form the pin either.
+        pins = dict(self.tree.pins)
+        slh = pins["SLH_VERIFIER_HASH"]
+        creation = b"".join(pins.values())
+        arts = {name: gate.Artifact(name, name, "", creation, b"\x60", {}, {}, None) for name in gate.CONTRACTS}
+        for name, prefix in (("GlauxChecks", b"\x60\x02"), ("GlauxCold", b"\x60\x03")):
+            with self.subTest(name=name):
+                pattern = f"{name}: SLH_VERIFIER_HASH in materialized runtime code"
+                with self.assertRaisesRegex(gate.CheckError, pattern):
+                    gate.check_embedding(arts, {name: prefix + slh}, pins)
+        gate.check_embedding(arts, {"GlauxChecks": b"\x60\x02", "GlauxCold": b"\x60\x03"}, pins)
+
+    def test_fixed_verifiers_reject_immutables(self):
+        def claim(start):
+            def change(doc):
+                doc["deployedBytecode"]["immutableReferences"] = {"90": [{"start": start, "length": 32}]}
+
+            return change
+
+        for name in gate.FIXED:
+            with self.subTest(name=name):
+                self.tree.write()
+                # The template holds a zero word at offset 4, so the slot itself is well formed.
+                self.edit_json(f"out/{name}.sol/{name}.json", claim(4))
+                self.assertFails(f"{name}: unexpected immutable references")
+                status, out, err = self.cli("--pre-canonical")
+                self.assertEqual((status, out), (1, ""))
+                self.assertIn(f"{name}: unexpected immutable references", err)
+        self.tree.write()
+        self.edit_json("out/GlauxSlhVerifier.sol/GlauxSlhVerifier.json", claim(0))
+        self.assertFails("GlauxSlhVerifier: nonzero immutable slot at 0")
+
     def test_import_drift(self):
         cases = [
             ("test/size/GlauxColdHash.t.sol", "import {COLD_HASH}", "// import {COLD_HASH}"),
             ("test/size/GlauxChecksHash.t.sol", "{CHECKS_HASH}", "{CHECKS_HASH as PINNED}"),
             ("test/size/GlauxChecksHash.t.sol", "P256_SOFT_HASH", "P256_SOFT_HASH as SOFT_PIN"),
+            ("test/size/GlauxChecksHash.t.sol", ", SLH_VERIFIER_HASH}", "}"),
+            ("test/size/GlauxChecksHash.t.sol", "SLH_VERIFIER_HASH}", "SLH_VERIFIER_HASH as SLH_PIN}"),
+            ("test/size/GlauxColdHash.t.sol", "P256_SOFT_HASH}", "P256_SOFT_HASH, SLH_VERIFIER_HASH}"),
             ("src/GlauxAccount.sol", '"./GlauxCold.sol"', '"./lib/GlauxCold.sol"'),
         ]
         for path, old, new in cases:

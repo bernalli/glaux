@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Verify the constructor code-hash pins of the account core against a Forge build.
 
-Three runtime hashes are compile-time literals of creation code:
+Four runtime hashes are compile-time literals of creation code:
 
 * `P256_SOFT_HASH`: keccak256 of the vendored P-256 verifier runtime. Defined in
   `src/lib/GlauxConstants.sol`; embedded in the creation code of `GlauxChecks`,
   `GlauxCold` and `GlauxAccount`.
+* `SLH_VERIFIER_HASH`: keccak256 of the `GlauxSlhVerifier` runtime. Defined in
+  `src/lib/GlauxConstants.sol`; embedded in the creation code of `GlauxChecks` only.
 * `CHECKS_HASH`: keccak256 of the `GlauxChecks` runtime with the curve backend `F`
   and the SLH verifier `V` embedded. Defined in `src/GlauxCold.sol`; embedded in the
   creation code of `GlauxCold` and `GlauxAccount`.
@@ -13,23 +15,25 @@ Three runtime hashes are compile-time literals of creation code:
   and its own address `R` embedded. Defined in `src/GlauxAccount.sol`; embedded in
   the creation code of `GlauxAccount`.
 
-None of them may occupy a byte of any runtime code.
+None of them may occupy a byte of any runtime code, template or materialized.
 
-The gate reads `<out>/<Name>.sol/<Name>.json` for `P256Verifier`, `GlauxChecks`,
-`GlauxCold` and `GlauxAccount` and checks, in order:
+The gate reads `<out>/<Name>.sol/<Name>.json` for `P256Verifier`, `GlauxSlhVerifier`,
+`GlauxChecks`, `GlauxCold` and `GlauxAccount` and checks, in order:
 
 1. `codehash.lock`: `initcode_keccak` is keccak256 of the creation code and
    `runtime_keccak` is keccak256 of the runtime template, every immutable slot zero,
    exactly as `scripts/tools/codehash_lock.py` records it. Every immutable slot of
-   the template must be zero, 32 bytes long and disjoint from the others.
+   the template must be zero, 32 bytes long and disjoint from the others. The
+   fixed-code verifiers `P256Verifier` and `GlauxSlhVerifier` must have no immutable
+   at all, so their runtime template is their deployed runtime.
 2. The runtimes of `GlauxChecks` and `GlauxCold`, materialized from the template and
    the configured addresses. Immutable slots are bound to roles by declaration name.
    The names are resolved to compiler AST node ids through the build-info unit that
    produced the artifact or, without build-info, through the `ast` field of the
    artifacts. Numeric node ids never appear in the configuration, so adding a line to
    a source file cannot break the binding.
-3. Creation-code inclusion and runtime exclusion of the three hashes.
-4. The Solidity literals and the imports of the three hashes in `src/` and in the
+3. Creation-code inclusion and runtime exclusion of the four hashes.
+4. The Solidity literals and the imports of the four hashes in `src/` and in the
    configured test fixtures.
 
 Usage::
@@ -38,7 +42,7 @@ Usage::
 
 `--pre-canonical` uses the `pre_canonical` addresses and accepts lock entries that are
 not canonical. Every other run uses the `canonical` addresses and requires
-`canonical: true` on the four lock entries. `--emit` prints the deterministic
+`canonical: true` on the five lock entries. `--emit` prints the deterministic
 `checks_hash` manifest section; `--manifest` compares the build with a saved one.
 """
 
@@ -52,10 +56,13 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 ROLES = ("F", "V", "C", "R")
-CONTRACTS = ("P256Verifier", "GlauxChecks", "GlauxCold", "GlauxAccount")
+CONTRACTS = ("P256Verifier", "GlauxSlhVerifier", "GlauxChecks", "GlauxCold", "GlauxAccount")
 CORE = ("GlauxChecks", "GlauxCold", "GlauxAccount")
+# Fixed-code verifiers: no immutable, so the runtime template is the deployed runtime.
+FIXED = ("P256Verifier", "GlauxSlhVerifier")
 SOURCES = {
     "P256Verifier": "lib/p256-verifier/src/P256Verifier.sol",
+    "GlauxSlhVerifier": "src/GlauxSlhVerifier.sol",
     "GlauxChecks": "src/GlauxChecks.sol",
     "GlauxCold": "src/GlauxCold.sol",
     "GlauxAccount": "src/GlauxAccount.sol",
@@ -68,6 +75,7 @@ DEFAULT_IMMUTABLES = {
 # Pin: (contract whose runtime it hashes, defining source, creation codes that embed it).
 PINS = {
     "P256_SOFT_HASH": ("P256Verifier", "src/lib/GlauxConstants.sol", ("GlauxChecks", "GlauxCold", "GlauxAccount")),
+    "SLH_VERIFIER_HASH": ("GlauxSlhVerifier", "src/lib/GlauxConstants.sol", ("GlauxChecks",)),
     "CHECKS_HASH": ("GlauxChecks", "src/GlauxCold.sol", ("GlauxCold", "GlauxAccount")),
     "COLD_HASH": ("GlauxCold", "src/GlauxAccount.sol", ("GlauxAccount",)),
 }
@@ -77,6 +85,7 @@ IMPORTS = {
     "test/size/GlauxChecksHash.t.sol": {
         "CHECKS_HASH": "../../src/GlauxCold.sol",
         "P256_SOFT_HASH": "../../src/lib/GlauxConstants.sol",
+        "SLH_VERIFIER_HASH": "../../src/lib/GlauxConstants.sol",
     },
     "test/size/GlauxColdHash.t.sol": {
         "COLD_HASH": "../../src/GlauxAccount.sol",
@@ -538,12 +547,12 @@ def check_lock(entries: dict[str, dict], label: str, name: str, record: dict[str
 
 
 def check_embedding(arts: dict[str, Artifact], runtimes: dict[str, bytes], pins: dict[str, bytes]) -> None:
-    """Each pin is in the creation code of its owners and in no runtime code of the core."""
+    """Each pin is in the creation code of its owners and in no runtime code, template or materialized."""
     for pin, (_, _, owners) in PINS.items():
         word = pins[pin]
         for owner in owners:
             require(word in arts[owner].creation, f"{owner}: {pin} missing from creation code")
-        for name in CORE:
+        for name in CONTRACTS:
             require(word not in arts[name].template, f"{name}: {pin} in runtime code")
             require(word not in runtimes.get(name, b""), f"{name}: {pin} in materialized runtime code")
 
@@ -666,7 +675,8 @@ def build_section(root: Path, config: Config, canonical: bool) -> dict[str, Any]
         }
         check_lock(entries, config.lock, name, record, canonical)
         contracts[name] = record
-    require(not arts["P256Verifier"].slots, "P256Verifier: unexpected immutable references")
+    for name in FIXED:
+        require(not arts[name].slots, f"{name}: unexpected immutable references")
 
     require(key in config.addresses, f"configuration: no {key} addresses for {mode} mode")
     addresses = config.addresses[key]
@@ -678,6 +688,7 @@ def build_section(root: Path, config: Config, canonical: bool) -> dict[str, Any]
 
     pins = {
         "P256_SOFT_HASH": keccak256(arts["P256Verifier"].template),
+        "SLH_VERIFIER_HASH": keccak256(arts["GlauxSlhVerifier"].template),
         "CHECKS_HASH": keccak256(runtimes["GlauxChecks"]),
         "COLD_HASH": keccak256(runtimes["GlauxCold"]),
     }
@@ -697,7 +708,9 @@ def build_section(root: Path, config: Config, canonical: bool) -> dict[str, Any]
 def parse_args(argv: list[str] | None) -> argparse.Namespace:
     """Parse the command line."""
     parser = argparse.ArgumentParser(
-        description="Verify the P256_SOFT_HASH, CHECKS_HASH and COLD_HASH pins against a Forge build."
+        description=(
+            "Verify the P256_SOFT_HASH, SLH_VERIFIER_HASH, CHECKS_HASH and COLD_HASH pins against a Forge build."
+        )
     )
     parser.add_argument("config", type=Path, help="gate configuration (JSON)")
     stage = parser.add_mutually_exclusive_group()

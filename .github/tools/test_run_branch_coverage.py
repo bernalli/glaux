@@ -58,6 +58,53 @@ def test_replace_hash_constant_rejects_bad_hex(tmp_path: Path) -> None:
         rbc.replace_hash_constant(sol, "CHECKS_HASH", "0x1234")
 
 
+def test_patch_unoptimized_pins_writes_every_pin(tmp_path: Path) -> None:
+    old = {"p256": "0x" + "a1" * 32, "slh": "0x" + "a2" * 32, "checks": "0x" + "a3" * 32, "cold": "0x" + "a4" * 32}
+    pins = {
+        "SLH_VERIFIER_RUNTIME_KECCAK": "0x" + "b2" * 32,
+        "CHECKS_HASH": "0x" + "b3" * 32,
+        "COLD_HASH": "0x" + "b4" * 32,
+    }
+    (tmp_path / "src/lib").mkdir(parents=True)
+    (tmp_path / "test/pqa").mkdir(parents=True)
+    constants = tmp_path / "src/lib/GlauxConstants.sol"
+    constants.write_text(
+        f"bytes32 constant P256_SOFT_HASH = {old['p256']};\nbytes32 constant SLH_VERIFIER_HASH = {old['slh']};\n",
+        encoding="utf-8",
+    )
+    cold = tmp_path / "src/GlauxCold.sol"
+    cold.write_text(f"bytes32 constant CHECKS_HASH = {old['checks']};\n", encoding="utf-8")
+    account = tmp_path / "src/GlauxAccount.sol"
+    account.write_text(f"bytes32 constant COLD_HASH = {old['cold']};\n", encoding="utf-8")
+    vector_pins = tmp_path / "test/pqa/PqaVectorPins.sol"
+    vector_pins.write_text(
+        "library PqaVectorPins {\n"
+        f"    bytes32 internal constant SLH_VERIFIER_RUNTIME_KECCAK = {old['slh']};\n"
+        "}\n",
+        encoding="utf-8",
+    )
+
+    rbc.patch_unoptimized_pins(tmp_path, pins)
+
+    text = constants.read_text(encoding="utf-8")
+    assert f"bytes32 constant SLH_VERIFIER_HASH = {pins['SLH_VERIFIER_RUNTIME_KECCAK']};" in text
+    assert f"bytes32 constant P256_SOFT_HASH = {old['p256']};" in text
+    assert pins["CHECKS_HASH"] in cold.read_text(encoding="utf-8")
+    assert pins["COLD_HASH"] in account.read_text(encoding="utf-8")
+    assert pins["SLH_VERIFIER_RUNTIME_KECCAK"] in vector_pins.read_text(encoding="utf-8")
+    assert old["slh"] not in vector_pins.read_text(encoding="utf-8")
+
+
+def test_patch_unoptimized_pins_requires_slh_verifier_hash(tmp_path: Path) -> None:
+    (tmp_path / "src/lib").mkdir(parents=True)
+    (tmp_path / "src/lib/GlauxConstants.sol").write_text(
+        "bytes32 constant P256_SOFT_HASH = 0x" + "a1" * 32 + ";\n", encoding="utf-8"
+    )
+    pins = {name: "0x" + "b1" * 32 for name in ("SLH_VERIFIER_RUNTIME_KECCAK", "CHECKS_HASH", "COLD_HASH")}
+    with pytest.raises(ValueError, match="expected exactly 1 definition of SLH_VERIFIER_HASH"):
+        rbc.patch_unoptimized_pins(tmp_path, pins)
+
+
 def test_copy_workspace_copies_expected_tree_and_skips_outputs(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     (repo / "src").mkdir(parents=True)

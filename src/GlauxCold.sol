@@ -11,8 +11,8 @@ import {GlauxDigest} from "./lib/GlauxDigest.sol";
 import {GlauxState} from "./lib/GlauxState.sol";
 import {GlauxVerify} from "./lib/GlauxVerify.sol";
 
-// The runtime hash depends on the P-256 and SLH verifier addresses embedded in GlauxChecks.
-bytes32 constant CHECKS_HASH = 0x60ef903a26a28727c15789c267ffe6e1895f26f80d47aca201b25750d476dec6;
+// Runtime hash of GlauxChecks with the testnet-candidate NICK verifier addresses (canonical: false).
+bytes32 constant CHECKS_HASH = 0x429d0a301bce2e1fb56a79a0f4e7f4f43694ba066136867cae52eaba40bf806b;
 
 /// @notice Cold account operations executed in the calling account's storage context (spec §5.1).
 contract GlauxCold is GlauxChecksBridge {

@@ -13,8 +13,8 @@ import {GlauxDigest} from "./lib/GlauxDigest.sol";
 import {GlauxVerify} from "./lib/GlauxVerify.sol";
 import {GlauxState} from "./lib/GlauxState.sol";
 
-// Runtime hash of GlauxCold with the test-world addresses. Recompute at release.
-bytes32 constant COLD_HASH = 0xeabe28433b7f6a04faee88e08c0e90d04fcdeaf4103f3739f5f20d699b52510a;
+// Runtime hash of GlauxCold with the testnet-candidate NICK addresses (canonical: false). Recompute at the canonical ceremony.
+bytes32 constant COLD_HASH = 0xe0ebef9d923004d78916b34db712c86f331fd6ba08d011dd73beb104024ba36d;
 
 /// @notice Account implementation for deterministic clones.
 contract GlauxAccount is GlauxChecksBridge {
