@@ -1,6 +1,6 @@
 # ERC-4337 bundler qualification and ERC-6492 verification
 
-> **Status.** glaux is an unaudited reference implementation. Release `v0.3.0` runs in the local test bench only (`COLD_HASH`/`CHECKS_HASH` bind test-world addresses; no canonical deployments or published salts yet). Do not hold real funds in it.
+> **Status.** glaux is an unaudited reference implementation. Release `v0.3.0` runs in the local test bench only (on the current tree, the constructor code-hash pins bind the deterministic NICK CREATE2 addresses of an unaudited testnet-qualification candidate, `deploy/glaux-k1-testnet-candidate.json` with `canonical: false`, deployed for qualification testing on Arbitrum Sepolia, Base Sepolia, and Ethereum Sepolia; this is not a canonical deployment, and no canonical salts or qualified networks exist yet). Do not hold real funds in it.
 
 This page describes three pieces of evidence for the ERC-4337 and ERC-6492 paths of the account, and the limits of each:
 
@@ -89,4 +89,4 @@ Accounts without fingerprints (`m = 0`) can be created through ERC-4337 `initCod
 - **After a key rotation.** After `REPLACE` of a slot, a signature by the retired key is rejected under both the old and the new opening, and the replacement key is accepted.
 - **After `MIGRA`.** With no module, `isValidSignature` returns `0xffffffff`, even for a valid curve signature. An admissible module pinned by its code hash answers for itself, wrapped or not. When the pinned code hash differs, the port closes again ([Specification 5.10](spec/spec-part-02.md#510-dispatch-and-standard-interfaces), [Specification 6.5](spec/spec-part-02.md#65-spending-after-migra)). The post-`MIGRA` state is written as a declared test fixture rather than produced by a `MIGRA` transaction.
 
-Accounts with post-quantum fingerprints remain outside ERC-6492 pre-creation sign-in until post-quantum account creation is qualified, as stated in [client guidance](client-guidance.md#submitting-creation-native-path-erc-4337-and-erc-6492).
+Accounts with post-quantum fingerprints remain outside ERC-6492 pre-creation sign-in, as stated in [client guidance](client-guidance.md#submitting-creation-native-path-erc-4337-and-erc-6492).

@@ -7,6 +7,231 @@
     "R": "0xa334c6ca01C9747e2c831fc7eB2fEEB47dF23997",
     "V": "0x8E54Ce06A80620061bf0c54251F5F888b800CAf9"
   },
+  "canonical": false,
+  "chains": {
+    "arbitrum-sepolia": {
+      "chain_id": 421614,
+      "date": "2026-12-08",
+      "init_hash": "0x8447dabf3bee9808548b9786b3c393767b54c849979d11fe8a23300f36d0efe9",
+      "nick": "0x4e59b44847b379578588920cA78FbF26c0B4956C",
+      "steps": [
+        {
+          "address": "0xA8Aa7d6525aB427D1A4a51cE2a4b2ad7D97d6EF3",
+          "block_number": 336075610,
+          "contract": "P256Verifier",
+          "gas_used": 800515,
+          "role": "F",
+          "runtime_bytes": 3470,
+          "runtime_codehash": "0x861fcab33b8882c3e9d109fdeaf29d2c8b62a06079561b1c0b106c1ce04575f4",
+          "step": 1,
+          "tx_hash": "0x5c543bf704cd7e1edf17abce27c36b4acb21beb03594c0a52ce5cacaf0941c98"
+        },
+        {
+          "address": "0x8E54Ce06A80620061bf0c54251F5F888b800CAf9",
+          "block_number": 336075622,
+          "contract": "GlauxSlhVerifier",
+          "gas_used": 496624,
+          "role": "V",
+          "runtime_bytes": 2058,
+          "runtime_codehash": "0xe12f569992d5fe0c2c122e12f661ee1af45c14df882f3c4f37258f42b4207039",
+          "step": 2,
+          "tx_hash": "0xf8cbf3a4062fe80c4911b1ee920f6a817f99d3fa62950fe832a67d441f1ba009"
+        },
+        {
+          "address": "0xe57C6AD3eAac7bf64b8D423aE6B80accD467D8C4",
+          "block_number": 336075635,
+          "contract": "GlauxChecks",
+          "gas_used": 3975458,
+          "role": "C",
+          "runtime_bytes": 18121,
+          "runtime_codehash": "0x429d0a301bce2e1fb56a79a0f4e7f4f43694ba066136867cae52eaba40bf806b",
+          "step": 3,
+          "tx_hash": "0x183c7329b61ea0c5f301b4452f511b951d16c726d2f167bf76a3b62bb9fd1921"
+        },
+        {
+          "address": "0xa334c6ca01C9747e2c831fc7eB2fEEB47dF23997",
+          "block_number": 336075647,
+          "contract": "GlauxCold",
+          "gas_used": 3354434,
+          "role": "R",
+          "runtime_bytes": 15276,
+          "runtime_codehash": "0xe0ebef9d923004d78916b34db712c86f331fd6ba08d011dd73beb104024ba36d",
+          "step": 4,
+          "tx_hash": "0x3c695a650485a9b8bc9ebe3bd9c8b8a2af04ab759ce544805a41a537b767388b"
+        },
+        {
+          "address": "0x1A999bA7D65EB904F8ff6769dBaB16c02Bcb27b7",
+          "block_number": 336075658,
+          "contract": "GlauxAccount",
+          "gas_used": 4449459,
+          "role": "I",
+          "runtime_bytes": 20366,
+          "runtime_codehash": "0x239375e61a29e08e8493ad5d1e9cfb33fa64d399bfe8dbbe4013889e81d2a39e",
+          "step": 5,
+          "tx_hash": "0x7fb0b7402fc096b2e9873acece90d7a4c38ef71ead438ee2250575ef28fdaa91"
+        },
+        {
+          "address": "0x8075ec877039BA54ae3931C98c6f2014E0E18edE",
+          "block_number": 336075669,
+          "contract": "GlauxEntry",
+          "gas_used": 1226414,
+          "role": "Entry",
+          "runtime_bytes": 5428,
+          "runtime_codehash": "0x30eae6c684f89d8d5f3b0e8d49f0fd4311943062ee41f392c417478ed9e71fac",
+          "step": 6,
+          "tx_hash": "0x923c8d8185661deaeb5aa2af5b05c2b7bfa9b237766efe53fdf853467c2cea0e"
+        }
+      ]
+    },
+    "base-sepolia": {
+      "chain_id": 84532,
+      "date": "2026-12-08",
+      "init_hash": "0x8447dabf3bee9808548b9786b3c393767b54c849979d11fe8a23300f36d0efe9",
+      "nick": "0x4e59b44847b379578588920cA78FbF26c0B4956C",
+      "steps": [
+        {
+          "address": "0xA8Aa7d6525aB427D1A4a51cE2a4b2ad7D97d6EF3",
+          "block_number": 69138390,
+          "contract": "P256Verifier",
+          "gas_used": 800515,
+          "role": "F",
+          "runtime_bytes": 3470,
+          "runtime_codehash": "0x861fcab33b8882c3e9d109fdeaf29d2c8b62a06079561b1c0b106c1ce04575f4",
+          "step": 1,
+          "tx_hash": "0x4845a9c3e00876b5f999652a69b3f58e872a93bf06441bd9e5dca60044d0ddee"
+        },
+        {
+          "address": "0x8E54Ce06A80620061bf0c54251F5F888b800CAf9",
+          "block_number": 69138397,
+          "contract": "GlauxSlhVerifier",
+          "gas_used": 496624,
+          "role": "V",
+          "runtime_bytes": 2058,
+          "runtime_codehash": "0xe12f569992d5fe0c2c122e12f661ee1af45c14df882f3c4f37258f42b4207039",
+          "step": 2,
+          "tx_hash": "0x79a9100f22ed90cf46d720b835c48e632bd9c1d0863a35f311446d3f13cab746"
+        },
+        {
+          "address": "0xe57C6AD3eAac7bf64b8D423aE6B80accD467D8C4",
+          "block_number": 69138405,
+          "contract": "GlauxChecks",
+          "gas_used": 3975458,
+          "role": "C",
+          "runtime_bytes": 18121,
+          "runtime_codehash": "0x429d0a301bce2e1fb56a79a0f4e7f4f43694ba066136867cae52eaba40bf806b",
+          "step": 3,
+          "tx_hash": "0x1cebcddf4af549ffafdf8ec90402a4353d96263fb806c5ce2ef6258dd04173db"
+        },
+        {
+          "address": "0xa334c6ca01C9747e2c831fc7eB2fEEB47dF23997",
+          "block_number": 69138413,
+          "contract": "GlauxCold",
+          "gas_used": 3354434,
+          "role": "R",
+          "runtime_bytes": 15276,
+          "runtime_codehash": "0xe0ebef9d923004d78916b34db712c86f331fd6ba08d011dd73beb104024ba36d",
+          "step": 4,
+          "tx_hash": "0x3d596db0395fa991525c057c849905b605b486d20f7a655718763e1143cf47de"
+        },
+        {
+          "address": "0x1A999bA7D65EB904F8ff6769dBaB16c02Bcb27b7",
+          "block_number": 69138420,
+          "contract": "GlauxAccount",
+          "gas_used": 4449459,
+          "role": "I",
+          "runtime_bytes": 20366,
+          "runtime_codehash": "0x239375e61a29e08e8493ad5d1e9cfb33fa64d399bfe8dbbe4013889e81d2a39e",
+          "step": 5,
+          "tx_hash": "0x14453b570bed0627ea40c6b56c717e7a532896a8076ab959fee1baa19b74bf63"
+        },
+        {
+          "address": "0x8075ec877039BA54ae3931C98c6f2014E0E18edE",
+          "block_number": 69138427,
+          "contract": "GlauxEntry",
+          "gas_used": 1226414,
+          "role": "Entry",
+          "runtime_bytes": 5428,
+          "runtime_codehash": "0x30eae6c684f89d8d5f3b0e8d49f0fd4311943062ee41f392c417478ed9e71fac",
+          "step": 6,
+          "tx_hash": "0x369b952bdacb7f15b6d66df8d1163c456a35e32bc59f27118f29bb716b333230"
+        }
+      ]
+    },
+    "ethereum-sepolia": {
+      "chain_id": 11155111,
+      "date": "2026-12-08",
+      "init_hash": "0x8447dabf3bee9808548b9786b3c393767b54c849979d11fe8a23300f36d0efe9",
+      "nick": "0x4e59b44847b379578588920cA78FbF26c0B4956C",
+      "steps": [
+        {
+          "address": "0xA8Aa7d6525aB427D1A4a51cE2a4b2ad7D97d6EF3",
+          "block_number": 12296720,
+          "contract": "P256Verifier",
+          "gas_used": 5573869,
+          "role": "F",
+          "runtime_bytes": 3470,
+          "runtime_codehash": "0x861fcab33b8882c3e9d109fdeaf29d2c8b62a06079561b1c0b106c1ce04575f4",
+          "step": 1,
+          "tx_hash": "0x6727022c6518832c80ba2d4cfc0f8e3a2aae32899d10f301d4f2fc296c9acbef"
+        },
+        {
+          "address": "0x8E54Ce06A80620061bf0c54251F5F888b800CAf9",
+          "block_number": 12296721,
+          "contract": "GlauxSlhVerifier",
+          "gas_used": 3391754,
+          "role": "V",
+          "runtime_bytes": 2058,
+          "runtime_codehash": "0xe12f569992d5fe0c2c122e12f661ee1af45c14df882f3c4f37258f42b4207039",
+          "step": 2,
+          "tx_hash": "0x648570c1feb6096649b0bf432c87ebc0b25e9b5ebcbe8b199d561f6813e79bfa"
+        },
+        {
+          "address": "0xe57C6AD3eAac7bf64b8D423aE6B80accD467D8C4",
+          "block_number": 12296722,
+          "contract": "GlauxChecks",
+          "gas_used": 28238190,
+          "role": "C",
+          "runtime_bytes": 18121,
+          "runtime_codehash": "0x429d0a301bce2e1fb56a79a0f4e7f4f43694ba066136867cae52eaba40bf806b",
+          "step": 3,
+          "tx_hash": "0xc6559e7242abe57723c81c3cbdab203c28df54b0d794a9d9ed088b47abd4abfe"
+        },
+        {
+          "address": "0xa334c6ca01C9747e2c831fc7eB2fEEB47dF23997",
+          "block_number": 12296723,
+          "contract": "GlauxCold",
+          "gas_used": 23832782,
+          "role": "R",
+          "runtime_bytes": 15276,
+          "runtime_codehash": "0xe0ebef9d923004d78916b34db712c86f331fd6ba08d011dd73beb104024ba36d",
+          "step": 4,
+          "tx_hash": "0xf2e7f12377f340ec09acd3969294864f7897646d040c1e410ad64ae5a6c0eee1"
+        },
+        {
+          "address": "0x1A999bA7D65EB904F8ff6769dBaB16c02Bcb27b7",
+          "block_number": 12296724,
+          "contract": "GlauxAccount",
+          "gas_used": 31698861,
+          "role": "I",
+          "runtime_bytes": 20366,
+          "runtime_codehash": "0x239375e61a29e08e8493ad5d1e9cfb33fa64d399bfe8dbbe4013889e81d2a39e",
+          "step": 5,
+          "tx_hash": "0x28b0fca1a626e41b03483daf4a8c126cca983be76b9c55aad99ddfef6d2e75d7"
+        },
+        {
+          "address": "0x8075ec877039BA54ae3931C98c6f2014E0E18edE",
+          "block_number": 12296725,
+          "contract": "GlauxEntry",
+          "gas_used": 8604274,
+          "role": "Entry",
+          "runtime_bytes": 5428,
+          "runtime_codehash": "0x30eae6c684f89d8d5f3b0e8d49f0fd4311943062ee41f392c417478ed9e71fac",
+          "step": 6,
+          "tx_hash": "0xa7e87a9ca4b022b5632099d2e236506f78dcbcec2152884898182a21b8278bd3"
+        }
+      ]
+    }
+  },
   "checks_hash": {
     "addresses": {
       "C": "0xe57c6ad3eaac7bf64b8d423ae6b80accd467d8c4",
@@ -222,7 +447,7 @@
       "contract": "GlauxAccount",
       "initcode_keccak": "0xab8063ea8fc117cf50ee68652c22262595d3ef5c80d722093a2e6d9e1af99b59",
       "role": "I",
-      "runtime_codehash": null,
+      "runtime_codehash": "0x239375e61a29e08e8493ad5d1e9cfb33fa64d399bfe8dbbe4013889e81d2a39e",
       "salt": "0x002cb8d0084e0d49330ce00246cd1a4436188f30d1bad61877c317ef788bf201",
       "step": 5,
       "to": "0x4e59b44847b379578588920cA78FbF26c0B4956C"
@@ -237,7 +462,7 @@
       "contract": "GlauxEntry",
       "initcode_keccak": "0x59b7e7753a7e2f2ebb9237a5b400f0c38516b204f76c10cab810427c21aa503e",
       "role": "Entry",
-      "runtime_codehash": null,
+      "runtime_codehash": "0x30eae6c684f89d8d5f3b0e8d49f0fd4311943062ee41f392c417478ed9e71fac",
       "salt": "0x7f11ddee9fc75786582c07bb58ed27dc6b005e362fb9f8433e9fc52c8503f66e",
       "step": 6,
       "to": "0x4e59b44847b379578588920cA78FbF26c0B4956C"

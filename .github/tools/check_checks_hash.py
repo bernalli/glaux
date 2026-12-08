@@ -66,8 +66,29 @@ SOURCES = {
     "GlauxChecks": "src/GlauxChecks.sol",
     "GlauxCold": "src/GlauxCold.sol",
     "GlauxAccount": "src/GlauxAccount.sol",
+    "GlauxEntry": "src/GlauxEntry.sol",
 }
-MATERIALIZED = {"GlauxChecks": ("F", "V"), "GlauxCold": ("F", "C", "R")}
+NICK_DEPLOYER = "0x4e59b44847b379578588920cA78FbF26c0B4956C"
+DAG_STEPS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    ("F", "P256Verifier", ()),
+    ("V", "GlauxSlhVerifier", ()),
+    ("C", "GlauxChecks", ("F", "V")),
+    ("R", "GlauxCold", ("F", "C")),
+    ("I", "GlauxAccount", ("F", "R", "C")),
+    ("Entry", "GlauxEntry", ("I",)),
+)
+# Clone creation code of `GlauxCommit.cloneInitCode(impl)`: PREFIX ++ impl ++ SUFFIX (62 bytes).
+CLONE_INIT_PREFIX = bytes.fromhex("3d603480600a3d3981f33615603257363d3d373d3d3d363d73")
+CLONE_INIT_SUFFIX = bytes.fromhex("5af43d82803e903d91603057fd5bf35b00")
+# DAG role: the pin that is the keccak256 of its runtime.
+DAG_PIN_BY_ROLE = {"F": "P256_SOFT_HASH", "V": "SLH_VERIFIER_HASH", "C": "CHECKS_HASH", "R": "COLD_HASH"}
+# DAG contracts whose runtime is materialized from the template: {declaration name: DAG value}.
+DAG_MATERIALIZED_IMMUTABLES = {
+    "GlauxAccount": {"P256_SOFT": "F", "COLD": "R", "CHECKS": "C", "INIT_HASH": "INIT_HASH"},
+    "GlauxEntry": {"IMPL": "I", "INIT_HASH": "INIT_HASH"},
+}
+DAG_BYTES32_IMMUTABLES = frozenset({"INIT_HASH"})
+MATERIALIZED ={"GlauxChecks": ("F", "V"), "GlauxCold": ("F", "C", "R")}
 DEFAULT_IMMUTABLES = {
     "GlauxChecks": {"P256_SOFT": "F", "SLH_VERIFIER": "V"},
     "GlauxCold": {"P256_SOFT": "F", "CHECKS": "C", "SELF": "R"},
@@ -100,6 +121,7 @@ MANIFEST_VERSION = 2
 LOCK_FIELDS = ("initcode_keccak", "runtime_keccak")
 SLOT = 32
 HEX = re.compile(r"0x(?:[0-9a-fA-F]{2})*")
+ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 HASH_LITERAL = re.compile(r"0[xX][0-9a-fA-F]{64}")
 IDENTIFIER = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*")
 REF_ID = re.compile(r"[0-9]+")
@@ -458,8 +480,18 @@ def _index_asts(label: str, asts: list[dict]) -> tuple[dict, dict]:
     return contracts, declarations
 
 
-def bind_names(build: Build, art: Artifact, label: str, asts: list[dict], names: dict[str, str]) -> dict[str, str]:
-    """Resolve each immutable reference of `art` to a declaration name, then to its configured role."""
+def bind_names(
+    build: Build,
+    art: Artifact,
+    label: str,
+    asts: list[dict],
+    names: dict[str, str],
+    bytes32_names: frozenset[str] = frozenset(),
+) -> dict[str, str]:
+    """Resolve each immutable reference of `art` to a declaration name, then to its configured role.
+
+    Immutables named in `bytes32_names` must be `bytes32`; every other immutable must be an address.
+    """
     contracts, declarations = build.ast_index(label, asts)
     targets = [node for source, node in contracts.values() if source == art.source and node.get("name") == art.name]
     require(len(targets) == 1, f"{label}: no unique definition of {art.name} in {art.source}")
@@ -472,16 +504,23 @@ def bind_names(build: Build, art: Artifact, label: str, asts: list[dict], names:
     for ref in art.slots:
         node = declarations.get(int(ref))
         type_string = dig(node, "typeDescriptions", "typeString")
-        require(
+        name = node.get("name") if isinstance(node, dict) else None
+        declared = (
             node is not None
             and node.get("mutability") == "immutable"
             and node.get("stateVariable") is True
             and node.get("scope") in linearized
-            and isinstance(type_string, str)
-            and type_string.startswith("address"),
-            f"{label}: immutable reference {ref} of {art.name} is not an address immutable of the contract",
         )
-        name = node.get("name")
+        if isinstance(name, str) and name in bytes32_names:
+            require(
+                declared and type_string == "bytes32",
+                f"{label}: immutable reference {ref} of {art.name} is not a bytes32 immutable of the contract",
+            )
+        else:
+            require(
+                declared and isinstance(type_string, str) and type_string.startswith("address"),
+                f"{label}: immutable reference {ref} of {art.name} is not an address immutable of the contract",
+            )
         require(isinstance(name, str) and name not in found, f"{label}: {art.name} declares immutable {name} twice")
         found[name] = ref
     require(
@@ -491,19 +530,22 @@ def bind_names(build: Build, art: Artifact, label: str, asts: list[dict], names:
     return {found[name]: role for name, role in sorted(names.items())}
 
 
-def resolve_immutables(build: Build, art: Artifact, names: dict[str, str]) -> dict[str, str]:
+def resolve_immutables(
+    build: Build, art: Artifact, names: dict[str, str], bytes32_names: frozenset[str] = frozenset()
+) -> dict[str, str]:
     """Return {immutable reference id: role} for `art`, resolved by declaration name."""
     spaces = build.build_info_spaces(art) or build.artifact_spaces(art)
     require(spaces, f"{art.name}: no compiler AST in {build.out}: build with --build-info or with ast = true")
-    bindings = [bind_names(build, art, label, asts, names) for label, asts in spaces]
+    bindings = [bind_names(build, art, label, asts, names, bytes32_names) for label, asts in spaces]
     require(all(binding == bindings[0] for binding in bindings), f"{art.name}: build-info units disagree on immutables")
     return bindings[0]
 
 
 def materialize(art: Artifact, binding: dict[str, str], addresses: dict[str, bytes]) -> bytes:
-    """Write each role's address, left-padded to 32 bytes, into every slot of its immutable."""
+    """Write each role's value (an address or a 32-byte word), left-padded to 32 bytes, into its slots."""
     code = bytearray(art.template)
     for ref, role in binding.items():
+        require(len(addresses[role]) <= SLOT, f"{art.name}: value of {role} exceeds {SLOT} bytes")
         word = addresses[role].rjust(SLOT, b"\0")
         for start in art.slots[ref]:
             code[start : start + SLOT] = word
@@ -705,6 +747,239 @@ def build_section(root: Path, config: Config, canonical: bool) -> dict[str, Any]
     }
 
 
+def create2_address(deployer: bytes, salt: bytes, initcode_keccak: bytes) -> bytes:
+    """Compute the EVM CREATE2 address for `deployer`, 32-byte `salt`, and 32-byte `initcode_keccak`."""
+    return keccak256(b"\xff" + deployer + salt + initcode_keccak)[12:]
+
+
+def clone_init_hash(impl_addr: bytes) -> bytes:
+    """Return `GlauxCommit.initHash(impl)`: keccak256 of the clone creation code for the 20-byte `impl_addr`."""
+    require(len(impl_addr) == 20, "clone_init_hash: impl must be 20 bytes")
+    return keccak256(CLONE_INIT_PREFIX + impl_addr + CLONE_INIT_SUFFIX)
+
+
+def check_dag_manifest(
+    root: Path, config: Config, section: dict[str, Any], manifest: dict[str, Any], canonical: bool
+) -> None:
+    """Verify a full CREATE2 DAG deployment manifest against the compiled Forge artifacts."""
+    if "canonical" in manifest:
+        require(manifest["canonical"] is canonical, f"manifest: canonical must be {canonical!r}")
+    require(manifest.get("deployable") is True, "manifest: deployable must be true")
+    deployer_str = manifest.get("deployer")
+    require(
+        isinstance(deployer_str, str) and deployer_str.lower() == NICK_DEPLOYER.lower(),
+        "manifest: invalid deployer",
+    )
+    deployer_bytes = hex_bytes(deployer_str, "manifest: deployer", 20)
+
+    build = Build(root, config.out)
+    arts = {contract: build.artifact(contract) for _, contract, _ in DAG_STEPS}
+
+    manifest_addresses = manifest.get("addresses")
+    require(isinstance(manifest_addresses, dict), "manifest: addresses must be an object")
+    checks_section = section["checks_hash"]
+    section_addresses = checks_section["addresses"]
+    section_pins = checks_section["pins"]
+
+    manifest_pins = manifest.get("pins")
+    require(isinstance(manifest_pins, dict), "manifest: pins must be an object")
+    for pin_name, pin_value in section_pins.items():
+        entry = manifest_pins.get(pin_name)
+        value = entry.get("value") if isinstance(entry, dict) else None
+        require(
+            isinstance(value, str) and value.lower() == pin_value.lower(),
+            f"manifest: pins.{pin_name} drift",
+        )
+
+    steps = manifest.get("steps")
+    require(isinstance(steps, list) and len(steps) == len(DAG_STEPS), f"manifest: expected {len(DAG_STEPS)} steps")
+    step_addrs: dict[str, bytes] = {}
+    for index, ((role, contract, arg_roles), step) in enumerate(zip(DAG_STEPS, steps)):
+        where = f"manifest: steps[{index}]"
+        require(isinstance(step, dict), f"{where}: must be an object")
+        require(step.get("role") == role, f"{where}: expected role {role!r}")
+        require(step.get("contract") == contract, f"{where}: expected contract {contract!r}")
+        require(type(step.get("step")) is int and step["step"] == index + 1, f"{where}: expected step {index + 1}")
+
+        to_val = step.get("to")
+        require(isinstance(to_val, str) and to_val.lower() == NICK_DEPLOYER.lower(), f"{where}: invalid to")
+
+        salt_bytes = hex_bytes(step.get("salt"), f"{where}.salt", 32)
+        encoded_args = b"".join(step_addrs[arg].rjust(SLOT, b"\0") for arg in arg_roles)
+        expected_initcode = arts[contract].creation + encoded_args
+        expected_calldata = hex0x(salt_bytes + expected_initcode)
+        expected_init_keccak_bytes = keccak256(expected_initcode)
+        expected_init_keccak = hex0x(expected_init_keccak_bytes)
+        expected_addr_bytes = create2_address(deployer_bytes, salt_bytes, expected_init_keccak_bytes)
+        expected_addr = hex0x(expected_addr_bytes)
+
+        calldata_val = step.get("calldata")
+        require(
+            isinstance(calldata_val, str) and calldata_val.lower() == expected_calldata,
+            f"{where}: calldata mismatch",
+        )
+        if "cast_send" in step:
+            cast_send = step["cast_send"]
+            parts = cast_send.split(" ") if isinstance(cast_send, str) else []
+            require(
+                len(parts) == 8
+                and " ".join(parts) == cast_send
+                and parts[0:2] == ["cast", "send"]
+                and parts[2].lower() == NICK_DEPLOYER.lower()
+                and parts[3].lower() == expected_calldata
+                and parts[4:] == ["--rpc-url", "<rpc-url>", "--account", "<keystore>"],
+                f"{where}: cast_send mismatch",
+            )
+        init_keccak_val = step.get("initcode_keccak")
+        require(
+            isinstance(init_keccak_val, str) and init_keccak_val.lower() == expected_init_keccak,
+            f"{where}: initcode_keccak mismatch",
+        )
+        addr_val = step.get("address")
+        require(
+            isinstance(addr_val, str) and addr_val.lower() == expected_addr,
+            f"{where}: address mismatch",
+        )
+        if "constructor_args" in step:
+            c_args = step["constructor_args"]
+            expected_c_args = [hex0x(step_addrs[arg]) for arg in arg_roles]
+            require(
+                isinstance(c_args, list)
+                and len(c_args) == len(expected_c_args)
+                and all(isinstance(item, str) and item.lower() == exp for item, exp in zip(c_args, expected_c_args)),
+                f"{where}: constructor_args mismatch",
+            )
+
+        manifest_addr = manifest_addresses.get(role)
+        require(
+            isinstance(manifest_addr, str) and manifest_addr.lower() == expected_addr,
+            f"manifest: addresses.{role} mismatch",
+        )
+        if role in ROLES:
+            require(
+                expected_addr == section_addresses[role].lower(),
+                f"{where}: address differs from checks_hash.addresses.{role}",
+            )
+        step_addrs[role] = expected_addr_bytes
+
+    # Runtime code hash of every DAG node, derived from the build: the pinned hashes for the
+    # verifiers, the checks and the cold contract; the materialized runtimes for the account
+    # implementation and the entry point, whose INIT_HASH is the clone creation hash of I.
+    init_hash_bytes = clone_init_hash(step_addrs["I"])
+    dag_values = {**step_addrs, "INIT_HASH": init_hash_bytes}
+    expected_rt_hash: dict[str, str] = {role: section_pins[DAG_PIN_BY_ROLE[role]].lower() for role in ROLES}
+    for role, contract in (("I", "GlauxAccount"), ("Entry", "GlauxEntry")):
+        binding = resolve_immutables(
+            build, arts[contract], DAG_MATERIALIZED_IMMUTABLES[contract], bytes32_names=DAG_BYTES32_IMMUTABLES
+        )
+        expected_rt_hash[role] = hex0x(keccak256(materialize(arts[contract], binding, dag_values)))
+
+    for index, ((role, _, _), step) in enumerate(zip(DAG_STEPS, steps)):
+        step_rt = hex0x(hex_bytes(step.get("runtime_codehash"), f"manifest: steps[{index}].runtime_codehash", 32))
+        require(step_rt == expected_rt_hash[role], f"manifest: steps[{index}]: runtime_codehash mismatch with build")
+
+    if "nick_dag" in manifest:
+        nick_dag = manifest["nick_dag"]
+        require(isinstance(nick_dag, dict), "manifest: nick_dag must be an object")
+        require(
+            isinstance(nick_dag.get("deployer"), str) and nick_dag["deployer"].lower() == NICK_DEPLOYER.lower(),
+            "manifest: nick_dag.deployer mismatch",
+        )
+        nodes = nick_dag.get("nodes")
+        require(
+            isinstance(nodes, list) and len(nodes) == len(DAG_STEPS),
+            f"manifest: nick_dag.nodes must have {len(DAG_STEPS)} entries",
+        )
+        for index, ((role, contract, arg_roles), step, node) in enumerate(zip(DAG_STEPS, steps, nodes)):
+            where = f"manifest: nick_dag.nodes[{index}]"
+            require(isinstance(node, dict), f"{where}: must be an object")
+            expected_node_role = "E" if role == "Entry" else role
+            require(node.get("role") == expected_node_role, f"{where}: expected role {expected_node_role!r}")
+            require(node.get("contract") == contract, f"{where}: expected contract {contract!r}")
+            for field in ("address", "salt", "initcode_keccak"):
+                n_val = node.get(field)
+                s_val = step.get(field)
+                require(
+                    isinstance(n_val, str) and isinstance(s_val, str) and n_val.lower() == s_val.lower(),
+                    f"{where}: {field} mismatch",
+                )
+            if "args" in node:
+                args = node["args"]
+                require(
+                    isinstance(args, list)
+                    and len(args) == len(arg_roles)
+                    and all(
+                        isinstance(item, str) and item.lower() == hex0x(step_addrs[arg])
+                        for item, arg in zip(args, arg_roles)
+                    ),
+                    f"{where}: args mismatch",
+                )
+            node_rt = hex0x(hex_bytes(node.get("runtime_codehash"), f"{where}.runtime_codehash", 32))
+            require(node_rt == expected_rt_hash[role], f"{where}: runtime_codehash mismatch with build")
+
+    if "chains" in manifest:
+        check_dag_chains(manifest["chains"], arts, step_addrs, expected_rt_hash, init_hash_bytes)
+
+
+def check_dag_chains(
+    chains: Any,
+    arts: dict[str, Artifact],
+    step_addrs: dict[str, bytes],
+    expected_rt_hash: dict[str, str],
+    init_hash_bytes: bytes,
+) -> None:
+    """Verify every recorded per-chain deployment against the build-derived DAG, failing closed."""
+    require(isinstance(chains, dict) and len(chains) > 0, "manifest: chains must be a non-empty object")
+    seen_chain_ids: set[int] = set()
+    for chain_name, chain_doc in chains.items():
+        c_where = f"manifest: chains.{chain_name}"
+        require(
+            isinstance(chain_name, str) and bool(chain_name) and isinstance(chain_doc, dict),
+            f"{c_where}: must be a named object",
+        )
+        cid = chain_doc.get("chain_id")
+        require(
+            type(cid) is int and cid > 0 and cid not in seen_chain_ids, f"{c_where}: invalid or duplicate chain_id"
+        )
+        seen_chain_ids.add(cid)
+        c_date = chain_doc.get("date")
+        require(isinstance(c_date, str) and ISO_DATE.fullmatch(c_date), f"{c_where}: invalid date")
+        c_nick = chain_doc.get("nick")
+        require(isinstance(c_nick, str) and c_nick.lower() == NICK_DEPLOYER.lower(), f"{c_where}: nick mismatch")
+        c_init = hex_bytes(chain_doc.get("init_hash"), f"{c_where}.init_hash", 32)
+        require(c_init == init_hash_bytes, f"{c_where}: init_hash mismatch")
+        c_steps = chain_doc.get("steps")
+        require(
+            isinstance(c_steps, list) and len(c_steps) == len(DAG_STEPS),
+            f"{c_where}: steps must have {len(DAG_STEPS)} entries",
+        )
+        for idx, ((role, contract, _), c_step) in enumerate(zip(DAG_STEPS, c_steps)):
+            s_where = f"{c_where}.steps[{idx}]"
+            require(isinstance(c_step, dict), f"{s_where}: must be an object")
+            require(
+                type(c_step.get("step")) is int and c_step["step"] == idx + 1, f"{s_where}: expected step {idx + 1}"
+            )
+            require(c_step.get("role") == role, f"{s_where}: expected role {role!r}")
+            require(c_step.get("contract") == contract, f"{s_where}: expected contract {contract!r}")
+            c_addr = c_step.get("address")
+            require(
+                isinstance(c_addr, str) and c_addr.lower() == hex0x(step_addrs[role]), f"{s_where}: address mismatch"
+            )
+            c_rt = hex0x(hex_bytes(c_step.get("runtime_codehash"), f"{s_where}.runtime_codehash", 32))
+            require(c_rt == expected_rt_hash[role], f"{s_where}: runtime_codehash mismatch with build")
+            c_rbytes = c_step.get("runtime_bytes")
+            require(
+                type(c_rbytes) is int and c_rbytes == len(arts[contract].template),
+                f"{s_where}: runtime_bytes mismatch with build",
+            )
+            c_tx = hex_bytes(c_step.get("tx_hash"), f"{s_where}.tx_hash", 32)
+            require(any(c_tx), f"{s_where}: zero tx_hash")
+            c_blk = c_step.get("block_number")
+            require(type(c_blk) is int and c_blk > 0, f"{s_where}: invalid block_number")
+            c_gas = c_step.get("gas_used")
+            require(type(c_gas) is int and c_gas > 0, f"{s_where}: invalid gas_used")
+
+
 def parse_args(argv: list[str] | None) -> argparse.Namespace:
     """Parse the command line."""
     parser = argparse.ArgumentParser(
@@ -738,10 +1013,13 @@ def main(argv: list[str] | None = None) -> int:
         config = parse_config(read_json(args.config, label), label)
         section = build_section(args.root, config, canonical=not args.pre_canonical)
         if args.manifest is not None:
-            manifest = args.manifest.as_posix()
-            saved = dig(read_json(args.manifest, manifest), "checks_hash")
-            require(saved is not None, f"{manifest}: missing checks_hash section")
+            manifest_label = args.manifest.as_posix()
+            manifest_doc = read_json(args.manifest, manifest_label)
+            saved = dig(manifest_doc, "checks_hash")
+            require(saved is not None, f"{manifest_label}: missing checks_hash section")
             require(same(saved, section["checks_hash"]), "manifest: checks_hash drift")
+            if isinstance(manifest_doc, dict) and "steps" in manifest_doc:
+                check_dag_manifest(args.root, config, section, manifest_doc, canonical=not args.pre_canonical)
         print(json.dumps(section, indent=2, sort_keys=True) if args.emit else "check_checks_hash: OK")
     except (ValueError, OSError, ImportError, RecursionError) as error:
         print(f"check_checks_hash: {error}", file=sys.stderr)

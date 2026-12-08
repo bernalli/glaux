@@ -77,6 +77,44 @@ CI_NO_MATCH_RE = re.compile(
     r"(--no-match-(?:path|contract|test))(?:\s+|=)(?:'([^']+)'|\"([^\"]+)\"|([^\s'\"`]+))"
 )
 
+# Retired claims that contradict the current tree: (description, pattern, exempt paths, same-line allowance).
+STALE_CLAIMS: tuple[tuple[str, re.Pattern[str], frozenset[str], re.Pattern[str] | None], ...] = (
+    (
+        "stale claim that ERC-6492 is not tested end to end",
+        re.compile(
+            r"ERC-6492[^\n.]*(?:not yet tested end to end|end-to-end testing (?:remains )?pending)"
+            r"|End-to-end ERC-6492 testing (?:remains )?pending",
+            re.IGNORECASE,
+        ),
+        frozenset(),
+        None,
+    ),
+    (
+        "ambiguous 'qualified account creation' or 'until post-quantum creation is qualified'"
+        " (use 'atomic account creation'; state the standing limit)",
+        re.compile(
+            r"\bqualified account creation\b|until post-quantum(?: account)? creation is qualified", re.IGNORECASE
+        ),
+        frozenset(),
+        None,
+    ),
+    (
+        "stale GlauxChecks constructor claim (it pins EXTCODEHASH against SLH_VERIFIER_HASH)",
+        re.compile(
+            r"\b(?:reject|refus)(?:s|es|ing)\s+an\s+SLH\s+verifier\s+address\s+equal\s+to\b",
+            re.IGNORECASE,
+        ),
+        frozenset({"CHANGELOG.md"}),
+        None,
+    ),
+    (
+        "stale GlauxChecks initcode 18,403 B (current tree: 18,428 B)",
+        re.compile(r"(?:initcode\s+|/\s*`)18,403\s*B", re.IGNORECASE),
+        frozenset({"CHANGELOG.md", "docs/evidence.md"}),
+        re.compile(r"18,428\s*B"),
+    ),
+)
+
 README_REQUIRED_TOKENS: tuple[str, ...] = (
     "COLD_HASH",
     "CHECKS_HASH",
@@ -591,6 +629,22 @@ def _check_author_voice(repo_root: Path, md_files: list[Path]) -> list[Finding]:
     return findings
 
 
+def _check_stale_claims(repo_root: Path, md_files: list[Path]) -> list[Finding]:
+    """Fail closed on retired claims that contradict the current tree, outside fenced code blocks."""
+    findings: list[Finding] = []
+    for path in md_files:
+        rel = path.relative_to(repo_root).as_posix()
+        lines = path.read_text(encoding="utf-8").splitlines()
+        for line_no, line in _strip_fences(lines):
+            for desc, pattern, exempt, allowance in STALE_CLAIMS:
+                if rel in exempt or not pattern.search(line):
+                    continue
+                if allowance is not None and allowance.search(line):
+                    continue
+                findings.append(Finding("STALE_CLAIM", rel, line_no, desc))
+    return findings
+
+
 def _check_code_paths(repo_root: Path, md_files: list[Path]) -> list[Finding]:
     """Verify every backticked repository file path in prose exists under repo_root."""
     findings: list[Finding] = []
@@ -690,6 +744,7 @@ def check_repo(repo_root: Path) -> list[Finding]:
     findings.extend(_check_leaks(root, md_files))
     findings.extend(_check_author_voice(root, md_files))
     findings.extend(_check_factual_regressions(root))
+    findings.extend(_check_stale_claims(root, md_files))
     return findings
 
 
