@@ -1955,6 +1955,7 @@ abstract contract PqbReader is GlauxTestBase {
     address internal fixtureVerifier;
     address internal readerP256;
     bytes32 internal constant CONFIGURED_TOPIC = keccak256("Configured(uint8,bytes32[4],uint32,bytes32[4],bytes32)");
+    bytes32 internal constant DISCOVER_TOPIC = keccak256("Discover(bytes32)");
     bytes32 internal constant PQ_CHANGED_TOPIC = keccak256("PqChanged(uint32,bytes32[4])");
     bytes32 internal constant MIGRATED_TOPIC = keccak256("Migrated(address,bytes32)");
     bytes32 internal constant MODULE_CHANGED_TOPIC = keccak256("ModuleChanged(uint32,address,bytes32)");
@@ -1989,7 +1990,11 @@ abstract contract PqbReader is GlauxTestBase {
     }
 
     function _event(Replay memory r, address account, bytes32 topic, bytes memory data) private pure {
-        r.events = keccak256(abi.encode(r.events, account, topic, keccak256(data)));
+        r.events = keccak256(abi.encode(r.events, account, keccak256(abi.encode(topic)), keccak256(data)));
+    }
+
+    function _event2(Replay memory r, address account, bytes32 topic0, bytes32 topic1, bytes memory data) private pure {
+        r.events = keccak256(abi.encode(r.events, account, keccak256(abi.encode(topic0, topic1)), keccak256(data)));
     }
 
     function _realLeg(bytes memory wire, uint256 at, bytes32 id, bytes32 d, ProofCache memory proofs) private view {
@@ -2312,6 +2317,9 @@ abstract contract PqbReader is GlauxTestBase {
         r.slots[0] = bytes32((uint256(h.c) & ~LOW64) | ANCHORED | ROTATED);
         r.slots[1] = h.pqRoot;
         _configured(r, account, h);
+        for (uint256 i; i < h.n; i++) {
+            _event2(r, account, DISCOVER_TOPIC, h.slotHashes[i], "");
+        }
     }
 
     struct CurveOpen {
@@ -2562,6 +2570,9 @@ abstract contract PqbReader is GlauxTestBase {
             keccak256("KeyChanged(uint16,uint8,uint8,bytes32,bytes32)"),
             abi.encode(un, c.op, c.index, c.subject, c.newSalt)
         );
+        if (c.op < 3) {
+            _event2(r, account, DISCOVER_TOPIC, c.subject, "");
+        }
     }
 
     function _publishReplay(bytes memory wire, address account, Replay memory r) private pure {
@@ -2869,16 +2880,22 @@ abstract contract PqbReader is GlauxTestBase {
         revert PqbRejected("world: unknown replay error");
     }
 
+    function _eventTopicsHash(Json memory j, uint256 topics) private pure returns (bytes32) {
+        uint256 nt = j.count(topics);
+        _req(nt == 1 || nt == 2, "expected.events: differs from oracle replay");
+        uint256 t0 = j.first(topics);
+        if (nt == 1) return keccak256(abi.encode(_wordIn(j, t0, "event topic")));
+        return keccak256(abi.encode(_wordIn(j, t0, "event topic"), _wordIn(j, j.next(t0), "event topic")));
+    }
+
     function _declaredEvents(Json memory j, uint256 e) private pure returns (bytes32 events) {
         uint256 list = j.get(e, "events");
         for (uint256 ev = j.first(list); ev != 0; ev = j.next(ev)) {
-            uint256 topics = j.get(ev, "topics");
-            _req(j.count(topics) == 1, "expected.events: differs from oracle replay");
             events = keccak256(
                 abi.encode(
                     events,
                     _addressIn(j, j.get(ev, "address"), "event address"),
-                    _wordIn(j, j.first(topics), "event topic"),
+                    _eventTopicsHash(j, j.get(ev, "topics")),
                     keccak256(_bytesIn(j, j.get(ev, "data"), "event data"))
                 )
             );
