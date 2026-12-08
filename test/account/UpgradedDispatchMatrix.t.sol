@@ -33,25 +33,17 @@ contract UpgradedDispatchMatrixTest is UpgradedKit {
         Module condition;
     }
 
-    function _unknown(uint256 st, uint256 value, Module condition) private pure returns (Route) {
-        if (value > 0) return Route.Receive; // §5.10, before any SLOAD
-        // §5.10, the state word is the only input to this decision.
-        uint256 anchored = 1 << 60;
-        uint256 locked = 1 << 57;
-        uint256 pqOrUpdated = (1 << 56) | (1 << 59);
-        if ((st & (anchored | locked)) != anchored || (st & pqOrUpdated) == 0) return Route.RejectState;
-        if (condition == Module.Null || condition == Module.Empty) return Route.RejectAddress;
-        if (condition == Module.WrongHash) return Route.RejectHash;
-        return Route.Forward;
+    function _unknown(uint256, uint256 value, Module) private pure returns (Route) {
+        if (value > 0) return Route.Receive; // §5.9 / §5.10, before any SLOAD
+        // With UPGRADED set, unknown-selector forwarding is always refused fail-closed before module lookup.
+        return Route.RejectState;
     }
 
     function _route(Cell memory c, uint256 value) private pure returns (Route) {
         if (c.port == PORT_UNKNOWN) return _unknown(c.word, value, c.condition);
         if (c.port == PORT_1271 && value != 0) return Route.RejectValue; // §5.10
-        // §8.1. Known ports reach the module even under LOCK. The caller of both 4337 ports is EntryPoint.
-        if (c.condition == Module.Null || c.condition == Module.Empty) return Route.RejectAddress;
-        if (c.condition == Module.WrongHash) return Route.RejectHash;
-        return Route.Forward;
+        // Reserved-zero UPGRADED fails closed on every port without forwarding to any module.
+        return Route.RejectState;
     }
 
     function test_matrix_unknown() public {
@@ -121,7 +113,8 @@ contract UpgradedDispatchMatrixTest is UpgradedKit {
         Vm.AccountAccess[] memory a = stopDiff();
         assertEq(c.acct.balance, balance + (ok ? value : 0), "balance after call");
         uint256 toCore = delegateCallsTo(a, IMPL_ADDR);
-        assertEq(toCore, 1, "clone target");
+        uint256 expectedToCore = (c.port == PORT_1271 && value == 0 && (c.word & MODE_PQ) == 0) ? 2 : 1;
+        assertEq(toCore, expectedToCore, "clone target");
         assertEq(delegateCallsTo(a, c.good), route == Route.Forward ? 1 : 0, "module target");
         assertEq(delegateCalls(a), toCore + (route == Route.Forward ? 1 : 0), "unexpected delegation");
         _reads(c, route, a);
@@ -134,9 +127,12 @@ contract UpgradedDispatchMatrixTest is UpgradedKit {
         } else if (c.port == PORT_VALIDATE || c.port == PORT_1271) {
             assertTrue(ok, "closed ABI response reverted");
             assertEq(ret, c.port == PORT_VALIDATE ? abi.encode(uint256(1)) : abi.encode(NOT_MAGIC_WORD));
-        } else {
+        } else if (c.port == PORT_UNKNOWN) {
             assertFalse(ok);
             assertEq(ret, errNoModule());
+        } else {
+            assertFalse(ok);
+            assertEq(ret, errBadState());
         }
     }
 
@@ -174,7 +170,7 @@ contract UpgradedDispatchMatrixTest is UpgradedKit {
 
     /// @notice Requires opcode traces (-vvv or higher). Missing trace evidence fails the test.
     function test_returnGuard_precedesCopyInCore() public {
-        for (uint8 port; port < PORT_COUNT; ++port) {
+        for (uint8 port = PORT_VALIDATE; port < PORT_COUNT; ++port) {
             this.checkReturnOrder(port, ROTATED);
             this.checkReturnOrder(port, MODE_PQ);
         }
@@ -184,12 +180,12 @@ contract UpgradedDispatchMatrixTest is UpgradedKit {
     function test_returnGuard_traceWitnessOnModel() public {
         address model = address(new UpgradedGuardModel(GUARD_MASK, true));
         address acct = createCloneOf(model, nextWord());
-        setWord(acct, ANCHORED | ROTATED | UPGRADED);
+        setWord(acct, ANCHORED | ROTATED | MODE_PQ);
         _traceGuard(acct, model, PORT_UNKNOWN, ROTATED);
     }
 
     function checkReturnOrder(uint8 port, uint256 flip) external {
-        _traceGuard(upgradedAccount(true), IMPL_ADDR, port, flip);
+        _traceGuard(migratedAccount(), IMPL_ADDR, port, flip);
     }
 
     function _traceGuard(address acct, address core, uint8 port, uint256 flip) private {

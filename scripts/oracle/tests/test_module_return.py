@@ -5,13 +5,16 @@ from collections.abc import Callable
 import pytest
 
 from scripts.oracle.glaux_oracle import external
-from scripts.oracle.glaux_oracle.world import CallContext, Execution, Revert, WorldState
+from scripts.oracle.glaux_oracle.world import ActionResult, CallContext, Execution, Revert, WorldState
 from scripts.oracle.tests import world_support as w
 from scripts.oracle.tests.world_support import pq_signer as pq_signer
 
 _ACCOUNT = w.Config().address
+#: The only flags that select the module: anchored, after MIGRA, UPGRADED clear.
 _READY = w.ANCHORED | w.MODE_PQ
 _OUTPUT = b"\x00\xff" + bytes(range(255)) + b"\x00"
+_ERC1271_FAIL = b"\xff" * 4 + bytes(28)
+_PORTS = ("unknown", "execute4337", "validateUserOp", "isValidSignature")
 
 
 def _world(state: int) -> WorldState:
@@ -20,6 +23,42 @@ def _world(state: int) -> WorldState:
     storage[w.MODULE_SLOT] = int.from_bytes(w.MODULE, "big") | (7 << 160)
     storage[w.MODULE_HASH_SLOT] = int.from_bytes(pre.accounts[w.MODULE].code_hash, "big")
     return pre
+
+
+def _port(name: str) -> tuple[bytes, bytes]:
+    """The calldata and the caller that reach one module port of the default account."""
+    cfg = w.Config()
+    if name == "unknown":
+        return b"unknown", w.ORIGIN
+    if name == "execute4337":
+        return w.exec4337(cfg), w.EP
+    if name == "validateUserOp":
+        return w.validate_call(w.user_op(cfg), missing=9), w.EP
+    return w.message_call(w.ZERO, b""), w.ORIGIN
+
+
+def _forbid_module(monkeypatch) -> None:
+    """Fail the test as soon as any module code would run."""
+
+    def run(ex: Execution, ctx: CallContext) -> bytes:
+        raise AssertionError(f"module code ran on 0x{ctx.data.hex()}")
+
+    monkeypatch.setattr(external, "delegate_call", run)
+
+
+def _assert_closed(result: ActionResult, pre: WorldState, port: str, sender: bytes) -> None:
+    """A port that selected no module: its own revert, 1 or 0xffffffff, with nothing delegated, written or paid."""
+    assert not any(f.kind == "DELEGATECALL" for f in result.frames)
+    if port == "validateUserOp":
+        assert (result.status, result.returndata, len(result.frames)) == ("success", w.word(1), 1)
+    elif port == "isValidSignature":
+        assert (result.status, result.returndata) == ("success", _ERC1271_FAIL)
+    else:
+        w.assert_revert(result, pre, "NoModule" if port == "unknown" else "BadState", sender)
+        assert len(result.frames) == 1
+    # Apart from the nonce of the origin the world is untouched: no write, no log, no prefund.
+    w.assert_rollback(result, pre, sender)
+    assert not result.writes
 
 
 def _module(monkeypatch, writes: tuple[tuple[int, int], ...], *, reverts: bool = False) -> None:
@@ -61,8 +100,10 @@ def test_value_precedes_all_state_and_module_reads(data: bytes) -> None:
         (_READY | w.LOCK, False),
         (w.ANCHORED | w.UPGRADED | w.LOCK, False),
         (_READY, True),
-        (w.ANCHORED | w.UPGRADED, True),
-        (_READY | w.UPGRADED, True),
+        (_READY | w.ROTATED, True),
+        (w.ANCHORED | w.UPGRADED, False),
+        (_READY | w.UPGRADED, False),
+        (_READY | w.UPGRADED | w.LOCK, False),
     ],
 )
 def test_unknown_state_gate(data: bytes, state: int, forward: bool) -> None:
@@ -76,7 +117,38 @@ def test_unknown_state_gate(data: bytes, state: int, forward: bool) -> None:
         assert len(result.frames) == 1
 
 
-@pytest.mark.parametrize("state", [w.MODE_PQ, _READY | w.LOCK, w.ANCHORED])
+@pytest.mark.parametrize("port", _PORTS)
+@pytest.mark.parametrize("lock", [0, w.LOCK])
+def test_ready_ports_forward_and_lock_closes_all_but_erc1271(port: str, lock: int) -> None:
+    """`ANCHORED | MODE_PQ` forwards on the four ports; under LOCK only `isValidSignature` still does."""
+    pre = _world(_READY | lock)
+    data, sender = _port(port)
+    result = w.run(pre, data, sender=sender)
+    if lock and port != "isValidSignature":
+        _assert_closed(result, pre, port, sender)
+        return
+    assert (result.status, result.returndata) == ("success", data)
+    assert [(f.kind, f.code_address, f.input) for f in result.frames[1:]] == [("DELEGATECALL", w.MODULE, data)]
+
+
+@pytest.mark.parametrize("port", _PORTS)
+@pytest.mark.parametrize("base", [_READY, _READY | w.LOCK, w.ANCHORED, 0])
+def test_upgraded_fails_closed_without_delegating(monkeypatch, port: str, base: int) -> None:
+    """UPGRADED selects no module on any port, even with an admissible module installed."""
+    pre = _world(base | w.UPGRADED)
+    _forbid_module(monkeypatch)
+    data, sender = _port(port)
+    result = w.run(pre, data, sender=sender)
+    _assert_closed(result, pre, port, sender)
+    if port == "isValidSignature":
+        # In MODE_PQ the core issues no self-call; outside it decodeValidation refuses the upgraded state.
+        refused = [] if base & w.MODE_PQ else [("STATICCALL", "revert", w.error("BadState"))]
+        assert [(f.kind, f.status, f.output) for f in result.frames[1:]] == refused
+
+
+@pytest.mark.parametrize(
+    "state", [w.MODE_PQ, _READY | w.LOCK, w.ANCHORED, w.ANCHORED | w.UPGRADED, _READY | w.UPGRADED]
+)
 def test_state_rejection_precedes_module_slots(state: int) -> None:
     pre = _world(state)
     del pre.accounts[_ACCOUNT].storage[w.MODULE_SLOT]
@@ -106,7 +178,6 @@ def test_invalid_module_in_spec_order(defect: str) -> None:
         (58, 0),
         (58, 1),
         (59, 0),
-        (59, 1),
         (60, 1),
         (61, 0),
         (61, 1),
@@ -117,7 +188,8 @@ def test_invalid_module_in_spec_order(defect: str) -> None:
     ],
 )
 def test_forbidden_return_rolls_back_successful_child(monkeypatch, bit: int, initial: int) -> None:
-    # Reserved bits set on entry are injected states (spec §5.4).
+    # Reserved bits set on entry are injected states (spec §5.4). UPGRADED set on entry never reaches the
+    # module (test_upgraded_fails_closed_without_delegating), so bit 59 can only rise here.
     state = _READY | (initial << bit)
     after = state ^ (1 << bit)
     pre = _world(state)
@@ -127,15 +199,6 @@ def test_forbidden_return_rolls_back_successful_child(monkeypatch, bit: int, ini
     child = result.frames[1]
     assert (child.kind, child.status, child.output) == ("DELEGATECALL", "success", _OUTPUT)
     assert [(item.slot, item.value, item.reverted) for item in result.writes] == [(w.STATE_SLOT, after, True)]
-
-
-def test_mode_pq_can_rise_on_return(monkeypatch) -> None:
-    state = w.ANCHORED | w.UPGRADED
-    pre = _world(state)
-    _module(monkeypatch, ((w.STATE_SLOT, state | w.MODE_PQ),))
-    result = w.run(pre, b"unknown")
-    assert (result.status, result.returndata) == ("success", _OUTPUT)
-    assert result.world.accounts[_ACCOUNT].storage[w.STATE_SLOT] == state | w.MODE_PQ
 
 
 @pytest.mark.parametrize("delta", [0, 1, 1 << 40, 1 << 255, (1 << 255) | (1 << 40) | 1])
@@ -238,25 +301,33 @@ def test_nested_forward_checks_each_return(monkeypatch, defect: str) -> None:
 
 
 def test_nested_forward_compares_with_its_own_entry_word(monkeypatch) -> None:
-    state = w.ANCHORED | w.UPGRADED
-    pre = _world(state)
+    # ROTATED never decides the dispatch gate, so the nested frame still forwards from the moved word.
+    moved = _READY | w.ROTATED
+    pre = _world(_READY)
     seen: list[tuple[bool, bytes]] = []
 
     def outer(ex: Execution, ctx: CallContext) -> bytes:
-        ex.sstore(ctx, w.STATE_SLOT, state | w.MODE_PQ)
+        ex.sstore(ctx, w.STATE_SLOT, moved)
         inner = ex.call("CALL", ctx.address, ctx.address, 0, b"inner")
         seen.append((inner.success, inner.output))
+        ex.sstore(ctx, w.STATE_SLOT, _READY)
         return _OUTPUT
 
     def inner(ex: Execution, ctx: CallContext) -> bytes:
-        ex.sstore(ctx, w.STATE_SLOT, state)
+        # Equal to the entry word of the outer frame, different from the one this frame entered with.
+        ex.sstore(ctx, w.STATE_SLOT, _READY)
         return b"inner"
 
     _scripted(monkeypatch, {b"outer": outer, b"inner": inner})
     result = w.run(pre, b"outer")
     assert seen == [(False, w.error("BadState"))]
     assert (result.status, result.returndata) == ("success", _OUTPUT)
-    assert result.world.accounts[_ACCOUNT].storage[w.STATE_SLOT] == state | w.MODE_PQ
+    assert result.world.accounts[_ACCOUNT].storage[w.STATE_SLOT] == _READY
+    assert [(item.value, item.reverted) for item in result.writes] == [
+        (moved, False),
+        (_READY, True),
+        (_READY, False),
+    ]
 
 
 @pytest.mark.parametrize("mode", ["catch", "bubble"])

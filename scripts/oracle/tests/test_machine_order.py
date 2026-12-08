@@ -27,6 +27,22 @@ def _state(pre: Any, account: bytes, value: int) -> None:
     pre.accounts[account].storage[w.STATE_SLOT] = value
 
 
+def _world(cfg: w.Config | None = None, low: int = 0, anchored: bool = True) -> Any:
+    """Declare an account as its birth leaves it: ROTATED with the high bits of its own commitment.
+
+    `low` adds flags and counters to the low 64 bits; an unanchored account keeps the zero state.
+    """
+    cfg = w.Config() if cfg is None else cfg
+    if not anchored:
+        return w.make_world(cfg, anchored=False)
+    return w.make_world(cfg, state=b.anchored_state(cfg, low))
+
+
+def _exhaust_updates(pre: Any, account: bytes) -> None:
+    """Saturate the update counter and keep the commitment, so that only CONFIG 10 can refuse the state."""
+    pre.accounts[account].storage[w.STATE_SLOT] |= w.MAX_UPDATE << 40
+
+
 def _bad(pre: Any, data: bytes, expected: str, sender: bytes = w.ORIGIN) -> Any:
     result = w.run(pre, data, sender=sender)
     w.assert_revert(result, pre, expected, sender)
@@ -37,7 +53,7 @@ def _spend_case(label: str) -> tuple[Any, bytes, str]:
     cfg = w.Config()
     if label == "8_distinct":
         cfg = replace(cfg, keys=(w.Key(3, 1), w.Key(4, 1), w.Key(3, 3)))
-    pre = w.make_world(cfg)
+    pre = _world(cfg)
     calls = ((w.REVERTER, 0, b"fail"),) if label == "10_external" else ()
     nonce = w.MAX_NONCE if label == "7_overflow" else 0
     until = 999 if label == "3_expired" else 0 if label == "3_zero" else w.DEADLINE
@@ -46,7 +62,7 @@ def _spend_case(label: str) -> tuple[Any, bytes, str]:
     if label == "1_anchor":
         _state(pre, cfg.address, 0)
     elif label == "2_lock":
-        _state(pre, cfg.address, w.ANCHORED | w.LOCK)
+        _state(pre, cfg.address, b.anchored_state(cfg, w.LOCK))
     elif label == "3_short":
         data = data[:8]
     elif label == "4_grammar":
@@ -60,7 +76,7 @@ def _spend_case(label: str) -> tuple[Any, bytes, str]:
     elif label == "6_end":
         data += b"\x00"
     elif label == "7_overflow":
-        _state(pre, cfg.address, w.ANCHORED | w.MAX_NONCE)
+        _state(pre, cfg.address, b.anchored_state(cfg, w.MAX_NONCE))
     elif label == "9_auth":
         data = data[:sig_start] + bytes(64) + data[sig_start + 64 :]
     expected = {
@@ -87,13 +103,14 @@ def test_SPEND_10_success_allKindsAndQuorums(n: int, kind: int) -> None:
     """Every distinct quorum consumes exactly one native nonce and two lock writes."""
     cfg = w.Config(keys=tuple(w.Key(kind, i + 1) for i in range(n)))
     for pair in combinations(range(n), 2):
-        pre = w.make_world(cfg)
+        pre = _world(cfg)
         calls = ((w.RECIPIENT, 7, b""),)
         result = w.run(pre, w.spend(cfg, calls=calls, pair=pair))
         assert result.status == "success" and result.returndata == b""
         w.assert_core(result, pre, cfg.address, nonce_delta=1, allowed_slots=(w.STATE_SLOT,))
         writes = [(x.slot, x.value, x.reverted) for x in result.writes]
-        assert writes == [(w.STATE_SLOT, w.ANCHORED | w.LOCK | 1, False), (w.STATE_SLOT, w.ANCHORED | 1, False)]
+        st = b.anchored_state(cfg, 1)
+        assert writes == [(w.STATE_SLOT, st | w.LOCK, False), (w.STATE_SLOT, st, False)]
         assert result.world.accounts[w.RECIPIENT].balance == 7
         assert result.world.accounts[cfg.address].balance == pre.accounts[cfg.address].balance - 7
         d = w.spend_digest(cfg.address, 1, 0, w.DEADLINE, calls)
@@ -132,8 +149,8 @@ def test_SPEND_1_2_3_4_5_6_7_8_9_guard_exactCause(case: str) -> None:
 def test_SPEND_2_badState_eachProhibitedFlag(flag: int) -> None:
     """No forbidden state flag is accidentally omitted from the spend guard."""
     cfg = w.Config()
-    expected = "NoModule" if flag == w.UPGRADED else "BadState"
-    _bad(w.make_world(cfg, state=w.ANCHORED | flag), w.spend(cfg), expected)
+    # UPGRADED selects no module: the spend meets its own state guard like LOCK and MODE_PQ.
+    _bad(_world(cfg, flag), w.spend(cfg), "BadState")
 
 
 @pytest.mark.parametrize(
@@ -158,7 +175,7 @@ def test_SPEND_adjacent_differentErrors_firstWins(first: str, second: str) -> No
     elif second == "5_signature":
         data = data[: start + 127]
     elif second == "7_overflow":
-        _state(pre, cfg.address, w.ANCHORED | w.MAX_NONCE)
+        _state(pre, cfg.address, b.anchored_state(cfg, w.MAX_NONCE))
     else:
         data = data[:start] + bytes(64) + data[start + 64 :]
     _bad(pre, data, expected)
@@ -167,7 +184,7 @@ def test_SPEND_adjacent_differentErrors_firstWins(first: str, second: str) -> No
 def test_SPEND_10_externalRevert_unboundedReturndata() -> None:
     """The native account must not apply the EntryPoint returndata cap."""
     cfg = w.Config()
-    pre = w.make_world(cfg)
+    pre = _world(cfg)
     reason = bytes(range(256)) * 12
     pre.accounts[w.REVERTER].fixture["revert_data"] = reason
     result = w.run(pre, w.spend(cfg, calls=((w.REVERTER, 0, b"x"),)))
@@ -190,7 +207,7 @@ def _config_case(label: str, op: int = 1) -> tuple[Any, bytes, str]:
         ids = b.ids(1)
     if label == "8_duplicate":
         ids = (b.ids(1)[0], b.ids(1)[0], w.ZERO, w.ZERO)
-    pre = w.make_world(cfg)
+    pre = _world(cfg)
     block, _ = w.update(
         cfg,
         op=op,
@@ -203,7 +220,7 @@ def _config_case(label: str, op: int = 1) -> tuple[Any, bytes, str]:
     sig_start = 4 + len(cfg.curve_opening())
     tail = sig_start + 128
     if label == "1_lock":
-        _state(pre, cfg.address, w.ANCHORED | w.LOCK)
+        _state(pre, cfg.address, b.anchored_state(cfg, w.LOCK))
     elif label == "2_anchor":
         _state(pre, cfg.address, 0)
     elif label == "3_grammar":
@@ -232,7 +249,7 @@ def _config_case(label: str, op: int = 1) -> tuple[Any, bytes, str]:
     elif label == "9_zero":
         data = data[: tail + 99] + bytes(20) + data[tail + 119 :]
     elif label == "10_overflow":
-        _state(pre, cfg.address, w.ANCHORED | (w.MAX_UPDATE << 40))
+        _state(pre, cfg.address, b.anchored_state(cfg, w.MAX_UPDATE << 40))
     elif label == "11_auth":
         data = data[:sig_start] + bytes(64) + data[sig_start + 64 :]
     elif label == "12_possession":
@@ -314,8 +331,9 @@ def test_CONFIG_1_badState_allOperations(flag: int, op: int) -> None:
     """All four curve update branches enforce all prohibited state bits."""
     pre, data, _ = _config_case("1_lock", op)
     account = next(a for a, e in pre.accounts.items() if e.kind == "glaux_account")
-    _state(pre, account, w.ANCHORED | flag)
-    _bad(pre, data, "NoModule" if flag == w.UPGRADED else "BadState")
+    # Keep the commitment and swap only the flag; UPGRADED selects no module and meets the same guard.
+    _state(pre, account, (pre.accounts[account].storage[w.STATE_SLOT] & ~w.LOCK) | flag)
+    _bad(pre, data, "BadState")
 
 
 @pytest.mark.parametrize(
@@ -364,14 +382,14 @@ def test_CONFIG_adjacent_differentErrors_firstWins(first: str, second: str, op: 
         data = data[:-1]
     elif first == "8_duplicate":
         pre, data, _ = _config_case("8_duplicate", 4)
-        _state(pre, account, w.ANCHORED | (w.MAX_UPDATE << 40))
+        _exhaust_updates(pre, account)
     elif first == "9_kind":
         data = data[: tail + 98] + b"\x00" + data[tail + 99 :]
     elif first in ("9_zero", "9_duplicate"):
         pre, data, _ = _config_case(first, 1)
-        _state(pre, account, w.ANCHORED | (w.MAX_UPDATE << 40))
+        _exhaust_updates(pre, account)
     elif first == "10_overflow":
-        _state(pre, account, w.ANCHORED | (w.MAX_UPDATE << 40))
+        _exhaust_updates(pre, account)
     elif first == "12_possession":
         data = data[:-65] + bytes(64) + data[-1:]
     _, _, expected = _config_case(first, op)
@@ -384,7 +402,7 @@ def test_CONFIG_adjacent_differentErrors_firstWins(first: str, second: str, op: 
 def test_CONFIG_8d_precedes_10b_truncated_reserve_proof() -> None:
     """Reject an existing quorum before parsing a truncated new-position proof."""
     cfg = w.Config(key_ids=b.ids(3), pq_epoch=1)
-    pre = w.make_world(cfg)
+    pre = _world(cfg)
     block, _ = w.update(cfg, op=4, index=0, new_key_ids=b.ids(7))
     _bad(pre, w.sel("config") + block[:-1], "BadConfig")
 
@@ -395,7 +413,7 @@ def test_CONFIG_14_success_exactWritesAndEvents(op: int, index: int) -> None:
     cfg = w.Config(keys=tuple(w.Key(3, i) for i in range(1, 5))) if op == 3 else w.Config()
     if op == 3:
         cfg = replace(cfg, key_ids=(w.ZERO, w.ZERO, w.word(3), w.word(4)), pq_epoch=7)
-    pre = w.make_world(cfg)
+    pre = _world(cfg)
     block, following = w.update(cfg, op=op, index=index, new_key=w.Key(3, 9), new_key_ids=b.ids(3))
     result = w.run(pre, w.sel("config") + block)
     assert result.status == "success" and result.returndata == b""
@@ -432,7 +450,7 @@ def test_CONFIG_14_success_exactWritesAndEvents(op: int, index: int) -> None:
 def test_ENTRY_1_badEncoding_birthLength_noCalls(deployed: bool, birth_length: int) -> None:
     """Reject the length before creation or state lookup, even if later parsing would reject too."""
     cfg = w.Config()
-    pre = w.make_world(cfg)
+    pre = _world(cfg)
     if not deployed:
         pre.accounts[cfg.address] = replace(
             pre.accounts[cfg.address],
@@ -471,7 +489,7 @@ def test_ENTRY_1_badEncoding_birthLength_noCalls(deployed: bool, birth_length: i
 def test_UPDSPEND_2_badEncoding_zeroBlocks_validSpendFollows() -> None:
     """Only the zero-block guard rejects this complete spend on the unchanged configuration."""
     cfg = w.Config()
-    pre = w.make_world(cfg)
+    pre = _world(cfg)
     final = w.spend(cfg, calls=((w.RECIPIENT, 7, b""),))
     control = w.run(pre, final)
     w.assert_core(control, pre, cfg.address, nonce_delta=1, allowed_slots=(w.STATE_SLOT,))
@@ -486,13 +504,13 @@ def test_UPDSPEND_2_badEncoding_zeroBlocks_validSpendFollows() -> None:
 def test_UPDSPEND_1_2_3_4_5_failure_atomic(step: int) -> None:
     """A staged update does not survive a later block, spend, or external failure."""
     cfg = w.Config()
-    pre = w.make_world(cfg)
+    pre = _world(cfg)
     block, following = w.update(cfg)
     calls = ((w.REVERTER, 0, b"x"),) if step == 5 else ()
     final = w.spend(following, account=cfg.address, calls=calls, valid_until=999 if step == 4 else w.DEADLINE)
     data = w.update_spend([block], final)
     if step == 1:
-        _state(pre, cfg.address, w.ANCHORED | w.LOCK)
+        _state(pre, cfg.address, b.anchored_state(cfg, w.LOCK))
     elif step == 2:
         data = data[:4] + b"\x00" + data[5:]
     elif step == 3:
@@ -525,7 +543,7 @@ def test_UPDSPEND_5_success_stagedPredecessors(k: int) -> None:
             new_key_ids=b.ids(3),
         )
         blocks.append(block)
-    pre = w.make_world(initial)
+    pre = _world(initial)
     result = w.run(pre, w.update_spend(blocks, w.spend(cfg, account=initial.address)))
     assert result.status == "success"
     w.assert_core(
@@ -553,11 +571,11 @@ def test_UPDSPEND_5_success_stagedPredecessors(k: int) -> None:
 def test_UPDSPEND_adjacent_firstWins(pair: tuple[int, int]) -> None:
     """Earlier aggregate checks win over malformed blocks or expired final spends."""
     cfg = w.Config()
-    pre = w.make_world(cfg)
+    pre = _world(cfg)
     block, following = w.update(cfg)
     final = w.spend(following, account=cfg.address, valid_until=999)
     if pair == (1, 2):
-        _state(pre, cfg.address, w.ANCHORED | w.LOCK)
+        _state(pre, cfg.address, b.anchored_state(cfg, w.LOCK))
         data, expected = w.sel("updateAndSpend") + b"\x00", "BadState"
     elif pair == (2, 3):
         data, expected = w.sel("updateAndSpend") + b"\x00\xff", "BadEncoding"
@@ -571,7 +589,7 @@ def test_UPDSPEND_adjacent_firstWins(pair: tuple[int, int]) -> None:
 def test_PUBLISH_1_2_3_failure(step: int) -> None:
     """Publishing never bypasses anchoring, full grammar, or the current commitment."""
     cfg = w.Config()
-    pre = w.make_world(cfg, anchored=step != 1)
+    pre = _world(cfg, anchored=step != 1)
     body = cfg.hash_opening()
     if step == 2:
         body += b"\x00"
@@ -583,16 +601,16 @@ def test_PUBLISH_1_2_3_failure(step: int) -> None:
 def test_PUBLISH_3_badConfig_fullAnchorMismatch() -> None:
     """A matching curve commitment cannot substitute a different full reserve root."""
     cfg = w.Config()
-    pre = w.make_world(cfg)
+    pre = _world(cfg)
     pre.accounts[cfg.address].storage[w.ROOT_SLOT] = 1
     _bad(pre, w.sel("publishConfig") + cfg.hash_opening(), "BadConfig")
 
 
-@pytest.mark.parametrize("lock", [0, w.LOCK])
-def test_PUBLISH_5_success_exactEvent_onlyPublishedSlot(lock: int) -> None:
-    """Permissionless publication is valid during LOCK and exposes eleven exact words."""
+@pytest.mark.parametrize("flags", [0, w.LOCK, w.UPGRADED, w.MODE_PQ | w.UPGRADED])
+def test_PUBLISH_5_success_exactEvent_onlyPublishedSlot(flags: int) -> None:
+    """Permissionless publication is valid during LOCK, MODE_PQ and UPGRADED and exposes eleven exact words."""
     cfg = w.Config()
-    pre = w.make_world(cfg, state=w.ANCHORED | lock)
+    pre = _world(cfg, flags)
     result = w.run(pre, w.sel("publishConfig") + cfg.hash_opening())
     assert result.status == "success" and result.returndata == b""
     assert tuple((x.address, x.slot, x.value, x.reverted) for x in result.writes) == (
@@ -612,14 +630,14 @@ def test_PUBLISH_5_success_exactEvent_onlyPublishedSlot(lock: int) -> None:
 
 def test_PUBLISH_4_duplicate() -> None:
     cfg = w.Config()
-    pre = w.make_world(cfg)
+    pre = _world(cfg)
     pre.accounts[cfg.address].storage[w.PUBLISHED_SLOT] = 0x1000000000000
     assert not _bad(pre, w.sel("publishConfig") + cfg.hash_opening(), "Duplicate").writes
 
 
 def test_PUBLISH_nested_rollback_restores_unpublished_state() -> None:
     cfg = w.Config()
-    pre = w.make_world(cfg)
+    pre = _world(cfg)
     publish = w.sel("publishConfig") + cfg.hash_opening()
     calls = ((cfg.address, 0, publish), (w.REVERTER, 0, b"fail"))
     failed = w.run(pre, w.spend(cfg, calls=calls))
@@ -635,7 +653,7 @@ def test_PUBLISH_nested_rollback_restores_unpublished_state() -> None:
 
 def test_PUBLISH_requires_declared_published_slot() -> None:
     cfg = w.Config()
-    pre = w.make_world(cfg)
+    pre = _world(cfg)
     pre.accounts[cfg.address].storage.pop(w.PUBLISHED_SLOT, None)
     with pytest.raises(OracleModelError, match=f"UNDECLARED: slot {w.PUBLISHED_SLOT:#x}"):
         w.run(pre, w.sel("publishConfig") + cfg.hash_opening())
@@ -709,7 +727,7 @@ def test_PUBLISH_grammar_and_commitment_before_duplicate(n: int, mask: int) -> N
     for epoch in (1, 0xFFFFFFFE, 0xFFFFFFFF) if mask else (0,):
         cfg = w.Config(keys=keys, key_ids=ids, pq_epoch=epoch)
         account = cfg.address
-        before = w.make_world(cfg)
+        before = _world(cfg)
         first = w.run(before, selector + cfg.hash_opening())
         assert first.status == "success"
         invalid = _invalid_publish_openings(cfg)
@@ -729,7 +747,7 @@ def test_PUBLISH_grammar_and_commitment_before_duplicate(n: int, mask: int) -> N
 def test_PUBLISH_adjacent_firstWins(earlier: int) -> None:
     """Publication checks state before grammar and grammar before commitment."""
     cfg = w.Config()
-    pre = w.make_world(cfg, anchored=earlier != 1)
+    pre = _world(cfg, anchored=earlier != 1)
     data = w.sel("publishConfig") + cfg.hash_opening()[:-1] + b"\xff\x00"
     _bad(pre, data, "BadState" if earlier == 1 else "BadEncoding")
 
@@ -738,11 +756,11 @@ def test_PUBLISH_adjacent_firstWins(earlier: int) -> None:
 def test_EXEC4337_1_2_3_4_5_failure(step: int) -> None:
     """Execution checks sender, state, complete input, counter, then commitment."""
     cfg = w.Config()
-    pre = w.make_world(cfg)
+    pre = _world(cfg)
     data = w.exec4337(cfg)
     sender = w.ORIGIN if step == 1 else w.EP
     if step == 2:
-        _state(pre, cfg.address, w.ANCHORED | w.LOCK)
+        _state(pre, cfg.address, b.anchored_state(cfg, w.LOCK))
     elif step == 3:
         data += b"\x00"
     elif step == 4:
@@ -756,7 +774,7 @@ def test_EXEC4337_1_2_3_4_5_failure(step: int) -> None:
 def test_EXEC4337_adjacent_differentErrors_firstWins(earlier: int) -> None:
     """Invalid state precedes malformed calldata, which precedes stale counters."""
     cfg = w.Config()
-    pre = w.make_world(cfg, state=w.ANCHORED | w.LOCK if earlier == 2 else w.ANCHORED)
+    pre = _world(cfg, w.LOCK if earlier == 2 else 0)
     data = w.exec4337(cfg, update_nonce=1) + b"\x00"
     _bad(pre, data, "BadState" if earlier == 2 else "BadEncoding", w.EP)
 
@@ -764,12 +782,13 @@ def test_EXEC4337_adjacent_differentErrors_firstWins(earlier: int) -> None:
 def test_EXEC4337_6_success_nestedSpend_keepsNewNonce() -> None:
     """Execution must not overwrite the state written by an authorized nested spend."""
     cfg = w.Config()
-    pre = w.make_world(cfg)
+    pre = _world(cfg)
     data = w.exec4337(cfg, calls=((cfg.address, 0, w.spend(cfg)),))
     result = w.run(pre, data, sender=w.EP)
     assert result.status == "success"
     w.assert_core(result, pre, cfg.address, nonce_delta=1, allowed_slots=(w.STATE_SLOT,))
-    assert [(x.value, x.reverted) for x in result.writes] == [(w.ANCHORED | w.LOCK | 1, False), (w.ANCHORED | 1, False)]
+    st = b.anchored_state(cfg, 1)
+    assert [(x.value, x.reverted) for x in result.writes] == [(st | w.LOCK, False), (st, False)]
 
 
 @pytest.mark.parametrize(
@@ -798,13 +817,14 @@ def test_knownCompact_valuePreservesGuardCause(name: str, expected: str, value: 
 def test_knownCompact_valueCredited_sameSuccessfulOperation(name: str, value: int) -> None:
     """Every phase-one compact operation succeeds with value and retains its exact state effects."""
     cfg = b.config() if name == "initialize" else w.Config()
-    pre = w.make_world(cfg, anchored=name != "initialize")
+    pre = _world(cfg, anchored=name != "initialize")
     sender = w.EP if name == "execute4337WithCallGas" else w.ORIGIN
     if sender == w.EP:
         pre.accounts[sender] = replace(pre.accounts[sender], balance=100)
     nonce_delta = update_delta = 0
     slots: tuple[int, ...] = ()
-    expected_state = w.ANCHORED
+    # The birth state, which INIT writes and every other operation here starts from.
+    expected_state = b.anchored_state(cfg)
     if name == "spend":
         data = w.spend(cfg)
         nonce_delta, slots = 1, (w.STATE_SLOT,)
@@ -812,7 +832,7 @@ def test_knownCompact_valueCredited_sameSuccessfulOperation(name: str, value: in
     elif name in ("config", "updateAndSpend"):
         block, following = w.update(cfg)
         update_delta, slots = 1, (w.STATE_SLOT,)
-        expected_state |= w.ROTATED | (1 << 40) | (int.from_bytes(following.c, "big") & ~((1 << 64) - 1))
+        expected_state = b.anchored_state(following, 1 << 40)
         if name == "config":
             data = w.sel(name) + block
         else:
@@ -824,7 +844,6 @@ def test_knownCompact_valueCredited_sameSuccessfulOperation(name: str, value: in
     elif name == "initialize":
         slots = (w.STATE_SLOT, w.ROOT_SLOT)
         data = w.sel(name) + b.birth(cfg)
-        expected_state = b.anchored_state(cfg)
     else:
         slots = (w.PUBLISHED_SLOT,)
         data = w.sel(name) + cfg.hash_opening()
@@ -864,7 +883,7 @@ def test_viewAndPure_withValue_emptyRevert(entry: str) -> None:
         )
     else:
         data = w.abi_call(entry + "()", [], [])
-    pre = w.make_world()
+    pre = _world()
     result = w.run(pre, data, value=1)
     assert result.status == "revert" and result.returndata == b""
     assert not result.writes and not result.events
@@ -892,7 +911,7 @@ def test_V15_CONFIG_12_possession_forAnotherDigest_isBadAuth(
     )
     other_signature = candidate.sign(other_digest, cfg.address)
     malformed = block[: -len(other_signature)] + other_signature
-    pre = w.make_world(cfg)
+    pre = _world(cfg)
     data = w.sel("config") + malformed
     if via_execution:
         data = w.exec4337(cfg, calls=((cfg.address, 0, data),))
@@ -906,7 +925,7 @@ def test_V15_CONFIG_candidate_matchesOnlyReplacedSlot_allowed(
 ) -> None:
     """Keeping the replaced slot's material is allowed under either kind."""
     cfg = w.Config(keys=tuple(w.Key(kind, i) for i in (1, 2, 3)))
-    pre = w.make_world(cfg)
+    pre = _world(cfg)
     block, following = w.update(cfg, new_key=replace(cfg.keys[2], kind=candidate_kind))
     data = w.sel("config") + block
     if via_execution:
@@ -930,7 +949,7 @@ def test_V15_CONFIG_9_candidate_matchesOtherSlot_duplicate(
 ) -> None:
     """Candidate equality with another slot is rejected before the valid possession proof."""
     cfg = w.Config(keys=tuple(w.Key(kind, i) for i in (1, 2, 3)))
-    pre = w.make_world(cfg)
+    pre = _world(cfg)
     block, _ = w.update(cfg, op=op, index=index, new_key=replace(cfg.keys[0], kind=candidate_kind))
     data = w.sel("config") + block
     if via_execution:
@@ -944,7 +963,7 @@ def test_V05_SPEND_9_messageFamily_isBadAuth(kind: int) -> None:
     cfg = w.Config(keys=tuple(w.Key(kind, i) for i in (1, 2, 3)))
     d = w.message_digest(cfg.address, 1, w.word(71))
     data = w.sel("spend") + w.wrapper(cfg, d) + w.calls_bytes(())
-    _bad(w.make_world(cfg), data, "BadAuth")
+    _bad(_world(cfg), data, "BadAuth")
 
 
 @pytest.mark.parametrize("kind", [1, 2, 3, 4])
@@ -959,7 +978,7 @@ def test_V05_CONFIG_11_spendFamily_isBadAuth(kind: int) -> None:
     position = len(cfg.curve_opening())
     # Fixed test client fields keep each signature's encoded length unchanged.
     block = block[:position] + signatures + block[position + len(signatures) :]
-    _bad(w.make_world(cfg), w.sel("config") + block, "BadAuth")
+    _bad(_world(cfg), w.sel("config") + block, "BadAuth")
 
 
 @pytest.mark.parametrize("state", [0, w.ANCHORED, w.ANCHORED | w.LOCK])
@@ -1036,12 +1055,12 @@ def test_emptyReceive_noDelegate_noWrites(state: int, value: int) -> None:
 def test_accountViews_exactStoredValues_noWrites(view: str) -> None:
     """Views expose the entire reserve and packed module fields without hidden mutation."""
     cfg = w.Config(key_ids=(w.word(1), w.word(2), w.ZERO, w.ZERO), pq_epoch=9)
-    pre = w.make_world(cfg)
+    pre = _world(cfg)
     storage = pre.accounts[cfg.address].storage
     storage[w.MODULE_SLOT] = int.from_bytes(w.MODULE, "big") | (17 << 160)
     storage[w.MODULE_HASH_SLOT] = int.from_bytes(pre.accounts[w.MODULE].code_hash, "big")
     expected = {
-        "state": w.word(w.ANCHORED),
+        "state": w.word(b.anchored_state(cfg)),
         "initHash": keccak(w.clone_init_code()),
         "pqRoot": cfg.pq_root,
         "module": encode(["address", "uint32", "bytes32"], [w.MODULE, 17, pre.accounts[w.MODULE].code_hash]),
@@ -1062,7 +1081,7 @@ def test_accountViews_exactStoredValues_noWrites(view: str) -> None:
 def test_malformed_outerABI_isModelError(data: bytes) -> None:
     """Malformed outer ABI is outside the model, distinct from a wrapper signature failure."""
     with pytest.raises(OracleModelError):
-        w.run(w.make_world(), data)
+        w.run(_world(), data)
 
 
 def _pq_log(signature: str, types: list[str], values: list[Any]) -> tuple[tuple[bytes, ...], bytes]:
@@ -1075,13 +1094,19 @@ def _cert_case(signer: w.PqSigner, mode: bool, defect: str) -> tuple[Any, bytes,
     block, _ = w.pq_cert_block(cfg, ids, signer, mode_pq=mode)
     opening_size = 132 if mode else len(cfg.hash_opening())
     pair_start = opening_size + 128
-    pre = w.make_world(cfg, state=w.pq_state(cfg, mode_pq=mode))
+    # A curve-mode certificate opens the commitment, which only a ROTATED state carries.
+    rotated = w.pq_state(cfg, mode_pq=mode, rotated=True)
+    pre = w.make_world(cfg, state=rotated)
     data = w.pq_certs([block])
     expected = "BadEncoding"
     if defect in ("1_anchor", "1_lock", "1_upgraded"):
-        flags = {"1_anchor": 0, "1_lock": w.ANCHORED | w.LOCK, "1_upgraded": w.ANCHORED | w.UPGRADED}[defect]
-        pre.accounts[cfg.address].storage[w.STATE_SLOT] = flags | (w.MODE_PQ if mode else 0)
-        expected = "NoModule" if defect == "1_upgraded" else "BadState"
+        # UPGRADED selects no module: the certificate meets its own state guard, like LOCK.
+        pre.accounts[cfg.address].storage[w.STATE_SLOT] = {
+            "1_anchor": w.MODE_PQ if mode else 0,
+            "1_lock": rotated | w.LOCK,
+            "1_upgraded": rotated | w.UPGRADED,
+        }[defect]
+        expected = "BadState"
     elif defect == "2_missing":
         data = data[:4]
     elif defect in ("2_zero", "2_five"):
@@ -1094,12 +1119,17 @@ def _cert_case(signer: w.PqSigner, mode: bool, defect: str) -> tuple[Any, bytes,
         offset = 5 + opening_size - 1
         data = data[:offset] + bytes([data[offset] ^ 1]) + data[offset + 1 :]
         expected = "BadConfig"
+    elif defect == "3a_unrotated":
+        assert not mode
+        # The exact opening of the configuration: without ROTATED the state opens no commitment.
+        pre.accounts[cfg.address].storage[w.STATE_SLOT] = rotated & ~w.ROTATED
+        expected = "BadConfig"
     elif defect == "3b_root":
         pre.accounts[cfg.address].storage[w.ROOT_SLOT] ^= 1
         expected = "BadConfig"
     elif defect == "3b_zero":
         empty = w.Config()
-        pre = w.make_world(empty, state=w.pq_state(empty, mode_pq=mode))
+        pre = w.make_world(empty, state=w.pq_state(empty, mode_pq=mode, rotated=True))
         opening = w.pq_opening(empty) if mode else empty.hash_opening()
         data = w.pq_certs([opening + b"".join(ids) + block[pair_start:]])
         expected = "BadConfig"
@@ -1111,7 +1141,7 @@ def _cert_case(signer: w.PqSigner, mode: bool, defect: str) -> tuple[Any, bytes,
         expected = "BadConfig"
     elif defect == "3d_overflow":
         exhausted = replace(cfg, pq_epoch=w.MAX_PQ_EPOCH)
-        pre = w.make_world(exhausted, state=w.pq_state(exhausted, mode_pq=mode))
+        pre = w.make_world(exhausted, state=w.pq_state(exhausted, mode_pq=mode, rotated=True))
         opening = w.pq_opening(exhausted) if mode else exhausted.hash_opening()
         # The next uint32 epoch is unrepresentable; the guard precedes the digest/signatures.
         data = w.pq_certs([opening + b"".join(ids) + block[pair_start:]])
@@ -1135,15 +1165,14 @@ def _cert_case(signer: w.PqSigner, mode: bool, defect: str) -> tuple[Any, bytes,
 def test_PQCERT_2_badEncoding_zeroCertificates_noTail(mode: bool) -> None:
     """An empty certificate list cannot hide behind an end-offset or certificate failure."""
     cfg = w.Config(key_ids=(w.word(1), w.word(2), w.ZERO, w.ZERO), pq_epoch=1)
-    pre = w.make_world(cfg, state=w.pq_state(cfg, mode_pq=mode))
+    pre = w.make_world(cfg, state=w.pq_state(cfg, mode_pq=mode, rotated=True))
     data = w.pq_certs(())
     assert data == w.sel("pqCert") + b"\x00"
     result = _bad(pre, data, "BadEncoding")
     assert not result.writes and not result.events
 
 
-@pytest.mark.parametrize("mode", [False, True])
-@pytest.mark.parametrize("rotated", [False, True])
+@pytest.mark.parametrize("mode,rotated", [(False, True), (True, False), (True, True)])
 @pytest.mark.parametrize("value", [0, 17])
 def test_PQCERT_5_success_exactModeDependentWrites(
     pq_signer: w.PqSigner,
@@ -1151,7 +1180,10 @@ def test_PQCERT_5_success_exactModeDependentWrites(
     rotated: bool,
     value: int,
 ) -> None:
-    """Only curve-mode certificates maintain commitmentHigh; both preserve every counter."""
+    """Only curve-mode certificates maintain commitmentHigh; both preserve every counter.
+
+    A curve-mode certificate opens the commitment of a ROTATED state; MODE_PQ never reads the curve word.
+    """
     cfg = w.pq_config(pq_signer)
     initial = w.pq_state(cfg, mode_pq=mode, rotated=rotated, nonce=7, update_nonce=9)
     pre = w.make_world(cfg, state=initial)
@@ -1199,9 +1231,10 @@ def test_PQCERT_1_2_3a_3b_3c_3d_3e_4_exactCause(pq_signer: w.PqSigner, mode: boo
     _bad(pre, data, expected)
 
 
-def test_PQCERT_3a_badConfig_curveCommitmentMismatch(pq_signer: w.PqSigner) -> None:
-    """A curve-mode certificate still requires the current curve transport commitment."""
-    pre, data, expected = _cert_case(pq_signer, False, "3a_commitment")
+@pytest.mark.parametrize("case", ["3a_commitment", "3a_unrotated"])
+def test_PQCERT_3a_badConfig_curveCommitmentMismatch(pq_signer: w.PqSigner, case: str) -> None:
+    """A curve-mode certificate still requires the current curve transport commitment, in a ROTATED state."""
+    pre, data, expected = _cert_case(pq_signer, False, case)
     _bad(pre, data, expected)
 
 
@@ -1218,7 +1251,7 @@ def test_PQCERT_3_5_multipleCertificates_stageRootThenCommitOnce(
     for _ in range(count):
         block, current = w.pq_cert_block(current, cfg.key_ids, pq_signer, account=cfg.address, mode_pq=mode)
         blocks.append(block)
-    initial = w.pq_state(cfg, mode_pq=mode, nonce=7, update_nonce=9)
+    initial = w.pq_state(cfg, mode_pq=mode, rotated=True, nonce=7, update_nonce=9)
     pre = w.make_world(cfg, state=initial)
     result = w.run(pre, w.pq_certs(blocks))
     expected = initial if mode else w.pq_state(current, rotated=True, nonce=7, update_nonce=9)
@@ -1319,17 +1352,18 @@ def test_MIGRA_8_success_zeroToFourCertificates(
 
 def _migra_case(signer: w.PqSigner, defect: str) -> tuple[Any, bytes, str]:
     cfg = w.pq_config(signer)
-    pre = w.make_world(cfg)
+    pre = _world(cfg)
     data = w.pq_migra(cfg, signer)
     expected = "BadEncoding"
     if defect in ("1_anchor", "1_lock", "1_mode", "1_upgraded"):
+        # UPGRADED selects no module: the migration meets its own state guard, like LOCK and MODE_PQ.
         pre.accounts[cfg.address].storage[w.STATE_SLOT] = {
             "1_anchor": 0,
-            "1_lock": w.ANCHORED | w.LOCK,
-            "1_mode": w.ANCHORED | w.MODE_PQ,
-            "1_upgraded": w.ANCHORED | w.UPGRADED,
+            "1_lock": b.anchored_state(cfg, w.LOCK),
+            "1_mode": b.anchored_state(cfg, w.MODE_PQ),
+            "1_upgraded": b.anchored_state(cfg, w.UPGRADED),
         }[defect]
-        expected = "NoModule" if defect == "1_upgraded" else "BadState"
+        expected = "BadState"
     elif defect == "2_missing":
         data = data[:4]
     elif defect == "2_five":
@@ -1354,7 +1388,7 @@ def _migra_case(signer: w.PqSigner, defect: str) -> tuple[Any, bytes, str]:
         expected = "BadConfig"
     elif defect == "4_zero":
         empty = w.Config()
-        pre = w.make_world(empty)
+        pre = _world(empty)
         data = data[:5] + w.pq_opening(empty) + data[137:]
         expected = "BadConfig"
     elif defect == "5_module":
@@ -1448,7 +1482,7 @@ def test_MIGRA_adjacent_errorPrecedence(pq_signer: w.PqSigner, earlier: str, lat
 def test_V13_MIGRA_7_wrongRootDigest_isBadAuth(pq_signer: w.PqSigner) -> None:
     """A real signature over a different root fails after the current opening passed its anchor check."""
     cfg = w.pq_config(pq_signer)
-    pre = w.make_world(cfg)
+    pre = _world(cfg)
     wrong = w.digest(w.MIGRA_TYPE, cfg.address, ["bytes32", "address", "bytes32"], [w.word(77), w.ZERO_ADDRESS, w.ZERO])
     data = w.pq_migra(cfg, pq_signer)
     data = data[:-15778] + pq_signer.pair(wrong)
@@ -1459,7 +1493,7 @@ def test_V13_MIGRA_7_wrongRootDigest_isBadAuth(pq_signer: w.PqSigner) -> None:
 def test_MIGRA_7_badAuth_rollsBackAllStagedCertificates(pq_signer: w.PqSigner, count: int) -> None:
     """An invalid final migration signature undoes every valid certificate in its prefix."""
     cfg, current, blocks = _migration_chain(pq_signer, count)
-    pre = w.make_world(cfg)
+    pre = _world(cfg)
     data = w.pq_migra(current, pq_signer, account=cfg.address, certificates=blocks)
     data = data[:-1] + bytes([data[-1] ^ 1])
     _bad(pre, data, "BadAuth")
@@ -1505,7 +1539,8 @@ def _pqspend_case(signer: w.PqSigner, defect: str) -> tuple[Any, bytes, str]:
             "1_lock": w.ANCHORED | w.MODE_PQ | w.LOCK,
             "1_upgraded": w.ANCHORED | w.MODE_PQ | w.UPGRADED,
         }[defect]
-        expected = "NoModule" if defect == "1_upgraded" else "BadState"
+        # UPGRADED selects no module: the PQ spend meets its own state guard.
+        expected = "BadState"
     elif defect == "2_until":
         data = data[:8]
     elif defect == "2_epoch":
@@ -1727,7 +1762,7 @@ def test_V19_PQ_familySwap_onCurrentRoot_isBadAuth(pq_signer: w.PqSigner, source
 def test_F16_CONFIG_5_permutedUpdateFields_isBadConfig(permutation: str) -> None:
     """Swapped salts, or the root moved after the salts, never open the current commitment."""
     cfg = w.Config(key_ids=(w.word(1), w.word(2), w.ZERO, w.ZERO), pq_epoch=1)
-    pre = w.make_world(cfg)
+    pre = _world(cfg)
     block, _ = w.update(cfg)
     start = len(cfg.curve_opening()) + 128 + 2
     root, old, new = (block[start + 32 * i : start + 32 * (i + 1)] for i in range(3))
@@ -1742,7 +1777,7 @@ def test_F13_everyOpeningByte_bitFlip_rejectsWithoutEffects(pq_signer: w.PqSigne
     cfg = w.pq_config(pq_signer)
     if operation == "spend":
         block, changed = w.update(cfg)
-        pre = w.run(w.make_world(cfg), w.sel("config") + block).world
+        pre = w.run(_world(cfg), w.sel("config") + block).world
         data, size = w.spend(changed, account=cfg.address), len(changed.curve_opening())
     else:
         pre = w.make_world(cfg, state=w.pq_state(cfg, mode_pq=True))
@@ -1762,7 +1797,7 @@ def test_PQCERT_3b_repeatedCertificate_inOneBatch_isBadConfig(pq_signer: w.PqSig
     """The second opening is compared with the staged root, never with the stored root."""
     cfg = w.pq_config(pq_signer)
     block, _ = w.pq_cert_block(cfg, cfg.key_ids, pq_signer, mode_pq=mode)
-    pre = w.make_world(cfg, state=w.pq_state(cfg, mode_pq=mode))
+    pre = w.make_world(cfg, state=w.pq_state(cfg, mode_pq=mode, rotated=True))
     assert w.run(pre, w.pq_certs([block])).status == "success"
     _bad(pre, w.pq_certs([block, block]), "BadConfig")
 
@@ -1771,14 +1806,14 @@ def test_PQCERT_3b_repeatedCertificate_inOneBatch_isBadConfig(pq_signer: w.PqSig
 def test_MIGRA_4_finalOpening_onUnstagedRoot_isBadConfig(pq_signer: w.PqSigner, count: int) -> None:
     """After k certificates the final MIGRA opening must expose the staged root."""
     cfg, _, blocks = _migration_chain(pq_signer, count)
-    _bad(w.make_world(cfg), w.pq_migra(cfg, pq_signer, certificates=blocks), "BadConfig")
+    _bad(_world(cfg), w.pq_migra(cfg, pq_signer, certificates=blocks), "BadConfig")
 
 
 @pytest.mark.parametrize("inner", ["config", "spend"])
 def test_valueRule_selfCallWithValue_keepsCompactSemantics(inner: str) -> None:
     """A signed self-call carrying value runs the compact operation unchanged (spec 7.2 and 5.10)."""
     cfg = w.Config()
-    pre = w.make_world(cfg)
+    pre = _world(cfg)
     if inner == "config":
         block, following = w.update(cfg)
         payload = w.sel("config") + block
@@ -1786,7 +1821,7 @@ def test_valueRule_selfCallWithValue_keepsCompactSemantics(inner: str) -> None:
         expected, nonce_delta, update_delta = w.ANCHORED | w.ROTATED | (1 << 40) | high, 0, 1
     else:
         payload = w.spend(cfg)
-        expected, nonce_delta, update_delta = w.ANCHORED | 1, 1, 0
+        expected, nonce_delta, update_delta = b.anchored_state(cfg, 1), 1, 0
     result = w.run(pre, w.exec4337(cfg, calls=((cfg.address, 5, payload),)), sender=w.EP)
     w.assert_core(
         result, pre, cfg.address, nonce_delta=nonce_delta, update_delta=update_delta, allowed_slots=(w.STATE_SLOT,)
@@ -1800,7 +1835,7 @@ def test_valueRule_selfCallWithValue_keepsCompactSemantics(inner: str) -> None:
 
 def test_SPEND_3_expired_zeroValidUntil_beforeOpening_atTimestampZero() -> None:
     """Zero deadline is expired before a missing opening, even at timestamp zero."""
-    before = w.make_world()
+    before = _world()
     data = w.sel("spend") + bytes(5)
     result = w.run(before, data, ctx=w.context(timestamp=0))
     w.assert_revert(result, before, "Expired")

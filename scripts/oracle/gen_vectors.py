@@ -138,8 +138,8 @@ ORIGIN_FIELDS = b'"origin":"https://example.invalid"'
 #: The id segment of every vector whose input carries bytes of a PQ proof list (schema v3 §2).
 PQPROOF = "pqproof"
 #: The size budget of the vector root in KiB as `du -sk` counts it: the measured corpus, with the a-upgrade rows
-#: and signed gas budget of each call (55,744 KiB), plus a 124 KiB margin.
-SIZE_BUDGET_KIB = 55_868
+#: and signed gas budget of each call (56,412 KiB), plus a 124 KiB margin.
+SIZE_BUDGET_KIB = 56_536
 #: The allocation unit `du` counts a file in.
 DU_BLOCK = 4096
 PROOF_LEN = consts.PQ_PROOF_LEN
@@ -1579,7 +1579,11 @@ def gen_commit_init_hash() -> list[Group]:
 
 
 def gen_commit_check() -> list[Group]:
-    """commit.checkCommitment: the CREATE2 binding before a rotation, the high 192 bits after."""
+    """commit.checkCommitment: ROTATED and the high 192 bits; no state without ROTATED opens a commitment.
+
+    The unrotated families all give false: the CREATE2 address of the opening, another account, random high bits
+    and the high bits of the commitment itself with only ROTATED missing.
+    """
     builder = PureBuilder("commit.checkCommitment")
     material, rng = builder.material, builder.rng
     for index in range(3):
@@ -1588,11 +1592,13 @@ def gen_commit_check() -> list[Group]:
         account = commitment.create2_address(c, init)
         st = rng.getrandbits(56)
         pre = {"st": hx(st), "c": hb(c), "account": hb(account), "initHash": hb(init)}
-        builder.family(f"unrotated/match-{index}", pre)
+        builder.family(f"unrotated/create2-account-{index}", pre)
         builder.family(f"unrotated/other-account-{index}", {**pre, "account": hb(material.address())}, mutate=False)
         high = {**pre, "st": hx(st | (rng.getrandbits(192) << consts.COMMIT_SHIFT))}
         builder.family(f"unrotated/high-bits-{index}", high, mutate=False)
         rotated = commitment.with_commitment(st, c)
+        cleared = {**pre, "st": hx(rotated & ~consts.ROTATED)}
+        builder.family(f"unrotated/commitment-high-bits-{index}", cleared, mutate=False)
         pre_rotated = {"st": hx(rotated), "c": hb(c), "account": hb(material.address()), "initHash": hb(init)}
         builder.family(f"rotated/match-{index}", pre_rotated)
         other_low = word(int.from_bytes(c, "big") ^ consts.LOW64)

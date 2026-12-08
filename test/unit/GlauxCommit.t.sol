@@ -206,11 +206,24 @@ contract GlauxCommitTest is HarnessTest {
         bytes32 initHash = keccak256("init");
         ILibHarness at = _harnessAt(KAT_C3, initHash);
         assertEq(address(at), 0xBdc54A3f6e4a06FA87496d6021C2B8Ffcc3848f2);
-        at.checkCommitment(0, KAT_C3, initHash);
-        at.checkCommitment(ANCHORED_BIT, KAT_C3, initHash);
-        // Without ROTATED the high bits of st are not consulted.
-        at.checkCommitment(ANCHORED_BIT | (uint256(keccak256("junk")) << 64), KAT_C3, initHash);
-        at.checkCommitment(LOW_64 & ~ROTATED_BIT, KAT_C3, initHash);
+        // Without ROTATED, checkCommitment fails closed with BadConfig even at the CREATE2 address.
+        _expectBadConfig(address(at), abi.encodeCall(ILibHarness.checkCommitment, (0, KAT_C3, initHash)));
+        _expectBadConfig(address(at), abi.encodeCall(ILibHarness.checkCommitment, (ANCHORED_BIT, KAT_C3, initHash)));
+        _expectBadConfig(
+            address(at),
+            abi.encodeCall(
+                ILibHarness.checkCommitment, (ANCHORED_BIT | (uint256(keccak256("junk")) << 64), KAT_C3, initHash)
+            )
+        );
+        _expectBadConfig(
+            address(at), abi.encodeCall(ILibHarness.checkCommitment, (LOW_64 & ~ROTATED_BIT, KAT_C3, initHash))
+        );
+        _expectBadConfig(
+            address(at),
+            abi.encodeCall(
+                ILibHarness.checkCommitment, (ANCHORED_BIT | ((uint256(KAT_C3) >> 64) << 64), KAT_C3, initHash)
+            )
+        );
     }
 
     function test_D4_checkCommitment_create2Branch_BadConfig() public {

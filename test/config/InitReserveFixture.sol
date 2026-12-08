@@ -755,14 +755,7 @@ abstract contract InitReserveFixture is CurveTokenWorld {
         }
         // R and C: closed call lists, one jump per operation, for the closed list only (spec §5.1, lines 1372-1388,
         // 1410-1415; C: lines 1262-1263). SLH_VERIFIER is reached by C only (line 1360).
-        if ((_state(account) & UPGRADED) != 0) {
-            for (uint256 i = 0; i < diff.length; i++) {
-                assertTrue(diff[i].account != CoreFrames.COLD, "upgraded config reached cold");
-                assertTrue(diff[i].account != CoreFrames.CHECKS, "upgraded config reached checks");
-            }
-        } else {
-            CoreFrames.checkOperation(diff, core);
-        }
+        CoreFrames.checkOperation(diff, core);
         assertEq(delegates, 1, "rejected config: delegate count");
     }
 

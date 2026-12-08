@@ -145,7 +145,7 @@ contract GlauxPublishTest is BirthKit {
         EHashOpening memory h = reachableOpening(4, 2);
         address acct = createClone(commitmentOf(h));
         vm.store(acct, bytes32(STATE_SLOT), bytes32(st));
-        _expectPublishRevert(acct, _publishData(h), (st & UPGRADED) != 0 ? errNoModule() : errBadState());
+        _expectPublishRevert(acct, _publishData(h), errBadState());
     }
 
     /// @notice PUBLISH step 1 before step 2: at state 0 a truncated opening is BadState (spec §7.9, line 2156;

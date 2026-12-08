@@ -34,6 +34,18 @@ def _revert(result: ActionResult, before: WorldState, data: bytes) -> None:
     assert all(write.reverted for write in result.writes)
 
 
+_LOW64 = (1 << 64) - 1
+
+
+def _anchored(cfg: w.Config) -> WorldState:
+    """Declare an account as its birth leaves it: ROTATED with the high 192 bits of its own commitment.
+
+    Without ROTATED and those bits the state opens no commitment and every curve operation answers BadConfig.
+    """
+    state = w.ANCHORED | w.ROTATED | (int.from_bytes(cfg.c, "big") & ~_LOW64)
+    return w.make_world(cfg, state=state)
+
+
 def _spent(before: WorldState, cfg: w.Config, calls: tuple[tuple[bytes, int, bytes], ...]) -> ActionResult:
     result = w.run(before, w.spend(cfg, calls=calls), to=cfg.address)
     w.assert_core(result, before, cfg.address, nonce_delta=1, allowed_slots=(w.STATE_SLOT,))
@@ -48,7 +60,7 @@ def _transfer(to: bytes, amount: int) -> bytes:
 def test_erc20_transfer_and_views_exact() -> None:
     """Token movement and balance/allowance getters use standard ABI encodings."""
     cfg = w.Config()
-    before = w.make_world(cfg)
+    before = _anchored(cfg)
     result = _spent(before, cfg, ((w.TOKEN, 0, _transfer(w.RECIPIENT, 31)),))
     token = result.world.accounts[w.TOKEN].fixture
     assert token["balances"][cfg.address] == 969
@@ -67,7 +79,7 @@ def test_erc20_transfer_and_views_exact() -> None:
 def test_erc20_approve_exact() -> None:
     """Approval changes only the selected allowance and emits Approval."""
     cfg = w.Config()
-    before = w.make_world(cfg)
+    before = _anchored(cfg)
     data = w.abi_call("approve(address,uint256)", ["address", "uint256"], [w.ROUTER, 75])
     result = _spent(before, cfg, ((w.TOKEN, 0, data),))
     assert result.world.accounts[w.TOKEN].fixture["allowances"][cfg.address][w.ROUTER] == 75
@@ -81,7 +93,7 @@ def test_erc20_approve_exact() -> None:
 def test_erc20_transferFrom_finite_and_infinite_allowance(allowance: int) -> None:
     """Finite approval is consumed while the maximum value remains unchanged."""
     cfg = w.Config()
-    before = w.make_world(cfg)
+    before = _anchored(cfg)
     token = before.accounts[w.TOKEN].fixture
     token["allowances"][w.ROUTER][cfg.address] = allowance
     data = w.abi_call(
@@ -100,7 +112,7 @@ def test_erc20_transferFrom_finite_and_infinite_allowance(allowance: int) -> Non
 def test_erc20_failures_exact_and_false_is_evm_success(code: int, mode: str) -> None:
     """A token's false return preserves token state but does not revert a spend."""
     cfg = w.Config()
-    before = w.make_world(cfg)
+    before = _anchored(cfg)
     fixture = before.accounts[w.TOKEN].fixture
     fixture["mode"] = mode
     if code == 1:
@@ -125,7 +137,7 @@ def test_erc20_failures_exact_and_false_is_evm_success(code: int, mode: str) -> 
 def test_erc721_transfer_authority_clears_approval(authority: str) -> None:
     """Every standard authority route moves the NFT and clears token approval."""
     cfg = w.Config()
-    before = w.make_world(cfg)
+    before = _anchored(cfg)
     nft = before.accounts[w.NFT].fixture
     owner = cfg.address if authority == "owner" else w.ROUTER
     nft["owners"][1] = owner
@@ -147,7 +159,7 @@ def test_erc721_transfer_authority_clears_approval(authority: str) -> None:
 def test_erc721_approve_and_operator_events() -> None:
     """Both NFT approval mechanisms produce their exact indexed logs."""
     cfg = w.Config()
-    before = w.make_world(cfg)
+    before = _anchored(cfg)
     calls = (
         (w.NFT, 0, w.abi_call("approve(address,uint256)", ["address", "uint256"], [w.ROUTER, 1])),
         (w.NFT, 0, w.abi_call("setApprovalForAll(address,bool)", ["address", "bool"], [w.ROUTER, True])),
@@ -170,7 +182,7 @@ def test_erc721_approve_and_operator_events() -> None:
 def test_erc721_unauthorized_fixtureFailure3(function: str) -> None:
     """Each owner-restricted NFT path rejects an unapproved account."""
     cfg = w.Config()
-    before = w.make_world(cfg)
+    before = _anchored(cfg)
     before.accounts[w.NFT].fixture["owners"][1] = w.ROUTER
     if function == "approve":
         data = w.abi_call("approve(address,uint256)", ["address", "uint256"], [w.RECIPIENT, 1])
@@ -186,7 +198,7 @@ def test_erc721_unauthorized_fixtureFailure3(function: str) -> None:
 def test_HOOKS_721_through_locked_spend(with_data: bool) -> None:
     """Both safe-transfer overloads reach a writing-free hook during LOCK."""
     cfg = w.Config()
-    before = w.make_world(cfg)
+    before = _anchored(cfg)
     signature = "safeTransferFrom(address,address,uint256" + (",bytes)" if with_data else ")")
     types = ["address", "address", "uint256"] + (["bytes"] if with_data else [])
     values = [cfg.address, cfg.address, 1] + ([b"payload"] if with_data else [])
@@ -260,7 +272,7 @@ def test_HOOKS_value_credited_with_lock_unchanged(hook: str, locked: bool, value
 def test_erc721_receiver_revert_or_empty_failure(target: bytes, expected: bytes | None) -> None:
     """Nonempty receiver reverts bubble; empty reverts become receiver rejection."""
     cfg = w.Config()
-    before = w.make_world(cfg)
+    before = _anchored(cfg)
     data = w.abi_call(
         "safeTransferFrom(address,address,uint256)", ["address", "address", "uint256"], [cfg.address, target, 1]
     )
@@ -289,7 +301,7 @@ def test_erc721_receiver_bad_return_length_or_magic(returned: bytes) -> None:
 def test_erc1155_operator_approval_and_balance_view() -> None:
     """Multi-token approval and balance getters use exact standard encodings."""
     cfg = w.Config()
-    before = w.make_world(cfg)
+    before = _anchored(cfg)
     data = w.abi_call("setApprovalForAll(address,bool)", ["address", "bool"], [w.ROUTER, True])
     result = _spent(before, cfg, ((w.MULTI, 0, data),))
     assert result.world.accounts[w.MULTI].fixture["operators"][cfg.address][w.ROUTER] is True
@@ -306,7 +318,7 @@ def test_erc1155_operator_approval_and_balance_view() -> None:
 def test_HOOKS_1155_transfers_and_locked_callbacks(batch: bool, to_self: bool) -> None:
     """Single and batch transfers emit exact logs and callback without account writes."""
     cfg = w.Config()
-    before = w.make_world(cfg)
+    before = _anchored(cfg)
     target = cfg.address if to_self else w.RECIPIENT
     if batch:
         data = w.abi_call(
@@ -355,7 +367,7 @@ def test_HOOKS_1155_transfers_and_locked_callbacks(batch: bool, to_self: bool) -
 def test_erc1155_failures_rollback(batch: bool, failure: str) -> None:
     """Authorization, balance and receiver failure undo every batch item."""
     cfg = w.Config()
-    before = w.make_world(cfg)
+    before = _anchored(cfg)
     owner = w.ROUTER if failure == "authority" else cfg.address
     target = w.TOKEN if failure == "receiver" else w.REVERTER if failure == "bubble" else w.RECIPIENT
     amount = 1001 if failure == "balance" else 7
@@ -384,7 +396,7 @@ def test_erc1155_failures_rollback(batch: bool, failure: str) -> None:
 def test_HOOKS_777_send_event_and_callback(with_hook: bool) -> None:
     """Sending credits tokens and invokes only the declared recipient implementer."""
     cfg = w.Config()
-    before = w.make_world(cfg)
+    before = _anchored(cfg)
     before.accounts[w.FUNGIBLE].fixture["implementers"][w.RECIPIENT] = cfg.address if with_hook else w.ZERO_ADDRESS
     data = w.abi_call("send(address,uint256,bytes)", ["address", "uint256", "bytes"], [w.RECIPIENT, 12, b"memo"])
     result = _spent(before, cfg, ((w.FUNGIBLE, 0, data),))
@@ -418,7 +430,7 @@ def test_HOOKS_777_send_event_and_callback(with_hook: bool) -> None:
 def test_erc777_failure_bubbles_and_rolls_back(failure: str) -> None:
     """A recipient revert restores moved tokens and erases Sent."""
     cfg = w.Config()
-    before = w.make_world(cfg)
+    before = _anchored(cfg)
     before.accounts[w.FUNGIBLE].fixture["implementers"][w.RECIPIENT] = w.REVERTER
     amount = 1001 if failure == "balance" else 1
     data = w.abi_call("send(address,uint256,bytes)", ["address", "uint256", "bytes"], [w.RECIPIENT, amount, b""])
@@ -429,7 +441,7 @@ def test_erc777_failure_bubbles_and_rolls_back(failure: str) -> None:
 def test_router_swap_exact_balances_allowance_and_call_order() -> None:
     """The router takes approved input before paying output from its own balance."""
     cfg = w.Config()
-    before = w.make_world(cfg)
+    before = _anchored(cfg)
     before.accounts[w.TOKEN].fixture["allowances"][cfg.address][w.ROUTER] = 23
     data = w.abi_call(
         "swap(address,address,uint256,uint256)",
@@ -454,7 +466,7 @@ def test_router_swap_exact_balances_allowance_and_call_order() -> None:
 def test_router_failed_leg_undoes_all_prior_effects(leg: str, mode: str) -> None:
     """A false token return becomes forced failure; call reverts bubble unchanged."""
     cfg = w.Config()
-    before = w.make_world(cfg)
+    before = _anchored(cfg)
     before.accounts[w.TOKEN].fixture["allowances"][cfg.address][w.ROUTER] = 23
     failing = w.TOKEN if leg == "input" else w.TOKEN_OUT
     before.accounts[failing].fixture["mode"] = mode
@@ -474,7 +486,7 @@ def test_router_failed_leg_undoes_all_prior_effects(leg: str, mode: str) -> None
 def test_S12_caller_reentry_lock_bubble_or_catch(mode: str, operation: str) -> None:
     """Reentrant curve operations see LOCK; only explicit catch preserves the outer spend."""
     cfg = w.Config()
-    before = w.make_world(cfg)
+    before = _anchored(cfg)
     if operation == "spend":
         inner = w.spend(cfg, nonce=1)
     else:
@@ -495,7 +507,7 @@ def test_S12_caller_reentry_lock_bubble_or_catch(mode: str, operation: str) -> N
 def test_S12_caller_native_receive_under_lock() -> None:
     """Empty receive remains payable during a locked spend."""
     cfg = w.Config()
-    before = w.make_world(cfg)
+    before = _anchored(cfg)
     before.accounts[w.CALLER] = replace(before.accounts[w.CALLER], balance=17)
     before.accounts[w.CALLER].fixture.update(target=cfg.address, data=b"", value=17, mode="bubble")
     result = _spent(before, cfg, ((w.CALLER, 0, b"refund"),))
@@ -574,7 +586,7 @@ def test_UNKNOWN_3_noModule_exact(failure: str) -> None:
 def test_UNKNOWN_1_value_precedes_forward_or_noModule(module_valid: bool) -> None:
     """Value reception returns empty without delegating even to a reverting module."""
     cfg = w.Config()
-    before = _module_world(cfg, "revert") if module_valid else w.make_world(cfg)
+    before = _module_world(cfg, "revert") if module_valid else _anchored(cfg)
     result = w.run(before, b"unknown", to=cfg.address, value=17)
     w.assert_core(result, before, cfg.address)
     assert result.returndata == b""
@@ -624,7 +636,7 @@ def test_direct_component_call_outside_domain(target: bytes) -> None:
 def test_no_code_target_accepts_arbitrary_data_and_value(kind: str) -> None:
     """Value turns a declared absent recipient into an EOA without code execution."""
     cfg = w.Config()
-    before = w.make_world(cfg)
+    before = _anchored(cfg)
     if kind == "none":
         before.accounts[w.RECIPIENT] = replace(
             before.accounts[w.RECIPIENT],
@@ -648,7 +660,7 @@ def test_no_code_target_accepts_arbitrary_data_and_value(kind: str) -> None:
 def test_erc1155_operator_authorized_transfer(batch: bool) -> None:
     """An explicitly approved operator may transfer another holder's balance."""
     cfg = w.Config()
-    before = w.make_world(cfg)
+    before = _anchored(cfg)
     before.accounts[w.MULTI].fixture["operators"][w.ROUTER][cfg.address] = True
     if batch:
         data = w.abi_call(
@@ -708,7 +720,7 @@ def test_erc1155_receiver_bad_return_length_or_magic(batch: bool, returned: byte
 def test_caller_success_returns_callee_output() -> None:
     """A generic caller preserves the bytes returned by its successful child."""
     cfg = w.Config()
-    before = w.make_world(cfg)
+    before = _anchored(cfg)
     data = w.abi_call("balanceOf(address)", ["address"], [cfg.address])
     before.accounts[w.CALLER].fixture.update(target=w.TOKEN, data=data, value=0, mode="bubble")
     result = w.run(before, b"get balance", to=w.CALLER)
@@ -725,7 +737,7 @@ def test_caller_success_returns_callee_output() -> None:
 def test_reverter_arbitrary_data_bubbles_without_truncation(revert_data: bytes) -> None:
     """Native execution does not impose a returndata cap on a callee revert."""
     cfg = w.Config()
-    before = w.make_world(cfg)
+    before = _anchored(cfg)
     before.accounts[w.REVERTER].fixture["revert_data"] = revert_data
     data = w.spend(cfg, calls=((w.REVERTER, 0, b"arbitrary"),))
     _revert(w.run(before, data, to=cfg.address), before, revert_data)
@@ -851,10 +863,12 @@ def test_PQMOD_7_positive_exact_slots_no_state_sstore(pq_signer: w.PqSigner, val
     "state", [0, w.MODE_PQ, w.ANCHORED, w.ANCHORED | w.MODE_PQ | w.LOCK, w.ANCHORED | w.MODE_PQ | w.UPGRADED]
 )
 def test_PQMOD_1_badState_each_guard(pq_signer: w.PqSigner, state: int) -> None:
-    """Every independent state restriction rejects an otherwise fully authorized operation."""
+    """Every independent state restriction rejects an otherwise fully authorized operation.
+
+    UPGRADED selects no module: the compact selector meets its own state guard, like LOCK.
+    """
     cfg = w.pq_config(pq_signer)
-    error = "NoModule" if state & w.UPGRADED else "BadState"
-    _pqmod_rejected(_pqmod_world(cfg, state=state), cfg, _pqmod_data(cfg, pq_signer), error)
+    _pqmod_rejected(_pqmod_world(cfg, state=state), cfg, _pqmod_data(cfg, pq_signer), "BadState")
 
 
 @pytest.mark.parametrize("cut", range(132))

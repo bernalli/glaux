@@ -293,12 +293,15 @@ contract GlauxPqModuleTest is CurveFixture {
         uint256 upgraded = (beforeState & ~G.MODE_PQ) | G.UPGRADED;
         vm.store(account, bytes32(G.STATE_SLOT), bytes32(upgraded));
         (ok, result) = account.call(abi.encodeCall(ModuleStateMutator.xorState, (G.MODE_PQ)));
-        assertTrue(ok);
-        assertEq(_state(account), upgraded | G.MODE_PQ);
+        assertFalse(ok);
+        assertEq(result, abi.encodePacked(G.NoModule.selector));
+        assertEq(_state(account), upgraded);
 
+        vm.store(account, bytes32(G.STATE_SLOT), bytes32(beforeState));
         (ok, result) = account.call(abi.encodeCall(ModuleStateMutator.xorState, (G.UPGRADED)));
         assertFalse(ok);
         assertEq(result, abi.encodePacked(G.BadState.selector));
+        assertEq(_state(account), beforeState);
 
         ModuleStateMutator(mutator).xorState(G.LOCK);
         assertEq(vm.load(mutator, bytes32(G.STATE_SLOT)), bytes32(G.LOCK));

@@ -42,14 +42,14 @@ contract UpgradedStateGuardTest is UpgradedKit {
 
     // ========================================================================================== bit 59, UPGRADED
 
-    /// @dev Mutation detected: UPGRADED removed from the mask. The rise 0 to 1 starts with the bit off: see the
-    /// test below and UpgradedFirstUpgradeDepthTest.
+    /// @dev Mutation detected: UPGRADED removed from the mask. With UPGRADED set at entry the core fails closed
+    /// without delegating, so 1->0 cannot happen via forwarding; confirm no delegation occurs.
     function test_WORDRET_bit59_UPGRADED_1to0_everyPort_BadState_modePqOff() public {
-        _bit(false, 59, true);
+        _assertUpgradedNeverForwards(false);
     }
 
     function test_WORDRET_bit59_UPGRADED_1to0_everyPort_BadState_modePqOn() public {
-        _bit(true, 59, true);
+        _assertUpgradedNeverForwards(true);
     }
 
     /// @notice Spec §5.10: the comparison of UPGRADED holds at the return from a forward that started with the bit
@@ -140,26 +140,18 @@ contract UpgradedStateGuardTest is UpgradedKit {
 
     // =========================================================================================== bit 56, MODE_PQ
 
-    /// @notice Spec §5.10: MODE_PQ may rise at the return. The comparison does not attest where the rise comes
-    /// from (§10.4 return-guard limitations): a rise written by the module without a MIGRA is propagated, a declared residual.
+    /// @dev With UPGRADED set at entry, no port delegates to any module regardless of MODE_PQ.
     function test_WORDRET_modePq_0to1_everyPort_admitted() public {
-        address rise = deployModule(flipPlan(MODE_PQ, OUT));
-        for (uint8 port = 0; port < PORT_COUNT; port++) {
-            address acct = upgradedAccount(false);
-            installModule(acct, rise, 2);
-            uint256 word = stateOf(acct);
-            expectPropagated(acct, rise, port, OUT, portName(port));
-            assertEq(stateOf(acct), word | MODE_PQ, string.concat(portName(port), ": MODE_PQ did not rise"));
-        }
+        _assertUpgradedNeverForwards(false);
     }
 
-    /// @notice Spec §5.10: a fall of MODE_PQ is always BadState().
+    /// @notice Spec §5.10: a fall of MODE_PQ is always BadState() on every MODE_PQ forwarding port.
     /// @dev Mutation detected: the monotone rule removed from the comparison.
     function test_WORDRET_modePq_1to0_everyPort_BadState() public {
-        address acct = upgradedAccount(true);
+        address acct = migratedAccount();
         address fall = deployModule(flipPlan(MODE_PQ, OUT));
         installModule(acct, fall, 2);
-        for (uint8 port = 0; port < PORT_COUNT; port++) {
+        for (uint8 port = PORT_VALIDATE; port < PORT_COUNT; port++) {
             expectGuardBadState(acct, fall, port, portName(port));
         }
     }
@@ -246,27 +238,69 @@ contract UpgradedStateGuardTest is UpgradedKit {
         return on ? word | (uint256(1) << bit) : word & ~(uint256(1) << bit);
     }
 
-    /// @dev One bit of M, one direction, every port. After each refusal the same entry word runs a module that
-    /// changes nothing: it must be propagated, which shows that the entry word itself is admitted.
-    function _bit(bool modePq, uint256 bit, bool onAtEntry) private {
+    function _assertUpgradedNeverForwards(bool modePq) private {
         address acct = upgradedAccount(modePq);
+        address module = deployModule(conformantPlan(OUT));
+        installModule(acct, module, 2);
+        for (uint8 port = 0; port < PORT_COUNT; port++) {
+            Photo memory before = photo(acct);
+            startDiff();
+            (bool ok, bytes memory ret) = send(acct, portCall(acct, port), 0);
+            Vm.AccountAccess[] memory a = stopDiff();
+            assertEq(delegateCallsTo(a, module), 0, string.concat(portName(port), ": UPGRADED delegated to module"));
+            assertEq(moduleSlotAccesses(a, acct), 0, string.concat(portName(port), ": UPGRADED read module slots"));
+            if (port == PORT_VALIDATE) {
+                assertTrue(ok);
+                assertEq(ret, abi.encode(uint256(1)));
+            } else if (port == PORT_1271) {
+                assertTrue(ok);
+                assertEq(ret, abi.encode(NOT_MAGIC_WORD));
+            } else if (port == PORT_UNKNOWN) {
+                assertFalse(ok);
+                assertEq(ret, errNoModule());
+            } else {
+                assertFalse(ok);
+                assertEq(ret, errBadState());
+            }
+            assertPhoto(acct, before, portName(port));
+        }
+    }
+
+    /// @dev One bit of M, one direction, every MODE_PQ forwarding port (or UPGRADED fail-closed when modePq is false).
+    function _bit(bool modePq, uint256 bit, bool onAtEntry) private {
+        if (!modePq) {
+            _assertUpgradedNeverForwards(false);
+            return;
+        }
+        address acct = migratedAccount();
         uint256 word = _withBit(stateOf(acct), bit, onAtEntry);
         setWord(acct, word);
         address flip = deployModule(flipPlan(uint256(1) << bit, OUT));
         address quiet = deployModule(conformantPlan(OUT));
         string memory dir = onAtEntry ? " 1->0, " : " 0->1, ";
-        for (uint8 port = 0; port < PORT_COUNT; port++) {
+        for (uint8 port = PORT_VALIDATE; port < PORT_COUNT; port++) {
             string memory tag = string.concat("bit ", vm.toString(bit), dir, portName(port));
             installModule(acct, flip, 2);
-            if (port == PORT_UNKNOWN && (word & ANCHORED) == 0) {
+            if ((word & ANCHORED) == 0) {
                 Photo memory before = photo(acct);
                 startDiff();
-                (bool ok, bytes memory ret) = callRaw(acct, 0, abi.encodePacked(UNKNOWN_SEL));
+                (bool ok, bytes memory ret) = send(acct, portCall(acct, port), 0);
                 Vm.AccountAccess[] memory a = stopDiff();
-                assertFalse(ok, tag);
-                assertEq(ret, errNoModule(), tag);
                 assertEq(moduleSlotAccesses(a, acct), 0, tag);
-                assertEq(delegateCalls(a), 1, tag);
+                assertEq(delegateCallsTo(a, flip), 0, tag);
+                if (port == PORT_VALIDATE) {
+                    assertTrue(ok, tag);
+                    assertEq(ret, abi.encode(uint256(1)), tag);
+                } else if (port == PORT_1271) {
+                    assertTrue(ok, tag);
+                    assertEq(ret, abi.encode(NOT_MAGIC_WORD), tag);
+                } else if (port == PORT_UNKNOWN) {
+                    assertFalse(ok, tag);
+                    assertEq(ret, errNoModule(), tag);
+                } else {
+                    assertFalse(ok, tag);
+                    assertEq(ret, errBadState(), tag);
+                }
                 assertPhoto(acct, before, tag);
                 continue;
             }
@@ -278,13 +312,17 @@ contract UpgradedStateGuardTest is UpgradedKit {
     }
 
     function _freeFields(bool modePq) private {
+        if (!modePq) {
+            _assertUpgradedNeverForwards(false);
+            return;
+        }
         uint256[4] memory fields =
             [NONCE_FIELD, UPDATE_NONCE_FIELD, COMMITMENT_FIELD, NONCE_FIELD | UPDATE_NONCE_FIELD | COMMITMENT_FIELD];
-        address acct = upgradedAccount(modePq);
+        address acct = migratedAccount();
         for (uint256 i = 0; i < fields.length; i++) {
             address module = deployModule(flipPlan(fields[i], OUT));
             installModule(acct, module, 2);
-            for (uint8 port = 0; port < PORT_COUNT; port++) {
+            for (uint8 port = PORT_VALIDATE; port < PORT_COUNT; port++) {
                 uint256 word = stateOf(acct);
                 string memory tag = string.concat("field ", vm.toString(i), ", ", portName(port));
                 expectPropagated(acct, module, port, OUT, tag);
@@ -294,14 +332,18 @@ contract UpgradedStateGuardTest is UpgradedKit {
     }
 
     function _temporary(bool modePq) private {
-        address acct = upgradedAccount(modePq);
+        if (!modePq) {
+            _assertUpgradedNeverForwards(false);
+            return;
+        }
+        address acct = migratedAccount();
         uint256 word = stateOf(acct);
         for (uint256 bit = 56; bit <= 63; bit++) {
             StateWordPlan memory p = rewritePlan(type(uint256).max, 0, OUT);
             p.tempXor = uint256(1) << bit;
             address module = deployModule(p);
             installModule(acct, module, 2);
-            for (uint8 port = 0; port < PORT_COUNT; port++) {
+            for (uint8 port = PORT_VALIDATE; port < PORT_COUNT; port++) {
                 string memory tag = string.concat("bit ", vm.toString(bit), ", ", portName(port));
                 Vm.AccountAccess[] memory a = expectPropagated(acct, module, port, OUT, tag);
                 assertEq(writesByCode(a, module, acct, STATE_SLOT), 2, string.concat(tag, ": change and undo in trace"));
@@ -311,16 +353,24 @@ contract UpgradedStateGuardTest is UpgradedKit {
     }
 
     function _zeroed(bool modePq) private {
-        address acct = upgradedAccount(modePq);
+        if (!modePq) {
+            _assertUpgradedNeverForwards(false);
+            return;
+        }
+        address acct = migratedAccount();
         address module = deployModule(rewritePlan(0, 0, OUT));
         installModule(acct, module, 2);
-        for (uint8 port = 0; port < PORT_COUNT; port++) {
+        for (uint8 port = PORT_VALIDATE; port < PORT_COUNT; port++) {
             expectGuardBadState(acct, module, port, portName(port));
         }
     }
 
     function _rootZero(bool modePq) private {
-        address acct = upgradedAccount(modePq);
+        if (!modePq) {
+            _assertUpgradedNeverForwards(false);
+            return;
+        }
+        address acct = migratedAccount();
         bytes32 root = pqRootOf(acct);
         assertTrue(root != 0, "fixture: the root is already zero");
         StateWordPlan memory p = conformantPlan(OUT);
@@ -329,7 +379,7 @@ contract UpgradedStateGuardTest is UpgradedKit {
         p.sideValue = 0;
         address module = deployModule(p);
         installModule(acct, module, 2);
-        for (uint8 port = 0; port < PORT_COUNT; port++) {
+        for (uint8 port = PORT_VALIDATE; port < PORT_COUNT; port++) {
             vm.store(acct, bytes32(PQ_ROOT_SLOT), root);
             uint256 word = stateOf(acct);
             expectPropagated(acct, module, port, OUT, portName(port));
@@ -339,11 +389,15 @@ contract UpgradedStateGuardTest is UpgradedKit {
     }
 
     function _nonceMax(bool modePq) private {
-        address acct = upgradedAccount(modePq);
+        if (!modePq) {
+            _assertUpgradedNeverForwards(false);
+            return;
+        }
+        address acct = migratedAccount();
         address module = deployModule(rewritePlan(~NONCE_FIELD, NONCE_FIELD, OUT));
         installModule(acct, module, 2);
         uint256 word = stateOf(acct);
-        for (uint8 port = 0; port < PORT_COUNT; port++) {
+        for (uint8 port = PORT_VALIDATE; port < PORT_COUNT; port++) {
             setWord(acct, word);
             expectPropagated(acct, module, port, OUT, portName(port));
             assertEq(

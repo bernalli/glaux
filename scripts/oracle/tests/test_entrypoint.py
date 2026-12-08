@@ -120,10 +120,15 @@ def _birth(cfg: ws.Config) -> bytes:
     return ws.ENTRY + cfg.c + len(opening).to_bytes(2, "big") + opening
 
 
+def _anchored(cfg: ws.Config, low: int = 0) -> world.WorldState:
+    """Declare an anchored account whose state opens `cfg`: ROTATED and the high 192 bits of its commitment."""
+    return ws.make_world(cfg, state=b.anchored_state(cfg, low))
+
+
 def test_entrypoint_userop_hash_known_answer_excludes_signature() -> None:
     """The observable operation hash exactly matches the independent packed-field formula."""
     cfg = ws.Config()
-    before = ws.make_world(cfg)
+    before = _anchored(cfg)
     op = ws.user_op(cfg)
     expected = _kat_hash(op)
     modified = dict(op, signature=b"not part of the operation hash")
@@ -144,7 +149,7 @@ def test_entrypoint_userop_hash_known_answer_excludes_signature() -> None:
 def test_entrypoint_exact_validation_failure_cause(case: str) -> None:
     """Every supported validation error has the exact canonical ABI revert payload."""
     cfg = b.config()
-    before = ws.make_world(cfg)
+    before = _anchored(cfg)
     op = ws.user_op(cfg)
     reasons = {
         "AA10": "AA10 sender already constructed",
@@ -200,7 +205,7 @@ def test_entrypoint_exact_validation_failure_cause(case: str) -> None:
 def test_entrypoint_AA22_exact_deadline_is_inclusive(deadline: int) -> None:
     """The entry point accepts the final valid timestamp."""
     cfg = ws.Config()
-    before = ws.make_world(cfg)
+    before = _anchored(cfg)
     op = ws.user_op(cfg, valid_until=deadline)
     result = _bundle(before, [op])
     _success(result, before, cfg, 1)
@@ -223,7 +228,7 @@ def test_entrypoint_validation_order_nonce_signature_time(
 ) -> None:
     """Nonce is checked before signature failure, and signature failure before expiry."""
     cfg = ws.Config()
-    before = ws.make_world(cfg)
+    before = _anchored(cfg)
     op = ws.user_op(cfg, nonce=1 if bad_nonce else 0, valid_until=deadline)
     if bad_signature:
         op["signature"] = b""
@@ -233,7 +238,7 @@ def test_entrypoint_validation_order_nonce_signature_time(
 def test_entrypoint_validation_failure_rolls_back_prior_creation_and_nonce() -> None:
     """A later invalid operation undoes deployment and every earlier validation effect."""
     cfg = b.config()
-    before = ws.make_world(cfg)
+    before = _anchored(cfg)
     _undeployed(before, cfg.address)
     first = ws.user_op(cfg, init_code=_birth(cfg))
     second = ws.user_op(cfg, nonce=1)
@@ -247,7 +252,7 @@ def test_entrypoint_validation_failure_rolls_back_prior_creation_and_nonce() -> 
 def test_entrypoint_failed_execution_keeps_nonce_and_earlier_effects() -> None:
     """A later caught account revert undoes its earlier calls but preserves the first op."""
     cfg = ws.Config()
-    before = ws.make_world(cfg)
+    before = _anchored(cfg)
     first = ws.user_op(cfg, call_data=ws.exec4337(cfg, calls=((ws.RECIPIENT, 5, b""),)))
     second = ws.user_op(
         cfg,
@@ -277,7 +282,7 @@ def test_entrypoint_failed_execution_keeps_nonce_and_earlier_effects() -> None:
 def test_S14_native_spend_inside_execution_preserves_increment() -> None:
     """The outer execution cannot overwrite the native nonce advanced by its inner spend."""
     cfg = ws.Config()
-    before = ws.make_world(cfg, state=ws.ANCHORED | 7)
+    before = _anchored(cfg, 7)
     native = ws.spend(cfg, nonce=7, calls=((ws.RECIPIENT, 3, b""),))
     op = ws.user_op(cfg, call_data=ws.exec4337(cfg, calls=((cfg.address, 0, native),)))
     result = _bundle(before, [op])
@@ -290,7 +295,7 @@ def test_S14_native_spend_inside_execution_preserves_increment() -> None:
 def test_S18_first_operation_changes_authority_and_second_is_stale(operation: str) -> None:
     """Every supported update invalidates already validated later execution before its calls."""
     cfg = ws.Config(keys=tuple(ws.Key(3, i) for i in range(1, 5))) if operation == "remove" else ws.Config()
-    before = ws.make_world(cfg)
+    before = _anchored(cfg)
     kwargs: dict[str, object] = {"new_salt": ws.word(81)}
     if operation == "add":
         kwargs.update(op=2, index=3, new_key=ws.Key(3, 9))
@@ -343,7 +348,7 @@ def test_S18_first_operation_changes_authority_and_second_is_stale(operation: st
 def test_S18_two_operations_without_change_both_execute() -> None:
     """The second operation remains executable when the first preserves its authority."""
     cfg = ws.Config()
-    before = ws.make_world(cfg)
+    before = _anchored(cfg)
     ops = [ws.user_op(cfg, nonce=i) for i in range(2)]
     result = _bundle(before, ops)
     _success(result, before, cfg, 2)
@@ -355,7 +360,7 @@ def test_S18_two_operations_without_change_both_execute() -> None:
 def test_S18_expected_authority_mutation_fails_validation(field: str, resign: bool) -> None:
     """Binding fields cannot be changed before or after signatures to bypass current authority."""
     cfg = ws.Config()
-    before = ws.make_world(cfg)
+    before = _anchored(cfg)
     op = ws.user_op(cfg)
     data = bytes(op["callData"])
     changed = data[:4] + ws.word(79) + data[36:] if field == "config" else data[:36] + b"\x00\x01" + data[38:]
@@ -468,7 +473,7 @@ def test_EP_AA22_zero_validUntil_means_no_limit(valid_after: int) -> None:
 def test_entrypoint_distinct_nonce_keys_do_not_share_sequence() -> None:
     """Each uint192 key owns its own uint64 operation sequence."""
     cfg = ws.Config()
-    before = ws.make_world(cfg)
+    before = _anchored(cfg)
     ops = [ws.user_op(cfg, nonce=0), ws.user_op(cfg, nonce=1 << 64)]
     result = _bundle(before, ops)
     assert result.status == "success" and result.returndata == b""
@@ -484,7 +489,7 @@ def test_entrypoint_distinct_nonce_keys_do_not_share_sequence() -> None:
 def test_entrypoint_deposit_and_readers_are_exact(explicit: bool) -> None:
     """Both deposit paths credit the exact amount and preserve all nonce entries."""
     cfg = ws.Config()
-    before = ws.make_world(cfg)
+    before = _anchored(cfg)
     beneficiary = cfg.address if explicit else ws.ORIGIN
     data = ws.abi_call("depositTo(address)", ["address"], [beneficiary]) if explicit else b""
     result = ws.run(before, data, to=ws.EP, value=13)
@@ -514,7 +519,7 @@ def test_entrypoint_deposit_and_readers_are_exact(explicit: bool) -> None:
 def test_entrypoint_beneficiary_revert_rolls_back_successful_execution() -> None:
     """Even a zero-value compensation call must succeed or the whole bundle rolls back."""
     cfg = ws.Config()
-    before = ws.make_world(cfg)
+    before = _anchored(cfg)
     op = ws.user_op(cfg, call_data=ws.exec4337(cfg, calls=((ws.RECIPIENT, 5, b""),)))
     result = ws.run(before, ws.handle_ops([op], beneficiary=ws.REVERTER), to=ws.EP)
     expected = keccak(text="Error(string)")[:4] + encode(["string"], ["AA91 failed send to beneficiary"])
@@ -524,7 +529,7 @@ def test_entrypoint_beneficiary_revert_rolls_back_successful_execution() -> None
 def test_entrypoint_factory_short_success_output_is_model_error() -> None:
     """A successful factory without a complete address word is outside the declared domain."""
     cfg = ws.Config()
-    before = ws.make_world(cfg)
+    before = _anchored(cfg)
     _undeployed(before, cfg.address)
     op = ws.user_op(cfg, init_code=ws.RECIPIENT + b"factory")
     saved = deepcopy(before)
@@ -536,7 +541,7 @@ def test_entrypoint_factory_short_success_output_is_model_error() -> None:
 def test_entrypoint_factory_birth_succeeds_before_validation() -> None:
     """SenderCreator deploys and initializes through Entry before account validation."""
     cfg = b.config()
-    before = ws.make_world(cfg)
+    before = _anchored(cfg)
     _undeployed(before, cfg.address)
     op = ws.user_op(cfg, init_code=_birth(cfg))
     result = _bundle(before, [op])
@@ -577,7 +582,7 @@ def test_entrypoint_factory_birth_succeeds_before_validation() -> None:
 def test_entrypoint_outside_restricted_domain_is_model_error(outside: str) -> None:
     """Unsupported fees, sponsor data and gas widths never become contract verdicts."""
     cfg = ws.Config()
-    before = ws.make_world(cfg)
+    before = _anchored(cfg)
     saved = deepcopy(before)
     op = ws.user_op(cfg)
     if outside == "priority_fee":
@@ -621,7 +626,7 @@ def test_entrypoint_malformed_outer_abi_is_model_error(target: bytes, selector: 
 def test_sender_creator_allows_any_caller(sender: bytes) -> None:
     """Both an ordinary origin and the entry point may create a sender through the fixture."""
     cfg = b.config()
-    before = ws.make_world(cfg)
+    before = _anchored(cfg)
     _undeployed(before, cfg.address)
     calldata = ws.abi_call("createSender(bytes)", ["bytes"], [_birth(cfg)])
     result = ws.run(before, calldata, to=ws.CREATOR, sender=sender)
@@ -648,7 +653,7 @@ def test_S16_migration_in_first_userop_rejects_prevalidated_second(pq_signer: ws
     The migration installs no module: the second execution selects the module and reverts with NoModule.
     """
     cfg = ws.pq_config(pq_signer)
-    before = ws.make_world(cfg)
+    before = _anchored(cfg)
     migration_data = ws.pq_migra(cfg, pq_signer)
     approve_first = ws.abi_call("approve(address,uint256)", ["address", "uint256"], [ws.ROUTER, 11])
     approve_second = ws.abi_call("approve(address,uint256)", ["address", "uint256"], [ws.ROUTER, 99])
@@ -680,7 +685,7 @@ def test_S16_migration_in_first_userop_rejects_prevalidated_second(pq_signer: ws
         result,
         before,
         cfg.address,
-        ws.ANCHORED | ws.MODE_PQ,
+        b.anchored_state(cfg, ws.MODE_PQ),
         cfg.pq_root,
         (ws.STATE_SLOT, ws.MODULE_SLOT, ws.MODULE_HASH_SLOT),
     )
@@ -691,7 +696,7 @@ def test_S16_migration_in_first_userop_rejects_prevalidated_second(pq_signer: ws
     expected.accounts[cfg.address] = replace(
         expected.accounts[cfg.address], balance=before.accounts[cfg.address].balance - 3
     )
-    expected.accounts[cfg.address].storage[ws.STATE_SLOT] = ws.ANCHORED | ws.MODE_PQ
+    expected.accounts[cfg.address].storage[ws.STATE_SLOT] = b.anchored_state(cfg, ws.MODE_PQ)
     expected.accounts[ws.RECIPIENT] = replace(
         expected.accounts[ws.RECIPIENT], balance=before.accounts[ws.RECIPIENT].balance + 3
     )
@@ -754,7 +759,7 @@ def test_S16_migration_installing_module_delegates_prevalidated_second(pq_signer
     The core delegates the curve-validated execution and never reads its batch: none of its calls is issued.
     """
     cfg = ws.pq_config(pq_signer)
-    before = ws.make_world(cfg)
+    before = _anchored(cfg)
     module_hash = before.accounts[ws.MODULE].code_hash
     migration_data = ws.pq_migra(cfg, pq_signer, module=ws.MODULE, module_hash=module_hash)
     approve_second = ws.abi_call("approve(address,uint256)", ["address", "uint256"], [ws.ROUTER, 99])
@@ -785,7 +790,7 @@ def test_S16_migration_installing_module_delegates_prevalidated_second(pq_signer
         result,
         before,
         cfg.address,
-        ws.ANCHORED | ws.MODE_PQ,
+        b.anchored_state(cfg, ws.MODE_PQ),
         cfg.pq_root,
         (ws.STATE_SLOT, ws.MODULE_SLOT, ws.MODULE_HASH_SLOT),
     )
@@ -796,7 +801,7 @@ def test_S16_migration_installing_module_delegates_prevalidated_second(pq_signer
         expected.accounts[cfg.address], balance=before.accounts[cfg.address].balance - 3
     )
     storage = expected.accounts[cfg.address].storage
-    storage[ws.STATE_SLOT] = ws.ANCHORED | ws.MODE_PQ
+    storage[ws.STATE_SLOT] = b.anchored_state(cfg, ws.MODE_PQ)
     storage[ws.MODULE_SLOT] = int.from_bytes(ws.MODULE, "big") | (1 << 160)
     storage[ws.MODULE_HASH_SLOT] = int.from_bytes(module_hash, "big")
     expected.accounts[ws.RECIPIENT] = replace(
@@ -848,7 +853,7 @@ def test_EP_innerHandleOp_unmodelled_input_words_and_json_round_trip() -> None:
     from scripts.oracle.tests.test_sequence_schema import _frame, _userop_sequence
 
     cfg = ws.Config()
-    before = ws.make_world(cfg)
+    before = _anchored(cfg)
     op = ws.user_op(cfg)
     action = world.Action(ws.ORIGIN, ws.EP, 0, ws.handle_ops([op]), 10_000_000)
     # Inspect frames before the common grouped-result assertions, so missing frame
@@ -900,7 +905,7 @@ def test_EP_innerHandleOp_unmodelled_input_words_and_json_round_trip() -> None:
 def test_EP_handleOps_through_caller_executes_at_nested_depth() -> None:
     """An inactive guard admits handleOps reached through an ordinary contract CALL."""
     cfg = ws.Config()
-    before = ws.make_world(cfg)
+    before = _anchored(cfg)
     op = ws.user_op(cfg, call_data=ws.exec4337(cfg, calls=((ws.RECIPIENT, 7, b""),)))
     data = ws.handle_ops([op])
     _route(before, data)
@@ -919,7 +924,7 @@ def test_EP_handleOps_through_caller_executes_at_nested_depth() -> None:
 def test_EP_reentrant_handleOps_reverts_before_validation_and_nonce_use() -> None:
     """A nested bundle sees the active guard, while the outer op records its exact revert."""
     cfg = ws.Config()
-    before = ws.make_world(cfg)
+    before = _anchored(cfg)
     # Use a different nonce key so an accidental nested consumption is observable.
     nested_op = ws.user_op(cfg, nonce=1 << 64, call_data=ws.exec4337(cfg, calls=((ws.RECIPIENT, 9, b""),)))
     nested_data = ws.handle_ops([nested_op])
@@ -967,12 +972,12 @@ def test_EP_reentrant_handleOps_reverts_before_validation_and_nonce_use() -> Non
 def test_EP_sequential_handleOps_calls_have_separate_results() -> None:
     """Two completed bundles in one native spend each own their frame and op index zero."""
     cfg = ws.Config()
-    before = ws.make_world(cfg)
+    before = _anchored(cfg)
     # The native spend locks cfg.address. Use an independent, unlocked account
     # for both ops so this test isolates guard reset rather than account LOCK.
     other_cfg = replace(cfg, salt=ws.word(918))
     other = other_cfg.address
-    before.accounts[other] = deepcopy(ws.make_world(other_cfg).accounts[other])
+    before.accounts[other] = deepcopy(_anchored(other_cfg).accounts[other])
     before.accounts[ws.EP].fixture["deposits"][other] = (0, False, 0, 0, 0)
     before.accounts[ws.EP].fixture["nonces"][other] = {0: 0, 1: 0}
     ops = [
@@ -1011,7 +1016,7 @@ def test_EP_sequential_handleOps_calls_have_separate_results() -> None:
 def test_EP_account_LOCK_native_spend_nested_handleOps_AA24(mode: str) -> None:
     """An inactive EntryPoint guard reaches account validation, which rejects the live LOCK."""
     cfg = ws.Config()
-    before = ws.make_world(cfg)
+    before = _anchored(cfg)
     op = ws.user_op(cfg, call_data=ws.exec4337(cfg, calls=((ws.RECIPIENT, 5, b""),)))
     data = ws.handle_ops([op])
     _route(before, data, mode)
@@ -1054,11 +1059,11 @@ def test_EP_account_LOCK_native_spend_nested_handleOps_AA24(mode: str) -> None:
         expected.accounts[ws.ORIGIN] = replace(
             expected.accounts[ws.ORIGIN], nonce=expected.accounts[ws.ORIGIN].nonce + 1
         )
-        expected.accounts[cfg.address].storage[ws.STATE_SLOT] = ws.ANCHORED | 1
+        expected.accounts[cfg.address].storage[ws.STATE_SLOT] = b.anchored_state(cfg, 1)
         assert result.world == expected
         assert [(write.slot, write.value, write.reverted) for write in result.writes] == [
-            (ws.STATE_SLOT, ws.ANCHORED | ws.LOCK | 1, False),
-            (ws.STATE_SLOT, ws.ANCHORED | 1, False),
+            (ws.STATE_SLOT, b.anchored_state(cfg, ws.LOCK | 1), False),
+            (ws.STATE_SLOT, b.anchored_state(cfg, 1), False),
         ]
         assert [(log.address, log.topics, log.data) for log in result.events] == [
             (cfg.address, (ws.spend_digest(cfg.address, 1, 0, ws.DEADLINE, ((ws.CALLER, 0, b"locked"),)),), b""),
@@ -1106,7 +1111,7 @@ def test_EP_senderCreator_short_output_is_model_error() -> None:
 def test_EP_exec4337_batch_native_spend_nested_handleOps_hits_guard_first() -> None:
     """Inside an active bundle the guard rejects before the spend's own LOCK reaches validation."""
     cfg = ws.Config()
-    before = ws.make_world(cfg)
+    before = _anchored(cfg)
     nested_op = ws.user_op(cfg, nonce=1 << 64, call_data=ws.exec4337(cfg, calls=((ws.RECIPIENT, 9, b""),)))
     nested_data = ws.handle_ops([nested_op])
     _route(before, nested_data)
@@ -1124,7 +1129,7 @@ def test_EP_exec4337_batch_native_spend_nested_handleOps_hits_guard_first() -> N
     assert result.frames[nested.frame_index].output == reason
     assert not any(f.input == ws.validate_call(nested_op) for f in result.frames)
     assert [(w.slot, w.value, w.reverted) for w in result.writes] == [
-        (ws.STATE_SLOT, ws.ANCHORED | ws.LOCK | 1, True),
+        (ws.STATE_SLOT, b.anchored_state(cfg, ws.LOCK | 1), True),
     ]
     assert result.world.accounts[ws.EP].fixture["nonces"][cfg.address] == {0: 1, 1: 0}
     assert result.world.accounts[ws.RECIPIENT].balance == before.accounts[ws.RECIPIENT].balance
@@ -1133,7 +1138,7 @@ def test_EP_exec4337_batch_native_spend_nested_handleOps_hits_guard_first() -> N
 def test_EP_reentrant_handleOps_guard_precedes_nonzero_fee_domain_check() -> None:
     """An active guard rejects before inspecting a nested op's unmodelled gas fees."""
     cfg = ws.Config()
-    before = ws.make_world(cfg)
+    before = _anchored(cfg)
     nested_op = ws.user_op(cfg, nonce=1 << 64)
     control = _bundle(before, [nested_op])
     assert control.status == "success"
@@ -1203,7 +1208,7 @@ def test_EP_reentrant_handleOps_guard_precedes_nonzero_fee_domain_check() -> Non
 @pytest.mark.parametrize("count", [0, 1, 2])
 def test_validation_requires_current_selector_and_original_gas_budgets(count: int) -> None:
     cfg = ws.Config()
-    before = ws.make_world(cfg)
+    before = _anchored(cfg)
     data = ws.exec4337(cfg, calls=[(ws.RECIPIENT, 0, b"")] * count)
     signed = ws.user_op(cfg, call_data=data)
 

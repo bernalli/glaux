@@ -197,7 +197,9 @@ def absent(cfg: w.Config) -> Any:
 def test_ENTRY_F24_birth_and_exactly_one_forwarding_call(state: str, has_data: bool, value: int) -> None:
     """Creation and initialization are distinct from the one value-bearing forwarding call."""
     cfg = b.config()
-    before = absent(cfg) if state == "absent" else w.make_world(cfg, anchored=state == "anchored")
+    # An anchored account opens its commitment only with ROTATED and the high bits written by its birth.
+    st = b.anchored_state(cfg) if state == "anchored" else 0
+    before = absent(cfg) if state == "absent" else w.make_world(cfg, state=st, anchored=state == "anchored")
     data = w.spend(cfg) if has_data else b""
     result = w.run(before, b.entry(cfg, data), to=w.ENTRY, value=value)
     assert result.status == "success"
@@ -245,7 +247,7 @@ def test_ENTRY_F22_F23_forwarded_bytes_unchanged(reverts: bool, size: int) -> No
     # Empty calldata is receive, so use an empty native spend for the empty-success case.
     data = b"\x99" if reverts else payload
     if not reverts and not size:
-        before = w.make_world(cfg)
+        before = w.make_world(cfg, state=b.anchored_state(cfg))
         data = w.spend(cfg)
     result = w.run(before, b.entry(cfg, data, include_birth=False), to=w.ENTRY, value=0)
     assert result.returndata == payload
@@ -287,7 +289,7 @@ def test_DECODE_value_reverts_empty(mode: int) -> None:
 def test_DECODE_4c_foreign_call_selector_bad_encoding(selector: bytes) -> None:
     """An otherwise correctly shaped execution body cannot use another selector."""
     cfg = b.config()
-    before = w.make_world(cfg)
+    before = w.make_world(cfg, state=b.anchored_state(cfg))
     op = w.user_op(cfg)
     result = w.run(before, b.decode(1, selector + op["callData"][4:], op["signature"], w.userop_hash(op)))
     w.assert_revert(result, before, "BadEncoding")
@@ -298,7 +300,7 @@ def test_DECODE_4c_foreign_call_selector_bad_encoding(selector: bytes) -> None:
 def test_VALIDATE_T5_birth_suffix_prefund_boundary(anchored: bool, damage: str, funded: bool) -> None:
     """Valid prefix separates initialization failure from anchored prefunding outside the catch."""
     cfg = b.config()
-    before = w.make_world(cfg, anchored=anchored)
+    before = w.make_world(cfg, state=b.anchored_state(cfg) if anchored else 0, anchored=anchored)
     if not funded:
         before.accounts[cfg.address] = replace(before.accounts[cfg.address], balance=0)
     suffix = b.birth(cfg)
@@ -392,6 +394,7 @@ def test_EIP1271_and_EXEC4337_T5_zero_state_closed() -> None:
         (1, "expected-config", "BadConfig"),
         (1, "counter", "BadConfig"),
         (1, "commitment", "BadConfig"),
+        (1, "unrotated", "BadConfig"),
         (1, "auth", "BadAuth"),
         (1, "duplicate", "BadAuth"),
         (2, "call-data", "BadEncoding"),
@@ -399,6 +402,7 @@ def test_EIP1271_and_EXEC4337_T5_zero_state_closed() -> None:
         (2, "zero-time", "Expired"),
         (2, "expired", "Expired"),
         (2, "commitment", "BadConfig"),
+        (2, "unrotated", "BadConfig"),
         (2, "auth", "BadAuth"),
         (2, "duplicate", "BadAuth"),
     ],
@@ -416,7 +420,7 @@ def test_DECODE_4_5_exact_semantic_error_and_no_effects(mode: int, defect: str, 
         valid_until=until,
     )
     calldata = w.exec4337(cfg) if mode == 1 else b""
-    before = w.make_world(cfg)
+    before = w.make_world(cfg, state=b.anchored_state(cfg))
     if defect == "lock":
         before.accounts[cfg.address].storage[w.STATE_SLOT] |= w.LOCK
     elif defect == "short-call":
@@ -429,6 +433,9 @@ def test_DECODE_4_5_exact_semantic_error_and_no_effects(mode: int, defect: str, 
         calldata = w.exec4337(cfg, update_nonce=1)
     elif defect == "commitment":
         before.accounts[cfg.address].storage[w.STATE_SLOT] = b.anchored_state(replace(cfg, salt=s.uint(8)))
+    elif defect == "unrotated":
+        # The high bits still match and the account is the CREATE2 address: without ROTATED nothing opens.
+        before.accounts[cfg.address].storage[w.STATE_SLOT] &= ~w.ROTATED
     elif defect == "auth":
         signature = signature[:-64] + bytes(64)
     elif defect == "call-data":
@@ -460,7 +467,7 @@ def test_DECODE_positive_static_result_and_timestamp_separation(mode: int, times
     message = s.uint(42)
     d = w.userop_digest(cfg.address, message) if mode == 1 else w.message_digest(cfg.address, 1, message)
     sig = w.wrapper(cfg, d)
-    before = w.make_world(cfg, state=w.ANCHORED | (w.LOCK if mode == 2 else 0))
+    before = w.make_world(cfg, state=b.anchored_state(cfg, w.LOCK if mode == 2 else 0))
     result = w.run(
         before, b.decode(mode, w.exec4337(cfg) if mode == 1 else b"", sig, message), ctx=w.context(timestamp=timestamp)
     )

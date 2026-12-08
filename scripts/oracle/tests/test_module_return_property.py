@@ -70,8 +70,9 @@ def test_dispatch_gate_all_flag_bytes() -> None:
         storage = pre.accounts[address].storage
         storage[w.MODULE_SLOT] = int.from_bytes(w.MODULE, "big") | (7 << 160)
         storage[w.MODULE_HASH_SLOT] = int.from_bytes(pre.accounts[w.MODULE].code_hash, "big")
-        # Bit 60 set, bit 57 clear and bit 56 or 59 set; bits 58 and 61-63 never decide.
-        admitted = bool(flags & 0x10) and not flags & 0x02 and bool(flags & 0x09)
+        # Bits 60 (ANCHORED) and 56 (MODE_PQ) set, bits 57 (LOCK) and 59 (UPGRADED) clear: UPGRADED selects no
+        # module. Bits 58 (ROTATED) and 61-63 never decide.
+        admitted = flags & 0x1B == 0x11
         if admitted:
             result = w.run(pre, b"unknown")
             assert (result.status, result.returndata) == ("success", b"unknown"), hex(flags)
@@ -82,4 +83,4 @@ def test_dispatch_gate_all_flag_bytes() -> None:
         result = w.run(pre, b"unknown")
         w.assert_revert(result, pre, "NoModule")
         assert len(result.frames) == 1, hex(flags)
-    assert forwarded == 48
+    assert forwarded == 16

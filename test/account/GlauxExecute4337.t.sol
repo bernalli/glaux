@@ -79,7 +79,7 @@ contract GlauxExecute4337Test is GlauxTestBase {
         for (uint256 i = 0; i < flags.length; i++) {
             (address acct, bytes32 c, uint16 un) = _anchored();
             orState(acct, flags[i]);
-            bytes memory expected = flags[i] == LOCK ? errBadState() : errNoModule();
+            bytes memory expected = flags[i] == MODE_PQ ? errNoModule() : errBadState();
             _rejected(ENTRYPOINT, acct, 0, GlauxEncoder.opExec4337(c, un, _pay()), expected);
             _rejected(ENTRYPOINT, acct, 1 wei, GlauxEncoder.opExec4337(c, un, _pay()), expected);
         }

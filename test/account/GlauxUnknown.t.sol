@@ -218,7 +218,7 @@ contract GlauxUnknownTest is GlauxTestBase {
             [SEL_SPEND, SEL_UPDATE_SPEND, SEL_CONFIG, SEL_PQ_CERT, SEL_MIGRA, SEL_PQ_SPEND, SEL_PQ_MODULE];
         uint256[3] memory values = [uint256(0), 1, 1 ether];
         uint256[4] memory slots = snapshotSlots(acct);
-        bytes memory stateError = (slots[0] & UPGRADED) != 0 ? errNoModule() : errBadState();
+        bytes memory stateError = errBadState();
         for (uint256 i = 0; i < sels.length; i++) {
             bool curveGuarded = sels[i] == SEL_SPEND || sels[i] == SEL_UPDATE_SPEND || sels[i] == SEL_CONFIG;
             // The state guard of MIGRA is the one of the curve operations (spec §7.8, line 3116).

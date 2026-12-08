@@ -1489,7 +1489,7 @@ def _forward(data: bytes, value: int, before: Doc, wd: Doc) -> tuple[str, bytes]
         return "success", b""
     st = int(before["state"], 16)
     refused = "NoModule", ErrorCode.NO_MODULE.selector
-    if not st & consts.ANCHORED or st & consts.LOCK or not st & (consts.MODE_PQ | consts.UPGRADED):
+    if st & (consts.ANCHORED | consts.MODE_PQ | consts.LOCK | consts.UPGRADED) != (consts.ANCHORED | consts.MODE_PQ):
         return refused
     module, _ = state.unpack_module(int(before["module"], 16))
     if module == EMPTY:
@@ -1669,7 +1669,9 @@ def _history_wires(v: Doc) -> list[bytes]:
         st = int(pre["slots"]["state"], 16)
         if st & (consts.LOCK | consts.UPGRADED) or not st & consts.ANCHORED:
             raise ValueError("unsupported synthetic state")
-        if st >> 64 != int.from_bytes(opening.c, "big") >> 64 or _bytes(pre["slots"]["pqRoot"]) != opening.pq_root:
+        # Synthetic pre pins high-192 commitment bits and pqRoot (matching PqbKit._pre);
+        # _curve checks ROTATED via check_commitment.
+        if (int.from_bytes(opening.c, "big") ^ st) >> 64 != 0 or _bytes(pre["slots"]["pqRoot"]) != opening.pq_root:
             raise ValueError("synthetic commitment mismatch")
     _uint(v["chainId"])
     if v["components"] != {k: hx(a) for k, a in COMPONENTS.items()}:

@@ -850,7 +850,7 @@ contract GlauxPublishVectorsTest is TrailKit {
         if (!well) return (errBadEncoding(), false);
 
         bytes32 c = commitmentOf(h);
-        bool matches = (st & ROTATED) != 0 ? (uint256(c) >> 64) == (st >> 64) : cloneAddress(c) == x.acct;
+        bool matches = (st & ROTATED) != 0 && (uint256(c) >> 64) == (st >> 64);
         if (!matches) return (errBadConfig(), false);
         if (rootOf(h) != bytes32(x.pre4[1])) return (errBadConfig(), true);
         if (x.prePublished == key) return (errDuplicate(), true);

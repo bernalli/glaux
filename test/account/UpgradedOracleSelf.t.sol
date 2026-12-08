@@ -477,6 +477,11 @@ contract UpgradedOracleSelfTest is GlauxTestBase {
     }
 
     function transportMisses(UpgradedOracle o) external pure returns (uint256 mask) {
+        mask = _transportPayloadMisses(o);
+        mask |= _transportStateMisses(o);
+    }
+
+    function _transportPayloadMisses(UpgradedOracle o) private pure returns (uint256 mask) {
         uint256 ready = ANCHORED | MODE_PQ | UPGRADED | ROTATED;
         uint256 scheme = uint256(uint160(SCHEME_B)) | (uint256(3) << 160);
         bytes32 schemeHash = keccak256(SCHEME_CODE);
@@ -507,19 +512,29 @@ contract UpgradedOracleSelfTest is GlauxTestBase {
             // A positive value is credited before the state: also on a clone with state zero and no scheme.
             if (o.transportOutcome(0, 1, admitted[i], 0, 0, "") != ChannelOutcome.Credited) mask |= 256 << i;
         }
+    }
+
+    function _transportStateMisses(UpgradedOracle o) private pure returns (uint256 mask) {
+        uint256 ready = ANCHORED | MODE_PQ | UPGRADED | ROTATED;
+        uint256 scheme = uint256(uint160(SCHEME_B)) | (uint256(3) << 160);
+        bytes32 schemeHash = keccak256(SCHEME_CODE);
+        bytes memory unknown = _transport(abi.encodePacked(bytes4(0x7a3c91e5), FOURS));
         // The state, at value zero: each of the four conditions alone closes the transport.
         uint256[4] memory closed = [ready & ~ANCHORED, ready & ~MODE_PQ, ready & ~UPGRADED, ready | LOCK];
         for (uint256 i = 0; i < 4; i++) {
-            got = o.transportOutcome(closed[i], 0, unknown, scheme, schemeHash, SCHEME_CODE);
-            if (got != ChannelOutcome.NoModule) mask |= 4096 << i;
+            if (o.transportOutcome(closed[i], 0, unknown, scheme, schemeHash, SCHEME_CODE) != ChannelOutcome.NoModule) {
+                mask |= 4096 << i;
+            }
         }
         // The PQ scheme pair.
         if (o.transportOutcome(ready, 0, unknown, 3 << 160, 0, "") != ChannelOutcome.NoModule) mask |= 1 << 16;
         if (o.transportOutcome(ready, 0, unknown, scheme, schemeHash, "") != ChannelOutcome.NoModule) mask |= 1 << 17;
-        got = o.transportOutcome(ready, 0, unknown, scheme, FOURS, SCHEME_CODE);
-        if (got != ChannelOutcome.NoModule) mask |= 1 << 18;
-        got = o.transportOutcome(ready, 0, unknown, scheme, schemeHash, hex"00");
-        if (got != ChannelOutcome.NoModule) mask |= 1 << 19;
+        if (o.transportOutcome(ready, 0, unknown, scheme, FOURS, SCHEME_CODE) != ChannelOutcome.NoModule) {
+            mask |= 1 << 18;
+        }
+        if (o.transportOutcome(ready, 0, unknown, scheme, schemeHash, hex"00") != ChannelOutcome.NoModule) {
+            mask |= 1 << 19;
+        }
     }
 
     /// @notice Each of the 23 known selectors at the head of the payload is BadEncoding(), alone and followed by a

@@ -4,7 +4,7 @@
   "seed": "0xfa37f80e8bd7f71c",
   "vectors": [
     {
-      "id": "commit-checkcommitment/unrotated/match-0",
+      "id": "commit-checkcommitment/unrotated/create2-account-0",
       "op": "commit.checkCommitment",
       "calldata": "0x",
       "pre": {
@@ -15,11 +15,11 @@
       },
       "ctx": {},
       "expected": {
-        "value": true
+        "value": false
       }
     },
     {
-      "id": "commit-checkcommitment/unrotated/match-0/mut/pre/st",
+      "id": "commit-checkcommitment/unrotated/create2-account-0/mut/pre/st",
       "op": "commit.checkCommitment",
       "calldata": "0x",
       "pre": {
@@ -30,11 +30,11 @@
       },
       "ctx": {},
       "expected": {
-        "value": true
+        "value": false
       }
     },
     {
-      "id": "commit-checkcommitment/unrotated/match-0/mut/pre/c",
+      "id": "commit-checkcommitment/unrotated/create2-account-0/mut/pre/c",
       "op": "commit.checkCommitment",
       "calldata": "0x",
       "pre": {
@@ -49,7 +49,7 @@
       }
     },
     {
-      "id": "commit-checkcommitment/unrotated/match-0/mut/pre/account",
+      "id": "commit-checkcommitment/unrotated/create2-account-0/mut/pre/account",
       "op": "commit.checkCommitment",
       "calldata": "0x",
       "pre": {
@@ -64,7 +64,7 @@
       }
     },
     {
-      "id": "commit-checkcommitment/unrotated/match-0/mut/pre/init_hash",
+      "id": "commit-checkcommitment/unrotated/create2-account-0/mut/pre/init_hash",
       "op": "commit.checkCommitment",
       "calldata": "0x",
       "pre": {
@@ -105,7 +105,22 @@
       },
       "ctx": {},
       "expected": {
-        "value": true
+        "value": false
+      }
+    },
+    {
+      "id": "commit-checkcommitment/unrotated/commitment-high-bits-0",
+      "op": "commit.checkCommitment",
+      "calldata": "0x",
+      "pre": {
+        "st": "0xd8ab4f3d851b1456011434e21e146fd8348ab518a7513f00b4bc2216990721",
+        "c": "0x00d8ab4f3d851b1456011434e21e146fd8348ab518a7513f1ed4434ce6b9734b",
+        "account": "0x6536f2179928f4631d0fd2dda958915b8f5a6d56",
+        "initHash": "0x21475837328608ced21b3e01fe4ddc4fb7767009e3ed5659e3902a8d5a5f79f1"
+      },
+      "ctx": {},
+      "expected": {
+        "value": false
       }
     },
     {
@@ -229,7 +244,7 @@
       }
     },
     {
-      "id": "commit-checkcommitment/unrotated/match-1",
+      "id": "commit-checkcommitment/unrotated/create2-account-1",
       "op": "commit.checkCommitment",
       "calldata": "0x",
       "pre": {
@@ -240,11 +255,11 @@
       },
       "ctx": {},
       "expected": {
-        "value": true
+        "value": false
       }
     },
     {
-      "id": "commit-checkcommitment/unrotated/match-1/mut/pre/st",
+      "id": "commit-checkcommitment/unrotated/create2-account-1/mut/pre/st",
       "op": "commit.checkCommitment",
       "calldata": "0x",
       "pre": {
@@ -255,11 +270,11 @@
       },
       "ctx": {},
       "expected": {
-        "value": true
+        "value": false
       }
     },
     {
-      "id": "commit-checkcommitment/unrotated/match-1/mut/pre/c",
+      "id": "commit-checkcommitment/unrotated/create2-account-1/mut/pre/c",
       "op": "commit.checkCommitment",
       "calldata": "0x",
       "pre": {
@@ -274,7 +289,7 @@
       }
     },
     {
-      "id": "commit-checkcommitment/unrotated/match-1/mut/pre/account",
+      "id": "commit-checkcommitment/unrotated/create2-account-1/mut/pre/account",
       "op": "commit.checkCommitment",
       "calldata": "0x",
       "pre": {
@@ -289,7 +304,7 @@
       }
     },
     {
-      "id": "commit-checkcommitment/unrotated/match-1/mut/pre/init_hash",
+      "id": "commit-checkcommitment/unrotated/create2-account-1/mut/pre/init_hash",
       "op": "commit.checkCommitment",
       "calldata": "0x",
       "pre": {
@@ -330,7 +345,22 @@
       },
       "ctx": {},
       "expected": {
-        "value": true
+        "value": false
+      }
+    },
+    {
+      "id": "commit-checkcommitment/unrotated/commitment-high-bits-1",
+      "op": "commit.checkCommitment",
+      "calldata": "0x",
+      "pre": {
+        "st": "0x7ff37065570434b981b3f79a6ab16cef587b87dee9ead68200d3b8de8e890440",
+        "c": "0x7ff37065570434b981b3f79a6ab16cef587b87dee9ead682ff463f7cfe7f3d30",
+        "account": "0x8f322d59764d74f997e4df9581e3f9505399ccce",
+        "initHash": "0x53fb11e8d55f9a22cc7b432f72f7ecec7e512f8352d613334b5ae21afcfda74e"
+      },
+      "ctx": {},
+      "expected": {
+        "value": false
       }
     },
     {
@@ -454,7 +484,7 @@
       }
     },
     {
-      "id": "commit-checkcommitment/unrotated/match-2",
+      "id": "commit-checkcommitment/unrotated/create2-account-2",
       "op": "commit.checkCommitment",
       "calldata": "0x",
       "pre": {
@@ -465,11 +495,11 @@
       },
       "ctx": {},
       "expected": {
-        "value": true
+        "value": false
       }
     },
     {
-      "id": "commit-checkcommitment/unrotated/match-2/mut/pre/st",
+      "id": "commit-checkcommitment/unrotated/create2-account-2/mut/pre/st",
       "op": "commit.checkCommitment",
       "calldata": "0x",
       "pre": {
@@ -480,11 +510,11 @@
       },
       "ctx": {},
       "expected": {
-        "value": true
+        "value": false
       }
     },
     {
-      "id": "commit-checkcommitment/unrotated/match-2/mut/pre/c",
+      "id": "commit-checkcommitment/unrotated/create2-account-2/mut/pre/c",
       "op": "commit.checkCommitment",
       "calldata": "0x",
       "pre": {
@@ -499,7 +529,7 @@
       }
     },
     {
-      "id": "commit-checkcommitment/unrotated/match-2/mut/pre/account",
+      "id": "commit-checkcommitment/unrotated/create2-account-2/mut/pre/account",
       "op": "commit.checkCommitment",
       "calldata": "0x",
       "pre": {
@@ -514,7 +544,7 @@
       }
     },
     {
-      "id": "commit-checkcommitment/unrotated/match-2/mut/pre/init_hash",
+      "id": "commit-checkcommitment/unrotated/create2-account-2/mut/pre/init_hash",
       "op": "commit.checkCommitment",
       "calldata": "0x",
       "pre": {
@@ -555,7 +585,22 @@
       },
       "ctx": {},
       "expected": {
-        "value": true
+        "value": false
+      }
+    },
+    {
+      "id": "commit-checkcommitment/unrotated/commitment-high-bits-2",
+      "op": "commit.checkCommitment",
+      "calldata": "0x",
+      "pre": {
+        "st": "0xfeef87e267202ca39d7de5af2d0dad03ab1e8ebcb820d8c1000aecdfb5c7edd0",
+        "c": "0xfeef87e267202ca39d7de5af2d0dad03ab1e8ebcb820d8c15a8d91a0b3fa788f",
+        "account": "0x7a9ab87ed606f3a3e6227681acc4ab7721a5c133",
+        "initHash": "0x1688a8996a06b677842a9efca4c7e6cdeff940f4bbabc9562b94ddc292a9384b"
+      },
+      "ctx": {},
+      "expected": {
+        "value": false
       }
     },
     {

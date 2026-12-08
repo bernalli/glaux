@@ -1761,9 +1761,8 @@ abstract contract PqbReader is GlauxTestBase {
         _req(current == held, "curve.transport: does not match the state before the step");
     }
 
-    function _holds(uint256 st, bytes32 c, address account) private pure returns (bool) {
-        if (st & ROTATED != 0) return (uint256(c) ^ st) >> 64 == 0;
-        return cloneAddress(c) == account;
+    function _holds(uint256 st, bytes32 c, address) private pure returns (bool) {
+        return (st & ROTATED) != 0 && (uint256(c) ^ st) >> 64 == 0;
     }
 
     function _revealed(Recipe memory r) private pure returns (bytes memory out) {

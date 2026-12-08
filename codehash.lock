@@ -3,16 +3,16 @@
   "contracts": [
     {
       "name": "GlauxAccount",
-      "runtime_keccak": "0xc682402b190f866427510e719aec327e4d1e46d0b4a2ab29dd09ddcc6f1c92d2",
-      "initcode_keccak": "0xdf021c60786db80d2976ea194b06539ca0af19c3d768e112218e80dad8e5c4cb",
+      "runtime_keccak": "0x984f54194b5937aba1e96197f2374d5deb0bd9b024f2c0cddb124054063c10f5",
+      "initcode_keccak": "0x94eb1f6144d403fccfc49a34cb7955087cd85061daf310d18b0576099b19c0ed",
       "solc": "0.8.28+commit.7893614a",
       "via_ir": false,
       "canonical": false
     },
     {
       "name": "GlauxChecks",
-      "runtime_keccak": "0xc815d4bcd278fe5233ef803b17835030d8ed071f17d59c5d729f207e694cfb34",
-      "initcode_keccak": "0x920b845cf1e5acdf1076bb8a563d5a3f9582be8d4a091a3e612ba96dfcc0f1c3",
+      "runtime_keccak": "0x1dbc0c600d8f7491b795689543b779895ad972d22f69f1d13d3fa4d565916986",
+      "initcode_keccak": "0x79ae4bf77d9f3cd7b69d2912d149b6e85b9e35eef88eef67b62161514079b345",
       "solc": "0.8.28+commit.7893614a",
       "via_ir": false,
       "canonical": false
@@ -27,8 +27,8 @@
     },
     {
       "name": "GlauxCold",
-      "runtime_keccak": "0x8e2b4c78d0b137f028c25a7b57c382d4965a362b597bf611c2fd2ff604b89049",
-      "initcode_keccak": "0xd6d121dc1c941a53064a8a087c382286706bc312ce30e34bb3f099c722cd7cc6",
+      "runtime_keccak": "0x46eddac8cf18953bb1ecd23650b3cc53c2f287275fa5f6d16550ef71c008f967",
+      "initcode_keccak": "0x8776631bcacf4f6d18e5625ef7510dabc462f0683dab621f994afa57a9888caf",
       "solc": "0.8.28+commit.7893614a",
       "via_ir": false,
       "canonical": false

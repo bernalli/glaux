@@ -47,7 +47,7 @@ def test_CONFIG_IR1_T03_T04_all_conservative_additions(old: int, new: int) -> No
 def test_CONFIG_8d_8f_IR1_T06_noop_or_quorum_reserve_bad_config(old: int, new: int) -> None:
     """Neither an unchanged reserve nor any update at quorum has a curve-authorized exception."""
     cfg = b.config(pattern=old)
-    before = w.make_world(cfg)
+    before = w.make_world(cfg, state=b.anchored_state(cfg))
     block, _ = b.reserve_update(cfg, b.ids(new))
     w.assert_revert(w.run(before, w.sel("config") + block), before, "BadConfig")
 
@@ -69,7 +69,7 @@ def test_CONFIG_8d_8f_IR1_T05_identity_preservation(mutation: str) -> None:
         new = (cfg.key_ids[0], b.ids(15)[1], b.ids(15)[1], s.ZERO)
     else:
         cfg = replace(cfg, key_ids=(cfg.key_ids[0], cfg.key_ids[0], s.ZERO, s.ZERO))
-    before = w.make_world(cfg)
+    before = w.make_world(cfg, state=b.anchored_state(cfg))
     block, _ = b.reserve_update(cfg, new)
     w.assert_revert(w.run(before, w.sel("config") + block), before, "BadConfig")
 
@@ -118,7 +118,7 @@ def test_CONFIG_12b_IR1_T08_proof_transcript_binding(field: str) -> None:
     cfg = b.config()
     changed = {field: w.RECIPIENT if field == "account" else 3 if field == "index" else s.uint(987)}
     block, _ = b.reserve_update(cfg, b.ids(3), proof_changes=changed)
-    before = w.make_world(cfg)
+    before = w.make_world(cfg, state=b.anchored_state(cfg))
     w.assert_revert(w.run(before, w.sel("config") + block), before, "BadAuth")
 
 
@@ -140,7 +140,7 @@ def test_CONFIG_10b_IR1_T08_proof_grammar_before_curve_auth(defect: str) -> None
         block = block[:start] + b"\xff" + block[start + 1 :]
         at = len(cfg.curve_opening())
         block = block[:at] + bytes(64) + block[at + 64 :]
-    before = w.make_world(cfg)
+    before = w.make_world(cfg, state=b.anchored_state(cfg))
     w.assert_revert(w.run(before, w.sel("config") + block), before, "BadEncoding")
 
 
@@ -154,7 +154,7 @@ def test_CONFIG_11_IR1_T07_two_current_distinct_curve_signatures(which: int) -> 
     if which < 2:
         at = len(cfg.curve_opening()) + which * 64
         block = block[:at] + bytes(64) + block[at + 64 :]
-    before = w.make_world(cfg)
+    before = w.make_world(cfg, state=b.anchored_state(cfg))
     w.assert_revert(w.run(before, w.sel("config") + block), before, "BadAuth")
 
 
@@ -187,7 +187,7 @@ def test_UPDSPEND_IR1_T11_staged_root_and_total_rollback(case: str, code: str | 
     spend = w.spend(final, account=cfg.address, calls=((w.REVERTER, 0, b""),) if case == "call" else ())
     if case == "spend-auth":
         spend = spend[:-65] + bytes(64) + spend[-1:]
-    before = w.make_world(cfg)
+    before = w.make_world(cfg, state=b.anchored_state(cfg))
     result = w.run(before, w.update_spend(blocks, spend))
     if code == "fixture":
         assert result.status == "revert" and result.returndata == b"fixture revert"
@@ -211,7 +211,7 @@ def test_UPDSPEND_IR1_T11_staged_root_and_total_rollback(case: str, code: str | 
 def test_IR1_T02_replace_then_single_reserve_remains_curve_spendable() -> None:
     """A curve replacement can precede a zero-to-one adoption without creating PQ authority."""
     cfg = b.config()
-    before = w.make_world(cfg)
+    before = w.make_world(cfg, state=b.anchored_state(cfg))
     replacement, middle = w.update(cfg)
     result = w.run(before, w.sel("config") + replacement)
     assert result.status == "success"
@@ -235,7 +235,7 @@ def test_IR1_T12_identical_adoption_bytes_replay_across_two_chains() -> None:
     second, final = b.reserve_update(middle, b.ids(15), account=cfg.address, update_nonce=2)
     states = []
     for chain in (1, 8453):
-        current = w.make_world(cfg)
+        current = w.make_world(cfg, state=b.anchored_state(cfg))
         for block in (first, second):
             result = w.run(current, w.sel("config") + block, to=cfg.address, ctx=w.context(chain_id=chain))
             assert result.status == "success"
@@ -252,7 +252,7 @@ def test_IR1_T14_direct_and_staged_same_vector_different_roots() -> None:
     first, middle = b.reserve_update(cfg, b.ids(1))
     second, staged_cfg = b.reserve_update(middle, b.ids(3), account=cfg.address, update_nonce=2)
     assert direct_cfg.key_ids == staged_cfg.key_ids and direct_cfg.pq_root != staged_cfg.pq_root
-    before = w.make_world(cfg)
+    before = w.make_world(cfg, state=b.anchored_state(cfg))
     one = w.run(before, w.sel("config") + direct)
     two = w.run(before, w.sel("config") + first)
     assert one.status == two.status == "success"
@@ -269,7 +269,7 @@ def signer() -> w.PqSigner:
     return w.PqSigner()
 
 
-@pytest.mark.parametrize("mode,pattern", product(("curve", "pq", "migra"), range(16)))
+@pytest.mark.parametrize("mode,pattern", list(product(("curve", "pq", "migra"), range(16))))
 def test_PQCERT_3g_T3_all_new_position_subsets(mode: str, pattern: int, signer: w.PqSigner) -> None:
     """Every new position needs a proof, while preserved or moved values need none."""
     cfg = w.pq_config(signer)
@@ -284,7 +284,7 @@ def test_PQCERT_3g_T3_all_new_position_subsets(mode: str, pattern: int, signer: 
             b.CERTKEY, account, ["bytes32", "bytes32", "uint8", "bytes32"], [cfg.pq_root, following.pq_root, i, new[i]]
         )
         block += b.proof(i, signer.public(4 + i), dk)
-    before = w.make_world(cfg, state=w.pq_state(cfg, mode_pq=mode == "pq"))
+    before = w.make_world(cfg, state=w.pq_state(cfg, mode_pq=mode == "pq", rotated=True))
     if mode == "migra":
         # Migration itself uses the two retained old keys only when available;
         # build the final real pair explicitly for the actual final positions.
@@ -335,7 +335,7 @@ def test_PQCERT_MIGRA_3g_T10_bad_proofs_preserve_root(mode: str, defect: str, co
         block = block[:start] + block[start + b.PROOF_LEN :] + block[start : start + b.PROOF_LEN]
     elif defect == "index":
         block = block[:start] + b"\x03" + block[start + 1 :]
-    before = w.make_world(cfg, state=w.pq_state(cfg, mode_pq=mode == "pq"))
+    before = w.make_world(cfg, state=w.pq_state(cfg, mode_pq=mode == "pq", rotated=True))
     if mode == "migra":
         if defect == "missing":
             # Truncate the operation itself, so no migration tail can be consumed
@@ -358,7 +358,7 @@ def test_IR1_T10_prequorum_authority_cannot_migrate_or_certify(count: int, signe
     """Even genuine signatures cannot supply two registered distinct PQ positions before quorum."""
     ids = (signer.key_ids[0], s.ZERO, s.ZERO, s.ZERO) if count else (s.ZERO,) * 4
     cfg = w.Config(key_ids=ids, pq_epoch=count)
-    before = w.make_world(cfg)
+    before = w.make_world(cfg, state=b.anchored_state(cfg))
     pair = signer.pair(
         w.digest(
             w.PQ_CERT_TYPE,
@@ -382,7 +382,7 @@ def test_IR1_T15_certificate_return_to_old_vector_changes_epoch(signer: w.PqSign
     new = (cfg.key_ids[1], cfg.key_ids[0], cfg.key_ids[2], cfg.key_ids[3])
     first, middle = b.certificate(cfg, new, signer)
     second, final = b.certificate(middle, cfg.key_ids, signer, account=cfg.address)
-    before = w.make_world(cfg)
+    before = w.make_world(cfg, state=b.anchored_state(cfg))
     result = w.run(before, w.pq_certs((first, second)))
     assert result.status == "success"
     assert final.pq_epoch == cfg.pq_epoch + 2 and final.pq_root != cfg.pq_root
@@ -417,7 +417,7 @@ def test_IR1_T13_certificate_transport_rebuilt_after_curve_update(
     new_ids = (keccak(signer.public(4)), keccak(signer.public(5)), cfg.key_ids[2], cfg.key_ids[3])
     saved, _ = b.certificate(cfg, new_ids, signer)
     block, changed = w.update(cfg, operation, index, new_key=w.Key(3, 9))
-    before = w.make_world(cfg)
+    before = w.make_world(cfg, state=b.anchored_state(cfg))
     rotated = w.run(before, w.sel("config") + block)
     assert rotated.status == "success"
     rebuilt = changed.hash_opening() + saved[len(cfg.hash_opening()) :]
@@ -436,7 +436,7 @@ def test_IR1_T16_single_key_replacement_routes(scenario: str, signer: w.PqSigner
     cfg = replace(b.config(), key_ids=(ids[0], s.ZERO, s.ZERO, s.ZERO), pq_epoch=1)
     new = (ids[0], ids[1], ids[2] if scenario == "lost-before-quorum" else s.ZERO, s.ZERO)
     block, adopted = b.reserve_update(cfg, new)
-    before = w.make_world(cfg)
+    before = w.make_world(cfg, state=b.anchored_state(cfg))
     result = w.run(before, w.sel("config") + block)
     assert result.status == "success"
     if scenario == "lost-after-quorum":

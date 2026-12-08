@@ -53,18 +53,28 @@ def test_commitment_create2_known_answer(deployer: bytes) -> None:
 
 
 def test_commitment_unrotated_create2_all_one_bit_mutations_bad_config() -> None:
-    """Before rotation, all commitment/account/init-hash bits participate."""
+    """Without ROTATED no opening holds, not even at the CREATE2 address or under matching high bits."""
     c, init_hash = keccak(b"configuration"), keccak(b"init")
     account = keccak(b"\xff" + NICK + c + init_hash)[12:]
     st = (1 << 60) | 123 | (42 << 40)
-    assert commitment.check_commitment(st, c, account, init_hash) is True
-    commitment.require_commitment(st, c, account, init_hash)
+    high = (int.from_bytes(c) >> 64) << 64
+    for unrotated in (st, st | high):
+        assert commitment.check_commitment(unrotated, c, account, init_hash) is False
+        assert_reject(
+            lambda unrotated=unrotated: commitment.require_commitment(unrotated, c, account, init_hash),
+            ErrorCode.BAD_CONFIG,
+        )
     for field, original in enumerate((c, account, init_hash)):
         for bit in range(len(original) * 8):
             args = [c, account, init_hash]
             args[field] = flip(original, bit // 8, bit % 8)
             assert commitment.check_commitment(st, *args) is False
             assert_reject(lambda args=args: commitment.require_commitment(st, *args), ErrorCode.BAD_CONFIG)
+    anchored = commitment.with_commitment(st, c)
+    assert anchored == st | high | (1 << 58)
+    assert commitment.check_commitment(anchored, c, account, init_hash) is True
+    commitment.require_commitment(anchored, c, account, init_hash)
+    assert commitment.check_commitment(anchored & ~(1 << 58), c, account, init_hash) is False
 
 
 def test_commitment_rotated_high192_all_one_bit_mutations_bad_config() -> None:

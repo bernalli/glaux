@@ -221,25 +221,24 @@ contract GlauxInitializeTest is BirthKit {
         BBirth memory b = makeBirth(3, [uint8(4), 3, 3, 0], 0x1005);
         _clone(b);
         vm.store(b.acct, bytes32(STATE_SLOT), bytes32(UPGRADED));
-        _expectInitRevert(b.acct, initCalldata(b.segment), errNoModule());
+        _expectInitRevert(b.acct, initCalldata(b.segment), errBadState());
     }
 
-    /// @notice A born account with UPGRADED and no module gives NoModule at both call values (spec §8.1).
+    /// @notice A born account with UPGRADED fails closed with BadState at both call values.
     function test_INIT_1_bornWithUpgraded_badState() public {
         BBirth memory b = makeBirth(3, [uint8(3), 4, 4, 0], 0x1006);
         _bornOk(b, 0);
         orState(b.acct, UPGRADED);
-        _expectInitRevert(b.acct, initCalldata(b.segment), errNoModule());
+        _expectInitRevert(b.acct, initCalldata(b.segment), errBadState());
     }
 
-    /// @notice A valid segment for the clone's own commitment gives BadState for a nonzero base state
-    /// (spec §5.8) or NoModule when UPGRADED is set and no module is installed (spec §8.1).
+    /// @notice A valid segment for the clone's own commitment gives BadState for any nonzero state (spec §5.8).
     function testFuzz_INIT_1_anyNonZeroState_badState(uint256 seed, uint256 st) public {
         st = st == 0 ? 1 : st;
         BBirth memory b = makeBirth(3, [uint8(3), 3, 4, 0], seed);
         _clone(b);
         vm.store(b.acct, bytes32(STATE_SLOT), bytes32(st));
-        _expectInitRevert(b.acct, initCalldata(b.segment), (st & UPGRADED) != 0 ? errNoModule() : errBadState());
+        _expectInitRevert(b.acct, initCalldata(b.segment), errBadState());
     }
 
     // ====================================================================================== step 2: BadEncoding

@@ -885,7 +885,7 @@ abstract contract UpdateSpendBase is InitReserveFixture {
         for (uint256 mode = 0; mode < 5; mode++) {
             uint256 id = vm.snapshotState();
             _applyGuard(acct, mode);
-            bytes memory expected = (_state(acct) & UPGRADED) != 0 ? errNoModule() : errBadState();
+            bytes memory expected = errBadState();
             for (uint256 i = 0; i < datas.length; i++) {
                 _rejectsTraced(at, datas[i], expected, step);
             }
@@ -1228,14 +1228,7 @@ abstract contract UpdateSpendBase is InitReserveFixture {
     /// observed targets are logged first.
     function _assertTrace(VmSafe.AccountAccess[] memory d, address acct, Expect memory e, bool rejected) internal {
         // The plumbing the projection leaves out: one jump, closed call lists of R and C (spec §5.1).
-        if (rejected && (_state(acct) & UPGRADED) != 0) {
-            for (uint256 j = 0; j < d.length; j++) {
-                assertTrue(d[j].account != CoreFrames.COLD, "upgraded update-spend reached cold");
-                assertTrue(d[j].account != CoreFrames.CHECKS, "upgraded update-spend reached checks");
-            }
-        } else {
-            CoreFrames.checkOperation(d, acct);
-        }
+        CoreFrames.checkOperation(d, acct);
         (VCall[] memory obs, uint256 others) = _observed(d, acct, rejected);
         (uint8 code, uint256 i) = _traceVerdict(obs, others, e);
         if (code != T_MATCH) {

@@ -526,9 +526,10 @@ contract GlauxPqTest is HarnessTest {
         bytes32 c = keccak256("commitment");
         address at = GlauxRef.create2(NICK_ADDR, c, initHash);
         deployCodeTo("LibHarness.sol:LibHarness", at);
-        uint256 st = ANCHORED_BIT | (uint256(keccak256("high")) << 64); // ROTATED and MODE_PQ off
-        ILibHarness(at).checkCommitment(st, c, initHash);
+        // Without ROTATED, checkCommitment fails closed with BadConfig even at the CREATE2 address.
+        uint256 st = ANCHORED_BIT | (uint256(c) & ~LOW_64); // ROTATED and MODE_PQ off
         assertEq(ILibHarness(at).create2Address(c, initHash), at);
+        Expect.expectRevertExact(at, 0, abi.encodeCall(ILibHarness.checkCommitment, (st, c, initHash)), errBadConfig());
         Expect.expectRevertExact(
             at, 0, abi.encodeCall(ILibHarness.checkCommitment, (st, bytes32(uint256(c) ^ 1), initHash)), errBadConfig()
         );

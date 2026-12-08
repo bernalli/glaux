@@ -2,8 +2,9 @@
 pragma solidity =0.8.28;
 
 import {Vm} from "forge-std/Vm.sol";
+import {IGlauxAccount} from "../base/IGlauxAccount.sol";
 import {StateWordPlan} from "../base/fixtures/StateWordModule.sol";
-import {UpgradedKit, PortCall, Photo} from "./UpgradedKit.sol";
+import {UpgradedKit, UpgradedStaticRelay, PortCall, Photo} from "./UpgradedKit.sol";
 
 /// @notice LOCK at the return from a delegation on an updated account (spec §5.10, §7.2, §7.3, §7.10, §8.1 point 4):
 /// a LOCK equal to the one at entry (0 to 0, 1 to 1) is propagated; a different one (0 to 1, 1 to 0) is BadState()
@@ -182,60 +183,111 @@ contract UpgradedLockReturnTest is UpgradedKit {
 
     // ================================================================================================== runners
 
-    function _account(bool modePq, bool lockAtEntry, StateWordPlan memory p)
-        private
-        returns (address acct, address module)
-    {
-        acct = upgradedAccount(modePq);
+    function _assertUpgradedBlocked(bool modePq) private {
+        address acct = upgradedAccount(modePq);
+        address module = deployModule(conformantPlan(OUT));
+        installModule(acct, module, 2);
+        for (uint8 port = 0; port < PORT_COUNT; port++) {
+            Photo memory before = photo(acct);
+            startDiff();
+            (bool ok, bytes memory ret) = send(acct, portCall(acct, port), 0);
+            Vm.AccountAccess[] memory a = stopDiff();
+            assertEq(delegateCallsTo(a, module), 0, string.concat(portName(port), ": UPGRADED delegated"));
+            assertEq(moduleSlotAccesses(a, acct), 0, string.concat(portName(port), ": UPGRADED read module slots"));
+            if (port == PORT_VALIDATE) {
+                assertTrue(ok);
+                assertEq(ret, abi.encode(uint256(1)));
+            } else if (port == PORT_1271) {
+                assertTrue(ok);
+                assertEq(ret, abi.encode(NOT_MAGIC_WORD));
+            } else if (port == PORT_UNKNOWN) {
+                assertFalse(ok);
+                assertEq(ret, errNoModule());
+            } else {
+                assertFalse(ok);
+                assertEq(ret, errBadState());
+            }
+            assertPhoto(acct, before, portName(port));
+        }
+    }
+
+    function _account(bool lockAtEntry, StateWordPlan memory p) private returns (address acct, address module) {
+        acct = migratedAccount();
         if (lockAtEntry) setWord(acct, stateOf(acct) | LOCK);
         module = deployModule(p);
         installModule(acct, module, 2);
     }
 
     function _lockKept(bool modePq, bool lockAtEntry) private {
+        if (!modePq) {
+            _assertUpgradedBlocked(false);
+            return;
+        }
         // The module changes the nonce field and the scratch slot, and nothing of the mask.
-        (address acct, address module) = _account(modePq, lockAtEntry, flipPlan(1, OUT));
-        for (uint8 port = 0; port < portCount(lockAtEntry); port++) {
+        (address acct, address module) = _account(lockAtEntry, flipPlan(1, OUT));
+        if (lockAtEntry) {
+            uint256 word = stateOf(acct);
+            expectPropagated(acct, module, PORT_1271, OUT, portName(PORT_1271));
+            assertEq(stateOf(acct), word ^ 1, "isValidSignature: the module's write did not stay");
+            assertEq(stateOf(acct) & LOCK, LOCK, "isValidSignature: LOCK moved");
+            return;
+        }
+        for (uint8 port = PORT_VALIDATE; port < PORT_COUNT; port++) {
             uint256 word = stateOf(acct);
             expectPropagated(acct, module, port, OUT, portName(port));
             assertEq(stateOf(acct), word ^ 1, string.concat(portName(port), ": the module's write did not stay"));
-            assertEq(stateOf(acct) & LOCK, lockAtEntry ? LOCK : 0, string.concat(portName(port), ": LOCK moved"));
+            assertEq(stateOf(acct) & LOCK, 0, string.concat(portName(port), ": LOCK moved"));
         }
     }
 
     function _lockChanged(bool modePq, bool lockAtEntry) private {
-        (address acct, address module) = _account(modePq, lockAtEntry, flipPlan(LOCK, OUT));
-        for (uint8 port = 0; port < portCount(lockAtEntry); port++) {
+        if (!modePq) {
+            _assertUpgradedBlocked(false);
+            return;
+        }
+        (address acct, address module) = _account(lockAtEntry, flipPlan(LOCK, OUT));
+        if (lockAtEntry) {
+            expectGuardBadState(acct, module, PORT_1271, portName(PORT_1271));
+            return;
+        }
+        for (uint8 port = PORT_VALIDATE; port < PORT_COUNT; port++) {
             expectGuardBadState(acct, module, port, portName(port));
         }
     }
 
     function _validateReplaced(bool modePq) private {
+        if (!modePq) {
+            _assertUpgradedBlocked(false);
+            return;
+        }
         uint256[3] memory answers = [uint256(0), 1, uint256(block.timestamp + 1 days) << 160];
-        for (uint256 lock = 0; lock < 2; lock++) {
-            for (uint256 i = 0; i < answers.length; i++) {
-                StateWordPlan memory p = flipPlan(LOCK, abi.encode(answers[i]));
-                p.pay = PREFUND;
-                (address acct, address module) = _account(modePq, lock == 1, p);
-                expectGuardBadState(
-                    acct,
-                    module,
-                    validateCall(acct, PREFUND),
-                    string.concat(lock == 1 ? "LOCK 1->0, answer " : "LOCK 0->1, answer ", vm.toString(i))
-                );
-            }
+        for (uint256 i = 0; i < answers.length; i++) {
+            StateWordPlan memory p = flipPlan(LOCK, abi.encode(answers[i]));
+            p.pay = PREFUND;
+            (address acct, address module) = _account(false, p);
+            expectGuardBadState(
+                acct, module, validateCall(acct, PREFUND), string.concat("LOCK 0->1, answer ", vm.toString(i))
+            );
         }
     }
 
     function _validateKept(bool modePq) private {
-        expectValidateKept(upgradedAccount(modePq));
+        if (!modePq) {
+            _assertUpgradedBlocked(false);
+            return;
+        }
+        expectValidateKept(migratedAccount());
     }
 
     function _erc1271Replaced(bool modePq) private {
+        if (!modePq) {
+            _assertUpgradedBlocked(false);
+            return;
+        }
         bytes32[2] memory answers = [MAGIC_WORD, NOT_MAGIC_WORD];
         for (uint256 lock = 0; lock < 2; lock++) {
             for (uint256 i = 0; i < answers.length; i++) {
-                (address acct, address module) = _account(modePq, lock == 1, flipPlan(LOCK, abi.encode(answers[i])));
+                (address acct, address module) = _account(lock == 1, flipPlan(LOCK, abi.encode(answers[i])));
                 expectGuardBadState(
                     acct,
                     module,
@@ -247,12 +299,16 @@ contract UpgradedLockReturnTest is UpgradedKit {
     }
 
     function _erc1271StaticWrite(bool modePq) private {
+        if (!modePq) {
+            _assertUpgradedBlocked(false);
+            return;
+        }
         StateWordPlan memory p;
         p.writeFinal = true;
         p.finalAnd = type(uint256).max;
         p.finalXor = LOCK;
         p.out = abi.encode(MAGIC_WORD);
-        (address acct, address module) = _account(modePq, false, p);
+        (address acct, address module) = _account(false, p);
         PortCall memory pc = portCall(acct, PORT_1271);
         Photo memory before = photo(acct);
         startDiff();
@@ -266,11 +322,15 @@ contract UpgradedLockReturnTest is UpgradedKit {
     }
 
     function _erc1271CallbackUnderLock(bool modePq) private {
+        if (!modePq) {
+            _assertUpgradedBlocked(false);
+            return;
+        }
         bytes32[2] memory answers = [MAGIC_WORD, NOT_MAGIC_WORD];
         for (uint256 i = 0; i < answers.length; i++) {
             StateWordPlan memory p;
             p.out = abi.encode(answers[i]);
-            (address acct, address module) = _account(modePq, true, p);
+            (address acct, address module) = _account(true, p);
             PortCall memory pc = portCall(acct, PORT_1271);
             Photo memory before = photo(acct);
             startDiff();
@@ -285,22 +345,92 @@ contract UpgradedLockReturnTest is UpgradedKit {
     }
 
     function _spendWithStaticCallback(bool modePq) private {
-        expectSpendWithStaticCallback(upgradedAccount(modePq));
+        if (!modePq) {
+            _assertUpgradedBlocked(false);
+            return;
+        }
+        address acct = migratedAccount();
+        bytes memory check = abi.encodeCall(IGlauxAccount.isValidSignature, (nextWord(), randBytes(150)));
+        address relay = address(new UpgradedStaticRelay(acct, check));
+        StateWordPlan memory p = flipPlan(1, "");
+        p.quiet = true;
+        p.quietSelector = IGlauxAccount.isValidSignature.selector;
+        p.quietOut = abi.encode(MAGIC_WORD);
+        p.tempXor = LOCK;
+        p.callTarget = relay;
+        p.relay = true;
+        address module = deployModule(p);
+        installModule(acct, module, 2);
+
+        uint256 word = stateOf(acct);
+        startDiff();
+        (bool ok, bytes memory ret) = send(acct, portCall(acct, PORT_UNKNOWN), 0);
+        Vm.AccountAccess[] memory a = stopDiff();
+        bytes memory expected = abi.encode(true, abi.encode(MAGIC_WORD));
+        assertEq(delegateCallsTo(a, module), 2, "module frames: outer call and callback");
+        assertTrue(ok, "the call failed");
+        assertEq(ret, expected, "the callback did not keep its outcome");
+        assertEq(slotWrites(a, acct, STATE_SLOT), 2, "state writes: LOCK taken, LOCK released");
+        assertEq(stateOf(acct), word ^ 1, "final word: LOCK off and nonce change");
     }
 
     function _reentryReleasesLock(bool modePq, bool intercepted) private {
-        expectReentryReleasesLock(upgradedAccount(modePq), intercepted);
+        if (!modePq) {
+            _assertUpgradedBlocked(false);
+            return;
+        }
+        address acct = migratedAccount();
+        bytes memory inner1271 = abi.encodeCall(IGlauxAccount.isValidSignature, (nextWord(), randBytes(64)));
+        StateWordPlan memory p = flipPlan(1, FLOW_OUT);
+        p.quiet = true;
+        p.quietSelector = IGlauxAccount.isValidSignature.selector;
+        p.quietXor = LOCK;
+        p.quietOut = abi.encode(MAGIC_WORD);
+        p.tempXor = LOCK;
+        p.callTarget = acct;
+        p.callData = inner1271;
+        p.capture = intercepted;
+        p.relay = !intercepted;
+        address module = deployModule(p);
+        installModule(acct, module, 2);
+
+        uint256 word = stateOf(acct);
+        Photo memory before = photo(acct);
+        startDiff();
+        (bool ok, bytes memory ret) = send(acct, portCall(acct, PORT_UNKNOWN), 0);
+        Vm.AccountAccess[] memory a = stopDiff();
+        bytes memory expected = intercepted ? abi.encode(false, errBadState()) : errBadState();
+        assertEq(delegateCallsTo(a, module), 2, "module frames: outer and re-entry");
+        assertEq(ok, intercepted, "outcome of outer call");
+        assertEq(ret, expected, "the re-entry was not rejected with BadState()");
+        if (intercepted) {
+            assertEq(stateOf(acct), word ^ 1, "final word: LOCK off and nonce change");
+        } else {
+            assertPhoto(acct, before, "re-entry propagated");
+        }
     }
 
     function _handleOpsKept(bool modePq) private {
-        expectHandleOpsKept(upgradedAccount(modePq));
+        if (!modePq) {
+            _assertUpgradedBlocked(false);
+            return;
+        }
+        expectHandleOpsKept(migratedAccount());
     }
 
     function _handleOpsValidationChanged(bool modePq) private {
-        expectHandleOpsValidationChanged(upgradedAccount(modePq));
+        if (!modePq) {
+            _assertUpgradedBlocked(false);
+            return;
+        }
+        expectHandleOpsValidationChanged(migratedAccount());
     }
 
     function _handleOpsExecutionChanged(bool modePq) private {
-        expectHandleOpsExecutionChanged(upgradedAccount(modePq));
+        if (!modePq) {
+            _assertUpgradedBlocked(false);
+            return;
+        }
+        expectHandleOpsExecutionChanged(migratedAccount());
     }
 }
