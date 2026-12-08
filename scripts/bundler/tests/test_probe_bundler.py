@@ -25,6 +25,55 @@ RPC_URL = "https://bundler.invalid/rpc"
 SECRET_URL = "https://bundler.invalid/v2/secret_token_12345?apikey=secret123"
 SECRET_FRAGMENTS = ("http", "bundler", "secret", "apikey", "12345")
 REAL_OPEN = urllib.request.OpenerDirector.open
+#: A signed operation as `--ops-json` carries it: its sender is none of the built-in placeholder profiles.
+SIGNED_OPERATION = {
+    "sender": "0x" + "c4" * 20,
+    "nonce": "0x7",
+    "callData": "0xb61d27f6",
+    "callGasLimit": "0x186a0",
+    "verificationGasLimit": "0x493e0",
+    "preVerificationGas": "0xc350",
+    "maxFeePerGas": "0x3b9aca00",
+    "maxPriorityFeePerGas": "0x3b9aca00",
+    "signature": "0x" + "5a" * 64,
+}
+SIGNED_BIRTH_OPERATION = SIGNED_OPERATION | {
+    "nonce": "0x0",
+    "factory": "0x" + "fb" * 20,
+    "factoryData": "0x5fbfb9cf",
+}
+AA24_ERROR = {"code": -32500, "message": "AA24 signature error"}
+
+
+def operation_entry(profile, phase, operation):
+    """Return one entry of an `--ops-json` file."""
+    return {"profile": profile, "phase": phase, "operation": operation}
+
+
+def write_operations(test, content):
+    """Write `content` (a JSON document, or raw text) to a temporary operations file and return its path."""
+    directory = tempfile.TemporaryDirectory()
+    test.addCleanup(directory.cleanup)
+    path = Path(directory.name) / "ops.json"
+    path.write_text(content if isinstance(content, str) else json.dumps(content), encoding="utf-8")
+    return path
+
+
+class ScriptedBundler:
+    """A transport that serves EntryPoint v0.7, records its calls and answers the estimations from a script."""
+
+    def __init__(self, *answers):
+        self.answers, self.calls = list(answers), []
+
+    def __call__(self, method, params):
+        self.calls.append((method, params))
+        if method == pb.ENTRYPOINTS_METHOD:
+            return {"jsonrpc": "2.0", "id": 1, "result": [pb.ENTRYPOINT_V07]}
+        return {"jsonrpc": "2.0", "id": 1} | self.answers.pop(0)
+
+    def estimated(self):
+        """Return the parameters of every recorded estimation call, in order."""
+        return [params for method, params in self.calls if method == pb.ESTIMATE_METHOD]
 
 
 def patch_open(**kwargs):
@@ -494,6 +543,149 @@ class ProbeBundlerTest(OfflineTestCase):
         self.assertNotIn("bundler.invalid", json.dumps(asdict(report)))
         self.assertRaises(ValueError, pb.http_transport, "file:///etc/hosts")
 
+    def test_custom_operations_are_sent_unchanged_and_classified(self):
+        bundler = ScriptedBundler({"result": OK_ESTIMATE}, {"error": AA24_ERROR})
+        custom = [("p256_signed", "post_birth", SIGNED_OPERATION), ("p256_signed", "birth", SIGNED_BIRTH_OPERATION)]
+        # The profiles are not read when custom operations are given: an unknown name is not even looked up.
+        report = pb.probe_bundler("unused", ["ed25519"], transport=bundler, custom_operations=custom)
+        self.assertTrue(report.entrypoint_supported)
+        self.assertEqual(bundler.calls[0], (pb.ENTRYPOINTS_METHOD, []))
+        expected = [[SIGNED_OPERATION, pb.ENTRYPOINT_V07], [SIGNED_BIRTH_OPERATION, pb.ENTRYPOINT_V07]]
+        self.assertEqual(bundler.estimated(), expected)
+        self.assertEqual(len(bundler.calls), 3)
+        outcomes = [(result.profile, result.phase, result.outcome.category) for result in report.results]
+        expected = [("p256_signed", "post_birth", pb.ACCEPTED), ("p256_signed", "birth", pb.AA_VALIDATION)]
+        self.assertEqual(outcomes, expected)
+        accepted, rejected = (result.outcome for result in report.results)
+        self.assertEqual(accepted.verification_gas_limit, 200_000)
+        self.assertEqual((rejected.aa_code, rejected.error_code), ("AA24", -32500))
+        json.dumps(asdict(report))
+
+    def test_custom_operations_loaded_from_a_file_reach_the_bundler(self):
+        path = write_operations(self, [operation_entry("p256_signed", "post_birth", SIGNED_OPERATION)])
+        error = {"code": -32502, "message": f"banned precompile: {PRECOMPILE_ADDRESS}"}
+        bundler = ScriptedBundler({"error": error})
+        loaded = pb.load_custom_operations(path)
+        report = pb.probe_bundler("unused", pb.PROFILES, transport=bundler, custom_operations=loaded)
+        self.assertEqual(bundler.estimated(), [[SIGNED_OPERATION, pb.ENTRYPOINT_V07]])
+        self.assertEqual([result.outcome.category for result in report.results], [pb.PRECOMPILE_REJECTED])
+        payload = {"profile": "p256_signed", "phase": "post_birth", "method": pb.ESTIMATE_METHOD}
+        payload["params"] = [SIGNED_OPERATION, pb.ENTRYPOINT_V07]
+        self.assertEqual(pb.dry_run_payloads(pb.PROFILES, custom_operations=loaded), [payload])
+
+    def test_malformed_custom_operations_are_rejected_before_any_call(self):
+        malformed = (
+            [],
+            (),
+            "p256_signed",
+            {"p256_signed": SIGNED_OPERATION},
+            [SIGNED_OPERATION],
+            [("p256_signed", "post_birth")],
+            [("p256_signed", "post_birth", SIGNED_OPERATION, "extra")],
+            [("", "post_birth", SIGNED_OPERATION)],
+            [(7, "post_birth", SIGNED_OPERATION)],
+            [("p256_signed", None, SIGNED_OPERATION)],
+            [("p256_signed", "post_birth", {})],
+            [("p256_signed", "post_birth", "0x")],
+        )
+        for custom in malformed:
+            bundler = ScriptedBundler()
+            with self.subTest(custom=custom), self.assertRaises(ValueError):
+                pb.probe_bundler("unused", pb.PROFILES, transport=bundler, custom_operations=custom)
+            self.assertEqual(bundler.calls, [])
+
+
+class LoadCustomOperationsTest(OfflineTestCase):
+    ENTRIES = [
+        operation_entry("p256_signed", "post_birth", SIGNED_OPERATION),
+        operation_entry("p256_signed", "birth", SIGNED_BIRTH_OPERATION),
+    ]
+    EXPECTED = [("p256_signed", "post_birth", SIGNED_OPERATION), ("p256_signed", "birth", SIGNED_BIRTH_OPERATION)]
+
+    def assert_rejected(self, content, fragment=""):
+        with self.assertRaises(ValueError) as raised:
+            pb.load_custom_operations(write_operations(self, content))
+        message = str(raised.exception)
+        self.assertIn(fragment, message)
+        # The message never echoes the content of the file.
+        for secret in (SIGNED_OPERATION["signature"], SIGNED_OPERATION["sender"]):
+            self.assertNotIn(secret, message)
+
+    def test_top_level_list_and_operations_object_are_both_accepted(self):
+        for document in (self.ENTRIES, {"operations": self.ENTRIES}):
+            with self.subTest(top_level=type(document).__name__):
+                loaded = pb.load_custom_operations(write_operations(self, document))
+                self.assertEqual(loaded, self.EXPECTED)
+                for (profile, phase, operation), entry in zip(loaded, self.ENTRIES, strict=True):
+                    self.assertEqual((profile, phase), (entry["profile"], entry["phase"]))
+                    self.assertEqual(operation, entry["operation"])
+
+    def test_any_phase_label_and_any_operation_field_are_kept(self):
+        operation = SIGNED_OPERATION | {"paymaster": "0x" + "9a" * 20, "eip7702Auth": {"chainId": "0x1"}}
+        loaded = pb.load_custom_operations(write_operations(self, [operation_entry("custom", "steady", operation)]))
+        self.assertEqual(loaded, [("custom", "steady", operation)])
+
+    def test_malformed_json_is_rejected(self):
+        for text in ("", "{not json", "[" + json.dumps(self.ENTRIES[0]), json.dumps(self.ENTRIES)[:-1] + ",]"):
+            with self.subTest(text=text[:16]):
+                self.assert_rejected(text, "not JSON")
+
+    def test_unreadable_file_is_rejected(self):
+        missing = write_operations(self, self.ENTRIES).with_name("absent.json")
+        with self.assertRaises(ValueError) as raised:
+            pb.load_custom_operations(missing)
+        self.assertIn("cannot be read", str(raised.exception))
+        self.assertNotIn(str(missing.parent), str(raised.exception))
+
+    def test_wrong_top_level_shape_is_rejected(self):
+        documents = (
+            [],
+            {},
+            {"operations": []},
+            {"operations": self.ENTRIES[0]},
+            {"operations": None},
+            {"ops": self.ENTRIES},
+            {"operations": self.ENTRIES, "extra": 1},
+            self.ENTRIES[0],
+            "p256_signed",
+            7,
+            None,
+        )
+        for document in documents:
+            # Encoded here: the helper writes a string as raw text, and a JSON string is one of the cases.
+            with self.subTest(document=json.dumps(document)[:40]):
+                self.assert_rejected(json.dumps(document), "the operations file must")
+
+    def test_entry_with_a_missing_or_extra_key_is_rejected(self):
+        entry = self.ENTRIES[0]
+        for missing in ("profile", "phase", "operation"):
+            partial = {key: value for key, value in entry.items() if key != missing}
+            with self.subTest(missing=missing):
+                self.assert_rejected([partial], "operations[0]")
+                self.assert_rejected({"operations": [entry, partial]}, "operations[1]")
+        for document in ([entry | {"extra": 1}], [SIGNED_OPERATION], ["p256_signed"], [[entry]], [None]):
+            with self.subTest(document=json.dumps(document)[:40]):
+                self.assert_rejected(document, "operations[0]")
+
+    def test_entry_with_a_wrong_type_is_rejected(self):
+        cases = (
+            ("profile", 7),
+            ("profile", None),
+            ("profile", ""),
+            ("profile", ["p256_signed"]),
+            ("phase", 1),
+            ("phase", None),
+            ("phase", ["birth"]),
+            ("operation", {}),
+            ("operation", []),
+            ("operation", [SIGNED_OPERATION]),
+            ("operation", "0x"),
+            ("operation", None),
+        )
+        for key, value in cases:
+            with self.subTest(key=key, value=value):
+                self.assert_rejected([self.ENTRIES[0] | {key: value}], f'operations[0]: "{key}"')
+
 
 class CliTest(OfflineTestCase):
     def run_cli(self, *argv):
@@ -529,6 +721,48 @@ class CliTest(OfflineTestCase):
             with self.subTest(argv=argv), self.assertRaises(SystemExit) as raised:
                 self.run_cli(*argv)
             self.assertEqual(raised.exception.code, 2)
+
+    def test_ops_json_sends_the_signed_operations_and_classifies_the_answers(self):
+        error = {"code": -32502, "message": f"banned precompile: {PRECOMPILE_ADDRESS}"}
+        entries = [
+            operation_entry("p256_signed", "post_birth", SIGNED_OPERATION),
+            operation_entry("p256_signed", "birth", SIGNED_BIRTH_OPERATION),
+        ]
+        for document in (entries, {"operations": entries}):
+            bundler = ScriptedBundler({"result": OK_ESTIMATE}, {"error": error})
+            path = write_operations(self, document)
+            fake = mock.patch.object(pb, "http_transport", return_value=bundler)
+            with self.subTest(top_level=type(document).__name__), fake as built:
+                status, output = self.run_cli("--rpc-url", RPC_URL, "--ops-json", str(path))
+                report = json.loads(output)
+                built.assert_called_once_with(RPC_URL)
+                self.assertEqual((status, report["entrypoint_supported"]), (0, True))
+                expected = [[SIGNED_OPERATION, pb.ENTRYPOINT_V07], [SIGNED_BIRTH_OPERATION, pb.ENTRYPOINT_V07]]
+                self.assertEqual(bundler.estimated(), expected)
+                self.assertEqual(len(bundler.calls), 3)
+                labels = [(result["profile"], result["phase"]) for result in report["results"]]
+                self.assertEqual(labels, [("p256_signed", "post_birth"), ("p256_signed", "birth")])
+                accepted, rejected = (result["outcome"] for result in report["results"])
+                self.assertEqual(accepted["category"], pb.ACCEPTED)
+                self.assertEqual(accepted["verification_gas_limit"], 200_000)
+                self.assertEqual(rejected["category"], pb.PRECOMPILE_REJECTED)
+                self.assertEqual(rejected["error_code"], -32502)
+
+    def test_ops_json_dry_run_prints_the_custom_payloads_without_network(self):
+        path = write_operations(self, [operation_entry("p256_signed", "post_birth", SIGNED_OPERATION)])
+        status, output = self.run_cli("--dry-run", "--ops-json", str(path))
+        payload = {"profile": "p256_signed", "phase": "post_birth", "method": pb.ESTIMATE_METHOD}
+        payload["params"] = [SIGNED_OPERATION, pb.ENTRYPOINT_V07]
+        self.assertEqual((status, json.loads(output)), (0, [payload]))
+
+    def test_invalid_ops_json_exits_with_status_2_before_any_call(self):
+        for content in ("{not json", [], [{"profile": "p256_signed", "phase": "birth"}]):
+            path = write_operations(self, content)
+            with self.subTest(content=content), mock.patch.object(pb, "http_transport") as built:
+                with self.assertRaises(SystemExit) as raised:
+                    self.run_cli("--rpc-url", RPC_URL, "--ops-json", str(path))
+                self.assertEqual(raised.exception.code, 2)
+                built.assert_not_called()
 
 
 if __name__ == "__main__":

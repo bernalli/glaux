@@ -6,15 +6,29 @@ account is created by the operation ("birth") and when it already exists
 ("post_birth"). Every answer is reduced to one category, so that bundlers can
 be compared.
 
-The payloads are unsigned. Addresses, factory data and signatures are fixed
-public placeholders of the right shape: no key material is read or produced.
+The built-in payloads are unsigned. Addresses, factory data and signatures are
+fixed public placeholders of the right shape: no key material is read or
+produced. A bundler cannot validate them, so the built-in profiles probe two
+things only: that EntryPoint v0.7 is reachable on the wire, and how the
+bundler's errors are classified. They do not exercise the account's signature
+validation, and so say nothing about the P-256 precompile at `0x100` at run
+time.
+
+`--ops-json PATH` replaces the built-in profiles with real signed
+UserOperations of a deployed or counterfactual account. Those reach the
+account's validation, so they do test the runtime `0x100` P-256 path. The file
+holds a list of entries, or an object `{"operations": [...]}`; each entry is
+`{"profile": LABEL, "phase": LABEL, "operation": {...}}`, where the operation
+is sent unchanged as the first parameter of `eth_estimateUserOperationGas`.
+The probe signs nothing: the operations are signed elsewhere.
+
 The report never contains the RPC URL, which may embed an API key: every
 message taken from the bundler or the transport is scrubbed of the URL and of
 its secret-bearing parts before it is truncated.
 
 Usage::
 
-    python -m scripts.bundler.probe_bundler --rpc-url URL [--json-out FILE] [--dry-run]
+    python -m scripts.bundler.probe_bundler --rpc-url URL [--ops-json PATH] [--json-out FILE] [--dry-run]
 """
 
 import argparse
@@ -26,7 +40,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import asdict, dataclass, field
-from typing import Any, Callable, Iterable
+from pathlib import Path
+from typing import Any, Callable, Iterable, Sequence
 
 ENTRYPOINT_V07 = "0x0000000071727De22E5E9d8BAf0edAc6f37da032"
 PHASES = ("birth", "post_birth")
@@ -75,6 +90,9 @@ _MIN_PATH_KEY_LENGTH = 8
 
 #: A transport sends one JSON-RPC call and returns the decoded response object.
 Transport = Callable[[str, list[Any]], dict[str, Any]]
+#: One estimation to request: the profile label, the phase label and the JSON-RPC UserOperation.
+Operation = tuple[str, str, dict[str, Any]]
+_OPERATION_ENTRY_KEYS = frozenset({"profile", "phase", "operation"})
 
 
 class TransportError(Exception):
@@ -204,6 +222,64 @@ def build_user_operation(profile: str, phase: str) -> dict[str, str]:
         signature=spec.dummy_signature,
     )
     return operation
+
+
+def _custom_operation(profile: Any, phase: Any, operation: Any, label: str) -> Operation:
+    """Return one checked custom operation; raise ValueError that names `label` for any other shape."""
+    if not isinstance(profile, str) or not profile:
+        raise ValueError(f'{label}: "profile" must be a non-empty string')
+    if not isinstance(phase, str):
+        raise ValueError(f'{label}: "phase" must be a string')
+    if not isinstance(operation, dict) or not operation or not all(isinstance(key, str) for key in operation):
+        raise ValueError(f'{label}: "operation" must be a non-empty JSON object')
+    return profile, phase, dict(operation)
+
+
+def load_custom_operations(path: Path) -> list[tuple[str, str, dict[str, Any]]]:
+    """Read signed UserOperations from a JSON file and return them as `(profile, phase, operation)` triples.
+
+    The file holds a non-empty list of entries, or an object whose single key `"operations"` holds that list. Each
+    entry is an object with exactly a non-empty string `"profile"`, a string `"phase"` and a non-empty object
+    `"operation"`: the v0.7 JSON-RPC UserOperation, sent as it is. Any other shape, a file that cannot be read and
+    a file that is not JSON raise ValueError; the message never echoes the content of the file.
+    """
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ValueError(f"the operations file cannot be read ({type(exc).__name__})") from exc
+    try:
+        document = json.loads(text)
+    except (json.JSONDecodeError, RecursionError) as exc:
+        raise ValueError("the operations file is not JSON") from exc
+    if isinstance(document, dict):
+        if set(document) != {"operations"}:
+            raise ValueError('the operations file must be a list or an object with the single key "operations"')
+        document = document["operations"]
+    if not isinstance(document, list) or not document:
+        raise ValueError("the operations file must hold a non-empty list of operations")
+    operations = []
+    for index, entry in enumerate(document):
+        label = f"operations[{index}]"
+        if not isinstance(entry, dict) or set(entry) != _OPERATION_ENTRY_KEYS:
+            raise ValueError(f'{label} must be an object with exactly "profile", "phase" and "operation"')
+        operations.append(_custom_operation(entry["profile"], entry["phase"], entry["operation"], label))
+    return operations
+
+
+def _planned_operations(profiles: Iterable[str], custom_operations: Sequence[Operation] | None) -> list[Operation]:
+    """Return the estimations to request, in order: the custom operations when given, else the built-in profiles."""
+    if custom_operations is None:
+        names = [profiles] if isinstance(profiles, str) else list(profiles)
+        return [(name, phase, build_user_operation(name, phase)) for name in names for phase in PHASES]
+    if isinstance(custom_operations, (str, bytes, dict)) or not custom_operations:
+        raise ValueError("custom_operations must be a non-empty sequence of (profile, phase, operation)")
+    planned = []
+    for index, entry in enumerate(custom_operations):
+        label = f"custom_operations[{index}]"
+        if not isinstance(entry, (tuple, list)) or len(entry) != 3:
+            raise ValueError(f"{label} must be a (profile, phase, operation) triple")
+        planned.append(_custom_operation(entry[0], entry[1], entry[2], label))
+    return planned
 
 
 def _rejects_p256_precompile(text: str, rule_violation: bool) -> bool:
@@ -394,11 +470,22 @@ def _supported_entrypoints(transport: Transport, rpc_url: str = "") -> tuple[lis
     return [entry for entry in result if isinstance(entry, str)], ""
 
 
-def probe_bundler(rpc_url: str, profiles: Iterable[str], *, transport: Transport | None = None) -> ProbeReport:
-    """Probe one bundler; with `transport` given, no socket is opened and `rpc_url` only drives the redaction."""
-    names = [profiles] if isinstance(profiles, str) else list(profiles)
-    # Built first: an unknown profile is rejected before anything is sent.
-    operations = [(name, phase, build_user_operation(name, phase)) for name in names for phase in PHASES]
+def probe_bundler(
+    rpc_url: str,
+    profiles: Iterable[str],
+    *,
+    transport: Transport | None = None,
+    custom_operations: Sequence[tuple[str, str, dict[str, Any]]] | None = None,
+) -> ProbeReport:
+    """Probe one bundler; with `transport` given, no socket is opened and `rpc_url` only drives the redaction.
+
+    Without `custom_operations` the unsigned placeholder operation of every profile and phase is estimated: that
+    probes the EntryPoint v0.7 wire and the classification of the bundler's errors. With `custom_operations`, a
+    non-empty sequence of `(profile, phase, operation)`, those operations are estimated instead and `profiles` is
+    not read: real signed UserOperations of a deployed or counterfactual account reach its signature validation.
+    """
+    # Built first: an unknown profile or a malformed custom operation is rejected before anything is sent.
+    operations = _planned_operations(profiles, custom_operations)
     call = transport if transport is not None else http_transport(rpc_url)
     entrypoints, error = _supported_entrypoints(call, rpc_url)
     if ENTRYPOINT_V07.lower() not in {entry.lower() for entry in entrypoints}:
@@ -412,36 +499,55 @@ def probe_bundler(rpc_url: str, profiles: Iterable[str], *, transport: Transport
     return ProbeReport(True, entrypoints, results=results)
 
 
-def dry_run_payloads(profiles: Iterable[str]) -> list[dict[str, Any]]:
-    """Return the estimation calls `probe_bundler` would send, in order."""
-    names = [profiles] if isinstance(profiles, str) else list(profiles)
+def dry_run_payloads(
+    profiles: Iterable[str],
+    *,
+    custom_operations: Sequence[tuple[str, str, dict[str, Any]]] | None = None,
+) -> list[dict[str, Any]]:
+    """Return the estimation calls `probe_bundler` would send for the same arguments, in order."""
     return [
-        {
-            "profile": name,
-            "phase": phase,
-            "method": ESTIMATE_METHOD,
-            "params": [build_user_operation(name, phase), ENTRYPOINT_V07],
-        }
-        for name in names
-        for phase in PHASES
+        {"profile": name, "phase": phase, "method": ESTIMATE_METHOD, "params": [operation, ENTRYPOINT_V07]}
+        for name, phase, operation in _planned_operations(profiles, custom_operations)
     ]
 
 
 def main(argv: list[str] | None = None) -> int:
     """Run the probe; return 0 if the bundler serves EntryPoint v0.7, else 1."""
-    parser = argparse.ArgumentParser(prog="probe_bundler", description="ERC-4337 v0.7 bundler acceptance probe.")
+    parser = argparse.ArgumentParser(
+        prog="probe_bundler",
+        description=(
+            "ERC-4337 v0.7 bundler acceptance probe. The built-in profiles send unsigned placeholder operations: "
+            "they probe that EntryPoint v0.7 is reachable on the wire and how the bundler's errors are classified, "
+            "not the account's signature validation. Pass --ops-json to estimate real signed UserOperations of a "
+            "deployed or counterfactual account, which test the runtime 0x100 P-256 validation."
+        ),
+    )
     parser.add_argument("--rpc-url", help="bundler JSON-RPC endpoint (http or https)")
     parser.add_argument("--json-out", help="also write the JSON document to this file")
-    parser.add_argument("--dry-run", action="store_true", help="print the unsigned payloads; send nothing")
+    parser.add_argument("--dry-run", action="store_true", help="print the payloads that would be sent; send nothing")
+    parser.add_argument(
+        "--ops-json",
+        metavar="PATH",
+        help=(
+            "estimate the signed UserOperations of this JSON file instead of the built-in placeholder profiles: a "
+            'list of {"profile", "phase", "operation"} objects, or {"operations": [...]}'
+        ),
+    )
     args = parser.parse_args(argv)
+    custom_operations: list[Operation] | None = None
+    if args.ops_json:
+        try:
+            custom_operations = load_custom_operations(Path(args.ops_json))
+        except ValueError as exc:
+            parser.error(f"--ops-json: {exc}")
     status = 0
     if args.dry_run:
-        document: Any = dry_run_payloads(PROFILES)
+        document: Any = dry_run_payloads(PROFILES, custom_operations=custom_operations)
     elif not args.rpc_url:
         parser.error("--rpc-url is required unless --dry-run is given")
     else:
         try:
-            report = probe_bundler(args.rpc_url, PROFILES)
+            report = probe_bundler(args.rpc_url, PROFILES, custom_operations=custom_operations)
         except ValueError as exc:
             parser.error(str(exc))
         document = asdict(report)

@@ -8,6 +8,7 @@ A fixture refuses any real network access.
 import http.client
 import io
 import json
+import re
 import urllib.error
 import urllib.request
 from collections.abc import Callable
@@ -451,14 +452,71 @@ CHECKS = [
     "fee_oracle",
     "logs_window",
 ]
-#: Code of a healthy network; the two pinned contracts have the expected runtime length.
+CHAIN_CODE = Path(__file__).resolve().parents[3] / "test" / "base" / "ChainCode.sol"
+
+
+def _entrypoint_runtime() -> bytes:
+    """Return the EntryPoint v0.7 runtime code of the Solidity fixtures, checked against the pinned size and hash."""
+    text = CHAIN_CODE.read_text(encoding="utf-8")
+    found = re.search(r'ENTRYPOINT_V07_RUNTIME\s*=\s*hex"([0-9a-fA-F]+)"', text)
+    if found is None:
+        raise AssertionError(f"ENTRYPOINT_V07_RUNTIME not found in {CHAIN_CODE}")
+    code = bytes.fromhex(found.group(1))
+    assert len(code) == qn.ENTRYPOINT_V07_RUNTIME_BYTES
+    assert "0x" + keccak(code).hex() == qn.ENTRYPOINT_V07_RUNTIME_KECCAK
+    return code
+
+
+#: Code of a healthy network; the two pinned contracts carry exactly the expected runtime code.
 CODE = {
-    qn.NICK: bytes([0x7F]) * 69,
-    qn.ENTRYPOINT_V07: bytes([0x60]) * 16035,
+    qn.NICK: bytes.fromhex(qn.NICK_RUNTIME_HEX),
+    qn.ENTRYPOINT_V07: _entrypoint_runtime(),
     qn.SAFE_V141_SINGLETON: b"\x60\x80\x60\x40\x52" * 5,
     qn.SAFE_PROXY_FACTORY: b"\x60\x80\x60\x40" * 3,
 }
 PINNED = [("nick_factory", qn.NICK), ("entrypoint_v07", qn.ENTRYPOINT_V07)]
+#: Code of the pinned length that is not the pinned contract: (check, address, impostor code, pinned keccak256).
+IMPOSTORS = [
+    pytest.param("nick_factory", qn.NICK, bytes([0x7F]) * 69, qn.NICK_RUNTIME_KECCAK, id="nick_factory"),
+    pytest.param(
+        "entrypoint_v07",
+        qn.ENTRYPOINT_V07,
+        bytes([0x60]) * 16035,
+        qn.ENTRYPOINT_V07_RUNTIME_KECCAK,
+        id="entrypoint_v07",
+    ),
+]
+#: Echoes of a credential-bearing URL in a message: (URL, message, scrubbed message, fragments that must be gone).
+SCRUBBED = [
+    pytest.param(
+        "https://alice@rpc.invalid/v1",
+        "401 for alice at rpc.invalid",
+        "401 for <redacted> at <redacted>",
+        ("alice", "rpc.invalid"),
+        id="username",
+    ),
+    pytest.param(
+        "https://alice:hunter2pw@rpc.invalid/v1",
+        "401 for alice / hunter2pw at alice:hunter2pw@rpc.invalid",
+        "401 for <redacted> / <redacted> at <redacted>",
+        ("alice", "hunter2pw", "rpc.invalid"),
+        id="username-and-password",
+    ),
+    pytest.param(
+        "https://user%40name:pass%23word@rpc.invalid/v1",
+        "denied user@name with pass#word (sent as user%40name / pass%23word)",
+        "denied <redacted> with <redacted> (sent as <redacted> / <redacted>)",
+        ("user@name", "pass#word", "user%40name", "pass%23word"),
+        id="percent-encoded-credentials",
+    ),
+    pytest.param(
+        "https://rpc.invalid/v2/k3y9f8e7",
+        "key k3y9f8e7 on /v2/k3y9f8e7 is unknown",
+        "key <redacted> on /v2/<redacted> is unknown",
+        ("k3y9f8e7",),
+        id="8-character-path-key",
+    ),
+]
 SAFE = [("safe_singleton", qn.SAFE_V141_SINGLETON), ("safe_proxy_factory", qn.SAFE_PROXY_FACTORY)]
 L2_ORACLES = [pytest.param(ARBITRUM, 6, id="arbitrum-sepolia"), pytest.param(BASE, 1, id="base-sepolia")]
 #: Replies of `0x100` that must not pass: (reply to the valid vector, reply to the flipped one, accepts, rejects).
@@ -626,8 +684,11 @@ def test_the_report_details_what_each_check_observed() -> None:
     nick = _detail(entry, "nick_factory")
     assert (nick["address"], nick["code_bytes"], nick["expected_bytes"]) == (qn.NICK, 69, 69)
     assert nick["code_keccak"] == "0x" + keccak(CODE[qn.NICK]).hex()
+    assert nick["code_keccak"] == nick["expected_keccak"] == qn.NICK_RUNTIME_KECCAK
     entrypoint = _detail(entry, "entrypoint_v07")
     assert (entrypoint["address"], entrypoint["code_bytes"]) == ("0x0000000071727De22E5E9d8BAf0edAc6f37da032", 16035)
+    assert entrypoint["code_keccak"] == entrypoint["expected_keccak"] == qn.ENTRYPOINT_V07_RUNTIME_KECCAK
+    assert "expected_keccak" not in _detail(entry, "safe_singleton")
     assert "expected_bytes" not in _detail(entry, "safe_singleton")
     assert _detail(entry, "p256_precompile") == {
         "address": "0x0000000000000000000000000000000000000100",
@@ -718,7 +779,7 @@ def test_a_pinned_contract_of_another_length_fails(check: str, address: str, del
 
 @pytest.mark.parametrize(("check", "address"), PINNED)
 def test_the_report_carries_the_code_hash_of_a_pinned_contract(check: str, address: str) -> None:
-    """The verdict pins the code length; the reported keccak256 is what tells same-length code apart."""
+    """The report carries the keccak256 of the code found, which tells same-length code apart."""
     node = FakeNode()
     other = bytes(len(CODE[address]))
     node.code[address] = "0x" + other.hex()
@@ -726,6 +787,24 @@ def test_the_report_carries_the_code_hash_of_a_pinned_contract(check: str, addre
 
     assert detail["code_keccak"] == "0x" + keccak(other).hex()
     assert detail["code_keccak"] != "0x" + keccak(CODE[address]).hex()
+
+
+@pytest.mark.parametrize(("check", "address", "impostor", "pinned"), IMPOSTORS)
+def test_an_impostor_of_the_pinned_length_fails_on_its_code_hash(
+    check: str, address: str, impostor: bytes, pinned: str
+) -> None:
+    node = FakeNode()
+    node.code[address] = "0x" + impostor.hex()
+    entry = _qualify(node)
+
+    assert _failed(entry) == [check]
+    assert entry["qualified"] is False
+    detail = _detail(entry, check)
+    assert detail["code_bytes"] == detail["expected_bytes"] == len(impostor) == len(CODE[address])
+    assert "expected_keccak" in detail
+    assert detail["expected_keccak"] == pinned == "0x" + keccak(CODE[address]).hex()
+    assert detail["code_keccak"] == "0x" + keccak(impostor).hex()
+    assert detail["code_keccak"] != detail["expected_keccak"]
 
 
 @pytest.mark.parametrize(("check", "address"), PINNED)
@@ -1111,3 +1190,80 @@ def test_http_rpc_call_scrubs_the_url_echoed_in_a_json_rpc_error_message(monkeyp
     redacted = "bad request to <redacted>; param <redacted> on /v2/<redacted> is rate limited"
     assert str(caught.value) == f"eth_chainId: {redacted}"
     assert not any(part in str(caught.value) for part in (segment, query_val, "secret", "rpc.invalid"))
+
+
+def test_http_rpc_call_refuses_a_reply_above_the_size_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    payload = b'{"jsonrpc": "2.0", "id": 1, "result": "0x1"}'
+    sizes: list[int | None] = []
+    padding = [qn.MAX_REPLY_BYTES - len(payload)]
+
+    class Reply(io.BytesIO):
+        def read(self, size: int | None = -1) -> bytes:
+            sizes.append(size)
+            return super().read(size)
+
+    def urlopen(request: urllib.request.Request, timeout: float | None = None) -> io.BytesIO:
+        return Reply(payload + b" " * padding[0])
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+
+    assert qn.http_rpc_call("https://rpc.invalid", "eth_chainId", []) == "0x1"
+    padding[0] += 1
+    with pytest.raises(qn.RpcError) as caught:
+        qn.http_rpc_call("https://rpc.invalid", "eth_chainId", [])
+    assert str(caught.value) == f"eth_chainId: response exceeds {qn.MAX_REPLY_BYTES} bytes"
+    assert sizes == [qn.MAX_REPLY_BYTES + 1] * 2
+    assert qn.MAX_REPLY_BYTES == 1_048_576
+
+
+@pytest.mark.parametrize(
+    ("status", "final_url"),
+    [
+        pytest.param(302, OVERRIDE_URL, id="redirect-status"),
+        pytest.param(307, OVERRIDE_URL, id="temporary-redirect-status"),
+        pytest.param(200, "https://elsewhere.invalid/rpc", id="followed-to-another-url"),
+        pytest.param(302, "https://elsewhere.invalid/rpc", id="status-and-url"),
+    ],
+)
+def test_http_rpc_call_refuses_a_redirected_reply(
+    monkeypatch: pytest.MonkeyPatch, status: int, final_url: str
+) -> None:
+    reads: list[int | None] = []
+
+    class Reply(io.BytesIO):
+        def __init__(self, status: int, url: str) -> None:
+            super().__init__(b'{"jsonrpc": "2.0", "id": 1, "result": "0x1"}')
+            self.status = status
+            self.url = url
+
+        def geturl(self) -> str:
+            return self.url
+
+        def read(self, size: int | None = -1) -> bytes:
+            reads.append(size)
+            return super().read(size)
+
+    replies = [Reply(200, OVERRIDE_URL), Reply(status, final_url)]
+
+    def urlopen(request: urllib.request.Request, timeout: float | None = None) -> io.BytesIO:
+        return replies.pop(0)
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+
+    assert qn.http_rpc_call(OVERRIDE_URL, "eth_chainId", []) == "0x1"
+    with pytest.raises(qn.RpcError) as caught:
+        qn.http_rpc_call(OVERRIDE_URL, "eth_chainId", [])
+    assert str(caught.value) == "eth_chainId: redirect rejected"
+    assert len(reads) == 1
+    assert not any(part in str(caught.value) for part in ("secret", "rpc.invalid", "elsewhere"))
+
+
+@pytest.mark.parametrize(("url", "message", "scrubbed", "gone"), SCRUBBED)
+def test_scrub_url_redacts_the_credentials_and_path_keys_of_the_url(
+    url: str, message: str, scrubbed: str, gone: tuple[str, ...]
+) -> None:
+    result = qn._scrub_url(message, url)
+
+    assert result == scrubbed
+    assert not any(part in result for part in gone)
+    assert qn._scrub_url(f"cannot reach {url}", url) == "cannot reach <redacted>"

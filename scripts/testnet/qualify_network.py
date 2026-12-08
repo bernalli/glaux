@@ -5,7 +5,8 @@ Every check is a read-only JSON-RPC request. For each requested network:
 - `chain_id`: `eth_chainId` is the expected chain;
 - `block_number`: `eth_blockNumber` returns a head above zero;
 - `nick_factory`, `entrypoint_v07`: the deterministic deployment proxy and the
-  EntryPoint v0.7 carry code of the expected length;
+  EntryPoint v0.7 carry exactly the expected runtime code: its length and its
+  keccak256 are pinned, so other code of the same length does not pass;
 - `p256_precompile`: `0x100` accepts the valid probe vector with a 32-byte one
   and rejects the same vector with one digest bit flipped, so a contract that
   answers one to everything does not pass;
@@ -17,7 +18,8 @@ Every check is a read-only JSON-RPC request. For each requested network:
   A refused deep window is reported but does not disqualify the network.
 
 The report is deterministic for a given set of replies: fixed check order, sorted
-keys, no timestamps and no RPC URL (an override may embed a credential).
+keys, no timestamps and no RPC URL (an override may embed a credential). The
+HTTP transport refuses a redirected reply and a reply above `MAX_REPLY_BYTES`.
 
 Usage::
 
@@ -43,8 +45,16 @@ from eth_utils import keccak
 SCHEMA = "testnet-qualification/1"
 NICK = "0x4e59b44847b379578588920cA78FbF26c0B4956C"
 NICK_RUNTIME_BYTES = 69
+#: Runtime code of the deterministic deployment proxy, as hex, and its keccak256. The code starts with `PUSH32` of
+#: `2**256 - 32`: the opcode `7f`, then 31 bytes `ff` and `e0`.
+NICK_RUNTIME_HEX = "7f" + "ff" * 31 + "e03601600081602082378035828234f58015156039578182fd5b8082525050506014600cf3"
+NICK_RUNTIME_KECCAK = "0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989"
 ENTRYPOINT_V07 = "0x0000000071727De22E5E9d8BAf0edAc6f37da032"
 ENTRYPOINT_V07_RUNTIME_BYTES = 16035
+#: keccak256 of the EntryPoint v0.7 runtime code as deployed.
+ENTRYPOINT_V07_RUNTIME_KECCAK = "0x8db5ff695839d655407cc8490bb7a5d82337a86a6b39c3f0258aa6c3b582fc58"
+#: Largest JSON-RPC reply body the HTTP transport reads.
+MAX_REPLY_BYTES = 1_048_576
 SAFE_V141_SINGLETON = "0x41675C099F32341bf84BFc5382aF534df5C7461a"
 SAFE_PROXY_FACTORY = "0x4e1DCf7AD4e460CfD30791CCC4F9c8a4f820ec67"
 P256_PRECOMPILE = "0x0000000000000000000000000000000000000100"
@@ -110,26 +120,45 @@ NETWORKS = {
 def _scrub_url(message: str, url: str) -> str:
     """Return `message` with every echo of `url`, or of a part of it that may carry a credential, redacted.
 
-    The parts are the network location, the host, the password, the query, each query value of at least 4
-    characters and each path segment of at least 16. The longest part is replaced first.
+    The parts are the network location, the host and the query, then, both as written in the URL and
+    percent-decoded, the user name, the password, each query value of at least 4 characters and each path segment
+    of at least 8. The longest part is replaced first.
     """
     parts = urllib.parse.urlsplit(url)
-    secrets = {url, parts.netloc, parts.hostname or "", parts.password or "", parts.query}
-    secrets.update(value for _, value in urllib.parse.parse_qsl(parts.query) if len(value) >= 4)
-    secrets.update(segment for segment in parts.path.split("/") if len(segment) >= 16)
+    username, password = parts.username or "", parts.password or ""
+    secrets = {url, parts.netloc, parts.hostname or "", parts.query, username, password}
+    secrets.update(urllib.parse.unquote(credential) for credential in (username, password))
+    for pair in parts.query.split("&"):
+        # The value as written and as decoded: a provider may echo either form.
+        value = pair.partition("=")[2]
+        secrets.update(form for form in (value, urllib.parse.unquote_plus(value)) if len(form) >= 4)
+    for segment in parts.path.split("/"):
+        secrets.update(form for form in (segment, urllib.parse.unquote(segment)) if len(form) >= 8)
     for secret in sorted(secrets - {""}, key=lambda item: (-len(item), item)):
         message = message.replace(secret, "<redacted>")
     return message
 
 
 def http_rpc_call(url: str, method: str, params: list[Any], timeout: float = 20.0) -> Any:
-    """Send one JSON-RPC request over HTTP(S) and return its result."""
+    """Send one JSON-RPC request over HTTP(S) and return its result.
+
+    A redirected reply is refused: an answer counts only when it comes from the configured URL. At most
+    `MAX_REPLY_BYTES` of the reply are accepted. Both refusals raise `RpcError`, which is not a transport failure
+    and passes through the handler below.
+    """
     body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode()
     headers = {"Content-Type": "application/json", "User-Agent": "testnet-qualification/1"}
     try:
         request = urllib.request.Request(url, data=body, headers=headers)
         with urllib.request.urlopen(request, timeout=timeout) as reply:
-            answer = json.loads(reply.read())
+            status = getattr(reply, "status", None)
+            final_url = getattr(reply, "geturl", lambda: url)()
+            if (isinstance(status, int) and 300 <= status < 400) or final_url != url:
+                raise RpcError(f"{method}: redirect rejected")
+            raw = reply.read(MAX_REPLY_BYTES + 1)
+            if len(raw) > MAX_REPLY_BYTES:
+                raise RpcError(f"{method}: response exceeds {MAX_REPLY_BYTES} bytes")
+            answer = json.loads(raw)
     except (OSError, ValueError, http.client.HTTPException) as exc:
         # The URL stays out of the message: it may embed a credential.
         raise RpcError(f"{method}: transport failure ({type(exc).__name__})") from exc
@@ -156,12 +185,27 @@ def _quantity(value: Any) -> int:
     return int(value[2:], 16)
 
 
-def _check_code(call: Callable[[str, list[Any]], Any], address: str, expected: int | None) -> Check:
-    """Require code at `address`: exactly `expected` bytes, or any code when `expected` is None."""
+def _check_code(
+    call: Callable[[str, list[Any]], Any],
+    address: str,
+    expected: int | None,
+    expected_keccak: str | None = None,
+) -> Check:
+    """Require code at `address`: exactly `expected` bytes, or any code when `expected` is None.
+
+    With `expected_keccak` the keccak256 of the code must also be that `0x` hash: the length alone does not tell
+    the expected contract from other code of the same size.
+    """
     code = _data(call("eth_getCode", [address, "latest"]))
+    code_keccak = "0x" + keccak(code).hex()
     ok = len(code) == expected if expected is not None else len(code) > 0
-    detail = {"address": address, "code_bytes": len(code), "code_keccak": "0x" + keccak(code).hex()}
-    return ok, detail | ({"expected_bytes": expected} if expected is not None else {})
+    ok = ok and (expected_keccak is None or code_keccak == expected_keccak.lower())
+    detail: dict[str, Any] = {"address": address, "code_bytes": len(code), "code_keccak": code_keccak}
+    if expected is not None:
+        detail["expected_bytes"] = expected
+    if expected_keccak is not None:
+        detail["expected_keccak"] = expected_keccak.lower()
+    return ok, detail
 
 
 def _check_p256(call: Callable[[str, list[Any]], Any]) -> Check:
@@ -231,8 +275,11 @@ def qualify_network(network: Network, rpc_call: RpcCall = http_rpc_call, rpc_url
     plan: tuple[tuple[str, Callable[[], Check]], ...] = (
         ("chain_id", chain_id),
         ("block_number", block_number),
-        ("nick_factory", lambda: _check_code(call, NICK, NICK_RUNTIME_BYTES)),
-        ("entrypoint_v07", lambda: _check_code(call, ENTRYPOINT_V07, ENTRYPOINT_V07_RUNTIME_BYTES)),
+        ("nick_factory", lambda: _check_code(call, NICK, NICK_RUNTIME_BYTES, NICK_RUNTIME_KECCAK)),
+        (
+            "entrypoint_v07",
+            lambda: _check_code(call, ENTRYPOINT_V07, ENTRYPOINT_V07_RUNTIME_BYTES, ENTRYPOINT_V07_RUNTIME_KECCAK),
+        ),
         ("p256_precompile", lambda: _check_p256(call)),
         ("safe_singleton", lambda: _check_code(call, SAFE_V141_SINGLETON, None)),
         ("safe_proxy_factory", lambda: _check_code(call, SAFE_PROXY_FACTORY, None)),
