@@ -246,7 +246,7 @@ A non-secret, versioned public record (protocol version, deployment manifest ref
 
 ### Reference implementation
 
-Code published to show and test the design; unaudited, running in the local test bench only at release `v0.2.0` and not for real funds.
+Code published to show and test the design; unaudited, running in the local test bench only at release `v0.3.0` and not for real funds.
 
 ### Relayer
 

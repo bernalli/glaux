@@ -2,25 +2,25 @@
 
 This page tracks what is specified, what has been exercised in the local test bench, and which real-world demonstrations and measurements are still required before claiming production readiness.
 
-> **Status:** glaux is an unaudited reference implementation. Release `v0.2.0` runs in the local test bench only (`COLD_HASH`/`CHECKS_HASH`/`P256_SOFT_HASH` bind local test-world addresses; `codehash.lock` records `canonical: false`); do not use it to hold real funds. A green CI check on the local test bench is not proof of real-device compatibility, independent recovery, or mainnet security.
+> **Status:** glaux is an unaudited reference implementation. Release `v0.3.0` runs in the local test bench only (`COLD_HASH`/`CHECKS_HASH`/`P256_SOFT_HASH` bind local test-world addresses; `codehash.lock` records `canonical: false`); do not use it to hold real funds. A green CI check on the local test bench is not proof of real-device compatibility, independent recovery, or mainnet security.
 
 ## Evidence levels
 
 | Level | Meaning |
 |---|---|
-| **Specified** | Defined in the normative [Specification](spec/README.md) (`v0.2.0`). |
+| **Specified** | Defined in the normative [Specification](spec/README.md) (`v0.3.0`). |
 | **Exercised in local test bench** | Compiled and tested in Foundry/Python on local test-world addresses (`COLD_HASH`/`CHECKS_HASH`), subject to documented CI exclusions. |
 | **Reproduced independently** | Demonstrated end to end from a clean environment by a separately implemented client or external comparison fixture with pinned commit and inputs. |
 | **Qualified on real devices/networks** | Measured and verified on real commercial signing hardware, public networks, and bundlers under the release qualification criteria ([Specification §4.4](spec/spec-part-01.md#44-network-and-release-qualification), [§9](spec/spec-part-03.md#9-device-compatibility)). |
 
 ## Verification matrix
 
-Every acceptance item below states a core protocol or ownership claim, the test required to prove it, and its status at `v0.2.0`. Failed or partial configurations are recorded openly alongside passing ones.
+Every acceptance item below states a core protocol or ownership claim, the test required to prove it, and its status at `v0.3.0`. Failed or partial configurations are recorded openly alongside passing ones.
 
-| ID | Claim to establish | Required test protocol and preconditions | Status at `v0.2.0` |
+| ID | Claim to establish | Required test protocol and preconditions | Status at `v0.3.0` |
 |---|---|---|---|
 | `E1` | Daily mobile convenience and real prompts | Enroll a device-bound P-256 key and a synchronized passkey; record actual OS prompts, confirmation counts, supported OS versions, and observed failure modes. | Open (unverified on real devices) |
-| `E2` | Reversible dependency (`A+B` to `C+D` exit) | Create a 4-key account, spend with `A+B`, lose access to `A`, `B`, and the original app, recover with `C+D` in a separately written client, execute two sequential `REPLACE` transitions, and spend from the same address. | Independent local CLI prototype (`scripts/recovery/`, zero oracle imports) exercised on two local Anvil instances (`v0.2.0`: `53/53` unit tests and `1/1` live two-chain Anvil E2E pass); real-device and multi-testnet exit pending ([Issue #5](https://github.com/bernalli/glaux/issues/5)) |
+| `E2` | Reversible dependency (`A+B` to `C+D` exit) | Create a 4-key account, spend with `A+B`, lose access to `A`, `B`, and the original app, recover with `C+D` in a separately written client, execute two sequential `REPLACE` transitions, and spend from the same address. | Independent local CLI prototype (`scripts/recovery/`, zero oracle imports) with EntryPoint v0.7 unwrapping and offline signature verification exercised on two local Anvil instances (`v0.3.0`: `70/70` unit tests and `1/1` live two-chain Anvil E2E pass); real-device and multi-testnet exit pending ([Issue #5](https://github.com/bernalli/glaux/issues/5)) |
 | `E3` | Future-network continuity | Retire initial keys after two valid rotations; initialize and operate an untouched eligible network (including receive-only deposits) using `BirthSegment` and signed history without retired private keys. | Local two-chain Anvil E2E test (including pre-creation receive-only deposit via `scripts/recovery/`) passes; multi-testnet demo pending ([Issue #3](https://github.com/bernalli/glaux/issues/3)) |
 | `E4` | Recovery without app backup (known vs unknown address) | For known-address recovery, delete app-local storage and keep the [recovery descriptor](client-guidance.md#optional-independent-exit-profile-and-recovery-descriptor) and chain data. For unknown-address discovery, also withhold the descriptor, address and creation data, then measure the full-chain log scan and validate candidate clones. | Event-indexing decision closed in `v0.2.0`: the account emits indexed `Discover(slotHash)` once per birth seat and once per `REPLACE`/`ADD` installation ([Specification §7.10](spec/spec-part-03.md#710-errors-and-events)). The local CLI prototype (`glaux.recovery-descriptor.v1`, descriptor recovery through an RPC proxy that simulates pruned `eth_getLogs`, and curve-key discovery by `[DISCOVER_TOPIC, slotHash]`) enforces the authenticated client procedure of [Specification §7.9](spec/spec-part-03.md#79-recovery): exact clone runtime, `ANCHORED` set and `MODE_PQ` clear, and a reconstructed configuration holding the queried key in a current seat, all read at one pinned block. The live two-chain Anvil E2E (`E2`/`E3`/`E4`, `1/1` pass) includes a contract that emits forged `Discover` logs and is rejected. Live public-network scan measurements and pruned-RPC historical mainnet probes remain pending ([Issue #5](https://github.com/bernalli/glaux/issues/5)) |
 | `E5` | Credential and RP ID portability | Test platform passkeys and roaming FIDO2 keys (via CTAP with the original RP ID) after removing the original app and domain; publish passing and failing authenticator profiles separately. | Open (unverified on real authenticators; [Issue #5](https://github.com/bernalli/glaux/issues/5)) |
@@ -32,17 +32,17 @@ Every acceptance item below states a core protocol or ownership claim, the test 
 | `E11` | External assurance and pre-mainnet gates | Resolve excluded mutation coverage (`132` `PqbProps` / `3,262` cases), correlated-key quorum assurance, red-team review, canonical deployment literals, and independent external security audit. | Open pre-mainnet work ([Issue #6](https://github.com/bernalli/glaux/issues/6)) |
 | `E12` | Unassisted user recovery drill | Observe independent users completing setup, backup export, and recovery drills without developer help; measure completion, errors, and abandonment. | Open |
 
-## Release `v0.2.0` local measurements
+## Release `v0.3.0` local measurements
 
-Provenance for every figure in this section: Foundry `1.7.1`; `solc 0.8.28+commit.7893614a` with the legacy pipeline (`via_ir = false`) for account contracts and `solc 0.8.21` for `P256Verifier`; `foundry.toml` (Prague) and `foundry.osaka.toml` (Osaka), both with `isolate = true`; `src/` bytecode frozen at commits `fa5b476` / `ef0267e`. These are local test-bench results on test-world addresses. Items that need physical devices, external RPC history, or external forks stay `pending` until measured; no figure below is extrapolated.
+Provenance for every figure in this section: Foundry `1.7.1`; `solc 0.8.28+commit.7893614a` with the legacy pipeline (`via_ir = false`) for account contracts and `solc 0.8.21` for `P256Verifier`; `foundry.toml` (Prague) and `foundry.osaka.toml` (Osaka), both with `isolate = true` on Osaka; `src/` bytecode locked in `codehash.lock` (`canonical: false`). These are local test-bench results on test-world addresses. Items that need physical devices, external RPC history, or external forks stay `pending` until measured; no figure below is extrapolated.
 
-| ID | Item | Live result at `v0.2.0` | Status |
+| ID | Item | Live result at `v0.3.0` | Status |
 |---|---|---|---|
-| `N12` | SLH-DSA ACVP vectors, post-quantum acceptance suites, and `ReplayInitReserveSlhNegatives` | All active suites pass; `515/515` tests across the `44` suites counted under `N12`–`N27` | Passed (local) |
+| `N12` | SLH-DSA ACVP vectors, post-quantum acceptance suites, and `ReplayInitReserveSlhNegatives` | All active suites pass | Passed (local) |
 | `N13` | Signing on physical devices (Ledger, platform and roaming passkeys) | Not measured | `pending` (hardware required) |
 | `N14` | `0x100` P-256 precompile probe (`Precompile100Probe.t.sol`), including the negative `PV_H ^ 1` probe | `5/5` pass on Prague (`native=0`, software `P256Verifier` pinned by `P256_SOFT_HASH`) and `5/5` pass on Osaka (`native=1`) | Passed (local) |
 | `N15` | Signed-call gas overhead (`SignedCallGas.t.sol`, `CALL_OVERHEAD = 39_456`) | `4/4` pass on Prague and on Osaka (`isolate = true`) | Passed (local) |
-| `N16`, `N19`, `N21`, `N26`, `N27` (local) | Post-MIGRA ERC-4337/ERC-1271 forwarding (`ModePqForward4337And1271`), `GlauxValidate`, `GlauxExecute4337`, `GlauxEntry*`, `PublishLazyDelivery`, `GlauxPublishOnce`; `scripts/recovery/tests` | All listed suites pass; recovery tooling `53/53` unit tests and `1/1` live two-chain Anvil E2E (`E2`/`E3`/`E4` with a `Discover` spoofer) pass | Passed (local) |
+| `N16`, `N19`, `N21`, `N26`, `N27` (local) | Post-MIGRA ERC-4337/ERC-1271 forwarding (`ModePqForward4337And1271`), `GlauxErc6492E2E`, `BundlerValidationMatrix`, `Safe2of3Comparator`, `PreAuditSecurityAssurance`, `MemoryLinearityGate`, `SrcBranchCoverage`; `scripts/recovery/tests`, `scripts/bundler/tests`, `scripts/testnet/tests` | All listed suites pass; recovery tooling `70/70` unit tests and `1/1` live two-chain Anvil E2E pass; `100%` (`304/304`) branch coverage across all `11` executable `src/` files | Passed (local) |
 | `N21` (external) | Historical mainnet probes through pruned public RPC endpoints | Not measured | `pending` (external RPC required) |
 | `N27` (external) | Safe comparator cells on an external fork | Not measured | `pending` (external fork required) |
 | `N28` | Contract sizes against EIP-170 and EIP-3860 | Identical on Prague and Osaka (`profile_bytecode_identity.py`: `OK 11 contracts`); strict Osaka `GlauxSize.t.sol` `18/18` pass without `--code-size-limit` (table below) | Passed (local) |
@@ -52,14 +52,14 @@ Provenance for every figure in this section: Foundry `1.7.1`; `solc 0.8.28+commi
 
 | Contract | Runtime | Margin below EIP-170 (`24,576 B`) | Initcode | Margin below EIP-3860 (`49,152 B`) |
 |---|---:|---:|---:|---:|
-| `GlauxAccount` | `21,040 B` | `3,536 B` | `21,622 B` | `27,530 B` |
-| `GlauxChecks` | `18,019 B` | `6,557 B` | `18,301 B` | `30,851 B` |
-| `GlauxCold` | `15,679 B` | `8,897 B` | `15,999 B` | `33,153 B` |
+| `GlauxAccount` | `20,366 B` | `4,210 B` | `20,948 B` | `28,204 B` |
+| `GlauxChecks` | `18,121 B` | `6,455 B` | `18,403 B` | `30,749 B` |
+| `GlauxCold` | `15,276 B` | `9,300 B` | `15,596 B` | `33,556 B` |
 | `GlauxEntry` | `5,428 B` | `19,148 B` | `5,710 B` | `43,442 B` |
 | `GlauxSlhVerifier` | `2,058 B` | `22,518 B` | `2,086 B` | `47,066 B` |
 | `P256Verifier` | `3,470 B` | `21,106 B` | `3,497 B` | `45,655 B` |
 
-`GlauxAccount` runtime is also `1,488 B` below `22,528 B` (EIP-170 minus `2,048 B`). Test-world constructor pins: `COLD_HASH = 0x3276a531791a6d70ec3fcc6d6f95d32509fa4983b24b3a621f974936ae07e274`, `CHECKS_HASH = 0xe639bc5ded00cf56afc60607944d503cab7afe177ee2b85fff55dc3986ea1d8a`, `P256_SOFT_HASH = 0x861fcab33b8882c3e9d109fdeaf29d2c8b62a06079561b1c0b106c1ce04575f4`. Canonical deployment literals do not exist yet.
+`GlauxAccount` runtime is also `2,162 B` below `22,528 B` (EIP-170 minus `2,048 B`). Test-world constructor pins: `COLD_HASH = 0xeabe28433b7f6a04faee88e08c0e90d04fcdeaf4103f3739f5f20d699b52510a`, `CHECKS_HASH = 0x60ef903a26a28727c15789c267ffe6e1895f26f80d47aca201b25750d476dec6`, `P256_SOFT_HASH = 0x861fcab33b8882c3e9d109fdeaf29d2c8b62a06079561b1c0b106c1ce04575f4`. Canonical deployment literals do not exist yet.
 
 ## Current CI scope and exclusions
 
