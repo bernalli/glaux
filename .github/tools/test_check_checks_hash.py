@@ -343,7 +343,13 @@ class RepositoryTests(unittest.TestCase):
 
     def test_configuration_is_valid(self):
         config = gate.parse_config(json.loads(REPO_CONFIG.read_text(encoding="utf-8")), "config")
-        self.assertEqual({role: hex0x(value) for role, value in config.addresses["pre_canonical"].items()}, PRE)
+        expected = {
+            "F": "0xa8aa7d6525ab427d1a4a51ce2a4b2ad7d97d6ef3",
+            "V": "0x8e54ce06a80620061bf0c54251f5f888b800caf9",
+            "C": "0xe57c6ad3eaac7bf64b8d423ae6b80accd467d8c4",
+            "R": "0xa334c6ca01c9747e2c831fc7eb2feeb47df23997",
+        }
+        self.assertEqual({role: hex0x(value) for role, value in config.addresses["pre_canonical"].items()}, expected)
         self.assertEqual(config.immutables, gate.DEFAULT_IMMUTABLES)
         self.assertEqual((config.lock, config.out), ("codehash.lock", "out"))
 
@@ -354,7 +360,7 @@ class RepositoryTests(unittest.TestCase):
             text = (REPO / f"test/size/{test}.t.sol").read_text(encoding="utf-8")
             for role in roles:
                 with self.subTest(test=test, role=role):
-                    match = re.search(rf"\b{constants[role]}\s*=\s*address\((0x[0-9A-Fa-f]+)\)", text)
+                    match = re.search(rf"\b{constants[role]}\s*=\s*(?:address\()?(0x[0-9A-Fa-f]+)\)?;", text)
                     self.assertIsNotNone(match)
                     self.assertEqual(int(match.group(1), 16), int(addresses[role], 16))
 

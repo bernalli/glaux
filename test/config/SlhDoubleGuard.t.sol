@@ -13,7 +13,7 @@ import {ReserveRef, ReserveOps, BindingSlhVerifierDouble} from "./InitReserveFix
 /// word 0 passes. A revert fails the guard.
 contract SlhDoubleGuardTest is SlhTestBase {
     /// @dev The value of CurveFixture.SLH_VERIFIER, where the op 4 tests install the double.
-    address internal constant SLH_VERIFIER = address(uint160(0xA004));
+    address internal constant SLH_VERIFIER = 0x8E54Ce06A80620061bf0c54251F5F888b800CAf9;
     /// @dev The positive differential case used as the non-vacuity control: empty context, 32-byte message.
     string internal constant POSITIVE_ID = "pos/k0/d0/det";
 

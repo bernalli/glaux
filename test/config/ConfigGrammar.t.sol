@@ -2140,10 +2140,13 @@ contract ConfigBirthNullSecpTest is BirthKit {
         _expectInitRejected(broken, data, errBadAuth());
 
         uint256 id = vm.snapshotState();
-        // CALLDATASIZE, PUSH0, PUSH0, CALLDATACOPY, PUSH0, PUSH0, CALLDATASIZE, PUSH0, PUSH2 COLD, GAS, DELEGATECALL,
+        // CALLDATASIZE, PUSH0, PUSH0, CALLDATACOPY, PUSH0, PUSH0, CALLDATASIZE, PUSH0, PUSH20 COLD, GAS, DELEGATECALL,
         // POP, then PUSH4 BadAuth(), PUSH0, MSTORE, PUSH1 4, PUSH1 28, REVERT.
         vm.etch(
-            IMPL_ADDR, abi.encodePacked(hex"365f5f375f5f365f61a0065af45063", bytes4(errBadAuth()), hex"5f526004601cfd")
+            IMPL_ADDR,
+            abi.encodePacked(
+                hex"365f5f375f5f365f73", COLD_ADDR, hex"5af45063", bytes4(errBadAuth()), hex"5f526004601cfd"
+            )
         );
         startDiff();
         (bool ok, bytes memory ret) = broken.acct.call(data);

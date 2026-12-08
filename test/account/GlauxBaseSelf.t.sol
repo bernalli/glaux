@@ -206,13 +206,16 @@ contract GlauxBaseWorldSelfTest is GlauxTestBase {
 
     // ------------------------------------------------------------------------------------ fixed addresses
 
-    /// The fixed addresses are those of the generated vector worlds, so that a vector replayed here sees the same
-    /// INIT_HASH and the same account addresses.
+    /// The implementation, entry and world addresses are those of the generated vector worlds, so that a vector
+    /// replayed here sees the same INIT_HASH and the same account addresses. F, V, C and R are the testnet-candidate
+    /// NICK CREATE2 addresses that the CHECKS_HASH and COLD_HASH literals embed.
     function test_G1_fixedAddresses_matchVectorWorld() public pure {
         assertEq(IMPL_ADDR, address(0xA001));
         assertEq(ENTRY_ADDR, address(0xA002));
-        assertEq(P256_SOFT_ADDR, address(0xA003));
-        assertEq(SLH_VERIFIER_ADDR, address(0xA004));
+        assertEq(P256_SOFT_ADDR, 0xA8Aa7d6525aB427D1A4a51cE2a4b2ad7D97d6EF3);
+        assertEq(SLH_VERIFIER_ADDR, 0x8E54Ce06A80620061bf0c54251F5F888b800CAf9);
+        assertEq(CHECKS_ADDR, 0xe57C6AD3eAac7bf64b8D423aE6B80accD467D8C4);
+        assertEq(COLD_ADDR, 0xa334c6ca01C9747e2c831fc7eB2fEEB47dF23997);
         assertEq(ORIGIN, address(0xB001));
         assertEq(COINBASE, address(0xB002));
         assertEq(RECIPIENT, address(0xB003));

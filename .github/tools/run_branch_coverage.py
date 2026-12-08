@@ -44,7 +44,7 @@ import check_checks_hash as cch  # noqa: E402
 NO_MATCH_PATH = "test/pqb-{migra,modlock,pqspend}/*"
 NO_MATCH_CONTRACT = (
     "^(ParityWrite|PqbPropsTest|PqbKitParityTest|PqbReaderTest"
-    "|CorpusReplayTest|GlauxSizeTest|GlauxCoreGatesTest)$"
+    "|CorpusReplayTest|GlauxSizeTest|GlauxCoreGatesTest|NickDagTest)$"
 )
 NO_MATCH_TEST = (
     "^(test_presentVectorPreservesDirectReadBytes"
@@ -61,6 +61,7 @@ NO_MATCH_TEST = (
 
 COPY_DIRS = ("src", "test", "lib", "script")
 COPY_FILES = ("foundry.toml", "remappings.txt")
+COMMENT_RE = re.compile(r"//[^\n]*|/\*.*?\*/", re.DOTALL)
 EXECUTABLE_SOL_RE = re.compile(r"\b(?:function|constructor|fallback|receive)\b")
 
 
@@ -71,7 +72,8 @@ def expected_branch_files(repo_root: Path) -> set[str]:
     if not src_dir.is_dir():
         return expected
     for sol in sorted(src_dir.rglob("*.sol")):
-        if EXECUTABLE_SOL_RE.search(sol.read_text(encoding="utf-8")):
+        stripped = COMMENT_RE.sub("", sol.read_text(encoding="utf-8"))
+        if EXECUTABLE_SOL_RE.search(stripped):
             expected.add(sol.relative_to(repo_root).as_posix())
     return expected
 

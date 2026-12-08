@@ -55,23 +55,23 @@ contract CoreFramesOracleTest is ConfigInitReserveBase {
 
     // ============================================================================================ mutants
 
-    /// @dev STATICCALL with empty input and output to `target`, result dropped (PUSH0 x4, PUSH2 target, GAS,
-    /// STATICCALL, POP): 10 bytes.
+    /// @dev STATICCALL with empty input and output to `target`, result dropped (PUSH0 x4, PUSH20 target, GAS,
+    /// STATICCALL, POP): 28 bytes.
     function _staticPrefix(address target) internal pure returns (bytes memory) {
-        return abi.encodePacked(hex"5f5f5f5f61", uint16(uint160(target)), hex"5afa50");
+        return abi.encodePacked(hex"5f5f5f5f73", bytes20(target), hex"5afa50");
     }
 
     /// @dev Copy the whole calldata, DELEGATECALL `to` with all gas, copy the return data, REVERT it on failure,
-    /// RETURN it on success: 27 bytes. `at` is the offset of this code in the runtime (for the jump target).
+    /// RETURN it on success: 45 bytes. `at` is the offset of this code in the runtime (for the jump target).
     function _forward(address to, uint256 at) internal pure returns (bytes memory) {
         return abi.encodePacked(
             hex"365f5f37", // CALLDATASIZE PUSH0 PUSH0 CALLDATACOPY
-            hex"5f5f365f61", // PUSH0 PUSH0 CALLDATASIZE PUSH0 PUSH2
-            uint16(uint160(to)),
+            hex"5f5f365f73", // PUSH0 PUSH0 CALLDATASIZE PUSH0 PUSH20
+            bytes20(to),
             hex"5af4", // GAS DELEGATECALL
             hex"3d5f5f3e", // RETURNDATASIZE PUSH0 PUSH0 RETURNDATACOPY
             hex"60",
-            uint8(at + 23),
+            uint8(at + 41),
             hex"57", // PUSH1 ok JUMPI
             hex"3d5ffd", // RETURNDATASIZE PUSH0 REVERT
             hex"5b3d5ff3" // ok: JUMPDEST RETURNDATASIZE PUSH0 RETURN
@@ -107,19 +107,19 @@ contract CoreFramesOracleTest is ConfigInitReserveBase {
             hex"5f3560e01c63", // PUSH0 CALLDATALOAD PUSH1 0xe0 SHR PUSH4
             sel,
             hex"1460", // EQ PUSH1
-            uint8(41),
+            uint8(59),
             hex"57" // JUMPI
         );
-        return bytes.concat(head, _forward(IMPL_COPY, 14), hex"5b", prefix, _forward(to, 42 + prefix.length));
+        return bytes.concat(head, _forward(IMPL_COPY, 14), hex"5b", prefix, _forward(to, 60 + prefix.length));
     }
 
     /// @dev One access that opens no frame, its result dropped: BALANCE, EXTCODESIZE or EXTCODEHASH of `target`
-    /// (PUSH2 target, op, POP), or EXTCODECOPY of its first byte to memory 0 (PUSH1 1, PUSH0, PUSH0, PUSH2 target,
+    /// (PUSH20 target, op, POP), or EXTCODECOPY of its first byte to memory 0 (PUSH1 1, PUSH0, PUSH0, PUSH20 target,
     /// EXTCODECOPY).
     function _inspect(bytes1 op, address target) internal pure returns (bytes memory) {
-        bytes2 t = bytes2(uint16(uint160(target)));
-        if (op == OP_EXTCODECOPY) return abi.encodePacked(hex"60015f5f61", t, op);
-        return abi.encodePacked(hex"61", t, op, hex"50");
+        bytes20 t = bytes20(target);
+        if (op == OP_EXTCODECOPY) return abi.encodePacked(hex"60015f5f73", t, op);
+        return abi.encodePacked(hex"73", t, op, hex"50");
     }
 
     /// @dev `prefix`, then REVERT with exactly `err` (PUSH2 len, PUSH2 offset, PUSH0, CODECOPY, PUSH2 len, PUSH0,
