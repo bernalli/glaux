@@ -32,6 +32,7 @@ The return code is 0 when every requested network qualifies and 1 otherwise.
 import argparse
 import http.client
 import json
+import re
 import sys
 import urllib.parse
 import urllib.request
@@ -122,7 +123,7 @@ def _scrub_url(message: str, url: str) -> str:
 
     The parts are the network location, the host and the query, then, both as written in the URL and
     percent-decoded, the user name, the password, each query value of at least 4 characters and each path segment
-    of at least 8. The longest part is replaced first.
+    of at least 8. The parts are matched in one pass, ignoring case, the longest first.
     """
     parts = urllib.parse.urlsplit(url)
     username, password = parts.username or "", parts.password or ""
@@ -134,23 +135,48 @@ def _scrub_url(message: str, url: str) -> str:
         secrets.update(form for form in (value, urllib.parse.unquote_plus(value)) if len(form) >= 4)
     for segment in parts.path.split("/"):
         secrets.update(form for form in (segment, urllib.parse.unquote(segment)) if len(form) >= 8)
-    for secret in sorted(secrets - {""}, key=lambda item: (-len(item), item)):
-        message = message.replace(secret, "<redacted>")
-    return message
+    # One pass, so that a replacement is never scanned again; the placeholder comes first and maps to itself, which
+    # keeps a short secret such as `red` from rewriting a placeholder that is already in the message.
+    ordered = ("<redacted>", *sorted(secrets - {""}, key=lambda item: (-len(item), item)))
+    pattern = re.compile("|".join(re.escape(item) for item in ordered), re.IGNORECASE)
+    return pattern.sub(lambda match: "<redacted>", message)
+
+
+class _RedirectRejected(Exception):
+    """An HTTP 30x reply was refused before any follow-up request was built."""
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuses every redirect: no second request leaves for the redirect target, with or without a `Location`."""
+
+    def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> None:
+        if fp is not None:
+            fp.close()
+        raise _RedirectRejected(code)
+
+    def http_error_301(self, req: Any, fp: Any, code: int, msg: str, headers: Any) -> None:
+        if fp is not None:
+            fp.close()
+        raise _RedirectRejected(code)
+
+    http_error_302 = http_error_303 = http_error_307 = http_error_308 = http_error_301
+
+
+_NO_REDIRECT_OPENER = urllib.request.build_opener(_NoRedirectHandler)
 
 
 def http_rpc_call(url: str, method: str, params: list[Any], timeout: float = 20.0) -> Any:
     """Send one JSON-RPC request over HTTP(S) and return its result.
 
-    A redirected reply is refused: an answer counts only when it comes from the configured URL. At most
-    `MAX_REPLY_BYTES` of the reply are accepted. Both refusals raise `RpcError`, which is not a transport failure
-    and passes through the handler below.
+    A redirect is refused by the opener before any follow-up request is sent, and a reply that does not come from
+    the configured URL is refused as well. At most `MAX_REPLY_BYTES` of the reply are accepted. These refusals
+    raise `RpcError`, which is not a transport failure.
     """
     body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode()
     headers = {"Content-Type": "application/json", "User-Agent": "testnet-qualification/1"}
     try:
         request = urllib.request.Request(url, data=body, headers=headers)
-        with urllib.request.urlopen(request, timeout=timeout) as reply:
+        with _NO_REDIRECT_OPENER.open(request, timeout=timeout) as reply:
             status = getattr(reply, "status", None)
             final_url = getattr(reply, "geturl", lambda: url)()
             if (isinstance(status, int) and 300 <= status < 400) or final_url != url:
@@ -159,6 +185,8 @@ def http_rpc_call(url: str, method: str, params: list[Any], timeout: float = 20.
             if len(raw) > MAX_REPLY_BYTES:
                 raise RpcError(f"{method}: response exceeds {MAX_REPLY_BYTES} bytes")
             answer = json.loads(raw)
+    except _RedirectRejected as exc:
+        raise RpcError(f"{method}: redirect rejected") from exc
     except (OSError, ValueError, http.client.HTTPException) as exc:
         # The URL stays out of the message: it may embed a credential.
         raise RpcError(f"{method}: transport failure ({type(exc).__name__})") from exc

@@ -9,9 +9,12 @@ import http.client
 import io
 import json
 import re
+import types
 import urllib.error
 import urllib.request
+import urllib.response
 from collections.abc import Callable
+from email.message import Message
 from pathlib import Path
 from typing import Any
 
@@ -40,15 +43,18 @@ INVALID_SALTS = [
     pytest.param("0x" + "zz" * 32, "ValueError", id="non-hex"),
     pytest.param("0x" + "1" * 63, "ValueError", id="odd-digits"),
 ]
+#: The one method every urllib opener sends its requests through, saved before `_offline` replaces it.
+REAL_OPEN = urllib.request.OpenerDirector.open
 
 
 @pytest.fixture(autouse=True)
 def _offline(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Refuse any real network access: a test that reaches `urlopen` without replacing it fails."""
+    """Refuse any real network access: a test that reaches an opener or `urlopen` without replacing it fails."""
 
     def refuse(*args: Any, **kwargs: Any) -> None:
         raise AssertionError("a test attempted a live network request")
 
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", refuse)
     monkeypatch.setattr(urllib.request, "urlopen", refuse)
 
 
@@ -517,6 +523,41 @@ SCRUBBED = [
         id="8-character-path-key",
     ),
 ]
+#: Credentials that are substrings of the placeholder, and echoes in another case: (URL, message, scrubbed message).
+SHORT_CREDENTIALS = [
+    pytest.param(
+        "https://red:act@rpc.invalid/v1",
+        "denied red / act at rpc.invalid",
+        "denied <redacted> / <redacted> at <redacted>",
+        id="substrings-of-the-placeholder",
+    ),
+    pytest.param(
+        "https://act:red@rpc.invalid/v1",
+        "key <redacted> was denied for red",
+        "key <redacted> was denied for <redacted>",
+        id="placeholder-already-in-the-message",
+    ),
+    pytest.param(
+        "https://d:ed@rpc.invalid/v1",
+        "401 for d with ed; <redacted>",
+        "401 for <redacted> with <redacted>; <redacted>",
+        id="one-and-two-characters",
+    ),
+    pytest.param(
+        "https://red:act@rpc.invalid/v1",
+        "denied RED / Act at RPC.Invalid",
+        "denied <redacted> / <redacted> at <redacted>",
+        id="echo-in-another-case",
+    ),
+]
+#: Redirect statuses, each answered with and without a `Location` header.
+REDIRECT_STATUSES = [301, 302, 303, 307, 308]
+REDIRECT_TARGET = "http://169.254.169.254/latest/meta-data"
+REDIRECT_LOCATIONS = [pytest.param(REDIRECT_TARGET, id="with-location"), pytest.param(None, id="without-location")]
+REDIRECTED_URLS = [
+    pytest.param("https://user:secret@rpc.invalid/v1", id="https"),
+    pytest.param("http://user:secret@rpc.invalid/v1", id="http"),
+]
 SAFE = [("safe_singleton", qn.SAFE_V141_SINGLETON), ("safe_proxy_factory", qn.SAFE_PROXY_FACTORY)]
 L2_ORACLES = [pytest.param(ARBITRUM, 6, id="arbitrum-sepolia"), pytest.param(BASE, 1, id="base-sepolia")]
 #: Replies of `0x100` that must not pass: (reply to the valid vector, reply to the flipped one, accepts, rejects).
@@ -634,8 +675,18 @@ def _transport(nodes: dict[str, FakeNode]) -> qn.RpcCall:
     return rpc_call
 
 
+def _serve(monkeypatch: pytest.MonkeyPatch, urlopen: Callable[..., Any]) -> None:
+    """Make `http_rpc_call` send its requests to `urlopen(request, timeout=...)` instead of the wire.
+
+    The opener object is replaced, not the `open` attribute of the shared instance: undoing a patch of the instance
+    would leave the refusal of `_offline` bound on it for the tests that follow. `open` is a plain attribute of the
+    stand-in, so it is called as a function, without `self`.
+    """
+    monkeypatch.setattr(qn, "_NO_REDIRECT_OPENER", types.SimpleNamespace(open=urlopen))
+
+
 def _urlopen(nodes: dict[str, FakeNode]) -> Callable[..., io.BytesIO]:
-    """Return a stand-in for `urlopen` that serves each URL from its node as JSON-RPC over HTTP."""
+    """Return a stand-in for the opener's `open` that serves each URL from its node as JSON-RPC over HTTP."""
 
     def urlopen(request: urllib.request.Request, timeout: float | None = None) -> io.BytesIO:
         message = json.loads(request.data)
@@ -1086,7 +1137,7 @@ def test_qualification_cli_rejects_invalid_arguments_before_any_request(
 def test_the_default_http_transport_qualifies_healthy_networks(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(urllib.request, "urlopen", _urlopen(_healthy()))
+    _serve(monkeypatch, _urlopen(_healthy()))
 
     assert qn.main(["--networks", ALL_NETWORKS]) == 0
     assert json.loads(capsys.readouterr().out)["qualified"] is True
@@ -1097,7 +1148,7 @@ def test_a_json_rpc_error_object_on_the_log_query_is_a_structured_failure(
 ) -> None:
     nodes = _healthy()
     nodes[ARBITRUM.rpc].logs = _capped(0, "Please specify an address in your request")
-    monkeypatch.setattr(urllib.request, "urlopen", _urlopen(nodes))
+    _serve(monkeypatch, _urlopen(nodes))
 
     assert qn.main(["--networks", ALL_NETWORKS]) == 1
     captured = capsys.readouterr()
@@ -1111,7 +1162,7 @@ def test_an_unreachable_endpoint_fails_every_check_without_leaking_the_url(monke
     def unreachable(request: urllib.request.Request, timeout: float | None = None) -> io.BytesIO:
         raise urllib.error.URLError("connection refused")
 
-    monkeypatch.setattr(urllib.request, "urlopen", unreachable)
+    _serve(monkeypatch, unreachable)
     entry = qn.qualify_network(ARBITRUM, rpc_url=OVERRIDE_URL)
 
     assert _failed(entry) == CHECKS
@@ -1129,7 +1180,7 @@ def test_http_rpc_call_posts_one_json_rpc_request_and_returns_its_result(monkeyp
         seen.append((request.full_url, json.loads(request.data), timeout))
         return io.BytesIO(b'{"jsonrpc": "2.0", "id": 1, "result": "0x66eee"}')
 
-    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    _serve(monkeypatch, urlopen)
 
     assert qn.http_rpc_call("https://rpc.invalid", "eth_chainId", [], timeout=3.0) == "0x66eee"
     body = {"jsonrpc": "2.0", "id": 1, "method": "eth_chainId", "params": []}
@@ -1152,7 +1203,7 @@ def test_http_rpc_call_raises_rpc_error_on_an_unusable_reply(
     def urlopen(request: urllib.request.Request, timeout: float | None = None) -> io.BytesIO:
         return io.BytesIO(body)
 
-    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    _serve(monkeypatch, urlopen)
 
     with pytest.raises(qn.RpcError) as caught:
         qn.http_rpc_call("https://rpc.invalid", "eth_chainId", [])
@@ -1167,7 +1218,7 @@ def test_http_rpc_call_reports_a_truncated_reply_without_the_url(monkeypatch: py
     def urlopen(request: urllib.request.Request, timeout: float | None = None) -> io.BytesIO:
         return Truncated()
 
-    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    _serve(monkeypatch, urlopen)
 
     with pytest.raises(qn.RpcError) as caught:
         qn.http_rpc_call(OVERRIDE_URL, "eth_chainId", [])
@@ -1183,7 +1234,7 @@ def test_http_rpc_call_scrubs_the_url_echoed_in_a_json_rpc_error_message(monkeyp
     def urlopen(request: urllib.request.Request, timeout: float | None = None) -> io.BytesIO:
         return io.BytesIO(json.dumps({"id": 1, "error": {"code": -32005, "message": echo}}).encode())
 
-    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    _serve(monkeypatch, urlopen)
 
     with pytest.raises(qn.RpcError) as caught:
         qn.http_rpc_call(url, "eth_chainId", [])
@@ -1205,7 +1256,7 @@ def test_http_rpc_call_refuses_a_reply_above_the_size_limit(monkeypatch: pytest.
     def urlopen(request: urllib.request.Request, timeout: float | None = None) -> io.BytesIO:
         return Reply(payload + b" " * padding[0])
 
-    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    _serve(monkeypatch, urlopen)
 
     assert qn.http_rpc_call("https://rpc.invalid", "eth_chainId", []) == "0x1"
     padding[0] += 1
@@ -1248,7 +1299,7 @@ def test_http_rpc_call_refuses_a_redirected_reply(
     def urlopen(request: urllib.request.Request, timeout: float | None = None) -> io.BytesIO:
         return replies.pop(0)
 
-    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    _serve(monkeypatch, urlopen)
 
     assert qn.http_rpc_call(OVERRIDE_URL, "eth_chainId", []) == "0x1"
     with pytest.raises(qn.RpcError) as caught:
@@ -1256,6 +1307,55 @@ def test_http_rpc_call_refuses_a_redirected_reply(
     assert str(caught.value) == "eth_chainId: redirect rejected"
     assert len(reads) == 1
     assert not any(part in str(caught.value) for part in ("secret", "rpc.invalid", "elsewhere"))
+
+
+@pytest.mark.parametrize("url", REDIRECTED_URLS)
+@pytest.mark.parametrize("location", REDIRECT_LOCATIONS)
+@pytest.mark.parametrize("status", REDIRECT_STATUSES)
+def test_a_redirect_is_rejected_by_the_real_opener_without_a_second_request(
+    monkeypatch: pytest.MonkeyPatch, status: int, location: str | None, url: str
+) -> None:
+    opened: list[str] = []
+    bodies: list[io.BytesIO] = []
+
+    def redirecting(handler: urllib.request.BaseHandler, request: urllib.request.Request) -> Any:
+        opened.append(request.full_url)
+        headers = Message()
+        if location is not None:
+            headers["Location"] = location
+        bodies.append(io.BytesIO(b""))
+        reply = urllib.response.addinfourl(bodies[-1], headers, request.full_url, status)
+        reply.msg = "Redirect"
+        return reply
+
+    # The real opener of the module runs, down to the handlers that would open a socket: those answer the redirect.
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", REAL_OPEN)
+    monkeypatch.setattr(urllib.request, "getproxies", lambda: {})
+    monkeypatch.setattr(urllib.request.HTTPHandler, "http_open", redirecting)
+    monkeypatch.setattr(urllib.request.HTTPSHandler, "https_open", redirecting)
+
+    assert isinstance(qn._NO_REDIRECT_OPENER, urllib.request.OpenerDirector)
+    with pytest.raises(qn.RpcError) as caught:
+        qn.http_rpc_call(url, "eth_chainId", [])
+    assert str(caught.value) == "eth_chainId: redirect rejected"
+    assert isinstance(caught.value.__cause__, qn._RedirectRejected)
+    assert caught.value.__cause__.args == (status,)
+    assert opened == [url]
+    assert [body.closed for body in bodies] == [True]
+    assert not any(part in str(caught.value) for part in ("user", "secret", "rpc.invalid", "169.254", "meta-data"))
+
+
+@pytest.mark.parametrize("status", REDIRECT_STATUSES)
+def test_the_redirect_handler_refuses_to_build_the_follow_up_request(status: int) -> None:
+    request = urllib.request.Request(OVERRIDE_URL, data=b"{}")
+    body = io.BytesIO(b"")
+
+    with pytest.raises(qn._RedirectRejected) as caught:
+        qn._NoRedirectHandler().redirect_request(request, body, status, "Redirect", Message(), REDIRECT_TARGET)
+    assert caught.value.args == (status,)
+    assert body.closed
+    with pytest.raises(qn._RedirectRejected):
+        qn._NoRedirectHandler().redirect_request(request, None, status, "Redirect", Message(), REDIRECT_TARGET)
 
 
 @pytest.mark.parametrize(("url", "message", "scrubbed", "gone"), SCRUBBED)
@@ -1267,3 +1367,16 @@ def test_scrub_url_redacts_the_credentials_and_path_keys_of_the_url(
     assert result == scrubbed
     assert not any(part in result for part in gone)
     assert qn._scrub_url(f"cannot reach {url}", url) == "cannot reach <redacted>"
+
+
+@pytest.mark.parametrize(("url", "message", "scrubbed"), SHORT_CREDENTIALS)
+def test_scrub_url_redacts_a_short_credential_without_rewriting_the_placeholder(
+    url: str, message: str, scrubbed: str
+) -> None:
+    result = qn._scrub_url(message, url)
+
+    assert result == scrubbed
+    assert qn._scrub_url(result, url) == scrubbed
+    assert result.replace("<redacted>", "").count("<") == result.replace("<redacted>", "").count(">") == 0
+    assert qn._scrub_url(f"cannot reach {url}", url) == "cannot reach <redacted>"
+    assert qn._scrub_url(f"cannot reach {url.upper()}", url) == "cannot reach <redacted>"

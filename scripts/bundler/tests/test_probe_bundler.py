@@ -764,6 +764,21 @@ class CliTest(OfflineTestCase):
                 self.assertEqual(raised.exception.code, 2)
                 built.assert_not_called()
 
+    def test_empty_ops_json_path_exits_with_status_2_instead_of_the_placeholder_profiles(self):
+        for argv in (["--dry-run", "--ops-json", ""], ["--rpc-url", RPC_URL, "--ops-json", ""]):
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with self.subTest(argv=argv), mock.patch.object(pb, "http_transport") as built:
+                with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                    with self.assertRaises(SystemExit) as raised:
+                        pb.main(argv)
+                self.assertEqual(raised.exception.code, 2)
+                self.assertIn("--ops-json", stderr.getvalue())
+                self.assertEqual(stdout.getvalue(), "")
+                built.assert_not_called()
+        for path in ("", "   ", Path("")):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                pb.load_custom_operations(path)
+
 
 if __name__ == "__main__":
     unittest.main()

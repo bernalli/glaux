@@ -235,14 +235,17 @@ def _custom_operation(profile: Any, phase: Any, operation: Any, label: str) -> O
     return profile, phase, dict(operation)
 
 
-def load_custom_operations(path: Path) -> list[tuple[str, str, dict[str, Any]]]:
+def load_custom_operations(path: Path | str) -> list[tuple[str, str, dict[str, Any]]]:
     """Read signed UserOperations from a JSON file and return them as `(profile, phase, operation)` triples.
 
     The file holds a non-empty list of entries, or an object whose single key `"operations"` holds that list. Each
     entry is an object with exactly a non-empty string `"profile"`, a string `"phase"` and a non-empty object
-    `"operation"`: the v0.7 JSON-RPC UserOperation, sent as it is. Any other shape, a file that cannot be read and
-    a file that is not JSON raise ValueError; the message never echoes the content of the file.
+    `"operation"`: the v0.7 JSON-RPC UserOperation, sent as it is. Any other shape, an empty path, a file that
+    cannot be read and a file that is not JSON raise ValueError; the message never echoes the content of the file.
     """
+    # An empty path would otherwise resolve to the current directory.
+    if not str(path).strip():
+        raise ValueError("the path of the operations file is empty")
     try:
         text = Path(path).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
@@ -535,9 +538,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     custom_operations: list[Operation] | None = None
-    if args.ops_json:
+    if args.ops_json is not None:
         try:
-            custom_operations = load_custom_operations(Path(args.ops_json))
+            # The string as given: `Path("")` is `.`, which would hide an empty path from the loader.
+            custom_operations = load_custom_operations(args.ops_json)
         except ValueError as exc:
             parser.error(f"--ops-json: {exc}")
     status = 0
