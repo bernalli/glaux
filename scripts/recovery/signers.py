@@ -598,9 +598,12 @@ def export_descriptor_from_view(
     view: chain.ChainAccountView,
     *,
     deployment: descriptor.DeploymentRef,
-    protocol_version: str = "0.2.0",
+    protocol_version: str = descriptor.DEFAULT_PROTOCOL_VERSION,
 ) -> descriptor.RecoveryDescriptor:
-    """Build and validate a non-secret `RecoveryDescriptor` from a reconstructed `ChainAccountView`."""
+    """Build and validate a non-secret `RecoveryDescriptor` from a reconstructed `ChainAccountView`.
+
+    The certificates the view lists are exported as `pq_changes`, each at its place between the updates.
+    """
     descriptor.validate_deployment(deployment)
     if view.birth is None or view.state is None or view.needs_birth or not view.deployed or not view.state.anchored:
         raise SignerError("cannot export descriptor from an uninitialized ChainAccountView")
@@ -613,6 +616,7 @@ def export_descriptor_from_view(
         birth=view.birth,
         updates=view.updates,
         snapshots=(),
+        pq_changes=view.pq_changes,
     )
     derived = descriptor.validate_descriptor(base_desc)
     if view.state.update_nonce != derived.update_nonce:
@@ -647,6 +651,7 @@ def export_descriptor_from_view(
         birth=base_desc.birth,
         updates=base_desc.updates,
         snapshots=(snap,),
+        pq_changes=base_desc.pq_changes,
     )
     descriptor.validate_descriptor(full_desc)
     return full_desc
@@ -704,6 +709,13 @@ def merge_descriptors(
 
     merged_updates = tuple(by_nonce[n] for n in sorted(by_nonce))
 
+    # One certificate per epoch: both histories must place the same reserve change at the same position.
+    changes_by_epoch: dict[int, descriptor.PqChangeRecord] = {c.pq_epoch: c for c in base.pq_changes}
+    for change in incoming.pq_changes:
+        if changes_by_epoch.setdefault(change.pq_epoch, change) != change:
+            raise descriptor.DescriptorError(f"conflicting pq_changes at pq_epoch={change.pq_epoch}")
+    merged_changes = tuple(changes_by_epoch[epoch] for epoch in sorted(changes_by_epoch))
+
     snaps_by_chain: dict[int, descriptor.NetworkSnapshot] = {s.chain_id: s for s in base.snapshots}
     for snap in incoming.snapshots:
         prev = snaps_by_chain.get(snap.chain_id)
@@ -735,6 +747,7 @@ def merge_descriptors(
         birth=merged_birth,
         updates=merged_updates,
         snapshots=tuple(snaps_by_chain[cid] for cid in sorted(snaps_by_chain)),
+        pq_changes=merged_changes,
     )
     descriptor.validate_descriptor(merged)
     return merged

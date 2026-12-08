@@ -11,9 +11,16 @@ from typing import Final
 from . import codec, crypto, signatures
 
 DESCRIPTOR_SCHEMA: Final = "glaux.recovery-descriptor.v1"
+# Protocol version written into a descriptor that is built without an explicit one.
+DEFAULT_PROTOCOL_VERSION: Final = "0.3.0"
 _LOWER_HEX_RE: Final = re.compile(r"0x[0-9a-f]*")
 
-_TOP_KEYS: Final = frozenset({"schema", "protocol_version", "account", "deployment", "birth", "updates", "snapshots"})
+_TOP_KEYS: Final = frozenset(
+    {"schema", "protocol_version", "account", "deployment", "birth", "updates", "pq_changes", "snapshots"}
+)
+# A descriptor without certificates omits `pq_changes`: v1 documents written before the field existed stay valid.
+_OPTIONAL_TOP_KEYS: Final = frozenset({"pq_changes"})
+_PQ_CHANGE_KEYS: Final = frozenset({"after_update_nonce", "pq_epoch", "key_ids"})
 _DEPLOYMENT_KEYS: Final = frozenset(
     {"deployer", "implementation", "entry", "p256_soft", "slh_verifier", "checks", "cold", "init_hash"}
 )
@@ -76,6 +83,24 @@ class UpdateRecord:
 
 
 @dataclass(frozen=True, slots=True)
+class PqChangeRecord:
+    """Reserve change of one certificate (`PqChanged`), placed between the signed updates of the history.
+
+    A certificate moves `pqEpoch`, the reserve fingerprints and `pqRoot` without incrementing `updateNonce`, and with
+    `MODE_PQ` clear it re-commits the current slots and salt under the new root (Specification §7.7). The update that
+    follows opens that root, so the replay must apply the certificate first. `after_update_nonce` is the
+    `update_nonce` of the last update applied before the certificate, 0 when it follows the birth directly.
+
+    The record carries no signature: the certificate is authenticated by the account, and a reader binds the record
+    to the chain through the root and the commitment the account stores.
+    """
+
+    after_update_nonce: int
+    pq_epoch: int
+    key_ids: tuple[bytes, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class NetworkSnapshot:
     """Pinned per-network account state snapshot."""
 
@@ -91,7 +116,10 @@ class NetworkSnapshot:
 
 @dataclass(frozen=True, slots=True)
 class RecoveryDescriptor:
-    """Complete versioned v1 Recovery Descriptor."""
+    """Complete versioned v1 Recovery Descriptor.
+
+    `pq_changes` lists the certificates of the history in order. It is empty for an account that never ran one.
+    """
 
     schema: str
     protocol_version: str
@@ -100,6 +128,7 @@ class RecoveryDescriptor:
     birth: BirthRecord
     updates: tuple[UpdateRecord, ...]
     snapshots: tuple[NetworkSnapshot, ...]
+    pq_changes: tuple[PqChangeRecord, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,13 +155,19 @@ def _reject_duplicate_keys(pairs: list[tuple[str, object]]) -> dict[str, object]
     return obj
 
 
-def _as_dict(value: object, expected_keys: frozenset[str], label: str) -> dict[str, object]:
+def _as_dict(
+    value: object,
+    expected_keys: frozenset[str],
+    label: str,
+    *,
+    optional_keys: frozenset[str] = frozenset(),
+) -> dict[str, object]:
     if type(value) is not dict:
         raise DescriptorError(f"{label} must be an object")
     unknown = set(value) - expected_keys
     if unknown:
         raise DescriptorError(f"{label} contains unknown fields: {sorted(unknown)}")
-    missing = expected_keys - set(value)
+    missing = expected_keys - optional_keys - set(value)
     if missing:
         raise DescriptorError(f"{label} missing required fields: {sorted(missing)}")
     return value
@@ -204,7 +239,7 @@ def load_descriptor_json(raw_json: str) -> RecoveryDescriptor:
     except (ValueError, RecursionError) as exc:
         raise DescriptorError(f"invalid JSON: {type(exc).__name__}") from exc
 
-    top = _as_dict(loaded, _TOP_KEYS, "descriptor")
+    top = _as_dict(loaded, _TOP_KEYS, "descriptor", optional_keys=_OPTIONAL_TOP_KEYS)
     schema = _as_str(top["schema"], "schema")
     if schema != DESCRIPTOR_SCHEMA:
         raise DescriptorError(f"unsupported schema {schema!r}")
@@ -254,6 +289,28 @@ def load_descriptor_json(raw_json: str) -> RecoveryDescriptor:
             )
         )
 
+    pq_changes: list[PqChangeRecord] = []
+    raw_changes = top.get("pq_changes", [])
+    if type(raw_changes) is not list:
+        raise DescriptorError("pq_changes must be a list")
+    for idx, item in enumerate(raw_changes):
+        c_map = _as_dict(item, _PQ_CHANGE_KEYS, f"pq_changes[{idx}]")
+        raw_ids = c_map["key_ids"]
+        if type(raw_ids) is not list or len(raw_ids) != crypto.PQ_SLOTS:
+            raise DescriptorError(f"pq_changes[{idx}].key_ids must be a list of {crypto.PQ_SLOTS} words")
+        pq_changes.append(
+            PqChangeRecord(
+                after_update_nonce=_as_int(
+                    c_map["after_update_nonce"], f"pq_changes[{idx}].after_update_nonce", minimum=0, bits=16
+                ),
+                pq_epoch=_as_int(c_map["pq_epoch"], f"pq_changes[{idx}].pq_epoch", minimum=1, bits=32),
+                key_ids=tuple(
+                    _as_hex(word, f"pq_changes[{idx}].key_ids[{pos}]", exact_len=crypto.WORD_LEN)
+                    for pos, word in enumerate(raw_ids)
+                ),
+            )
+        )
+
     raw_snaps = top["snapshots"]
     if type(raw_snaps) is not list:
         raise DescriptorError("snapshots must be a list")
@@ -281,14 +338,19 @@ def load_descriptor_json(raw_json: str) -> RecoveryDescriptor:
         birth=birth,
         updates=tuple(updates),
         snapshots=tuple(snapshots),
+        pq_changes=tuple(pq_changes),
     )
 
 
 def dump_descriptor_json(descriptor: RecoveryDescriptor) -> str:
-    """Serialize `descriptor` to deterministic formatted JSON."""
+    """Serialize `descriptor` to deterministic formatted JSON.
+
+    `pq_changes` is written only when the descriptor holds at least one certificate, so a descriptor without any
+    serializes exactly as it did before the field existed.
+    """
     if type(descriptor) is not RecoveryDescriptor:
         raise TypeError(f"expected RecoveryDescriptor, got {type(descriptor).__name__}")
-    payload = {
+    payload: dict[str, object] = {
         "schema": descriptor.schema,
         "protocol_version": descriptor.protocol_version,
         "account": _hex(descriptor.account),
@@ -316,20 +378,29 @@ def dump_descriptor_json(descriptor: RecoveryDescriptor) -> str:
             }
             for item in descriptor.updates
         ],
-        "snapshots": [
-            {
-                "chain_id": snap.chain_id,
-                "block_number": snap.block_number,
-                "block_hash": _hex(snap.block_hash),
-                "update_nonce": snap.update_nonce,
-                "pq_epoch": snap.pq_epoch,
-                "commitment": _hex(snap.commitment),
-                "pq_root": _hex(snap.pq_root),
-                "mode_pq": snap.mode_pq,
-            }
-            for snap in descriptor.snapshots
-        ],
     }
+    if descriptor.pq_changes:
+        payload["pq_changes"] = [
+            {
+                "after_update_nonce": change.after_update_nonce,
+                "pq_epoch": change.pq_epoch,
+                "key_ids": [_hex(word) for word in change.key_ids],
+            }
+            for change in descriptor.pq_changes
+        ]
+    payload["snapshots"] = [
+        {
+            "chain_id": snap.chain_id,
+            "block_number": snap.block_number,
+            "block_hash": _hex(snap.block_hash),
+            "update_nonce": snap.update_nonce,
+            "pq_epoch": snap.pq_epoch,
+            "commitment": _hex(snap.commitment),
+            "pq_root": _hex(snap.pq_root),
+            "mode_pq": snap.mode_pq,
+        }
+        for snap in descriptor.snapshots
+    ]
     return json.dumps(payload, indent=2) + "\n"
 
 
@@ -629,6 +700,72 @@ def _apply_update_record(
     )
 
 
+def _apply_pq_change(state: DerivedAccountState, change: PqChangeRecord) -> DerivedAccountState:
+    """Apply one certificate to `state`: the next epoch, the new fingerprints, the new root and the re-commitment.
+
+    The rules are those of the account (Specification §7.7): two keys of the current reserve sign a certificate, so
+    that reserve holds at least two fingerprints; the epoch moves by exactly one; the new reserve holds at least two
+    fingerprints, pairwise distinct. Slots, salt and `update_nonce` are untouched.
+
+    One step is replayed outside that rule: a `PqChanged` that takes an empty reserve from epoch 0 to epoch 1. No
+    key signs it, the account never runs it as a certificate, and the record carries no signature either way: it
+    is accepted as the event reports it, and a reader binds it to the chain through the root the account stores.
+    A reserve of exactly one key still cannot move.
+    """
+    label = f"pq_change after update_nonce={state.update_nonce}"
+    epoch = change.pq_epoch
+    if type(epoch) is not int or not 1 <= epoch <= crypto.MAX_PQ_EPOCH:
+        raise DescriptorError(f"{label} pq_epoch must be an integer in [1, {crypto.MAX_PQ_EPOCH}], got {epoch!r}")
+    if epoch != state.pq_epoch + 1:
+        raise DescriptorError(f"{label} non-contiguous pq_epoch: expected {state.pq_epoch + 1}, got {epoch}")
+    if sum(1 for word in state.key_ids if word != crypto.ZERO_WORD) == 1:
+        raise DescriptorError(f"{label} needs a reserve of at least two keys to sign the certificate")
+    key_ids = change.key_ids
+    if type(key_ids) is not tuple or len(key_ids) != crypto.PQ_SLOTS:
+        raise DescriptorError(f"{label} key_ids must be a tuple of {crypto.PQ_SLOTS} words")
+    for pos, word in enumerate(key_ids):
+        if type(word) is not bytes or len(word) != crypto.WORD_LEN:
+            raise DescriptorError(f"{label} key_ids[{pos}] must be {crypto.WORD_LEN} bytes")
+    nonzero_ids = [word for word in key_ids if word != crypto.ZERO_WORD]
+    if len(set(nonzero_ids)) != len(nonzero_ids):
+        raise DescriptorError(f"{label} PQ fingerprints must be distinct")
+    if len(nonzero_ids) < 2:
+        raise DescriptorError(f"{label} must leave at least two PQ fingerprints")
+
+    new_pq_root = crypto.pq_root(epoch, key_ids)
+    new_commitment = crypto.config_commitment(state.n, state.slot_hashes, crypto.x_hash(new_pq_root, state.salt))
+    return DerivedAccountState(
+        account=state.account,
+        n=state.n,
+        slot_hashes=state.slot_hashes,
+        pq_epoch=epoch,
+        key_ids=key_ids,
+        pq_root=new_pq_root,
+        salt=state.salt,
+        commitment=new_commitment,
+        update_nonce=state.update_nonce,
+    )
+
+
+def _validate_pq_change_positions(pq_changes: object, updates_count: int) -> tuple[PqChangeRecord, ...]:
+    """Check that every certificate names an update of the history and that the list follows the history order."""
+    if type(pq_changes) is not tuple:
+        raise DescriptorError("pq_changes must be a tuple of PqChangeRecord")
+    previous = 0
+    for idx, change in enumerate(pq_changes):
+        if type(change) is not PqChangeRecord:
+            raise DescriptorError(f"pq_changes[{idx}] must be a PqChangeRecord")
+        position = change.after_update_nonce
+        if type(position) is not int or not 0 <= position <= updates_count:
+            raise DescriptorError(
+                f"pq_changes[{idx}].after_update_nonce must be an integer in [0, {updates_count}], got {position!r}"
+            )
+        if position < previous:
+            raise DescriptorError(f"pq_changes[{idx}].after_update_nonce={position} is out of order")
+        previous = position
+    return pq_changes
+
+
 def _validate_candidate_slot(
     block: codec.UpdateBlock,
     existing_hashes: Sequence[bytes],
@@ -660,6 +797,10 @@ def validate_descriptor(descriptor: RecoveryDescriptor, *, verify_signatures: bo
     `verify_signatures=False` checks structure and commitments only. A descriptor that passes it may still carry
     signatures that the account rejects on delivery: it is meant for records whose signatures were verified
     already, and for commitment-only test material.
+
+    The certificates of `pq_changes` are replayed at their place in the history: those with `after_update_nonce` 0
+    right after the birth, the others right after the update they name. They carry no signature, so neither mode
+    verifies one: a certificate is bound to the account by the update that opens its root and by the chain state.
     """
     if type(descriptor) is not RecoveryDescriptor:
         raise TypeError(f"expected RecoveryDescriptor, got {type(descriptor).__name__}")
@@ -667,9 +808,16 @@ def validate_descriptor(descriptor: RecoveryDescriptor, *, verify_signatures: bo
         raise TypeError(f"verify_signatures must be bool, not {type(verify_signatures).__name__}")
     if descriptor.schema != DESCRIPTOR_SCHEMA:
         raise DescriptorError(f"unsupported schema {descriptor.schema!r}")
+    pq_changes = _validate_pq_change_positions(descriptor.pq_changes, len(descriptor.updates))
+    next_change = 0
 
     state = _validate_birth(descriptor, verify_signatures=verify_signatures)
-    history_by_nonce: dict[int, DerivedAccountState] = {0: state}
+    # Every state the account went through at one update_nonce, by pq_epoch: a certificate moves the epoch alone.
+    history_by_nonce: dict[int, dict[int, DerivedAccountState]] = {0: {state.pq_epoch: state}}
+    while next_change < len(pq_changes) and pq_changes[next_change].after_update_nonce == 0:
+        state = _apply_pq_change(state, pq_changes[next_change])
+        history_by_nonce[0][state.pq_epoch] = state
+        next_change += 1
     seen_updates: list[UpdateRecord] = []
 
     for expected_nonce, record in enumerate(descriptor.updates, start=1):
@@ -681,7 +829,11 @@ def validate_descriptor(descriptor: RecoveryDescriptor, *, verify_signatures: bo
             raise DescriptorError(f"update_nonce={record.update_nonce} lists the same chain_id twice in published_on")
         seen_updates.append(record)
         state = _apply_update_record(state, record, verify_signatures=verify_signatures)
-        history_by_nonce[expected_nonce] = state
+        history_by_nonce[expected_nonce] = {state.pq_epoch: state}
+        while next_change < len(pq_changes) and pq_changes[next_change].after_update_nonce == expected_nonce:
+            state = _apply_pq_change(state, pq_changes[next_change])
+            history_by_nonce[expected_nonce][state.pq_epoch] = state
+            next_change += 1
 
     seen_chains: set[int] = set()
     for snap in descriptor.snapshots:
@@ -694,12 +846,15 @@ def validate_descriptor(descriptor: RecoveryDescriptor, *, verify_signatures: bo
                 f"snapshot chain_id={snap.chain_id} update_nonce={snap.update_nonce} is ahead of "
                 f"descriptor history ending at update_nonce={state.update_nonce}"
             )
-        ref = history_by_nonce[snap.update_nonce]
-        if snap.pq_epoch < ref.pq_epoch:
+        states_by_epoch = history_by_nonce[snap.update_nonce]
+        earliest_epoch = min(states_by_epoch)
+        if snap.pq_epoch < earliest_epoch:
             raise DescriptorError(
-                f"snapshot chain_id={snap.chain_id} pq_epoch={snap.pq_epoch} < derived {ref.pq_epoch}"
+                f"snapshot chain_id={snap.chain_id} pq_epoch={snap.pq_epoch} < derived {earliest_epoch}"
             )
-        if snap.pq_epoch == ref.pq_epoch:
+        # A copy may have been pinned before a certificate recorded here: it is compared with the state of its epoch.
+        ref = states_by_epoch.get(snap.pq_epoch)
+        if ref is not None:
             # Same epoch at the same update_nonce means no certificate since: the root is fixed.
             if snap.pq_root != ref.pq_root:
                 raise DescriptorError(f"snapshot chain_id={snap.chain_id} pq_root disagrees with derived state")

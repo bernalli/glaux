@@ -304,14 +304,19 @@ def create2_address(commitment: bytes, init_code_hash: bytes, deployer: bytes = 
 
 
 def check_commitment(state_word: int, commitment: bytes, account: bytes, init_code_hash: bytes) -> bool:
-    """Verify whether `commitment` matches `state_word` (192-bit after ROTATED, full CREATE2 before)."""
+    """Verify that `state_word` has ROTATED set and stores the high 192 bits of `commitment` (Specification §5.4).
+
+    A state word without ROTATED opens no commitment and the check fails closed: the birth itself writes ROTATED
+    with the high bits of its commitment, and only `glaux.initialize` binds an opening to the CREATE2 address.
+    `account` and `init_code_hash` are validated as arguments and take no part in the verdict.
+    """
     require_uint("state_word", state_word, 256)
     require_bytes("commitment", commitment, WORD_LEN)
     require_bytes("account", account, ADDRESS_LEN)
     require_bytes("init_code_hash", init_code_hash, WORD_LEN)
-    if state_word & ROTATED:
-        return ((int.from_bytes(commitment, "big") ^ state_word) >> COMMIT_SHIFT) == 0
-    return create2_address(commitment, init_code_hash) == account
+    if not (state_word & ROTATED):
+        return False
+    return ((int.from_bytes(commitment, "big") ^ state_word) >> COMMIT_SHIFT) == 0
 
 
 def decode_state_word(state_word: int) -> StateSnapshot:

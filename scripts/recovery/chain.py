@@ -153,6 +153,9 @@ class ChainAccountView:
     published_configs: tuple[ConfiguredEvent, ...]
     # Live `pqEpoch` verified against `pqRoot()` through `PqChanged` (Specification §7.9); `None` when not anchored.
     pq_epoch: int | None = None
+    # Certificates this copy applied, each placed after the update that precedes it (Specification §7.7). A view
+    # reconciled with a descriptor lists those of the descriptor; a later one, known from logs only, moves `pq_epoch`.
+    pq_changes: tuple[descriptor.PqChangeRecord, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -1131,6 +1134,55 @@ def _extract_ordered_updates(
     return tuple(ordered)
 
 
+def _extract_pq_changes(
+    pq_logs: Sequence[RpcLog],
+    key_logs: Sequence[RpcLog],
+    birth_pq_epoch: int,
+) -> tuple[descriptor.PqChangeRecord, ...]:
+    """Place every certificate of the account between its updates, from the `PqChanged` and `KeyChanged` logs.
+
+    A certificate (`glaux.pqCert`, or the ones in front of `glaux.migra`) emits `PqChanged` and leaves `updateNonce`
+    alone, so its place in the history is the position of its log: it follows the update of the last `KeyChanged`
+    log before it, or the birth when there is none. `INIT_RESERVE` emits `PqChanged` too, right before its own
+    `KeyChanged`: that epoch moves with the update record, so that log is not a certificate. A log at or below the
+    birth epoch is no certificate either: the birth emits no `PqChanged`.
+    """
+    key_events = sorted(
+        (decode_key_changed_log(log) for log in key_logs), key=lambda item: (item.block_number, item.log_index)
+    )
+    pq_events = sorted(
+        (decode_pq_changed_log(log) for log in pq_logs), key=lambda item: (item.block_number, item.log_index)
+    )
+    # The `PqChanged` of an INIT_RESERVE is the last one of its transaction before its `KeyChanged`.
+    reserve_positions: set[tuple[int, int]] = set()
+    for key_evt in key_events:
+        if key_evt.op != crypto.OP_INIT_RESERVE:
+            continue
+        own = [
+            (evt.block_number, evt.log_index)
+            for evt in pq_events
+            if evt.block_number == key_evt.block_number
+            and evt.tx_hash == key_evt.tx_hash
+            and evt.log_index < key_evt.log_index
+            and (evt.block_number, evt.log_index) not in reserve_positions
+        ]
+        if own:
+            reserve_positions.add(own[-1])
+
+    changes: list[descriptor.PqChangeRecord] = []
+    for evt in pq_events:
+        position = (evt.block_number, evt.log_index)
+        if evt.pq_epoch <= birth_pq_epoch or position in reserve_positions:
+            continue
+        preceding = [item.update_nonce for item in key_events if (item.block_number, item.log_index) < position]
+        changes.append(
+            descriptor.PqChangeRecord(
+                after_update_nonce=max(preceding, default=0), pq_epoch=evt.pq_epoch, key_ids=evt.key_ids
+            )
+        )
+    return tuple(changes)
+
+
 def reconstruct_chain_state(
     rpc: RpcClient,
     account: bytes,
@@ -1149,6 +1201,9 @@ def reconstruct_chain_state(
 
     The signatures of the reconstructed birth and update blocks are verified offline unless `verify_signatures`
     is False: calldata bound to a log by its position is not trusted to be the calldata the account accepted.
+
+    The certificates of the account are read from its `PqChanged` logs and replayed between its updates, so an
+    update that opens a root a certificate wrote is verified against that root. The view lists them in `pq_changes`.
     """
     crypto.require_bytes("account", account, crypto.ADDRESS_LEN)
     descriptor.validate_deployment(deployment)
@@ -1213,15 +1268,34 @@ def reconstruct_chain_state(
     updates = _extract_ordered_updates(
         rpc, tx_cache, op_success_cache, key_logs, chain_id, account, deployment, live.update_nonce
     )
+    try:
+        birth_seg, _ = codec.parse_birth_segment(birth_record.segment_bytes, 0)
+    except codec.CodecError as exc:
+        raise MalformedCalldataError(f"invalid BirthSegment of account 0x{account.hex()}: {exc}") from exc
+    birth_opening = birth_seg.opening
+    # Every `PqChanged` raises `pqEpoch` and the root binds the epoch, so an account whose live root is still its
+    # birth root never emitted one: its `PqChanged` logs are not queried.
+    pq_changes: tuple[descriptor.PqChangeRecord, ...] = ()
+    if live.pq_root != birth_opening.pq_root:
+        pq_logs, _ = _query_logs_chunked(
+            rpc,
+            address=account,
+            topics=(crypto.TOPIC_PQ_CHANGED,),
+            from_block=from_block,
+            to_block=target_to,
+            chunk_size=chunk_size,
+        )
+        pq_changes = _extract_pq_changes(pq_logs, key_logs, birth_opening.pq_epoch)
 
     temp_desc = descriptor.RecoveryDescriptor(
         schema=descriptor.DESCRIPTOR_SCHEMA,
-        protocol_version="0.2.0",
+        protocol_version=descriptor.DEFAULT_PROTOCOL_VERSION,
         account=account,
         deployment=deployment,
         birth=birth_record,
         updates=updates,
         snapshots=(),
+        pq_changes=pq_changes,
     )
     derived = descriptor.validate_descriptor(temp_desc, verify_signatures=verify_signatures)
     live_pq_epoch = _verify_live_against_derived(
@@ -1242,6 +1316,7 @@ def reconstruct_chain_state(
         reconstructed_from_descriptor=False,
         published_configs=published_configs,
         pq_epoch=live_pq_epoch,
+        pq_changes=pq_changes,
     )
 
 
@@ -1262,6 +1337,9 @@ def reconstruct_with_descriptor(
 
     Every signature of the descriptor is verified offline unless `verify_signatures` is False: the pending
     updates it returns were never checked by this network.
+
+    The view lists in `pq_changes` the certificates of the descriptor this copy applied. A certificate recorded
+    right after the live update nonce and not yet run on this copy is left out: the copy is read at its own root.
     """
     descriptor.validate_descriptor(desc, verify_signatures=verify_signatures)
     chain_id = rpc.chain_id()
@@ -1290,17 +1368,35 @@ def reconstruct_with_descriptor(
         )
     applied = desc.updates[: live.update_nonce]
     pending = desc.updates[live.update_nonce :]
-    prefix_desc = descriptor.RecoveryDescriptor(
-        schema=desc.schema,
-        protocol_version=desc.protocol_version,
-        account=desc.account,
-        deployment=desc.deployment,
-        birth=desc.birth,
-        updates=applied,
-        snapshots=(),
-    )
-    # The applied prefix is part of the descriptor validated above: its signatures are not verified twice.
-    derived = descriptor.validate_descriptor(prefix_desc, verify_signatures=False)
+
+    def derive_prefix(changes: tuple[descriptor.PqChangeRecord, ...]) -> descriptor.DerivedAccountState:
+        prefix_desc = descriptor.RecoveryDescriptor(
+            schema=desc.schema,
+            protocol_version=desc.protocol_version,
+            account=desc.account,
+            deployment=desc.deployment,
+            birth=desc.birth,
+            updates=applied,
+            snapshots=(),
+            pq_changes=changes,
+        )
+        # The applied prefix is part of the descriptor validated above: its signatures are not verified twice.
+        return descriptor.validate_descriptor(prefix_desc, verify_signatures=False)
+
+    # A certificate recorded before the live update nonce is opened by an applied update: this copy applied it.
+    settled = tuple(c for c in desc.pq_changes if c.after_update_nonce < live.update_nonce)
+    # The ones recorded right after the live update nonce may still be pending on this copy.
+    trailing = tuple(c for c in desc.pq_changes if c.after_update_nonce == live.update_nonce)
+    applied_changes = settled + trailing
+    derived = derive_prefix(applied_changes)
+    if derived.pq_root != live.pq_root:
+        # The copy applied the leading ones that end at its live root. When no such prefix exists, all of them are
+        # kept and the `PqChanged` logs of the copy decide below.
+        for count in range(len(trailing) - 1, -1, -1):
+            shorter = derive_prefix(settled + trailing[:count])
+            if shorter.pq_root == live.pq_root:
+                applied_changes, derived = settled + trailing[:count], shorter
+                break
     live_pq_epoch = _verify_live_against_derived(
         rpc,
         desc.account,
@@ -1326,6 +1422,7 @@ def reconstruct_with_descriptor(
         reconstructed_from_descriptor=True,
         published_configs=(),
         pq_epoch=live_pq_epoch,
+        pq_changes=applied_changes,
     )
 
 
@@ -1366,12 +1463,13 @@ def _authenticated_curve_seats(
         derived = descriptor.validate_descriptor(
             descriptor.RecoveryDescriptor(
                 schema=descriptor.DESCRIPTOR_SCHEMA,
-                protocol_version="0.2.0",
+                protocol_version=descriptor.DEFAULT_PROTOCOL_VERSION,
                 account=account,
                 deployment=deployment,
                 birth=view.birth,
                 updates=view.updates,
                 snapshots=(),
+                pq_changes=view.pq_changes,
             ),
             verify_signatures=False,
         )

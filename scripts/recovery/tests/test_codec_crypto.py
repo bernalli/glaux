@@ -185,8 +185,19 @@ def test_commitment_clone_and_digest_parity() -> None:
     assert acct == oracle_commitment.create2_address(c, init_h)
 
     st_anchored = crypto.ANCHORED | (7 << 40) | 12 | ((int.from_bytes(c, "big") >> 64) << 64)
-    assert crypto.check_commitment(st_anchored, c, acct, init_h) is True
     assert crypto.check_commitment(st_anchored | crypto.ROTATED, c, acct, init_h) is True
+    # Without ROTATED the check fails closed, although `c` is the CREATE2 salt of `acct` and its high bits are stored.
+    assert crypto.create2_address(c, init_h) == acct
+    assert crypto.check_commitment(st_anchored, c, acct, init_h) is False
+    assert crypto.check_commitment(0, c, acct, init_h) is False
+    for word in (st_anchored, st_anchored | crypto.ROTATED, 0):
+        assert crypto.check_commitment(word, c, acct, init_h) is oracle_commitment.check_commitment(
+            word, c, acct, init_h
+        )
+    # One flipped bit in the stored 192-bit prefix fails; the low 64 bits of `c` are not stored and not compared.
+    assert crypto.check_commitment((st_anchored | crypto.ROTATED) ^ (1 << 64), c, acct, init_h) is False
+    low_bit_flipped = c[:-1] + bytes([c[-1] ^ 0x01])
+    assert crypto.check_commitment(st_anchored | crypto.ROTATED, low_bit_flipped, acct, init_h) is True
     snap = crypto.decode_state_word(st_anchored | crypto.ROTATED | crypto.MODE_PQ)
     assert snap.spend_nonce == 12
     assert snap.update_nonce == 7

@@ -1,4 +1,4 @@
-"""Independent recovery client prototype for glaux accounts (v0.1.x)."""
+"""Independent recovery client prototype for glaux accounts (v0.3.0)."""
 
 from . import chain, cli, codec, crypto, descriptor, signatures, signers, slh
 

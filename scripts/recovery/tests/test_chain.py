@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import dataclasses
 import functools
+import json
 from collections.abc import Sequence
 
 import eth_abi
 import pytest
 from web3.exceptions import TransactionNotFound
 
+from scripts.oracle.glaux_oracle import slh as oracle_slh
 from scripts.recovery import chain, codec, crypto, descriptor, signers
+from scripts.recovery.tests.test_descriptor import _slh_keypairs
 
 DEPLOYER = crypto.NICK
 IMPL = bytes.fromhex("f1" * 20)
@@ -150,6 +153,7 @@ class FakeRpcClient:
         self.get_logs_error: Exception | None = None
         self.recorded_log_ranges: list[tuple[int, int]] = []
         self.recorded_log_addresses: list[bytes | None] = []
+        self.recorded_log_topics: list[tuple[bytes | None, ...]] = []
         self.recorded_code_blocks: list[int | None] = []
         self.recorded_call_blocks: list[int | None] = []
         self.recorded_block_reads: list[int] = []
@@ -188,6 +192,7 @@ class FakeRpcClient:
     ) -> list[chain.RpcLog]:
         self.recorded_log_ranges.append((from_block, to_block))
         self.recorded_log_addresses.append(address)
+        self.recorded_log_topics.append(tuple(topics))
         if self.get_logs_error is not None:
             raise self.get_logs_error
         out: list[chain.RpcLog] = []
@@ -1872,3 +1877,350 @@ def test_web3_get_block_returns_the_requested_block_and_rejects_bad_requests_and
     pruned = chain.Web3RpcClient(pruned_web3)  # type: ignore[arg-type]
     with pytest.raises(chain.PrunedHistoryError, match="header not found"):
         pruned.get_block(3)
+
+
+# Transactions of the certified account: its birth, its certificate, then the REPLACE that opens the new root.
+CERT_BIRTH_TX = bytes.fromhex("c1" * 32)
+CERT_TX = bytes.fromhex("c2" * 32)
+CERT_REPLACE_TX = bytes.fromhex("c3" * 32)
+
+
+@functools.cache
+def _signed_certified_history() -> tuple[
+    bytes,
+    codec.BirthSegment,
+    descriptor.PqChangeRecord,
+    codec.UpdateBlock,
+    tuple[descriptor.DerivedAccountState, ...],
+]:
+    """Sign once the history of an account born with a reserve of two keys: birth, certificate, then one REPLACE.
+
+    The birth opens `pq_epoch` 1 and root R1. The certificate moves the reserve to `pq_epoch` 2 and root R2 by
+    swapping its two fingerprints, and leaves `update_nonce` at 0. The REPLACE of slot 0 (A -> E) is signed on top
+    of it: its block carries R2 and opens the commitment the certificate wrote. The states returned are the birth,
+    the one after the certificate and the one after the REPLACE. SLH-DSA signing is slow in pure Python.
+    """
+    dep = _deployment()
+    seats = (SIGNER_A, SIGNER_B, SIGNER_C, SIGNER_D)
+    reserve = _slh_keypairs()
+    ids1 = (crypto.key_id(reserve[0][1]), crypto.key_id(reserve[1][1]), crypto.ZERO_WORD, crypto.ZERO_WORD)
+    slot_hashes = tuple(seat.slot_hash for seat in seats)
+    c0 = crypto.config_commitment(len(seats), slot_hashes, crypto.x_hash(crypto.pq_root(1, ids1), SALT_0))
+    account = crypto.create2_address(c0, dep.init_hash, dep.deployer)
+    pq_proofs = tuple(
+        codec.PqSig(index=idx, pk=pk, sig=oracle_slh.sign(sk, crypto.birth_pq_digest(account, c0, idx, ids1[idx])))
+        for idx, (sk, pk) in enumerate(reserve)
+    )
+    born_account, born_c, birth_seg = signers.build_birth_segment(
+        seats, deployment=dep, key_ids=ids1, pq_proofs=pq_proofs
+    )
+    assert (born_account, born_c) == (account, c0)
+    state0 = _birth_state(account, birth_seg)
+
+    ids2 = (ids1[1], ids1[0], crypto.ZERO_WORD, crypto.ZERO_WORD)
+    change = descriptor.PqChangeRecord(after_update_nonce=0, pq_epoch=2, key_ids=ids2)
+    root2 = crypto.pq_root(2, ids2)
+    certified = dataclasses.replace(
+        state0,
+        pq_epoch=2,
+        key_ids=ids2,
+        pq_root=root2,
+        commitment=crypto.config_commitment(state0.n, state0.slot_hashes, crypto.x_hash(root2, state0.salt)),
+    )
+    block, state1 = signers.build_update_block(
+        certified,
+        voter0=(2, SIGNER_C),
+        voter1=(3, SIGNER_D),
+        op=crypto.OP_REPLACE,
+        index=0,
+        new_salt=SALT_1,
+        new_signer=SIGNER_E,
+    )
+    return account, birth_seg, change, block, (state0, certified, state1)
+
+
+def _certified_descriptor() -> descriptor.RecoveryDescriptor:
+    """Return the descriptor of the certified account: its birth, its certificate and its REPLACE, no snapshot."""
+    account, birth_seg, change, block, _ = _signed_certified_history()
+    return descriptor.RecoveryDescriptor(
+        schema=descriptor.DESCRIPTOR_SCHEMA,
+        protocol_version=descriptor.DEFAULT_PROTOCOL_VERSION,
+        account=account,
+        deployment=_deployment(),
+        birth=descriptor.BirthRecord(
+            commitment=birth_seg.opening.c, segment_bytes=codec.encode_birth_segment(birth_seg)
+        ),
+        updates=(
+            descriptor.UpdateRecord(
+                update_nonce=1, op=crypto.OP_NAMES[block.op], block_bytes=codec.encode_update_block(block)
+            ),
+        ),
+        snapshots=(),
+        pq_changes=(change,),
+    )
+
+
+def _seed_certified_rpc(rpc: FakeRpcClient) -> None:
+    """Seed the certified account as its chain shows it: birth at block 10, certificate at 20, REPLACE at 30."""
+    dep = _deployment()
+    account, birth_seg, change, block, (_, _, state1) = _signed_certified_history()
+    opening = birth_seg.opening
+    state_word = _pack_state_word(state1.commitment, update_nonce=1, rotated=True, anchored=True)
+    _seed_bare_clone(rpc, account, dep, state_word)
+    rpc.calls[(account, crypto.ABI_PQ_ROOT)] = state1.pq_root
+
+    # Birth: `glaux.initialize` emits Configured at pq_epoch 1, then one Discover per seat.
+    rpc.txs[CERT_BIRTH_TX] = chain.RpcTx(
+        tx_hash=CERT_BIRTH_TX,
+        to=account,
+        input_data=crypto.SEL_INIT + codec.encode_birth_segment(birth_seg),
+        block_number=10,
+    )
+    rpc.logs.append(_configured_log(account, opening, block_number=10, tx_hash=CERT_BIRTH_TX, log_index=0))
+    for log_index, seat in enumerate(opening.slot_hashes, start=1):
+        rpc.logs.append(_discover_log(account, 10, log_index, (crypto.TOPIC_DISCOVER, seat), tx_hash=CERT_BIRTH_TX))
+
+    # Certificate: `glaux.pqCert` emits PqChanged alone. No reader parses its calldata: the log carries the change.
+    rpc.txs[CERT_TX] = chain.RpcTx(tx_hash=CERT_TX, to=account, input_data=crypto.SEL_PQ_CERT, block_number=20)
+    rpc.logs.append(
+        chain.RpcLog(
+            address=account,
+            topics=(crypto.TOPIC_PQ_CHANGED,),
+            data=eth_abi.encode(["uint32", "bytes32[4]"], [change.pq_epoch, list(change.key_ids)]),
+            block_number=20,
+            tx_hash=CERT_TX,
+            log_index=0,
+        )
+    )
+
+    # REPLACE at updateNonce 1: KeyChanged, then Discover of the incoming key.
+    rpc.txs[CERT_REPLACE_TX] = chain.RpcTx(
+        tx_hash=CERT_REPLACE_TX, to=account, input_data=codec.encode_config_calldata(block), block_number=30
+    )
+    rpc.logs.append(
+        chain.RpcLog(
+            address=account,
+            topics=(crypto.TOPIC_KEY_CHANGED,),
+            data=_key_changed_log_data(1, block.op, block.index, HASH_E, block.new_salt),
+            block_number=30,
+            tx_hash=CERT_REPLACE_TX,
+            log_index=0,
+        )
+    )
+    rpc.logs.append(_discover_log(account, 30, 1, (crypto.TOPIC_DISCOVER, HASH_E), tx_hash=CERT_REPLACE_TX))
+
+
+def _certified_copy_rpc(state: descriptor.DerivedAccountState, *, chain_id: int) -> FakeRpcClient:
+    """Return a network copy of the certified account that holds `state` and serves no log."""
+    rpc = FakeRpcClient(chain_id=chain_id, head_block=49)
+    word = _pack_state_word(state.commitment, update_nonce=state.update_nonce, rotated=True, anchored=True)
+    _seed_bare_clone(rpc, state.account, _deployment(), word)
+    rpc.calls[(state.account, crypto.ABI_PQ_ROOT)] = state.pq_root
+    return rpc
+
+
+def test_descriptor_replays_certificate_between_birth_and_replace_and_round_trips_json() -> None:
+    _, _, change, block, (state0, certified, state1) = _signed_certified_history()
+    desc = _certified_descriptor()
+
+    # The REPLACE opens the root the certificate wrote, not the birth root.
+    assert (state0.pq_epoch, certified.pq_epoch, change.pq_epoch) == (1, 2, 2)
+    assert certified.pq_root == crypto.pq_root(2, change.key_ids)
+    assert certified.pq_root != state0.pq_root
+    assert block.pq_root == certified.pq_root
+    assert block.opening.c == certified.commitment
+
+    # The replay applies the certificate before update 1, every signature verified.
+    derived = descriptor.validate_descriptor(desc)
+    assert derived == state1
+    assert (derived.update_nonce, derived.pq_epoch, derived.pq_root) == (1, 2, certified.pq_root)
+
+    # JSON carries `pq_changes` when the descriptor holds a certificate, and round-trips it.
+    raw_json = descriptor.dump_descriptor_json(desc)
+    assert json.loads(raw_json)["pq_changes"] == [
+        {"after_update_nonce": 0, "pq_epoch": 2, "key_ids": ["0x" + word.hex() for word in change.key_ids]}
+    ]
+    assert descriptor.load_descriptor_json(raw_json) == desc
+
+    # Without a certificate the key is omitted, and the document round-trips to an empty tuple.
+    bare = dataclasses.replace(desc, pq_changes=())
+    bare_json = descriptor.dump_descriptor_json(bare)
+    assert "pq_changes" not in json.loads(bare_json)
+    assert descriptor.load_descriptor_json(bare_json) == bare
+
+    # Without the certificate, or with it placed after the update, the REPLACE opens a commitment never reached.
+    late = dataclasses.replace(desc, pq_changes=(dataclasses.replace(change, after_update_nonce=1),))
+    for broken in (bare, late):
+        with pytest.raises(descriptor.DescriptorError, match="update_nonce=1 CurveOpening commitment mismatch"):
+            descriptor.validate_descriptor(broken, verify_signatures=False)
+
+    # The epoch moves by exactly one, inside [1, 2^32 - 1].
+    bad_epochs = (
+        (0, r"pq_epoch must be an integer in \[1, "),
+        (1, "non-contiguous pq_epoch: expected 2, got 1"),
+        (3, "non-contiguous pq_epoch: expected 2, got 3"),
+    )
+    for bad_epoch, message in bad_epochs:
+        jumped = dataclasses.replace(desc, pq_changes=(dataclasses.replace(change, pq_epoch=bad_epoch),))
+        with pytest.raises(descriptor.DescriptorError, match=message):
+            descriptor.validate_descriptor(jumped, verify_signatures=False)
+
+    # The new reserve keeps at least two fingerprints, pairwise distinct.
+    bad_reserves = (
+        ((change.key_ids[0], crypto.ZERO_WORD, crypto.ZERO_WORD, crypto.ZERO_WORD), "at least two PQ fingerprints"),
+        ((change.key_ids[0], change.key_ids[0], crypto.ZERO_WORD, crypto.ZERO_WORD), "must be distinct"),
+    )
+    for bad_ids, message in bad_reserves:
+        thinned = dataclasses.replace(desc, pq_changes=(dataclasses.replace(change, key_ids=bad_ids),))
+        with pytest.raises(descriptor.DescriptorError, match=message):
+            descriptor.validate_descriptor(thinned, verify_signatures=False)
+
+    # The strict loader rejects epoch 0 before any replay.
+    payload = json.loads(raw_json)
+    payload["pq_changes"][0]["pq_epoch"] = 0
+    with pytest.raises(descriptor.DescriptorError, match=r"pq_changes\[0\]\.pq_epoch out of range"):
+        descriptor.load_descriptor_json(json.dumps(payload))
+
+
+def test_descriptor_pq_change_from_an_empty_reserve_starts_at_epoch_one() -> None:
+    fx = _build_three_step_account()
+    base = _three_step_descriptor(fx)
+    n3, hashes3, _, salt3, _ = fx["states"][3]  # type: ignore[index]
+    ids = (
+        crypto.key_id(bytes.fromhex("aa" * 32)),
+        crypto.key_id(bytes.fromhex("bb" * 32)),
+        crypto.ZERO_WORD,
+        crypto.ZERO_WORD,
+    )
+    root1 = crypto.pq_root(1, ids)
+
+    # An account born without a reserve sits at epoch 0: the PqChanged it receives after update 3 carries epoch 1
+    # and re-commits the same slots and salt under the new root.
+    first = descriptor.PqChangeRecord(after_update_nonce=3, pq_epoch=1, key_ids=ids)
+    with_first = dataclasses.replace(base, pq_changes=(first,))
+    derived = descriptor.validate_descriptor(with_first)
+    assert (derived.update_nonce, derived.pq_epoch, derived.key_ids, derived.pq_root) == (3, 1, ids, root1)
+    assert derived.commitment == crypto.config_commitment(n3, hashes3, crypto.x_hash(root1, salt3))
+    assert descriptor.load_descriptor_json(descriptor.dump_descriptor_json(with_first)) == with_first
+
+    # Epoch 0 and a jump over epoch 1 are still rejected.
+    bad_epochs = (
+        (0, r"pq_epoch must be an integer in \[1, "),
+        (2, "non-contiguous pq_epoch: expected 1, got 2"),
+    )
+    for bad_epoch, message in bad_epochs:
+        jumped = dataclasses.replace(base, pq_changes=(dataclasses.replace(first, pq_epoch=bad_epoch),))
+        with pytest.raises(descriptor.DescriptorError, match=message):
+            descriptor.validate_descriptor(jumped, verify_signatures=False)
+
+    # From the reserve of two keys now in place a certificate reaches epoch 2; the same epoch twice is rejected.
+    second = descriptor.PqChangeRecord(after_update_nonce=3, pq_epoch=2, key_ids=(ids[1], ids[0], *ids[2:]))
+    both = dataclasses.replace(base, pq_changes=(first, second))
+    assert descriptor.validate_descriptor(both, verify_signatures=False).pq_epoch == 2
+    repeated = dataclasses.replace(base, pq_changes=(first, first))
+    with pytest.raises(descriptor.DescriptorError, match="non-contiguous pq_epoch: expected 2, got 1"):
+        descriptor.validate_descriptor(repeated, verify_signatures=False)
+
+    # A reserve of exactly one key cannot sign a certificate. The birth proof of that key is a placeholder, so the
+    # history is replayed without signature verification.
+    lone_pk = bytes.fromhex("aa" * 32)
+    lone_ids = (crypto.key_id(lone_pk), crypto.ZERO_WORD, crypto.ZERO_WORD, crypto.ZERO_WORD)
+    lone_proof = codec.PqSig(index=0, pk=lone_pk, sig=bytes(crypto.SLH_SIG_LEN))
+    lone_account, lone_c, lone_seg = signers.build_birth_segment(
+        (SIGNER_A, SIGNER_B, SIGNER_C), deployment=_deployment(), key_ids=lone_ids, pq_proofs=(lone_proof,)
+    )
+    lone = descriptor.RecoveryDescriptor(
+        schema=descriptor.DESCRIPTOR_SCHEMA,
+        protocol_version=descriptor.DEFAULT_PROTOCOL_VERSION,
+        account=lone_account,
+        deployment=_deployment(),
+        birth=descriptor.BirthRecord(commitment=lone_c, segment_bytes=codec.encode_birth_segment(lone_seg)),
+        updates=(),
+        snapshots=(),
+        pq_changes=(descriptor.PqChangeRecord(after_update_nonce=0, pq_epoch=2, key_ids=ids),),
+    )
+    assert (
+        descriptor.validate_descriptor(dataclasses.replace(lone, pq_changes=()), verify_signatures=False).pq_epoch == 1
+    )
+    with pytest.raises(descriptor.DescriptorError, match="needs a reserve of at least two keys"):
+        descriptor.validate_descriptor(lone, verify_signatures=False)
+
+
+def test_chain_readers_replay_certificate_before_replace_and_discovery_keeps_the_account() -> None:
+    dep = _deployment()
+    account, birth_seg, change, block, (state0, certified, state1) = _signed_certified_history()
+    desc = _certified_descriptor()
+    rpc = FakeRpcClient(head_block=49)
+    _seed_certified_rpc(rpc)
+
+    # Reconstruction from logs alone: the certificate is placed after the birth and before update 1, so the
+    # REPLACE is verified against the root it opens and the replay ends at the live root and commitment.
+    view = chain.reconstruct_chain_state(rpc, account, dep)
+    assert view.state is not None
+    assert (view.state.update_nonce, view.state.pq_root, view.state.mode_pq) == (1, state1.pq_root, False)
+    assert (view.pq_epoch, view.pq_changes) == (2, (change,))
+    assert view.birth is not None
+    assert view.birth.segment_bytes == codec.encode_birth_segment(birth_seg)
+    assert [(u.update_nonce, u.block_bytes) for u in view.updates] == [(1, codec.encode_update_block(block))]
+    # The live root left the birth root: the PqChanged scan follows the Configured and KeyChanged scans.
+    assert rpc.recorded_log_topics == [
+        (crypto.TOPIC_CONFIGURED,),
+        (crypto.TOPIC_KEY_CHANGED,),
+        (crypto.TOPIC_PQ_CHANGED,),
+    ]
+
+    # An account whose live root is still its birth root never emitted PqChanged: that scan is not issued.
+    plain_fx = _build_three_step_account()
+    plain_account: bytes = plain_fx["account"]  # type: ignore[assignment]
+    plain_rpc, _ = _seeded_three_step_rpc(plain_fx)
+    assert chain.reconstruct_chain_state(plain_rpc, plain_account, dep).pq_changes == ()
+    assert plain_rpc.recorded_log_topics == [(crypto.TOPIC_CONFIGURED,), (crypto.TOPIC_KEY_CHANGED,)]
+
+    # Reconciliation with the descriptor: the certificate is settled by the applied update that opens its root.
+    reconciled = chain.reconstruct_with_descriptor(rpc, desc)
+    assert (reconciled.updates, reconciled.pending_updates) == (desc.updates, ())
+    assert (reconciled.pq_epoch, reconciled.pq_changes) == (2, (change,))
+
+    # A copy that ran the certificate and not yet the REPLACE lists the certificate; a copy still at its birth
+    # lists none and is read at its own root. The REPLACE is pending on both.
+    ahead = chain.reconstruct_with_descriptor(_certified_copy_rpc(certified, chain_id=8453), desc)
+    assert (ahead.updates, ahead.pending_updates) == ((), desc.updates)
+    assert (ahead.pq_epoch, ahead.pq_changes) == (2, (change,))
+    born = chain.reconstruct_with_descriptor(_certified_copy_rpc(state0, chain_id=10), desc)
+    assert (born.updates, born.pending_updates) == ((), desc.updates)
+    assert (born.pq_epoch, born.pq_changes) == (1, ())
+
+    # Export: the descriptor carries the certificate at its place and a snapshot of the live epoch and root.
+    exported = signers.export_descriptor_from_view(view, deployment=dep)
+    assert exported.protocol_version == descriptor.DEFAULT_PROTOCOL_VERSION
+    assert exported.pq_changes == (change,)
+    (snap,) = exported.snapshots
+    assert (snap.update_nonce, snap.pq_epoch, snap.pq_root, snap.mode_pq) == (1, 2, state1.pq_root, False)
+    assert snap.commitment == state1.commitment
+    reloaded = descriptor.load_descriptor_json(descriptor.dump_descriptor_json(exported))
+    assert reloaded == exported
+    assert descriptor.validate_descriptor(reloaded, verify_signatures=False) == state1
+
+    # Discovery by slot hash authenticates the account through the same replay: it is not dropped, and the key the
+    # REPLACE installed is found in a current seat.
+    found = chain.discover_accounts_by_slot_hash(rpc, dep, HASH_E)
+    assert found.candidates == (
+        chain.SlotHashCandidate(
+            account=account, slot_hash=HASH_E, block_number=30, tx_hash=CERT_REPLACE_TX, log_index=1
+        ),
+    )
+    assert _slot_hash_counts(found.metrics) == (1, 1, 1, 0, 0, 0, 1)
+    # A was replaced: its birth Discover log stays in history and it holds no seat.
+    retired = chain.discover_accounts_by_slot_hash(rpc, dep, HASH_A)
+    assert retired.candidates == ()
+    assert _slot_hash_counts(retired.metrics) == (1, 1, 1, 0, 0, 1, 0)
+
+    # The current seats are those after the REPLACE: E, B, C and D, in that order.
+    scanned = chain.discover_accounts_by_topic0(
+        rpc, dep, candidate_slot_hashes=[HASH_E, HASH_B, HASH_C, HASH_D], min_matching_keys=4
+    )
+    assert [(cand.account, cand.is_birth_event, cand.matching_slot_indices) for cand in scanned.candidates] == [
+        (account, True, (0, 1, 2, 3))
+    ]
+    assert _topic0_counts(scanned.metrics) == (1, 1, 1, 0, 0, 0, 1)
+    assert chain.discover_accounts_by_topic0(rpc, dep, candidate_slot_hashes=[HASH_A]).candidates == ()

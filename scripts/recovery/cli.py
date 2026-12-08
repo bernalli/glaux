@@ -369,6 +369,7 @@ def _cmd_sign_update(args: argparse.Namespace) -> int:
         birth=desc.birth,
         updates=desc.updates + (new_rec,),
         snapshots=desc.snapshots,
+        pq_changes=desc.pq_changes,
     )
     descriptor.validate_descriptor(updated_desc)
     out_path = Path(args.out)
@@ -408,7 +409,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_exp.add_argument("--account", required=True)
     p_exp.add_argument("--deployment", required=True)
     p_exp.add_argument("--out", required=True)
-    p_exp.add_argument("--protocol-version", default="0.2.0")
+    p_exp.add_argument("--protocol-version", default=descriptor.DEFAULT_PROTOCOL_VERSION)
     p_exp.add_argument("--from-block", type=int, default=0)
     p_exp.add_argument("--to-block", type=int, default=None)
     p_exp.add_argument("--chunk-size", type=int, default=2000)
