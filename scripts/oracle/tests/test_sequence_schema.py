@@ -17,7 +17,6 @@ from eth_utils import keccak
 from scripts.oracle.glaux_oracle import vectors, world
 from scripts.oracle.glaux_oracle.errors import VectorFormatError
 from scripts.oracle.tests.world_support import (
-    ANCHORED,
     BENEFICIARY,
     DEADLINE,
     EP,
@@ -34,6 +33,7 @@ from scripts.oracle.tests.world_support import (
     handle_ops,
     inner_handle_op,
     make_world,
+    pq_state,
     spend,
     spend_digest,
     user_op,
@@ -57,10 +57,19 @@ def _reject(reader: Callable[[Any], Any], data: Any, reason: str, pointer: str) 
     assert caught.value.pointer == pointer
 
 
+def _born_state(cfg: Config) -> int:
+    """The state word a birth leaves: ANCHORED, ROTATED and the high 192 bits of the commitment."""
+    return pq_state(cfg, rotated=True)
+
+
 def _sequence() -> dict[str, Any]:
-    """An empty-data receive provides a fully independent exact expected transition."""
+    """An empty-data receive provides a fully independent exact expected transition.
+
+    The declared worlds hold the born state: the documents derived from this one execute curve
+    authorisations on them, and a state without ROTATED opens no commitment.
+    """
     cfg = Config()
-    pre = make_world(cfg)
+    pre = make_world(cfg, state=_born_state(cfg))
     post = deepcopy(pre)
     post.accounts[ORIGIN] = replace(post.accounts[ORIGIN], nonce=post.accounts[ORIGIN].nonce + 1)
     action = world.Action(sender=ORIGIN, to=cfg.address, value=0, data=b"", gas=1_000_000)
@@ -145,7 +154,7 @@ def _userop_sequence() -> dict[str, Any]:
     frame bytes and the grouping of the one handleOps call are independently built.
     """
     cfg = Config()
-    pre = make_world(cfg)
+    pre = make_world(cfg, state=_born_state(cfg))
     post = deepcopy(pre)
     post.accounts[ORIGIN] = replace(post.accounts[ORIGIN], nonce=post.accounts[ORIGIN].nonce + 1)
     post.accounts[EP].fixture["nonces"][cfg.address][0] = 1
@@ -914,10 +923,11 @@ def test_sequence_handle_ops_frame_index_beyond_frames_is_inconsistent() -> None
 def _two_handle_ops_sequence() -> dict[str, Any]:
     """Independently execute two empty bundles inside one signed native spend."""
     cfg = Config()
-    before = make_world(cfg)
+    base_state = _born_state(cfg)
+    before = make_world(cfg, state=base_state)
     after = deepcopy(before)
     after.accounts[ORIGIN] = replace(after.accounts[ORIGIN], nonce=after.accounts[ORIGIN].nonce + 1)
-    after.accounts[cfg.address].storage[STATE_SLOT] = ANCHORED | 1
+    after.accounts[cfg.address].storage[STATE_SLOT] = base_state | 1
     bundle = handle_ops(())
     calls = ((EP, 0, bundle), (EP, 0, bundle))
     data = spend(cfg, calls=calls)
@@ -961,7 +971,7 @@ def _two_handle_ops_sequence() -> dict[str, Any]:
                 "value": hex(value),
                 "reverted": False,
             }
-            for value in (ANCHORED | LOCK | 1, ANCHORED | 1)
+            for value in (base_state | LOCK | 1, base_state | 1)
         ],
         "userOps": [{"frameIndex": hex(index), "status": "success", "results": []} for index in (1, 3)],
     }

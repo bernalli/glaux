@@ -7,7 +7,7 @@ from unittest.mock import patch
 from eth_utils import keccak
 
 from scripts.oracle import gen_machine as gen
-from scripts.oracle.glaux_oracle import consts, external, machine, slh, vectors
+from scripts.oracle.glaux_oracle import commitment, consts, external, machine, slh, vectors
 from scripts.oracle.tests import world_support as w
 
 HEAD = bytes.fromhex("0a802238")
@@ -18,6 +18,14 @@ MAX = (1 << 32) - 1
 READY = w.ANCHORED | w.MODE_PQ | w.UPGRADED
 TYPE = "GlauxUpgrade(address destination,bytes32 codeHash,uint32 n,bytes32 pqRoot,bytes32 curveConfig)"
 VOTE = "GlauxVote(bytes32 operationDigest,uint8 voterIndex,bytes32 voterSlotHash)"
+
+
+def settled(cfg, low=w.ANCHORED):
+    """The state word that opens `cfg`: the low 64 bits of `low`, ROTATED and the high 192 bits of its commitment.
+
+    A curve or hash opening holds on such a word alone; a state without ROTATED opens nothing (BadConfig).
+    """
+    return commitment.with_commitment(low, cfg.c)
 
 
 class UpgradeMachineTest(unittest.TestCase):
@@ -63,7 +71,7 @@ class UpgradeMachineTest(unittest.TestCase):
     def test_curve_threshold_and_preservation(self):
         for cfg in (w.Config(), self.single):
             with self.subTest(m=sum(x != w.ZERO for x in cfg.key_ids)):
-                pre = w.make_world(cfg)
+                pre = w.make_world(cfg, state=settled(cfg))
                 storage = pre.accounts[cfg.address].storage
                 storage[w.PUBLISHED_SLOT] = 123
                 storage[w.STATE_SLOT] |= 7 | (12 << 40)
@@ -89,7 +97,7 @@ class UpgradeMachineTest(unittest.TestCase):
 
     def test_epoch_and_exact_end_precedence(self):
         cfg = w.Config()
-        pre = w.make_world(cfg, state=w.ANCHORED | w.UPGRADED)
+        pre = w.make_world(cfg, state=settled(cfg, w.ANCHORED | w.UPGRADED))
         self.put_module(pre, cfg.address, w.MODULE_SLOT, w.MODULE_HASH_SLOT, MAX)
         for size in range(4):
             self.reject(pre, UPGRADE + bytes(size), "BadEncoding")
@@ -104,7 +112,7 @@ class UpgradeMachineTest(unittest.TestCase):
 
     def test_curve_domains_and_distinctness(self):
         cfg = w.Config()
-        pre = w.make_world(cfg)
+        pre = w.make_world(cfg, state=settled(cfg))
         raw = self.wire(cfg, pre, 8)
         self.reject(pre, self.wire(cfg, pre, 8, bare_votes=True), "BadAuth")
         self.reject(pre, self.wire(cfg, pre, 8, sign_account=w.RECIPIENT), "BadAuth")
@@ -113,8 +121,28 @@ class UpgradeMachineTest(unittest.TestCase):
         self.reject(pre, raw[:9] + w.RECIPIENT + raw[29:], "BadAuth")
         self.reject(pre, raw[:29] + bytes(32) + raw[61:], "BadAuth")
         twin = replace(cfg, keys=(cfg.keys[0], cfg.keys[1], replace(cfg.keys[0], kind=4)))
-        before = w.make_world(twin)
+        before = w.make_world(twin, state=settled(twin))
         self.reject(before, self.wire(twin, before, 8), "BadAuth")
+
+    def test_curve_authority_opens_only_a_rotated_commitment(self):
+        cfg = w.Config()
+        opened = settled(cfg)
+        foreign = settled(replace(cfg, salt=w.word(12)))
+        raw = self.wire(cfg, w.make_world(cfg), 4)
+        closed = (
+            w.ANCHORED,
+            w.ANCHORED | w.ROTATED,
+            opened ^ w.ROTATED,
+            opened ^ (1 << 64),
+            opened ^ (1 << 255),
+            foreign,
+        )
+        for st in closed:
+            with self.subTest(st=hex(st)):
+                self.reject(w.make_world(cfg, state=st), raw, "BadConfig")
+        result = w.run(w.make_world(cfg, state=opened), raw)
+        self.assertEqual(result.status, "success")
+        self.assertEqual(result.world.accounts[cfg.address].storage[w.STATE_SLOT], opened | w.UPGRADED)
 
     def test_pq_authority_and_mode(self):
         cfg, raw = self.quorum, self.pq_data
@@ -123,10 +151,11 @@ class UpgradeMachineTest(unittest.TestCase):
             with patch.object(machine, "verify", side_effect=AssertionError("curve check")):
                 self.assertEqual(w.run(pre, raw).status, "success")
             self.reject(pre, self.wire(cfg, pre, 1), "BadEncoding")
+        # The commitment opens: MODE_PQ alone refuses the curve authority.
         for cfg in (w.Config(), self.single):
-            pre = w.make_world(cfg, state=w.ANCHORED | w.MODE_PQ)
+            pre = w.make_world(cfg, state=settled(cfg, w.ANCHORED | w.MODE_PQ))
             self.reject(pre, self.wire(cfg, pre, 1), "BadConfig")
-        pre = w.make_world(self.single)
+        pre = w.make_world(self.single, state=settled(self.single))
         self.reject(pre, self.wire(self.single, pre, 1)[:193] + raw[193:], "BadEncoding")
 
     def test_full_root_and_pq_infrastructure_precedence(self):
@@ -149,7 +178,7 @@ class UpgradeMachineTest(unittest.TestCase):
 
     def test_local_code_and_cross_chain(self):
         cfg = w.Config()
-        pre = w.make_world(cfg)
+        pre = w.make_world(cfg, state=settled(cfg))
         raw = self.wire(cfg, pre, 7)
         self.assertEqual(w.run(pre, raw, ctx=w.context(chain_id=1)).status, "success")
         self.assertEqual(w.run(pre, raw, ctx=w.context(chain_id=8453)).status, "success")
@@ -187,7 +216,7 @@ class UpgradeMachineTest(unittest.TestCase):
             pre = w.make_world(state=st)
             self.reject(pre, TRANSPORT + b"\x99", "NoModule")
 
-    def test_transport_reads_only_b_and_unknown_only_a(self):
+    def test_transport_reads_only_b_and_upgraded_unknown_reads_no_module(self):
         account = w.Config().address
         pre = w.make_world(state=READY)
         self.put_module(pre, account, Q, H)
@@ -196,31 +225,73 @@ class UpgradeMachineTest(unittest.TestCase):
         result = w.run(pre, TRANSPORT + HEAD[:3])
         self.assertEqual((result.status, result.returndata), ("success", HEAD[:3]))
         self.assertEqual([f.code_address for f in result.frames[1:]], [w.MODULE])
+        # UPGRADED answers the unknown selector before module A is read: its slots are not even declared here.
+        self.assertEqual(len(self.reject(pre, HEAD[:3], "NoModule").frames), 1)
         storage[H] ^= 1
         self.reject(pre, TRANSPORT + HEAD[:3], "NoModule")
+        # An admissible module A changes nothing while UPGRADED is set; msg.value is still accepted first.
         self.put_module(pre, account, w.MODULE_SLOT, w.MODULE_HASH_SLOT)
         storage[Q] = 0
+        self.assertEqual(len(self.reject(pre, HEAD[:3], "NoModule").frames), 1)
+        result = w.run(pre, HEAD[:3], value=6)
+        self.assertEqual((result.status, result.returndata, len(result.frames)), ("success", b"", 1))
+        # Without UPGRADED the same word selects module A, and only A: B is empty.
+        storage[w.STATE_SLOT] ^= w.UPGRADED
         result = w.run(pre, HEAD[:3])
         self.assertEqual((result.status, result.returndata), ("success", HEAD[:3]))
+        self.assertEqual([f.code_address for f in result.frames[1:]], [w.MODULE])
 
-    def test_upgraded_known_routing_and_abi_fallbacks(self):
+    def test_upgraded_closes_every_port_without_delegation(self):
         cfg = w.Config()
-        pre = w.make_world(cfg, state=w.UPGRADED | w.LOCK)
+        account = cfg.address
         validate = w.validate_call(w.user_op(cfg), missing=9)
         erc1271 = w.abi_call("isValidSignature(bytes32,bytes)", ["bytes32", "bytes"], [w.ZERO, b""])
-        for data, fallback in ((validate, w.word(1)), (erc1271, b"\xff" * 4 + bytes(28))):
-            result = w.run(pre, data)
-            self.assertEqual((result.status, result.returndata, len(result.frames)), ("success", fallback, 1))
-        for head in consts.COMPACT_SELECTORS:
-            self.reject(pre, head, "NoModule")
-        self.put_module(pre, cfg.address, w.MODULE_SLOT, w.MODULE_HASH_SLOT)
-        for data in (*consts.COMPACT_SELECTORS, validate, erc1271):
-            result = w.run(pre, data)
-            self.assertEqual((result.status, result.returndata), ("success", data))
-            self.assertEqual(result.frames[1].input, data)
-        self.assertEqual(w.run(pre, consts.ABI_STATE).returndata, w.word(w.UPGRADED | w.LOCK))
-        result = w.run(pre, erc1271, value=1)
-        self.assertEqual((result.status, result.returndata, len(result.frames)), ("revert", b"", 1))
+        publish = consts.SEL_PUBLISH + cfg.hash_opening()
+        guarded = [head for head in consts.COMPACT_SELECTORS if head != consts.SEL_PUBLISH]
+        refused = ("STATICCALL", account, "revert", w.error("BadState"))
+        # Outside MODE_PQ isValidSignature still asks decodeValidation in a self-STATICCALL, which refuses the
+        # state: two frames. In MODE_PQ the core issues no self-call: one frame. Neither reaches the module.
+        cases = (
+            (w.UPGRADED | w.LOCK, 2),
+            (settled(cfg, w.ANCHORED | w.UPGRADED), 2),
+            (settled(cfg, READY), 1),
+            (settled(cfg, READY | w.LOCK), 1),
+        )
+        for st, erc1271_frames in cases:
+            for installed in (False, True):
+                with self.subTest(st=hex(st), installed=installed):
+                    pre = w.make_world(cfg, state=st)
+                    if installed:
+                        self.put_module(pre, account, w.MODULE_SLOT, w.MODULE_HASH_SLOT)
+                    balance = pre.accounts[account].balance
+                    for sender in (w.ORIGIN, w.EP):
+                        result = w.run(pre, validate, sender=sender)
+                        outcome = (result.status, result.returndata, len(result.frames))
+                        self.assertEqual(outcome, ("success", w.word(1), 1))
+                        self.assertEqual(result.world.accounts[account].balance, balance)
+                        result = w.run(pre, consts.SEL_EXEC4337, sender=sender)
+                        w.assert_revert(result, pre, "BadState", sender=sender)
+                        self.assertEqual(len(result.frames), 1)
+                    result = w.run(pre, erc1271)
+                    self.assertEqual((result.status, result.returndata), ("success", b"\xff" * 4 + bytes(28)))
+                    inner = [(f.kind, f.code_address, f.status, f.output) for f in result.frames[1:]]
+                    self.assertEqual(inner, [refused] * (erc1271_frames - 1))
+                    for head in guarded:
+                        self.assertEqual(len(self.reject(pre, head, "BadState").frames), 1)
+                    # PUBLISH has no UPGRADED guard: it meets ANCHORED alone and then opens its commitment.
+                    if st & w.ANCHORED:
+                        result = w.run(pre, publish)
+                        self.assertEqual((result.status, len(result.frames)), ("success", 1))
+                        self.assertEqual([x.slot for x in result.writes], [w.PUBLISHED_SLOT])
+                    else:
+                        self.reject(pre, publish, "BadState")
+                    self.assertEqual(len(self.reject(pre, b"\x99", "NoModule").frames), 1)
+                    result = w.run(pre, b"\x99", value=6)
+                    self.assertEqual((result.status, result.returndata, len(result.frames)), ("success", b"", 1))
+                    self.assertEqual(result.world.accounts[account].balance, balance + 6)
+                    self.assertEqual(w.run(pre, consts.ABI_STATE).returndata, w.word(st))
+                    result = w.run(pre, erc1271, value=1)
+                    self.assertEqual((result.status, result.returndata, len(result.frames)), ("revert", b"", 1))
 
     def test_guard_rolls_back_first_upgrade_inside_delegate(self):
         cfg, raw = self.quorum, self.pq_data
@@ -241,7 +312,23 @@ class UpgradeMachineTest(unittest.TestCase):
         groups = gen.row_upgrade()
         for group in groups:
             vectors.check_machine_mutations(group.items)
+        names = ("curve", "pq-first", "replay", "pq-replace", "transport", "known-closed", "unknown-closed")
+        self.assertEqual([group.base_id for group in groups], [f"machine-tx/a-upgrade/{name}" for name in names])
+
+        def outcomes(group):
+            expected = [item["expected"] for item in group.items]
+            return [(x["status"], x["error"], len(x["frames"])) for x in expected]
+
+        # The upgraded account selects its admissible module on no port: one frame, with or without module A.
+        known, unknown = groups[-2:]
+        closed = ("revert", "NoModule", 1)
+        self.assertEqual(outcomes(known), [("revert", "BadState", 1)] * 2)
+        self.assertEqual(outcomes(unknown), [closed, ("success", None, 1), closed])
         matrix = gen.callvalue_matrix([item for group in groups for item in group.items])
         self.assertTrue(matrix["SEL_UPGRADE"]["zero"])
         self.assertTrue(matrix["SEL_UPGRADE"]["positive"])
-        self.assertEqual(matrix[gen.A_UNKNOWN], {"zero": [], "positive": []})
+        self.assertEqual(matrix["SEL_INIT"], {"zero": [], "positive": []})
+        # The closed unknown port fills no zero-value cell; with value it is accepted before the state is read.
+        accepted = unknown.base_id + gen.MUTATION_MARK + ".".join(gen.VALUE_PATH) + "/value"
+        self.assertEqual(accepted, "machine-tx/a-upgrade/unknown-closed/mut/ctx.action.value/value")
+        self.assertEqual(matrix[gen.A_UNKNOWN], {"zero": [], "positive": [accepted]})

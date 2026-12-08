@@ -660,7 +660,7 @@ def make_world(
     }
     for address, kind in kinds.items():
         accounts[address] = world.AccountEntry(kind, 0, 1, 1, keccak(kind.encode()), {}, {})
-    st = ANCHORED if anchored else 0
+    st = (ANCHORED | ROTATED | (int.from_bytes(cfg.c, "big") & ~((1 << 64) - 1))) if anchored else 0
     if state is not None:
         st = state
     accounts[account] = world.AccountEntry(
@@ -924,7 +924,7 @@ def pq_opening(cfg: Config) -> bytes:
     return cfg.pq_epoch.to_bytes(4, "big") + b"".join(cfg.key_ids)
 
 
-def pq_state(cfg: Config, mode_pq: bool = False, rotated: bool = False, nonce: int = 0, update_nonce: int = 0) -> int:
+def pq_state(cfg: Config, mode_pq: bool = False, rotated: bool = True, nonce: int = 0, update_nonce: int = 0) -> int:
     """Declare a harness state; PQ authority remains the separate full root."""
     value = ANCHORED | nonce | (update_nonce << 40) | (MODE_PQ if mode_pq else 0)
     if rotated:
@@ -1077,7 +1077,5 @@ def assert_curve_commitment(result: Any, cfg: Config, account: bytes) -> None:
     st = result.world.accounts[account].storage[STATE_SLOT]
     if st & MODE_PQ:
         return
-    if st & ROTATED:
-        assert st >> 64 == int.from_bytes(cfg.c, "big") >> 64
-    else:
-        assert account == cfg.address
+    assert st & ROTATED
+    assert st >> 64 == int.from_bytes(cfg.c, "big") >> 64

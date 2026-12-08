@@ -136,19 +136,23 @@ contract ModuleEip7702GuardTest is UpgradedKit {
         assertEq(vm.load(delegateImpl, DELEGATE_MARKER_SLOT), bytes32(0), "the delegate wrote its own storage");
     }
 
-    /// @notice A regular module is reached on every forwarded port, in the three states, after one prefix read.
+    /// @notice A regular module is reached on every MODE_PQ forwarded port after one prefix read; UPGRADED fails
+    /// closed without reading or delegating to the module.
     function test_control_regularModule_delegatesOnEveryPort() public {
-        for (uint8 st = 0; st < ST_COUNT; st++) {
-            address acct = _account(st);
-            address module = deployModule(conformantPlan(OUT));
-            _install(acct, module);
-            // Without UPGRADED the compact selectors stay with the core.
-            uint8 first = st == ST_MODE_PQ ? PORT_VALIDATE : PORT_COMPACT;
-            for (uint8 port = first; port < PORT_COUNT; port++) {
-                string memory tag = _tag(st, portName(port));
-                Vm.AccountAccess[] memory a = expectPropagated(acct, module, portCall(acct, port), 0, false, OUT, tag);
-                assertEq(_codeCopies(a, module), 1, string.concat(tag, ": prefix reads of the module code"));
-                assertEq(delegateCalls(a), 2, string.concat(tag, ": delegations beyond clone and module"));
+        address acct = _account(ST_MODE_PQ);
+        address module = deployModule(conformantPlan(OUT));
+        _install(acct, module);
+        for (uint8 port = PORT_VALIDATE; port < PORT_COUNT; port++) {
+            string memory tag = _tag(ST_MODE_PQ, portName(port));
+            Vm.AccountAccess[] memory a = expectPropagated(acct, module, portCall(acct, port), 0, false, OUT, tag);
+            assertEq(_codeCopies(a, module), 1, string.concat(tag, ": prefix reads of the module code"));
+            assertEq(delegateCalls(a), 2, string.concat(tag, ": delegations beyond clone and module"));
+        }
+        for (uint8 st = ST_UPGRADED; st < ST_COUNT; st++) {
+            address upAcct = _account(st);
+            _install(upAcct, module);
+            for (uint8 port = PORT_COMPACT; port < PORT_COUNT; port++) {
+                _assertUpgradedBlocked(upAcct, module, st, port, _tag(st, portName(port)));
             }
         }
     }
@@ -173,9 +177,13 @@ contract ModuleEip7702GuardTest is UpgradedKit {
 
     /// @notice An unknown selector at value zero: NoModule(), no delegation, nothing written.
     function test_designator_unknownSelector_valueZero_NoModule() public {
-        for (uint8 st = 0; st < ST_COUNT; st++) {
-            (address acct, address target) = _withDesignator(st);
-            _rejected(acct, target, portCall(acct, PORT_UNKNOWN), false, errNoModule(), _tag(st, "unknown selector"));
+        (address acct, address target) = _withDesignator(ST_MODE_PQ);
+        _rejected(
+            acct, target, portCall(acct, PORT_UNKNOWN), false, errNoModule(), _tag(ST_MODE_PQ, "unknown selector")
+        );
+        for (uint8 st = ST_UPGRADED; st < ST_COUNT; st++) {
+            (address upAcct, address upTarget) = _withDesignator(st);
+            _assertUpgradedBlocked(upAcct, upTarget, st, PORT_UNKNOWN, _tag(st, "unknown selector"));
         }
     }
 
@@ -203,34 +211,42 @@ contract ModuleEip7702GuardTest is UpgradedKit {
     /// @notice validateUserOp from the EntryPoint with a prefund asked: 1, no prefund paid, no delegation.
     function test_designator_validateUserOp_givesOne_noPrefund() public {
         bytes memory one = abi.encode(uint256(1));
-        for (uint8 st = 0; st < ST_COUNT; st++) {
-            (address acct, address target) = _withDesignator(st);
-            _rejected(acct, target, validateCall(acct, PREFUND), true, one, _tag(st, "validateUserOp"));
+        (address acct, address target) = _withDesignator(ST_MODE_PQ);
+        _rejected(acct, target, validateCall(acct, PREFUND), true, one, _tag(ST_MODE_PQ, "validateUserOp"));
+        for (uint8 st = ST_UPGRADED; st < ST_COUNT; st++) {
+            (address upAcct, address upTarget) = _withDesignator(st);
+            _assertUpgradedBlocked(upAcct, upTarget, st, PORT_VALIDATE, _tag(st, "validateUserOp"));
         }
     }
 
-    /// @notice The 4337 execution selector from the EntryPoint: NoModule(), no delegation.
+    /// @notice The 4337 execution selector from the EntryPoint: NoModule() under MODE_PQ, BadState() under UPGRADED.
     function test_designator_execute4337_NoModule() public {
-        for (uint8 st = 0; st < ST_COUNT; st++) {
-            (address acct, address target) = _withDesignator(st);
-            _rejected(acct, target, portCall(acct, PORT_EXEC4337), false, errNoModule(), _tag(st, "execute4337"));
+        (address acct, address target) = _withDesignator(ST_MODE_PQ);
+        _rejected(acct, target, portCall(acct, PORT_EXEC4337), false, errNoModule(), _tag(ST_MODE_PQ, "execute4337"));
+        for (uint8 st = ST_UPGRADED; st < ST_COUNT; st++) {
+            (address upAcct, address upTarget) = _withDesignator(st);
+            _assertUpgradedBlocked(upAcct, upTarget, st, PORT_EXEC4337, _tag(st, "execute4337"));
         }
     }
 
     /// @notice isValidSignature by STATICCALL and by CALL at value zero, with LOCK off and with LOCK on: the
     /// negative word, no revert, no delegation.
     function test_designator_isValidSignature_negativeWord_staticcallAndCall_lockClearAndSet() public {
-        for (uint8 st = 0; st < ST_COUNT; st++) {
-            _signatureRejected(st, false);
-            _signatureRejected(st, true);
+        _signatureRejected(ST_MODE_PQ, false);
+        _signatureRejected(ST_MODE_PQ, true);
+        for (uint8 st = ST_UPGRADED; st < ST_COUNT; st++) {
+            (address upAcct, address upTarget) = _withDesignator(st);
+            _assertUpgradedBlocked(upAcct, upTarget, st, PORT_1271, _tag(st, "isValidSignature, LOCK off"));
+            setWord(upAcct, stateOf(upAcct) | LOCK);
+            _assertUpgradedBlocked(upAcct, upTarget, st, PORT_1271, _tag(st, "isValidSignature, LOCK on"));
         }
     }
 
-    /// @notice On an updated account the compact selectors select the module first: NoModule() as well.
+    /// @notice With UPGRADED set, compact selectors fail closed with BadState() without reading or delegating to the module.
     function test_designator_upgraded_compactSelector_NoModule() public {
         for (uint8 st = ST_UPGRADED; st < ST_COUNT; st++) {
             (address acct, address target) = _withDesignator(st);
-            _rejected(acct, target, portCall(acct, PORT_COMPACT), false, errNoModule(), _tag(st, "compact selector"));
+            _assertUpgradedBlocked(acct, target, st, PORT_COMPACT, _tag(st, "compact selector"));
         }
     }
 
@@ -507,6 +523,34 @@ contract ModuleEip7702GuardTest is UpgradedKit {
         assertEq(moduleSlotAccesses(o.accesses, acct), 2, string.concat(tag, ": module slot reads"));
         assertEq(countWrites(o.accesses, acct, true), 0, string.concat(tag, ": storage write"));
         assertEq(vm.load(acct, DELEGATE_MARKER_SLOT), bytes32(0), string.concat(tag, ": the delegate ran"));
+    }
+
+    function _assertUpgradedBlocked(address acct, address target, uint8 st, uint8 port, string memory tag) private {
+        Photo memory before = photo(acct);
+        PortCall memory pc = port == PORT_VALIDATE ? validateCall(acct, PREFUND) : portCall(acct, port);
+        Observed memory o = _observe(acct, pc, 0);
+        if (port == PORT_VALIDATE) {
+            assertTrue(o.ok, string.concat(tag, ": outcome"));
+            assertEq(o.ret, abi.encode(uint256(1)), string.concat(tag, ": returndata"));
+        } else if (port == PORT_1271) {
+            assertTrue(o.ok, string.concat(tag, ": outcome"));
+            assertEq(o.ret, abi.encode(NOT_MAGIC_WORD), string.concat(tag, ": returndata"));
+        } else if (port == PORT_UNKNOWN) {
+            assertFalse(o.ok, string.concat(tag, ": outcome"));
+            assertEq(o.ret, errNoModule(), string.concat(tag, ": returndata"));
+        } else {
+            assertFalse(o.ok, string.concat(tag, ": outcome"));
+            assertEq(o.ret, errBadState(), string.concat(tag, ": returndata"));
+        }
+        uint256 expectedDelegations = (port == PORT_1271 && st == ST_UPGRADED) ? 2 : 1;
+        assertEq(delegateCalls(o.accesses), expectedDelegations, string.concat(tag, ": delegations"));
+        assertEq(delegateCallsTo(o.accesses, target), 0, string.concat(tag, ": DELEGATECALL to the module"));
+        assertEq(delegateCallsTo(o.accesses, delegateImpl), 0, string.concat(tag, ": DELEGATECALL to the delegate"));
+        assertEq(_codeCopies(o.accesses, target), 0, string.concat(tag, ": prefix reads of the module code"));
+        assertEq(moduleSlotAccesses(o.accesses, acct), 0, string.concat(tag, ": module slot reads"));
+        assertEq(countWrites(o.accesses, acct, true), 0, string.concat(tag, ": storage write"));
+        assertEq(vm.load(acct, DELEGATE_MARKER_SLOT), bytes32(0), string.concat(tag, ": the delegate ran"));
+        assertPhoto(acct, before, tag);
     }
 
     /// @dev A call at value zero rejected at the prefix read, with the pre-state intact.

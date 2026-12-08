@@ -218,7 +218,7 @@ contract MigraCustodyTest is MigraKit {
     }
 
     // =========================================================================================================
-    // Frames (spec §5.1 and §8.1): one account state read, one jump to cold, one call to checks
+    // Frames (spec §5.1): account delegates directly to cold with zero own reads, cold performs one call to checks
     // =========================================================================================================
 
     function test_frames_oneJump_oneCheck_accountReadsNothing() public {
@@ -238,23 +238,18 @@ contract MigraCustodyTest is MigraKit {
         for (uint256 i = 0; i < a.length; i++) {
             if (a[i].account == CHECKS_ADDR) assertEq(keccak256(a[i].data), request, "request of port 2");
             if (a[i].account == COLD_ADDR && a[i].kind == VmSafe.AccountAccessKind.DelegateCall) {
-                assertEq(ownAccesses, 1, "the account must read state before the cold jump");
+                assertEq(ownAccesses, 0, "the account must not read state before the cold jump");
                 assertEq(keccak256(a[i].data), keccak256(data), "calldata forwarded to the cold runtime");
             }
             if (a[i].account == IMPL_ADDR) {
-                Vm.StorageAccess[] memory accesses = a[i].storageAccesses;
-                for (uint256 j = 0; j < accesses.length; j++) {
-                    assertFalse(accesses[j].isWrite, "the account frame wrote storage");
-                    assertEq(accesses[j].slot, bytes32(STATE_SLOT), "the account frame read another slot");
-                }
-                ownAccesses += accesses.length;
+                ownAccesses += a[i].storageAccesses.length;
             }
         }
-        assertEq(ownAccesses, 1, "the account frame must read state exactly once");
+        assertEq(ownAccesses, 0, "the account frame must not access storage");
     }
 
-    /// @notice After reading state (spec §8.1), the account accepts the cold helper's four-word reply with first
-    /// word 1. It refuses any other reply with BadState and bubbles the helper's revert data unchanged.
+    /// @notice The account delegates MIGRA directly to the cold helper with zero own storage accesses and accepts
+    /// the four-word reply with first word 1. It refuses any other reply with BadState and bubbles revert data.
     function test_account_servesMigra_throughTheColdHelperOnly() public {
         bytes memory data = plainData;
         vm.expectCall(CHECKS_ADDR, "", 0);
@@ -267,8 +262,7 @@ contract MigraCustodyTest is MigraKit {
         (bytes32[] memory reads, bytes32[] memory writes) = vm.accesses(acct);
         assertTrue(ok, "four-word reply refused");
         assertEq(ret.length, 0, "the account returns nothing");
-        assertEq(reads.length, 1, "the account must read state exactly once");
-        assertEq(reads[0], bytes32(STATE_SLOT), "the account read another slot");
+        assertEq(reads.length, 0, "the account must not read storage before cold jump");
         assertEq(writes.length, 0, "the account wrote storage");
         assertEq(vm.getRecordedLogs().length, 0, "the account emitted");
         assertSlotsUnchanged(acct, slots);

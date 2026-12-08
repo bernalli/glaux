@@ -147,15 +147,15 @@ def curve_variants(original):
     yield "valid-echo-failed-quorum", encoded(payment(calls, 1, nonce=1, reason="BadAuth"))
     doc = payment((), 0)
     _, spend = doc["steps"]
-
-    def clear(word):
-        return reference.hx((int(word, 16) & ~reference.consts.ROTATED).to_bytes(32, "big"))
-
-    pre = before | {"state": clear(before["state"])}
+    # A state without ROTATED opens no commitment, even at the CREATE2 address of the opening and under its
+    # high bits: the only transport it admits is stale, and the spend answers BadConfig.
+    unrotated = int(before["state"], 16) & ~reference.consts.ROTATED
+    pre = before | {"state": reference.hx(unrotated.to_bytes(32, "big"))}
     doc.update(pre=dict(slots=pre, opening=recipe["opening"], curveKeys=[1, 2, 3]), steps=[spend])
-    spend["expected"]["slots"]["state"] = clear(spend["expected"]["slots"]["state"])
-    yield "valid-unrotated-transport", encoded(doc)
     spend["curve"]["transport"] = "stale"
+    spend["expected"] = failed(pre, "BadConfig")
+    yield "valid-unrotated-transport", encoded(doc)
+    spend["curve"]["transport"] = "current"
     yield "unrotated-transport", encoded(doc)
     # A failed step restores the entry credit. A funded next payment is the positive control.
     rollback = payment((), 0, value=1, nonce=1, reason="BadAuth")

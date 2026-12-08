@@ -684,7 +684,7 @@ def pure_documents() -> dict[str, dict[str, Any]]:
     add("commit.initHash", {"impl": addr}, {"value": hexbytes(keccak(clone)), "initCode": hexbytes(clone)})
     add(
         "commit.checkCommitment",
-        {"st": "0x0", "c": word, "account": hexbytes(create2), "initHash": word},
+        {"st": hex(1 << 58), "c": word, "account": hexbytes(create2), "initHash": word},
         {"value": True},
     )
     add("commit.withCommitment", {"st": "0x0", "c": word}, {"value": hex(1 << 58)})
@@ -1895,7 +1895,7 @@ def test_generator_callvalue_matrix_rejects_empty_or_single_entry(include_state_
         # state() has no side effects beyond the origin nonce. Build its entire
         # expected result without running the transition or reading a corpus.
         row = _machine_receive_vector("machine-tx/state/zero", value=0, data=keccak(text="state()")[:4])
-        row["expected"]["returndata"] = hexbytes(ws.word(ws.ANCHORED))
+        row["expected"]["returndata"] = hexbytes(ws.word(ws.pq_state(ws.Config())))
         row["expected"]["frames"][0]["output"] = row["expected"]["returndata"]
         vectors.load_document(json.dumps(_machine_document(row)))
         items.append(row)

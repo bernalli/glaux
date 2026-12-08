@@ -69,11 +69,11 @@ def test_INIT_8_positive_exact_writes_and_event(count: int) -> None:
 
 @pytest.mark.parametrize("state", [1, w.LOCK, w.ROTATED, w.MODE_PQ, w.UPGRADED, w.ANCHORED])
 def test_INIT_1_badState_precedes_2_badEncoding(state: int) -> None:
-    """Every nonzero state blocks initialization before decoding."""
+    """Every nonzero state blocks initialization before decoding; UPGRADED selects no module."""
     cfg = b.config()
     before = w.make_world(cfg, state=state)
     result = w.run(before, w.sel("initialize"), to=cfg.address)
-    w.assert_revert(result, before, "NoModule" if state & w.UPGRADED else "BadState")
+    w.assert_revert(result, before, "BadState")
 
 
 @pytest.mark.parametrize("cut", range(516))
@@ -459,7 +459,8 @@ def test_NICK_nonce_collision_empty_revert() -> None:
 def test_F22_ENTRY_6_arbitrary_success_returndata(returned: bytes) -> None:
     """Entry preserves empty, aligned and unaligned account output byte for byte."""
     cfg = b.config()
-    before = w.make_world(cfg, state=w.ANCHORED | (w.MODE_PQ if returned else 0))
+    # The empty-success case is a native spend: its opening holds only on a state with ROTATED and the commitment.
+    before = w.make_world(cfg, state=(w.ANCHORED | w.MODE_PQ) if returned else b.anchored_state(cfg))
     if returned:
         before.accounts[cfg.address].storage[w.MODULE_SLOT] = int.from_bytes(w.MODULE) | (1 << 160)
         before.accounts[cfg.address].storage[w.MODULE_HASH_SLOT] = int.from_bytes(before.accounts[w.MODULE].code_hash)

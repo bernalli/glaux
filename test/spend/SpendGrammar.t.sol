@@ -15,7 +15,7 @@ import {
     CurveOps,
     CurveTokenWorld
 } from "./CurveFixture.sol";
-import {NONCE_MAX} from "../../src/lib/GlauxConstants.sol";
+import {NICK, NONCE_MAX} from "../../src/lib/GlauxConstants.sol";
 
 // Blind tests of the closed SEL_SPEND grammar (spec 5.6) through the account: truncation of every field, bytes after
 // the end, hdr, kind, CurveSig (WebAuthn length limits included), Calls, validUntil, bit flips in every byte of the
@@ -24,8 +24,8 @@ import {NONCE_MAX} from "../../src/lib/GlauxConstants.sol";
 // dispatch step that the input reaches first, checks that the account is unchanged, and is followed by the
 // unmutated spend succeeding in the same state. Test names carry the dispatch step.
 // No test uses an ANCHORED state with ROTATED off: initialize sets both flags in one write, so that state is
-// unreachable (spec 5.4, 11.1). The CREATE2 branch of checkCommitment is exercised instead on a clone with
-// st == 0, where no opening enables a spend (SPEND step 1).
+// unreachable (spec 5.4, 11.1). Uninitialized clones (st == 0) are tested below to verify no opening enables a spend
+// (SPEND step 1).
 
 /// @notice Test-side reference of SPEND steps 3-6: validUntil (Expired), CurveOpening grammar and checkCommitment
 /// (BadEncoding, BadConfig), both CurveSig (BadEncoding), Calls and the end of calldata (BadEncoding). Written from the
@@ -1251,9 +1251,13 @@ contract SpendGrammarTest is SpendGrammarBase {
         bytes32 root = _pqRootStored(a.addr);
         _setState(a.addr, 0);
         _setPqRoot(a.addr, 0);
-        assertTrue(
-            CurveRef.commitmentHolds(0, a.c, a.addr, CurveRef.initHash(IMPL)),
+        assertEq(
+            GlauxRef.create2(NICK, a.c, CurveRef.initHash(IMPL)),
+            a.addr,
             "fixture: the opening misses the CREATE2 relation"
+        );
+        assertFalse(
+            CurveRef.commitmentHolds(0, a.c, a.addr, CurveRef.initHash(IMPL)), "fixture: st == 0 holds no commitment"
         );
         AccountSnap memory before = _snap(a.addr);
         _expectRevertLean(a.addr, 0, cd, errBadState(), 0);

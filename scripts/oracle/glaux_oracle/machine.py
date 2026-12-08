@@ -27,6 +27,11 @@ After MIGRA the ERC-4337 and ERC-1271 ports are served by the admissible module 
 account with LOCK clear, `isValidSignature` on an anchored account, LOCK included. The
 core then issues no self-call and reads no body; without an admissible module the
 answers are NoModule, 1 and 0xffffffff.
+
+`UPGRADED` selects no module. A known compact operation meets its own state guard
+(BadState wherever the row checks `UPGRADED`; PUBLISH ignores the flag), an unknown
+selector answers NoModule, `validateUserOp` answers 1 without paying a prefund and
+`isValidSignature` answers 0xffffffff. A module return still may not change the flag.
 """
 
 from __future__ import annotations
@@ -158,8 +163,9 @@ class ValidatePlan:
 class MessagePlan:
     """EIP-1271 inputs: the message hash and the signature passed to `decodeValidation` mode 2.
 
-    `closed` marks a state in which the core never verifies a curve signature (`MODE_PQ` or `UPGRADED`): the
-    answer is then the raw result of `forward`, the delegation to the admissible module, or 0xffffffff without one.
+    `closed` marks `MODE_PQ`, in which the core issues no self-call: the answer is then the raw result of
+    `forward`, the delegation to the admissible module of an anchored account that is not upgraded, or 0xffffffff
+    without one.
     """
 
     hash_value: bytes
@@ -620,20 +626,18 @@ def check_exec4337(
 ) -> Plan:
     """EXEC4337 (`SEL_EXEC4337`): calls without LOCK, the state is never rewritten after them.
 
-    An upgraded account selects its module before any other step. After MIGRA the port is served by the
-    admissible module only, for the EntryPoint, on an anchored account with LOCK clear (spec §6.5): the sender,
-    ANCHORED and LOCK guards answer BadState before the module is examined, and NoModule follows without an
-    admissible module. The core never reads the body in `MODE_PQ`.
+    After MIGRA the port is served by the admissible module only, for the EntryPoint, on an anchored account
+    with LOCK and UPGRADED clear (spec §6.5): the sender, ANCHORED, LOCK and UPGRADED guards answer BadState
+    before the module is examined, and NoModule follows without an admissible module. The core never reads the
+    body in `MODE_PQ`, and an upgraded account selects no module.
     """
     st = _sload(world, account, consts.STATE_SLOT)
-    if st & consts.UPGRADED:
-        return Plan((_module_delegate(world, account),))
     if sender != consts.ENTRYPOINT:
         raise fail(ErrorCode.BAD_STATE, "EXEC4337 1: sender")
     if not st & consts.ANCHORED:
         raise fail(ErrorCode.BAD_STATE, "EXEC4337 2: not anchored")
-    if st & consts.LOCK:
-        raise fail(ErrorCode.BAD_STATE, "EXEC4337 2: LOCK")
+    if st & _PQ_GUARD_FLAGS:
+        raise fail(ErrorCode.BAD_STATE, "EXEC4337 2: LOCK or UPGRADED")
     if st & consts.MODE_PQ:
         return Plan((_module_delegate(world, account),))
     reader = _reader(calldata)
@@ -754,21 +758,19 @@ def check_validate(
 ) -> ValidatePlan:
     """VALIDATE steps 1-2 (`validateUserOp`): the early result 1 for a foreign caller or a forbidden state.
 
-    An upgraded account forwards to its admissible module before the sender is examined. After MIGRA the
-    EntryPoint reaches the admissible module on an anchored account with LOCK clear; in every other closed state,
-    and without an admissible module, the answer is 1 and no prefund is paid.
+    After MIGRA the EntryPoint reaches the admissible module on an anchored account with LOCK and UPGRADED
+    clear; for a foreign caller, under LOCK or UPGRADED, in every other `MODE_PQ` state and without an admissible
+    module, the answer is 1 and no prefund is paid.
     """
     raw_op, op_hash, missing = abi_args(calldata, (consts.PACKED_USER_OPERATION, "bytes32", "uint256"))
     call_data, signature = raw_op[3], raw_op[8]
     st = _sload(world, account, consts.STATE_SLOT)
     early, forward = None, None
-    if st & consts.UPGRADED:
-        early, forward = VALIDATION_FAILED, _admissible_delegate(world, account)
-    elif sender != consts.ENTRYPOINT:
+    if sender != consts.ENTRYPOINT or st & _PQ_GUARD_FLAGS:
         early = VALIDATION_FAILED
-    elif st & (consts.LOCK | consts.MODE_PQ):
+    elif st & consts.MODE_PQ:
         early = VALIDATION_FAILED
-        if st & (consts.LOCK | consts.ANCHORED) == consts.ANCHORED:
+        if st & consts.ANCHORED:
             forward = _admissible_delegate(world, account)
     return ValidatePlan(early, signature, call_data, op_hash, missing, st, forward)
 
@@ -808,14 +810,17 @@ def check_1271(
 ) -> MessagePlan:
     """EIP-1271 inputs (`isValidSignature`); the verdict is `decodeValidation` mode 2 in a self-STATICCALL.
 
-    In `MODE_PQ` or `UPGRADED` the core issues no self-call: an upgraded account, and an anchored account after
-    MIGRA (LOCK included), forwards to its admissible module; otherwise the answer is 0xffffffff.
+    In `MODE_PQ` the core issues no self-call: an anchored account after MIGRA (LOCK included) forwards to its
+    admissible module unless it is upgraded; otherwise the answer is 0xffffffff. Outside `MODE_PQ` an upgraded
+    account takes the self-call, where `decodeValidation` refuses the state, and answers 0xffffffff as well.
     """
     hash_value, signature = abi_args(calldata, ("bytes32", "bytes"))
     st = _sload(world, account, consts.STATE_SLOT)
-    if not st & (consts.MODE_PQ | consts.UPGRADED):
+    if not st & consts.MODE_PQ:
         return MessagePlan(hash_value, signature)
-    forward = _admissible_delegate(world, account) if st & (consts.UPGRADED | consts.ANCHORED) else None
+    forward = None
+    if st & (consts.ANCHORED | consts.UPGRADED) == consts.ANCHORED:
+        forward = _admissible_delegate(world, account)
     return MessagePlan(hash_value, signature, True, forward)
 
 
@@ -880,11 +885,15 @@ def _abi_entry(
 def check_unknown(
     world: WorldState, ctx: WorldContext, account: bytes, calldata: bytes, value: int, sender: bytes
 ) -> Plan:
-    """Accept value first, then check the account state and installed module in order (spec §5.10)."""
+    """Accept value first, then check the account state and installed module in order (spec §5.10).
+
+    Only an anchored account in `MODE_PQ`, with LOCK and UPGRADED clear, selects its module.
+    """
     if value > 0:
         return Plan()
     st = _sload(world, account, consts.STATE_SLOT)
-    if (st & (consts.ANCHORED | consts.LOCK)) != consts.ANCHORED or not (st & (consts.MODE_PQ | consts.UPGRADED)):
+    required = consts.ANCHORED | consts.MODE_PQ
+    if st & (required | _PQ_GUARD_FLAGS) != required:
         raise fail(ErrorCode.NO_MODULE)
     return Plan((_module_delegate(world, account),))
 
@@ -903,6 +912,8 @@ def _code_entry(world: WorldState, module: bytes) -> AccountEntry:
 def _module_delegate(
     world: WorldState, account: bytes, calldata: bytes | None = None, *, scheme: bool = False
 ) -> Delegate:
+    # EIP-7702 delegation designators (0xef0100 prefix, rejected on chain) are outside the closed fixture domain:
+    # AccountEntry models code_size and code_hash without raw runtime bytecode.
     word_slot, hash_slot = (
         (consts.PQ_SCHEME_SLOT, consts.PQ_SCHEME_HASH_SLOT) if scheme else (consts.MODULE_SLOT, consts.MODULE_HASH_SLOT)
     )
@@ -1282,27 +1293,11 @@ def plan_call(world: WorldState, ctx: WorldContext, account: bytes, calldata: by
     head = calldata[: consts.SELECTOR_LENGTH]
     if head == consts.SEL_UPGRADE:
         return check_upgrade(world, account, calldata, value)
-    if head in consts.SELECTOR_NAMES or head in FRAME_ENTRIES:
-        if _sload(world, account, consts.STATE_SLOT) & consts.UPGRADED:
-            return _forward_known(world, account, head)
     if len(calldata) >= consts.SELECTOR_LENGTH and head in consts.ABI_SELECTOR_NAMES:
         return _abi_entry(world, ctx, account, calldata, value, sender)
     if len(calldata) >= consts.SELECTOR_LENGTH and head in consts.SELECTOR_NAMES:
         return COMPACT_CHECKS[consts.SELECTOR_NAMES[head]](world, ctx, account, calldata, value, sender)
     return check_unknown(world, ctx, account, calldata, value, sender)
-
-
-def _forward_known(world: WorldState, account: bytes, head: bytes) -> Plan:
-    try:
-        return Plan((_module_delegate(world, account),))
-    except GlauxError as exc:
-        if exc.code != ErrorCode.NO_MODULE:
-            raise
-        if head == consts.ABI_VALIDATE_USER_OP:
-            return Plan(returndata=word(VALIDATION_FAILED))
-        if head == consts.ABI_IS_VALID_SIGNATURE:
-            return Plan(returndata=abi_encode(["bytes4"], [ERC1271_FAIL]))
-        raise
 
 
 def execute_plan(ex: Execution, ctx: CallContext, plan: Plan) -> bytes:
@@ -1341,15 +1336,7 @@ def account_call(ex: Execution, ctx: CallContext) -> bytes:
     if long_enough and head in VIEW_SELECTORS and ctx.value > 0:
         raise Revert(b"")
     if head in FRAME_ENTRIES:
-        if not _sload(ex.state, ctx.address, consts.STATE_SLOT) & consts.UPGRADED:
-            return FRAME_ENTRIES[head](ex, ctx)
-        types = (
-            (consts.PACKED_USER_OPERATION, "bytes32", "uint256")
-            if head == consts.ABI_VALIDATE_USER_OP
-            else ("bytes32", "bytes")
-        )
-        abi_args(ctx.data, types)
-        return execute_plan(ex, ctx, _forward_known(ex.state, ctx.address, head))
+        return FRAME_ENTRIES[head](ex, ctx)
     plan = plan_call(ex.state, ex.ctx, ctx.address, ctx.data, ctx.value, ctx.sender)
     if ctx.static and head == consts.SEL_UPGRADE and any(isinstance(effect, Store) for effect in plan.effects):
         raise Revert(b"")

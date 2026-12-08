@@ -408,15 +408,15 @@ contract CurveFixtureSelfTest is CurveFixture {
         assertEq(b.n, 3, "n");
     }
 
-    function test_fixture_commitmentCheck_bothBranchesHoldAndHighBitsBind() public {
+    function test_fixture_commitmentCheck_requiresRotatedAndHighBitsBind() public {
         Acct memory a = _account3(keccak256("seed.self-test.commitment"), 1, 2, 3);
         uint256 st = _state(a.addr);
         bytes32 ih = CurveRef.initHash(IMPL);
         assertTrue(CurveRef.commitmentHolds(st, a.c, a.addr, ih), "ROTATED branch");
-        assertTrue(CurveRef.commitmentHolds(st & ~ROTATED, a.c, a.addr, ih), "CREATE2 branch");
+        assertFalse(CurveRef.commitmentHolds(st & ~ROTATED, a.c, a.addr, ih), "ROTATED clear must fail");
         bytes32 highFlip = bytes32(uint256(a.c) ^ (uint256(1) << 64));
         assertFalse(CurveRef.commitmentHolds(st, highFlip, a.addr, ih), "high bit not bound");
-        assertFalse(CurveRef.commitmentHolds(st & ~ROTATED, highFlip, a.addr, ih), "address not bound");
+        assertFalse(CurveRef.commitmentHolds(st & ~ROTATED, highFlip, a.addr, ih), "ROTATED clear + high flip");
         // With ROTATED only the 192 high bits are compared (spec 5.4).
         assertTrue(CurveRef.commitmentHolds(st, bytes32(uint256(a.c) ^ 1), a.addr, ih), "low bits compared");
     }

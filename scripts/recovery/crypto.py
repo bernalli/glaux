@@ -80,6 +80,17 @@ SEL_PUBLISH: Final = _sel("glaux.publishConfig")
 SEL_INIT: Final = _sel("glaux.initialize")
 SEL_EXEC4337: Final = _sel("glaux.execute4337WithCallGas")
 
+# ERC-4337 EntryPoint v0.7 bundle entry points. The selectors are derived from the signatures, never copied.
+PACKED_USER_OP_ABI: Final = "(address,uint256,bytes,bytes,bytes32,uint256,bytes32,bytes,bytes)"
+HANDLE_OPS_ABI: Final = (f"{PACKED_USER_OP_ABI}[]", "address")
+HANDLE_AGGREGATED_OPS_ABI: Final = (f"({PACKED_USER_OP_ABI}[],address,bytes)[]", "address")
+SEL_HANDLE_OPS: Final = _sel(f"handleOps({','.join(HANDLE_OPS_ABI)})")
+SEL_HANDLE_AGGREGATED_OPS: Final = _sel(f"handleAggregatedOps({','.join(HANDLE_AGGREGATED_OPS_ABI)})")
+# `event UserOperationEvent(bytes32 indexed userOpHash, address indexed sender, address indexed paymaster,
+# uint256 nonce, bool success, uint256 actualGasCost, uint256 actualGasUsed)`: the EntryPoint emits one per user
+# operation, after its execution phase. `success` is false when the `callData` of the operation reverted.
+TOPIC_USER_OP_EVENT: Final = keccak(text="UserOperationEvent(bytes32,address,address,uint256,bool,uint256,uint256)")
+
 ABI_STATE: Final = _sel("state()")
 ABI_MODULE: Final = _sel("module()")
 ABI_INIT_HASH: Final = _sel("initHash()")
@@ -293,14 +304,19 @@ def create2_address(commitment: bytes, init_code_hash: bytes, deployer: bytes = 
 
 
 def check_commitment(state_word: int, commitment: bytes, account: bytes, init_code_hash: bytes) -> bool:
-    """Verify whether `commitment` matches `state_word` (192-bit after ROTATED, full CREATE2 before)."""
+    """Verify that `state_word` has ROTATED set and stores the high 192 bits of `commitment` (Specification §5.4).
+
+    A state word without ROTATED opens no commitment and the check fails closed: the birth itself writes ROTATED
+    with the high bits of its commitment, and only `glaux.initialize` binds an opening to the CREATE2 address.
+    `account` and `init_code_hash` are validated as arguments and take no part in the verdict.
+    """
     require_uint("state_word", state_word, 256)
     require_bytes("commitment", commitment, WORD_LEN)
     require_bytes("account", account, ADDRESS_LEN)
     require_bytes("init_code_hash", init_code_hash, WORD_LEN)
-    if state_word & ROTATED:
-        return ((int.from_bytes(commitment, "big") ^ state_word) >> COMMIT_SHIFT) == 0
-    return create2_address(commitment, init_code_hash) == account
+    if not (state_word & ROTATED):
+        return False
+    return ((int.from_bytes(commitment, "big") ^ state_word) >> COMMIT_SHIFT) == 0
 
 
 def decode_state_word(state_word: int) -> StateSnapshot:
@@ -369,6 +385,40 @@ def birth_digest(account: bytes, commitment: bytes, index: int, slot_hash_word: 
     """Return `(struct_hash, wrapped_digest)` for a classical `BIRTH` proof."""
     struct_hash = birth_struct_hash(commitment, index, slot_hash_word)
     return struct_hash, wrap_eip191(account, struct_hash)
+
+
+def birth_pq_digest(account: bytes, commitment: bytes, index: int, key_id_word: bytes) -> bytes:
+    """Compute the `GlauxBirthPq` digest an SLH-DSA reserve key signs to prove possession at birth."""
+    struct_hash = keccak(
+        BIRTHPQ_TYPEHASH
+        + _word("commitment", commitment)
+        + _uint_word("index", index, 8)
+        + _word("key_id_word", key_id_word)
+    )
+    return wrap_eip191(account, struct_hash)
+
+
+def pq_reserve_key_digest(
+    account: bytes,
+    config_digest_word: bytes,
+    old_pq_root: bytes,
+    new_pq_root: bytes,
+    index: int,
+    key_id_word: bytes,
+) -> bytes:
+    """Compute the `GlauxPqReserveKey` digest an SLH-DSA key signs to prove possession in `INIT_RESERVE`.
+
+    `config_digest_word` is the complete `GlauxConfig` digest of the block, the one its two curve voters sign.
+    """
+    struct_hash = keccak(
+        PQRESERVEKEY_TYPEHASH
+        + _word("config_digest_word", config_digest_word)
+        + _word("old_pq_root", old_pq_root)
+        + _word("new_pq_root", new_pq_root)
+        + _uint_word("index", index, 8)
+        + _word("key_id_word", key_id_word)
+    )
+    return wrap_eip191(account, struct_hash)
 
 
 def config_struct_hash(update_nonce: int, op: int, index: int, subject: bytes, new_salt: bytes) -> bytes:

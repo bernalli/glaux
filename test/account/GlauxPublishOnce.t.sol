@@ -359,14 +359,8 @@ contract GlauxPublishOnceTest is BirthKit {
                 if (variant == 0) continue;
                 assertTrue(vm.revertToState(snap), "snapshot restore failed");
                 orState(acct, variant);
-                if ((variant & UPGRADED) != 0) {
-                    startDiff();
-                    _expectPublishRevert(acct, address(this), data, errNoModule());
-                    assertEq(countWrites(stopDiff(), acct, true), 0, "upgraded publish wrote storage");
-                } else {
-                    assertEq(_publishOk(acct, 0, h, CALLER), key, "flags changed the publication key");
-                    _expectPublishRevert(acct, address(this), data, errDuplicate());
-                }
+                assertEq(_publishOk(acct, 0, h, CALLER), key, "flags changed the publication key");
+                _expectPublishRevert(acct, address(this), data, errDuplicate());
             }
         }
     }

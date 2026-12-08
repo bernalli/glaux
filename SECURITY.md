@@ -1,15 +1,14 @@
 # Security Policy
 
-**glaux is an unaudited reference implementation. Release `v0.2.0` (pre-canonical hardening with a new contract tree) runs in the local test bench only (`COLD_HASH` / `CHECKS_HASH` constructor literals bind local test-world addresses, and no canonical deployment salts or manifests ship yet); do not deploy with real funds.**
+**glaux is an unaudited reference implementation. Release `v0.3.0` (pre-canonical hardening with a new contract tree) runs in the local test bench only (`COLD_HASH` / `CHECKS_HASH` constructor literals bind local test-world addresses, and no canonical deployment salts or manifests ship yet); do not deploy with real funds.**
 
 ## Supported versions
 
 | Version | Status | Supported for security reports |
 |---|---|---|
-| `v0.2.0` | Unaudited reference implementation, local test bench only (pre-canonical hardening: `Discover` event, readable `kind = 4` typed data, `MODE_PQ` ERC-4337/ERC-1271 module forwarding, EIP-7702 module guard, `P256_SOFT_HASH` constructor pin) | Yes |
-| `v0.1.2` | Unaudited reference implementation, local test bench only (recovery tooling, `E8`/`E9` evidence, doc & CI gates over `v0.1.0` bytecode) | Yes |
-| `v0.1.1` | Unaudited reference implementation, local test bench only (doc & CI errata over `v0.1.0`) | Yes |
-| `v0.1.0` | Unaudited reference implementation, local test bench only | Yes |
+| `v0.3.0` | Unaudited reference implementation, local test bench only (`O(1)` update memory + linearity gate, dead `ROTATED`/`UPGRADED` branch removal + `100%` LCOV Solidity `src/` branch coverage gate outside inline `assembly`, ERC-4337 recovery unwrapping & offline signature verification, local ERC-6492 E2E, bundler probe, testnet manifest/qualifier, pre-audit assurance suite) | Yes |
+| `v0.2.0` | Superseded pre-canonical reference build (`Discover` event, readable `kind = 4` typed data, `MODE_PQ` ERC-4337/ERC-1271 module forwarding, EIP-7702 module guard, `P256_SOFT_HASH` constructor pin) | No (superseded by `v0.3.0`) |
+| `v0.1.0`–`v0.1.2` | Superseded initial reference builds (local test bench only) | No (superseded by `v0.3.0`) |
 | Earlier snapshots or branches | Pre-release development | No |
 
 ## Reporting a vulnerability
@@ -49,7 +48,7 @@ The following items are known declared limits or outside the scope of this repos
 - Hostile or pruned RPC nodes, loss of off-chain creation artifacts or undelivered signed changes, faulty network P-256 precompiles, or replay across distinct networks that reuse the same chain ID.
 - Open assurance work already tracked in [docs/milestones.md](docs/milestones.md), including formal post-quantum proofs (QROM analysis) and the open quorum-independence question for correlated or third-party-supplied keys.
 - External wallet applications, hardware devices, relayers, bundlers, and paymasters. Specific device compatibility and runtime ERC-4337 bundler acceptance are not yet verified.
-- The code-update channel, which is specified as future design and not implemented in `v0.2.0` bytecode.
+- The code-update channel, which is specified as future design and not implemented in `v0.3.0` bytecode.
 
 ## Response process
 

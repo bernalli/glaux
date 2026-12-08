@@ -11,6 +11,7 @@ import {
     MIGRA_TYPEHASH,
     PQSPEND_TYPEHASH,
     PQMODULE_TYPEHASH,
+    PQRESERVEKEY_TYPEHASH,
     CONFIG_VOTE_TYPEHASH,
     RESERVE_CONFIG_VOTE_TYPEHASH,
     SPEND_VOTE_TYPEHASH,
@@ -261,5 +262,3 @@ library GlauxDigest {
         return wrap(keccak256(abi.encode(PQRESERVEKEY_TYPEHASH, config, oldRoot, newRoot, index, keyId)));
     }
 }
-
-import {PQRESERVEKEY_TYPEHASH} from "./GlauxConstants.sol";

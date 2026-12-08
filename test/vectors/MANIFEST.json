@@ -262,10 +262,10 @@
     },
     {
       "path": "commit/commit-checkCommitment.json",
-      "sha256": "0xfddd124b46f705030a27873974dda58466fcc359dc8f4718342c238154e0676a",
+      "sha256": "0xa4965703f30a013a8ed03fdec016a7a01ab53f91cbed0772dc907d0c37c98f9f",
       "seed": "0xfa37f80e8bd7f71c",
       "op": "commit.checkCommitment",
-      "count": "0x2d"
+      "count": "0x30"
     },
     {
       "path": "commit/commit-create2Address.json",
@@ -423,14 +423,14 @@
     },
     {
       "path": "machine/machine-tx-1.json",
-      "sha256": "0x10f7fde1c6973bdd39abbcb75d8af856154b9ce3b978b20dcf34364302bc26a8",
+      "sha256": "0x60f226bcc6a80d5404fecfc17f9b81c7980406a1fd578afb18fab11df88523d2",
       "seed": "0x8fd1e4b33e19dbe9",
       "op": "machine.tx",
-      "count": "0x60"
+      "count": "0x62"
     },
     {
       "path": "machine/machine-tx-10.json",
-      "sha256": "0xd82edebbeca1ca04e85bb2b24591a0a2be179a12a7c9fee549e93d81f7d30a4c",
+      "sha256": "0x65a1e9247e7b685de633be7e006a33907b74950d25a605954d967f92e1c0acc9",
       "seed": "0x8fd1e4b33e19dbe9",
       "op": "machine.tx",
       "count": "0x1d"
@@ -444,56 +444,56 @@
     },
     {
       "path": "machine/machine-tx-2.json",
-      "sha256": "0xb4fe5a7a2a08b94233c4f29e7d60ca7ac9b89360d5a79fbda5f34421224dc52c",
+      "sha256": "0xc35803ca5aedb9649280f7a1997a8d22ff0d02cbfe65c3c0ac4c0f32ad6a9a30",
       "seed": "0x8fd1e4b33e19dbe9",
       "op": "machine.tx",
-      "count": "0x3e"
+      "count": "0x43"
     },
     {
       "path": "machine/machine-tx-3.json",
-      "sha256": "0x60561ac99e371d35506e097edcc8f259177cf465ceec2924f583d3aab9272bb6",
+      "sha256": "0xceeade13bfae620f7abcfb33b6e25f6b4603fea56b04b8b3da056f3c047fe1fd",
       "seed": "0x8fd1e4b33e19dbe9",
       "op": "machine.tx",
-      "count": "0x55"
+      "count": "0x59"
     },
     {
       "path": "machine/machine-tx-4.json",
-      "sha256": "0xbad8f06e13c35479a5e58b08454a87d30f2b64277f256b8ac48d463f80064d86",
+      "sha256": "0x67df7d6d0dc9dd45290c44e2e27fb5960b7bb664518cedd10fe979ba00f39b44",
       "seed": "0x8fd1e4b33e19dbe9",
       "op": "machine.tx",
-      "count": "0xa"
+      "count": "0x15"
     },
     {
       "path": "machine/machine-tx-5.json",
-      "sha256": "0xe75cf8734b9a21ba3d946a86223a7081e1ffce535d1ecb7a23318a9c0ae137df",
+      "sha256": "0x98dcdfc6c33fb4893a8800efb58ed68598b8c78332a7e2c295b51e016ba6301a",
       "seed": "0x8fd1e4b33e19dbe9",
       "op": "machine.tx",
       "count": "0x14"
     },
     {
       "path": "machine/machine-tx-6.json",
-      "sha256": "0x4e29a4238dd08d8f1cd9e063f5220c35047b5094bfb9c274560c2a1ef53cee17",
+      "sha256": "0x994e5af9d6a09d5b854aff5fe8d9b1aec51ab1640b3b17624272f03e69eea36d",
       "seed": "0x8fd1e4b33e19dbe9",
       "op": "machine.tx",
-      "count": "0x2"
+      "count": "0x4"
     },
     {
       "path": "machine/machine-tx-7.json",
-      "sha256": "0x855d124b3e21d39d7139d081356bacb904ed74467419c945f74d7e37d1ddd636",
+      "sha256": "0x44dfbd0cd68b81960a0cc382cec959b28281bbaf547beb5e37780899cba6f8c1",
       "seed": "0x8fd1e4b33e19dbe9",
       "op": "machine.tx",
-      "count": "0x12"
+      "count": "0x13"
     },
     {
       "path": "machine/machine-tx-8.json",
-      "sha256": "0x5dca1dfe229726e6215deeb9407b450ef5b4aad57ad50b7c4ff51b8a2a43f2bd",
+      "sha256": "0x62f4b84fdad6da3afef17925aeb112731c207c75bcb8d9cbb0bcc7532837fc60",
       "seed": "0x8fd1e4b33e19dbe9",
       "op": "machine.tx",
       "count": "0x10"
     },
     {
       "path": "machine/machine-tx-9.json",
-      "sha256": "0xeaa7f7e03d72e9a27af4783f85c4f10af180125621e88427fa649a461fb19239",
+      "sha256": "0x36e0e838aef3afcafa1b97a294a53b2db574f597672cf568e435701396fe7733",
       "seed": "0x8fd1e4b33e19dbe9",
       "op": "machine.tx",
       "count": "0xf"

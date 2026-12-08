@@ -2,7 +2,7 @@
 
 This page walks through the lifecycle of a personal glaux account from creation through key rotations, device and cloud loss, independent recovery, and later use on an untouched network. Normative byte layouts and validation rules live in the [Specification](spec/README.md).
 
-> **Status:** glaux is an unaudited reference implementation. Release `v0.2.0` (pre-canonical hardening with a new `src/` bytecode tree) runs in the local test bench only (`COLD_HASH`/`CHECKS_HASH` bind local test-world addresses; no canonical deployments or published salts yet); do not use it to hold real funds. End-to-end recovery with a separately implemented client on real devices and qualified networks remains open work in [evidence](evidence.md).
+> **Status:** glaux is an unaudited reference implementation. Release `v0.3.0` (pre-canonical hardening with a new `src/` bytecode tree) runs in the local test bench only (`COLD_HASH`/`CHECKS_HASH` bind local test-world addresses; no canonical deployments or published salts yet); do not use it to hold real funds. End-to-end recovery with a separately implemented client on real devices and qualified networks remains open work in [evidence](evidence.md).
 
 ## 1. Account creation (`3` or `4` classical keys)
 

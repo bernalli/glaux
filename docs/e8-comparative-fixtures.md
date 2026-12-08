@@ -2,7 +2,7 @@
 
 This page records live two-chain local Anvil comparative measurements for four pinned smart-account stacks executing two untouched-network recovery scenarios: three-key sequential key retirement and four-key simultaneous loss of two initial keys ([comparison](comparison.md#common-untouched-network-recovery-scenario), [evidence](evidence.md)).
 
-> **Status:** glaux is an unaudited reference implementation. Release `v0.1.2` (identical `src/` bytecode to `v0.1.0`) runs in the local test bench only (`COLD_HASH`/`CHECKS_HASH` bind local test-world addresses; `codehash.lock` records `canonical: false`); do not use it to hold real funds. These measurements run on local Anvil chains and do not include live rollup L1 data fees, public-network inclusion tests, passkey/hardware comparators, or third-party Safe cross-chain modules.
+> **Status:** glaux is an unaudited reference implementation. Release `v0.3.0` runs in the local test bench only (`COLD_HASH`/`CHECKS_HASH` bind local test-world addresses; `codehash.lock` records `canonical: false`); do not use it to hold real funds. The comparative table below was measured on `v0.1.1` bytecode on local Anvil chains and does not include live rollup L1 data fees, public-network inclusion tests, passkey/hardware comparators, or third-party Safe cross-chain modules.
 
 ## Pinned configurations and out-of-tree build boundary
 
@@ -10,7 +10,7 @@ All third-party upstream repositories are cloned and compiled strictly outside t
 
 | Stack | Repository / source | Pinned ref / commit | Compiler | Upstream licence | Key setup in `E8` |
 |---|---|---|---|---|---|
-| **Glaux (`v0.1.1`)** | Local `src/` (`codehash.lock` unchanged) | `v0.1.1` (`src/` locked) | `solc 0.8.28` (`P256Verifier`: `0.8.21`) | MIT | `2-of-3` / `2-of-4` (`SECP256K1_RAW`) |
+| **Glaux (`v0.1.1`)** | Historical `v0.1.1` `src/` (pre-`v0.2.0` `codehash.lock`) | `v0.1.1` (pinned in `scripts/e8/manifest.json`) | `solc 0.8.28` (`P256Verifier`: `0.8.21`) | MIT | `2-of-3` / `2-of-4` (`SECP256K1_RAW`) |
 | **Sequence v3** | `0xsequence/wallet-contracts-v3` | `e20df65d993ddf4b12346a99a845fce8ff7b7c53` | `solc 0.8.28` (`via-ir`, `paris`) | Apache-2.0 | `2-of-3` / `2-of-4` equal-weight tree, local state (no Key Machine) |
 | **Safe Smart Account** | `safe-global/safe-smart-account` | `v1.5.0` (`dc437e8fba8b4805d76bcbd1c668c9fd3d1e83be`) | `solc 0.7.6` | LGPL-3.0 (out-of-tree only) | `2-of-3` / `2-of-4` base `Safe` + `SafeProxyFactory`, no custom module |
 | **Coinbase Smart Wallet** | `coinbase/smart-wallet` | `v1.1.0` (`a8c6456f3a6d5d2dea08d6336b3be13395cacd42`) | `solc 0.8.23` (`via-ir`, `prague`) | MIT | `1-of-3` / `1-of-4` (`MultiOwnable`, fixed threshold `1`) + canonical EntryPoint v0.6 |

@@ -32,6 +32,14 @@ def _message_digest(account: bytes, until: int = 2000, chain_id: int = 1) -> byt
     )
 
 
+def _world(cfg: ws.Config, low: int = 0) -> world.WorldState:
+    """Declare an account as its birth leaves it: ROTATED with the high bits of its own commitment.
+
+    `low` adds flags to the low 64 bits, so that a forbidden flag is the only defect of the state.
+    """
+    return ws.make_world(cfg, state=ws.pq_state(cfg, rotated=True) | low)
+
+
 def _unchanged(result: world.ActionResult, before: world.WorldState, sender: bytes) -> None:
     assert result.status == "success"
     assert result.writes == () or result.writes == []
@@ -49,7 +57,7 @@ def _validate(
     *,
     timestamp: int = 1000,
 ) -> world.ActionResult:
-    before = before if before is not None else ws.make_world(cfg)
+    before = before if before is not None else _world(cfg)
     result = ws.run(before, ws.validate_call(op), to=cfg.address, sender=ws.EP, ctx=ws.context(timestamp=timestamp))
     _unchanged(result, before, ws.EP)
     assert result.returndata == encode(["uint256"], [expected])
@@ -65,7 +73,7 @@ def _message(
     timestamp: int = 1000,
     chain_id: int = 1,
 ) -> world.ActionResult:
-    before = before if before is not None else ws.make_world(cfg)
+    before = before if before is not None else _world(cfg)
     result = ws.run(
         before,
         ws.message_call(MESSAGE, signature),
@@ -101,7 +109,7 @@ def test_VALIDATE_1_wrong_sender_returns_one_before_malformed_payload() -> None:
     cfg = ws.Config()
     op = ws.user_op(cfg, call_data=b"")
     op["signature"] = b""
-    before = ws.make_world(cfg)
+    before = _world(cfg)
     result = ws.run(before, ws.validate_call(op), to=cfg.address)
     assert result.status == "success" and result.returndata == ws.word(1)
     assert not result.writes and not result.events
@@ -171,10 +179,15 @@ def test_VALIDATE_2_R4_every_inner_failure_returns_one(defect: str) -> None:
 
 @pytest.mark.parametrize("flag", [ws.LOCK, ws.MODE_PQ, ws.UPGRADED, 1])
 def test_VALIDATE_2_state_rejection_is_not_revert(flag: int) -> None:
-    """Forbidden modes and nonzero unanchored state fail without account writes."""
+    """Forbidden modes and nonzero unanchored state fail without account writes.
+
+    LOCK, MODE_PQ without a module and UPGRADED answer one before any self-call; UPGRADED selects no module.
+    """
     cfg = ws.Config()
-    state = flag if flag == 1 else ws.ANCHORED | flag
-    _validate(cfg, ws.user_op(cfg), before=ws.make_world(cfg, state=state))
+    before = ws.make_world(cfg, state=1) if flag == 1 else _world(cfg, flag)
+    result = _validate(cfg, ws.user_op(cfg), before=before)
+    # Only the unanchored state reaches the two decodeValidation self-calls, which refuse it.
+    assert [f.kind for f in result.frames] == (["CALL", "STATICCALL", "STATICCALL"] if flag == 1 else ["CALL"])
 
 
 @pytest.mark.parametrize("timestamp", [1999, 2000, 2001])
@@ -189,7 +202,7 @@ def test_VALIDATE_3_deadline_is_packed_for_entrypoint(timestamp: int) -> None:
 def test_VALIDATE_4_missing_funds_payment_is_attempted_and_ignored(valid: bool, funded: bool) -> None:
     """Missing funds are paid after validation; insufficient balance cannot revert it."""
     cfg = ws.Config()
-    before = ws.make_world(cfg)
+    before = _world(cfg)
     before.accounts[cfg.address] = replace(before.accounts[cfg.address], balance=20 if funded else 0)
     op = ws.user_op(cfg)
     if not valid:
@@ -215,20 +228,28 @@ def test_VALIDATE_4_missing_funds_payment_is_attempted_and_ignored(valid: bool, 
 
 
 @pytest.mark.parametrize("kind", [1, 2, 3, 4])
-@pytest.mark.parametrize("state", [0, ws.ANCHORED, ws.ANCHORED | ws.LOCK])
-def test_EIP1271_anchored_positive_and_S24_zero_state_rejected(kind: int, state: int) -> None:
+@pytest.mark.parametrize("flags", [None, 0, ws.LOCK], ids=["zero", "anchored", "anchored_lock"])
+def test_EIP1271_anchored_positive_and_S24_zero_state_rejected(kind: int, flags: int | None) -> None:
     """Message validation supports all key kinds and LOCK, but requires ANCHORED."""
     cfg = ws.Config(keys=(ws.Key(kind, 1), ws.Key(kind, 2), ws.Key(3, 3)))
     signature = ws.wrapper(cfg, _message_digest(cfg.address))
-    _message(cfg, signature, before=ws.make_world(cfg, state=state), expected=MAGIC if state else FAIL)
+    before = ws.make_world(cfg, state=0) if flags is None else _world(cfg, flags)
+    _message(cfg, signature, before=before, expected=FAIL if flags is None else MAGIC)
 
 
 @pytest.mark.parametrize("flag", [ws.MODE_PQ, ws.UPGRADED, 1])
 def test_EIP1271_R4_forbidden_state_returns_fail(flag: int) -> None:
-    """Forbidden modes and partial unanchored states return the failure word."""
+    """Forbidden modes and partial unanchored states return the failure word.
+
+    MODE_PQ without a module answers with no self-call. UPGRADED selects no module: outside MODE_PQ it takes
+    the decodeValidation self-call, which refuses the state like the unanchored one.
+    """
     cfg = ws.Config()
-    state = flag if flag == 1 else ws.ANCHORED | flag
-    _message(cfg, ws.wrapper(cfg, _message_digest(cfg.address)), before=ws.make_world(cfg, state=state))
+    before = ws.make_world(cfg, state=1) if flag == 1 else _world(cfg, flag)
+    result = _message(cfg, ws.wrapper(cfg, _message_digest(cfg.address)), before=before)
+    assert [(f.kind, f.status, f.output) for f in result.frames[1:]] == (
+        [] if flag == ws.MODE_PQ else [("STATICCALL", "revert", ws.error("BadState"))]
+    )
 
 
 @pytest.mark.parametrize(
@@ -414,7 +435,7 @@ def test_wrappers_invalid_scalars_translate_backend_failure(kind: int, scalar: s
 def test_VALIDATE_value_credits_account_and_preserves_validation(valid: bool, missing: int) -> None:
     """Validation accepts value and may use the credited funds for the subsequent deposit."""
     cfg = ws.Config()
-    before = ws.make_world(cfg)
+    before = _world(cfg)
     before.accounts[cfg.address] = replace(before.accounts[cfg.address], balance=0)
     before.accounts[ws.EP] = replace(before.accounts[ws.EP], balance=20)
     op = ws.user_op(cfg)
@@ -441,7 +462,7 @@ def test_VALIDATE_value_credits_account_and_preserves_validation(valid: bool, mi
 def test_EIP1271_value_reverts_empty_and_zero_value_validates() -> None:
     """A valid view signature succeeds at zero value and rejects value with complete rollback."""
     cfg = ws.Config()
-    before = ws.make_world(cfg)
+    before = _world(cfg)
     signature = ws.wrapper(cfg, _message_digest(cfg.address))
     _message(cfg, signature, before=before, expected=MAGIC)
     data = ws.message_call(MESSAGE, signature)
@@ -859,14 +880,19 @@ def _delegated(result: world.ActionResult) -> list[tuple[bytes, bytes, bytes]]:
         (_PQ_READY, ws.ORIGIN, False),
         (_PQ_READY | ws.LOCK, ws.EP, False),
         (ws.MODE_PQ, ws.EP, False),
+        (_PQ_READY | ws.UPGRADED, ws.EP, False),
+        (ws.ANCHORED | ws.UPGRADED, ws.EP, False),
     ],
 )
 def test_VALIDATE_mode_pq_forwards_only_for_entrypoint_anchored_and_unlocked(
     state: int, sender: bytes, forwarded: bool
 ) -> None:
-    """After MIGRA the admissible module answers validateUserOp; every other closed case returns one, unpaid."""
+    """After MIGRA the admissible module answers validateUserOp; every other closed case returns one, unpaid.
+
+    UPGRADED selects no module, in MODE_PQ or outside it: the installed module is never run.
+    """
     cfg = ws.Config()
-    before = _with_module(ws.make_world(cfg), cfg.address, state)
+    before = _with_module(_world(cfg), cfg.address, state)
     data = ws.validate_call(ws.user_op(cfg), missing=7)
     result = ws.run(before, data, to=cfg.address, sender=sender)
     _unchanged(result, before, sender)
@@ -879,7 +905,7 @@ def test_VALIDATE_mode_pq_forwards_only_for_entrypoint_anchored_and_unlocked(
 def test_VALIDATE_mode_pq_inadmissible_module_returns_one_without_prefund() -> None:
     """A module whose code hash no longer matches is never run: the answer is one and nothing is paid."""
     cfg = ws.Config()
-    before = _with_module(ws.make_world(cfg), cfg.address, _PQ_READY)
+    before = _with_module(_world(cfg), cfg.address, _PQ_READY)
     before.accounts[cfg.address].storage[ws.MODULE_HASH_SLOT] ^= 1
     result = ws.run(before, ws.validate_call(ws.user_op(cfg), missing=7), to=cfg.address, sender=ws.EP)
     _unchanged(result, before, ws.EP)
@@ -887,11 +913,17 @@ def test_VALIDATE_mode_pq_inadmissible_module_returns_one_without_prefund() -> N
     assert len(result.frames) == 1
 
 
-@pytest.mark.parametrize("state,forwarded", [(_PQ_READY, True), (_PQ_READY | ws.LOCK, True), (ws.MODE_PQ, False)])
+@pytest.mark.parametrize(
+    "state,forwarded",
+    [(_PQ_READY, True), (_PQ_READY | ws.LOCK, True), (ws.MODE_PQ, False), (_PQ_READY | ws.UPGRADED, False)],
+)
 def test_EIP1271_mode_pq_forwards_when_anchored_with_lock_included(state: int, forwarded: bool) -> None:
-    """After MIGRA isValidSignature reaches the admissible module, also under LOCK, never with value."""
+    """After MIGRA isValidSignature reaches the admissible module, also under LOCK, never with value.
+
+    UPGRADED selects no module: the answer is 0xffffffff with neither a delegation nor a self-call.
+    """
     cfg = ws.Config()
-    before = _with_module(ws.make_world(cfg), cfg.address, state)
+    before = _with_module(_world(cfg), cfg.address, state)
     data = ws.message_call(MESSAGE, ws.wrapper(cfg, _message_digest(cfg.address)))
     result = ws.run(before, data, to=cfg.address)
     _unchanged(result, before, ws.ORIGIN)
@@ -909,7 +941,7 @@ def test_EIP1271_mode_pq_module_revert_bubbles_and_inadmissible_module_fails_clo
     """The raw module revert crosses the account; without an admissible module the answer is 0xffffffff."""
     cfg = ws.Config()
     data = ws.message_call(MESSAGE, b"")
-    reverting = _with_module(ws.make_world(cfg), cfg.address, _PQ_READY, behavior="revert", revert_data=b"refused")
+    reverting = _with_module(_world(cfg), cfg.address, _PQ_READY, behavior="revert", revert_data=b"refused")
     result = ws.run(reverting, data, to=cfg.address)
     assert result.status == "revert" and result.returndata == b"refused"
     ws.assert_rollback(result, reverting)
@@ -938,7 +970,7 @@ def test_EXEC4337_mode_pq_guards_precede_module_selection(
 ) -> None:
     """Sender, ANCHORED and LOCK answer BadState before the module is examined; the core never runs the batch."""
     cfg = ws.Config()
-    before = _with_module(ws.make_world(cfg), cfg.address, state)
+    before = _with_module(_world(cfg), cfg.address, state)
     if not admissible:
         before.accounts[cfg.address].storage[ws.MODULE_HASH_SLOT] ^= 1
     data = ws.exec4337(cfg, calls=((ws.RECIPIENT, 1, b""),))
@@ -957,7 +989,7 @@ def test_EXEC4337_mode_pq_module_cannot_clear_mode_pq() -> None:
     """A forwarded execution that returns with MODE_PQ cleared is BadState, and the write is rolled back."""
     cfg = ws.Config()
     before = _with_module(
-        ws.make_world(cfg), cfg.address, _PQ_READY, behavior="write", slot=ws.STATE_SLOT, value=ws.ANCHORED
+        _world(cfg), cfg.address, _PQ_READY, behavior="write", slot=ws.STATE_SLOT, value=ws.ANCHORED
     )
     result = ws.run(before, ws.exec4337(cfg), to=cfg.address, sender=ws.EP)
     ws.assert_revert(result, before, "BadState", sender=ws.EP)

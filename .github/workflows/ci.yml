@@ -170,6 +170,10 @@ jobs:
             --out out-osaka --cache-path cache/osaka \
             --match-path 'test/size/GlauxSize.t.sol'
 
+      - name: Enforce 100% branch coverage across src/
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.packages.outcome == 'success' }}
+        run: .venv/bin/python -B .github/tools/run_branch_coverage.py
+
   python:
     runs-on: ubuntu-24.04
     timeout-minutes: 30

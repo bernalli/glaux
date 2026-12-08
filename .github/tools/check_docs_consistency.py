@@ -70,6 +70,12 @@ STATUS_PHRASE_VERSION_RE = re.compile(
 AUTHOR_VOICE_RE = re.compile(r"\b(?:we|our|ours|ourselves)\b", re.IGNORECASE)
 URL_RE = re.compile(r"https?://\S+")
 MARKDOWN_LINK_TEXT_RE = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+CODE_PATH_RE = re.compile(
+    r"(?<![A-Za-z0-9_./-])((?:src|scripts|test|docs|\.github)/[A-Za-z0-9_./-]+\.[A-Za-z0-9]+)(?![A-Za-z0-9_./-])"
+)
+CI_NO_MATCH_RE = re.compile(
+    r"(--no-match-(?:path|contract|test))(?:\s+|=)(?:'([^']+)'|\"([^\"]+)\"|([^\s'\"`]+))"
+)
 
 README_REQUIRED_TOKENS: tuple[str, ...] = (
     "COLD_HASH",
@@ -198,8 +204,25 @@ def _markdown_files(repo_root: Path) -> list[Path]:
     return files
 
 
+def _status_doc_paths(repo_root: Path) -> list[str]:
+    """Return mandatory STATUS_DOCS plus every top-level docs/*.md page except docs/glossary.md."""
+    paths = list(STATUS_DOCS)
+    seen = set(paths)
+    docs_dir = repo_root / "docs"
+    if docs_dir.is_dir():
+        for page in sorted(docs_dir.glob("*.md")):
+            if not page.is_file() or page.name == "glossary.md":
+                continue
+            rel = page.relative_to(repo_root).as_posix()
+            if rel not in seen:
+                paths.append(rel)
+                seen.add(rel)
+    return paths
+
+
 def _check_status_blocks(
     repo_root: Path,
+    md_files: list[Path],
     latest_version: str | None,
     require_bench_disclosure: bool,
 ) -> list[Finding]:
@@ -211,7 +234,7 @@ def _check_status_blocks(
         return findings
 
     version_tag = f"v{latest_version}"
-    for rel in STATUS_DOCS:
+    for rel in _status_doc_paths(repo_root):
         path = repo_root / rel
         if not path.is_file():
             findings.append(Finding("MISSING_DOC", rel, 1, f"expected documentation file {rel} is missing"))
@@ -268,9 +291,9 @@ def _check_status_blocks(
                     )
                 break
 
-    for rel in STATUS_DOCS:
-        path = repo_root / rel
-        if not path.is_file():
+    for path in md_files:
+        rel = path.relative_to(repo_root).as_posix()
+        if rel == "CHANGELOG.md":
             continue
         for idx, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
             for match in STATUS_PHRASE_VERSION_RE.finditer(line):
@@ -568,6 +591,89 @@ def _check_author_voice(repo_root: Path, md_files: list[Path]) -> list[Finding]:
     return findings
 
 
+def _check_code_paths(repo_root: Path, md_files: list[Path]) -> list[Finding]:
+    """Verify every backticked repository file path in prose exists under repo_root."""
+    findings: list[Finding] = []
+    root_resolved = repo_root.resolve()
+    for path in md_files:
+        rel = path.relative_to(repo_root).as_posix()
+        lines = path.read_text(encoding="utf-8").splitlines()
+        for line_no, raw_line in _strip_fences(lines):
+            for span in CODE_SPAN_RE.finditer(raw_line):
+                token = span.group(2).strip()
+                for match in CODE_PATH_RE.finditer(token):
+                    target_rel = match.group(1)
+                    target = (repo_root / target_rel).resolve()
+                    try:
+                        target.relative_to(root_resolved)
+                    except ValueError:
+                        findings.append(
+                            Finding(
+                                "BROKEN_CODE_PATH",
+                                rel,
+                                line_no,
+                                f"code path escapes repository root: {target_rel}",
+                            )
+                        )
+                        continue
+                    if not target.is_file():
+                        findings.append(
+                            Finding(
+                                "BROKEN_CODE_PATH",
+                                rel,
+                                line_no,
+                                f"referenced repository path does not exist: {target_rel}",
+                            )
+                        )
+    return findings
+
+
+def _extract_no_match_filters(lines: list[str]) -> list[tuple[str, str]]:
+    filters: list[tuple[str, str]] = []
+    for line in lines:
+        if line.lstrip().startswith("#"):
+            continue
+        for match in CI_NO_MATCH_RE.finditer(line):
+            value = next(g for g in match.groups()[1:] if g is not None)
+            filters.append((match.group(1), value))
+    return filters
+
+
+def _fenced_code_lines(lines: list[str]) -> list[str]:
+    out: list[str] = []
+    fence: str | None = None
+    for line in lines:
+        stripped = line.lstrip()
+        if fence is None:
+            if stripped.startswith("```") or stripped.startswith("~~~"):
+                fence = stripped[:3]
+        elif stripped.startswith(fence):
+            fence = None
+        else:
+            out.append(line)
+    return out
+
+
+def _check_ci_doc_sync(repo_root: Path) -> list[Finding]:
+    """Verify BUILDING.md and .github/workflows/ci.yml stay aligned on forge test exclusion filters."""
+    building = repo_root / "BUILDING.md"
+    ci_yml = repo_root / ".github/workflows/ci.yml"
+    if not building.is_file() or not ci_yml.is_file():
+        return []
+    ci_filters = _extract_no_match_filters(ci_yml.read_text(encoding="utf-8").splitlines())
+    doc_filters = _extract_no_match_filters(_fenced_code_lines(building.read_text(encoding="utf-8").splitlines()))
+    if doc_filters != ci_filters:
+        return [
+            Finding(
+                "CI_DOC_DRIFT",
+                "BUILDING.md",
+                1,
+                "BUILDING.md forge test --no-match-* exclusion filters differ from .github/workflows/ci.yml",
+            )
+        ]
+    return []
+
+
 def check_repo(repo_root: Path) -> list[Finding]:
     """Run all documentation consistency checks on repo_root."""
     root = repo_root.resolve()
@@ -576,9 +682,11 @@ def check_repo(repo_root: Path) -> list[Finding]:
     md_files = _markdown_files(root)
 
     findings: list[Finding] = []
-    findings.extend(_check_status_blocks(root, latest_version, require_bench))
+    findings.extend(_check_status_blocks(root, md_files, latest_version, require_bench))
     findings.extend(_check_glossary(root))
     findings.extend(_check_links_and_spec_refs(root, md_files))
+    findings.extend(_check_code_paths(root, md_files))
+    findings.extend(_check_ci_doc_sync(root))
     findings.extend(_check_leaks(root, md_files))
     findings.extend(_check_author_voice(root, md_files))
     findings.extend(_check_factual_regressions(root))

@@ -391,7 +391,7 @@ contract SpendGuardStepsTest is SpendStepsBase {
             Acct memory a = _open(cs[k], _seed(tag, k));
             SpendOp memory op = _validTokenOp(a, cs[k]);
             _setFlag(a.addr, bit, true);
-            _rejectsOp(a, op, bit == UPGRADED ? errNoModule() : errBadState());
+            _rejectsOp(a, op, errBadState());
         }
     }
 
@@ -404,7 +404,7 @@ contract SpendGuardStepsTest is SpendStepsBase {
         uint256[3] memory bits = [LOCK, MODE_PQ, UPGRADED];
         for (uint256 i = 0; i < bits.length; i++) {
             _setFlag(a.addr, bits[i], true);
-            bytes memory expected = bits[i] == UPGRADED ? errNoModule() : errBadState();
+            bytes memory expected = errBadState();
             _rejects(a.addr, selectorOnly, expected);
             _rejects(a.addr, cutValidUntil, expected);
             _setFlag(a.addr, bits[i], false);

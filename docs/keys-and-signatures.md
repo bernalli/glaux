@@ -2,7 +2,7 @@
 
 A glaux account is controlled by three or four equal classical keys in any mix of four specified key types, with a fixed threshold of two distinct keys, no roles, no waiting periods, and no seed phrase ([Specification §1.2](spec/spec-part-01.md#12-requirements), [Specification §5.2](spec/spec-part-02.md#52-key-types)). Alongside the classical key slots, an account can commit up to four post-quantum SLH-DSA-SHA2-128s fingerprints into its address at creation ([Specification §5.3](spec/spec-part-02.md#53-configuration-commitment), [Specification §6.1](spec/spec-part-02.md#61-reserve-at-creation)).
 
-> **Status.** glaux is an unaudited reference implementation running in the local test bench only at release `v0.2.0` (`COLD_HASH`/`CHECKS_HASH` bind test-world addresses; no canonical deployments or published salts yet). Do not use it to hold real funds. Broad compatibility with specific hardware devices and wallets has not been verified yet; see [Milestones](milestones.md).
+> **Status.** glaux is an unaudited reference implementation running in the local test bench only at release `v0.3.0` (`COLD_HASH`/`CHECKS_HASH` bind test-world addresses; no canonical deployments or published salts yet). Do not use it to hold real funds. Broad compatibility with specific hardware devices and wallets has not been verified yet; see [Milestones](milestones.md).
 
 ## Key types and device classes
 

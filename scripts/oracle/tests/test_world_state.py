@@ -186,7 +186,7 @@ def test_aggregate_two_calls_roll_back_every_update_and_external_effect(change_c
         assert result.world.accounts[TOKEN].fixture["allowances"][cfg.address][RECIPIENT] == 31
         assert result.world.accounts[RECIPIENT].balance == pre.accounts[RECIPIENT].balance + 7
         assert result.world.accounts[cfg.address].balance == pre.accounts[cfg.address].balance - 7
-        expected_state = _state(changed, 1, change_count) if blocks else ANCHORED + 1
+        expected_state = _state(changed, 1, change_count)
         assert result.world.accounts[cfg.address].storage[STATE_SLOT] == expected_state
         assert all(not write.reverted and write.slot == STATE_SLOT for write in result.writes)
         assert result.writes[-2].value == expected_state | LOCK
@@ -570,17 +570,16 @@ def test_S25_pq_spend_old_root_and_original_signatures_never_revive(pq_signer: P
     assert accepted.events[0].topics == (pq_spend_digest(current, cfg.address, nonce=7),)
 
 
-@pytest.mark.parametrize("rotated", [False, True])
 @pytest.mark.parametrize("op", [1, 2, 3])
 @pytest.mark.parametrize("count", [0, 1, 2, 3, 4])
 def test_S26_migration_signed_before_curve_update_needs_no_reconstruction(
-    pq_signer: PqSigner, rotated: bool, op: int, count: int
+    pq_signer: PqSigner, op: int, count: int
 ) -> None:
-    """The exact saved migration bytes survive each curve operation and either initial commitment mode."""
+    """The exact saved migration bytes survive each curve operation from the stored commitment prefix."""
     cfg = pq_config(pq_signer)
     if op == 3:
         cfg = replace(cfg, keys=cfg.keys + (Key(3, 4),))
-    pre = make_world(cfg, state=pq_state(cfg, rotated=rotated))
+    pre = make_world(cfg, state=pq_state(cfg, rotated=True))
     blocks, final = _cert_chain(cfg, pq_signer, cfg.address, count)
     saved = pq_migra(final, pq_signer, account=cfg.address, certificates=blocks)
     change, changed = update(cfg, op=op, index=2 if op == 1 else 3, new_key=Key(3, 5))

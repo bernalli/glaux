@@ -10,6 +10,35 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - See the [cost comparison](docs/comparison.md#cost-comparison) for comparable-operation measurements (pending publication) and the [public roadmap](docs/milestones.md#open-items-after-v010) for planned work.
 
+## [0.3.0] - 2026-12-08
+
+Pre-canonical hardening, dead-branch elimination, constant-memory update replay, recovery/ERC-4337 fixes, and qualification tooling pre-release with a new `src/` bytecode tree and `codehash.lock` (`canonical: false`). Constructor code-hash literals change to `COLD_HASH = 0xeabe28433b7f6a04faee88e08c0e90d04fcdeaf4103f3739f5f20d699b52510a` and `CHECKS_HASH = 0x60ef903a26a28727c15789c267ffe6e1895f26f80d47aca201b25750d476dec6`, while `P256_SOFT_HASH` stays `0x861fcab33b8882c3e9d109fdeaf29d2c8b62a06079561b1c0b106c1ce04575f4`. **Unaudited; runs in the local test bench only (`COLD_HASH`/`CHECKS_HASH` bind test-world addresses); do not use with real funds.**
+
+### Added
+
+- **Gas-linearity CI gate (`MemoryLinearityGate.t.sol`).** [`test/gas/MemoryLinearityGate.t.sol`](test/gas/MemoryLinearityGate.t.sol) enforces `<= 3%` marginal execution-gas drift across `k = 5..100` sequential `updateAndSpend` rotations on Prague and Osaka so quadratic memory expansion cannot silently return.
+- **100% Solidity branch coverage CI gate across `src/`.** [`.github/tools/run_branch_coverage.py`](.github/tools/run_branch_coverage.py) and [`.github/tools/check_branch_coverage.py`](.github/tools/check_branch_coverage.py), wired into [`.github/workflows/ci.yml`](.github/workflows/ci.yml) alongside [`test/unit/SrcBranchCoverage.t.sol`](test/unit/SrcBranchCoverage.t.sol), enforce `100%` LCOV Solidity branch coverage (`304/304` branches outside inline `assembly` blocks, zero file exclusions) across all `11` executable Solidity files under `src/` on the Prague profile.
+- **ERC-4337 runtime bundler probe and local ERC-6492 E2E suite.** [`scripts/bundler/probe_bundler.py`](scripts/bundler/probe_bundler.py) probes EntryPoint v0.7 bundler reachability and error classification with built-in unsigned profiles and accepts custom signed `PackedUserOperation` payloads (`--ops-json`) for runtime `0x100` P-256 validation checks; [`test/entry/GlauxErc6492E2E.t.sol`](test/entry/GlauxErc6492E2E.t.sol) tests counterfactual, key-rotation, and post-MIGRA ERC-6492 flows locally against `GlauxEntry`; [`test/erc4337/BundlerValidationMatrix.t.sol`](test/erc4337/BundlerValidationMatrix.t.sol) and [docs/bundler-and-erc6492.md](docs/bundler-and-erc6492.md) record the local validation matrix.
+- **Deterministic deployment manifest generator, RPC qualifier, and clean-room comparator.** [`scripts/testnet/manifest.py`](scripts/testnet/manifest.py) derives deterministic NICK proxy component addresses offline (fail-closed `deployable: False` on non-canonical locks), [`scripts/testnet/qualify_network.py`](scripts/testnet/qualify_network.py) qualifies RPC endpoints against protocol and P-256 requirements, and [`test/comparison/Safe2of3Comparator.t.sol`](test/comparison/Safe2of3Comparator.t.sol) provides an MIT clean-room 2-of-3 multisig gas and state comparator.
+- **Pre-audit security assurance suite.** [`test/assurance/PreAuditSecurityAssurance.t.sol`](test/assurance/PreAuditSecurityAssurance.t.sol) pins regressions for equal revealed P-256 material (`0` verifier calls), out-of-range scalars, high-`s` secp256k1 rejection, zero-digest forgeries, out-of-order `updateNonce` replay, and truncated `spend` calldata.
+- **Repo-wide documentation and CI-sync gates.** [`.github/tools/check_docs_consistency.py`](.github/tools/check_docs_consistency.py) now auto-discovers every top-level `docs/*.md` status banner, verifies every backticked repository file path exists on disk, and enforces exact equality between `BUILDING.md` and [`.github/workflows/ci.yml`](.github/workflows/ci.yml) `--no-match-*` filters.
+
+### Changed
+
+- **Constant `O(1)` memory in `GlauxCold._updateBlocks` and `GlauxChecksBridge`.** Releasing per-block scratch memory after each iteration eliminates quadratic memory expansion across long `updateAndSpend` histories, cutting `k = 255` (the grammar maximum, which exceeds the EIP-7825 `2^24` single-transaction cap and requires multi-transaction chunking on Osaka) execution gas by `56.1%`–`58.6%` (`22.21M` / `20.15M` / `17.54M` on Osaka) and bringing single-transaction `k = 100` WebAuthn replay down to `9.80M` gas (well within `2^24`); [docs/replay-cost-curve.md](docs/replay-cost-curve.md) is updated with the new Prague and Osaka measurements.
+- **Runtime sizes.** `GlauxAccount` 20,366 B (`-674 B` vs `v0.2.0`; initcode 20,948 B), `GlauxChecks` 18,121 B (initcode 18,403 B), `GlauxCold` 15,276 B (`-403 B`; initcode 15,596 B), `GlauxEntry` 5,428 B (initcode 5,710 B), `GlauxSlhVerifier` 2,058 B (initcode 2,086 B), `P256Verifier` 3,470 B (initcode 3,497 B).
+- **Documentation clarity.** Clarified the mobile-first contract-vs-client boundary, hardware-backed OS keystore / offline dormant SLH-DSA reserve custody before consumer FIPS 205 hardware, correlated-key quorum boundaries, and measured architectural strengths across [`README.md`](README.md), [docs/overview.md](docs/overview.md), [docs/comparison.md](docs/comparison.md), [docs/post-quantum.md](docs/post-quantum.md), [docs/threat-model.md](docs/threat-model.md), and [docs/client-guidance.md](docs/client-guidance.md). Status banners and supported-version notices now reference `v0.3.0`.
+
+### Removed
+
+- **Unreachable `ROTATED == 0`, `UPGRADED` forwarding, and `p > limit` dead branches.** `GlauxCommit.checkCommitment` and `checkCommitmentFor` now require `ROTATED` unconditionally without the unreachable pre-birth `CREATE2` branch; `GlauxAccount` removes the four unreachable `UPGRADED` forwarding branches (`UPGRADED` stays reserved-zero and fails closed across all ports until [Specification §8](docs/spec/spec-part-03.md#8-code-upgrades) ships); `GlauxCold._checkChange` removes the unreachable `p > limit` guard. The independent Python oracle and all `75` committed parity vector files are regenerated to match.
+
+### Fixed
+
+- **ERC-4337 unwrapping and offline signature verification in [`scripts/recovery/`](scripts/recovery/).** [`scripts/recovery/chain.py`](scripts/recovery/chain.py) unwraps EntryPoint v0.7 `handleOps` and `handleAggregatedOps` transactions, filters out inner user operations whose `UserOperationEvent.success` is `false`, and isolates malformed calldata (`MalformedCalldataError`) during candidate discovery; [`scripts/recovery/crypto.py`](scripts/recovery/crypto.py), [`scripts/recovery/signatures.py`](scripts/recovery/signatures.py), and [`scripts/recovery/slh.py`](scripts/recovery/slh.py) verify classical and `GlauxBirthPq` / `kind = 4` signatures offline in `validate_descriptor`, support interleaved `BIRTH -> SEL_PQ_CERT -> REPLACE` reserve rotations (`pq_changes`), and align `check_commitment` with `v0.3.0` (`73/73` unit tests + `1/1` live two-chain Anvil E2E).
+- **PQB kit `Discover` event parity.** [`test/pq/PqbKit.sol`](test/pq/PqbKit.sol) now accumulates 2-topic `Discover(bytes32 indexed slotHash)` logs on birth and `REPLACE`/`ADD` transitions in `_birthReplay`, `_finishUpdate`, and `_declaredEvents`, matching on-chain emission and the Python oracle.
+- **Build documentation sync.** [`BUILDING.md`](BUILDING.md) aligns its test exclusion commands with [`.github/workflows/ci.yml`](.github/workflows/ci.yml) and documents `.github/tools/run_branch_coverage.py`.
+
 ## [0.2.0] - 2026-12-07
 
 Pre-canonical hardening release with a new `src/` bytecode tree and `codehash.lock` (`canonical: false`). Constructor code-hash literals change to `COLD_HASH = 0x3276a531791a6d70ec3fcc6d6f95d32509fa4983b24b3a621f974936ae07e274` and `CHECKS_HASH = 0xe639bc5ded00cf56afc60607944d503cab7afe177ee2b85fff55dc3986ea1d8a`, and constructors pin `P256_SOFT_HASH = 0x861fcab33b8882c3e9d109fdeaf29d2c8b62a06079561b1c0b106c1ce04575f4`. **Unaudited; runs in the local test bench only (`COLD_HASH`/`CHECKS_HASH` bind test-world addresses); do not use with real funds.**
@@ -102,7 +131,8 @@ First pre-release of the glaux reference implementation. **Unaudited; runs in th
 - Specific device compatibility, runtime ERC-4337 bundler acceptance of P-256 validation, and end-to-end ERC-6492 checks are not yet verified.
 - Formal post-quantum proofs and quorum-independence proof obligations for correlated or third-party keys remain declared work in [docs/milestones.md](docs/milestones.md).
 
-[Unreleased]: https://github.com/bernalli/glaux/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/bernalli/glaux/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/bernalli/glaux/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/bernalli/glaux/compare/v0.1.2...v0.2.0
 [0.1.2]: https://github.com/bernalli/glaux/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/bernalli/glaux/compare/v0.1.0...v0.1.1

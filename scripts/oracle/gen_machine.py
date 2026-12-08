@@ -62,7 +62,7 @@ if __package__:
         Spend,
         UpdateBlock,
     )
-    from .glaux_oracle.errors import ERC1271_MAGIC, VALIDATION_FAILED, error_from_returndata
+    from .glaux_oracle.errors import ERC1271_FAIL, ERC1271_MAGIC, VALIDATION_FAILED, error_from_returndata
     from .glaux_oracle.state import nonce, pack_module, update_nonce
 else:
     from glaux_oracle import (
@@ -80,7 +80,7 @@ else:
         world,
     )
     from glaux_oracle.encoding import Call, Calls, CurveSig, PqCertificate, PqPair, PqSig, Spend, UpdateBlock
-    from glaux_oracle.errors import ERC1271_MAGIC, VALIDATION_FAILED, error_from_returndata
+    from glaux_oracle.errors import ERC1271_FAIL, ERC1271_MAGIC, VALIDATION_FAILED, error_from_returndata
     from glaux_oracle.state import nonce, pack_module, update_nonce
 
 Json = dict[str, Any]
@@ -284,6 +284,14 @@ def address_of(w: Wallet) -> bytes:
     return commitment.create2_address(w.c, consts.init_hash(IMPL))
 
 
+def settled(w: Wallet, low: int = consts.ANCHORED) -> int:
+    """The state word that holds the configuration of `w`: the flags and counters of `low`, ROTATED, its high bits.
+
+    A birth leaves this word. An opening is checked against it alone: a state without ROTATED opens nothing.
+    """
+    return commitment.with_commitment(low, w.c)
+
+
 def born(label: str, kinds: Sequence[int] = (1, 3, 4), pq_keys: Sequence[int] = ()) -> Wallet:
     """A configuration a birth can carry: zero salt and the SLH keys `pq_keys` from position 0 (epoch 1)."""
     keys = tuple(curve_key(kind, f"{label} {position}") for position, kind in enumerate(kinds))
@@ -414,10 +422,10 @@ def module_fixture(behavior: str = "echo") -> world.AccountEntry:
 
 
 def anchored(w: Wallet, st: int | None = None, root: bytes | None = None, **extra: world.AccountEntry) -> Any:
-    """A world where the wallet's account is anchored at state `st` (default ANCHORED)."""
+    """A world where the wallet's account is anchored at state `st` (default: the state its birth leaves)."""
     address = address_of(w)
     entries: dict[bytes, world.AccountEntry] = {
-        address: account_entry(consts.ANCHORED if st is None else st, w.root if root is None else root)
+        address: account_entry(settled(w) if st is None else st, w.root if root is None else root)
     }
     entries.update({at(int(name[1:], 16)) if name.startswith("x") else globals()[name]: e for name, e in extra.items()})
     return make_world(entries, (address,))
@@ -969,7 +977,7 @@ def row_entry() -> list[Group]:
     born_world = anchored(w)
     other = birth(born("entry other"))
     foreign = w.c + len(other).to_bytes(2, "big") + other
-    first_spend = spend(w, account, consts.ANCHORED, (eth(RECIPIENT, 5),))
+    first_spend = spend(w, account, settled(w), (eth(RECIPIENT, 5),))
     birth_group = group("a-entry/pos-birth", unborn, head + segment, "success", to=ENTRY)
     birth_group.value_of(11, "success")
     birth_group.calldata("n1-birth-length", w.c + (5).to_bytes(2, "big") + segment, "BadEncoding")
@@ -1016,7 +1024,7 @@ def row_spend() -> list[Group]:
     """SPEND."""
     w = wallet("spend")
     account = address_of(w)
-    st = consts.ANCHORED
+    st = settled(w)
     pre = anchored(w, TOKEN=token(account), REVERTER=reverter())
     transfer = abi("transfer(address,uint256)", ["address", "uint256"], [RECIPIENT, 31])
     calls = (eth(RECIPIENT, 5), eth(TOKEN, 0, transfer))
@@ -1026,7 +1034,9 @@ def row_spend() -> list[Group]:
     g.value_of(13, "success")
     g.storage(account, STATE, 0, "BadState", "n1-not-anchored")
     for name, flag in (("lock", consts.LOCK), ("mode-pq", consts.MODE_PQ), ("upgraded", consts.UPGRADED)):
-        g.storage(account, STATE, st | flag, "NoModule" if flag == consts.UPGRADED else "BadState", f"n2-{name}")
+        g.storage(account, STATE, st | flag, "BadState", f"n2-{name}")
+    # Step 4 on a state without ROTATED: the opening of the account's own CREATE2 commitment opens nothing.
+    g.storage(account, STATE, consts.ANCHORED, "BadConfig", "n4-not-rotated")
     g.calldata("n3-truncated", data[:8], "BadEncoding")
     g.calldata("n3-expired", spend(w, account, st, calls, vu=TIMESTAMP - 1), "Expired")
     g.calldata("n3-zero", spend(w, account, st, calls, vu=0), "Expired")
@@ -1067,7 +1077,7 @@ def row_config() -> list[Group]:
     reserved = wallet("config reserved", pq=True)
     account, account4 = address_of(w), address_of(w4)
     reserved_account = address_of(reserved)
-    st = consts.ANCHORED
+    st = settled(w)
     pre = anchored(w)
     new = curve_key(2, "config new")
     replace_block, _, _ = update_block(w, account, st, consts.OP_REPLACE, 2, new)
@@ -1092,8 +1102,9 @@ def row_config() -> list[Group]:
     g = group("a-config/pos-replace", pre, data, "success", to=account)
     g.value_of(17, "success")
     for name, flag in (("lock", consts.LOCK), ("mode-pq", consts.MODE_PQ), ("upgraded", consts.UPGRADED)):
-        g.storage(account, STATE, st | flag, "NoModule" if flag == consts.UPGRADED else "BadState", f"n1-{name}")
+        g.storage(account, STATE, st | flag, "BadState", f"n1-{name}")
     g.storage(account, STATE, 0, "BadState", "n2-not-anchored")
+    g.storage(account, STATE, consts.ANCHORED, "BadConfig", "n3-not-rotated")
     # Step 10 precedes the signatures: the base block meets the update counter at its maximum.
     g.storage(account, STATE, max_update, "Overflow", "n10-overflow")
     g.calldata("n3-grammar", put(data, 4, b"\xe0"), "BadEncoding")
@@ -1146,7 +1157,7 @@ def row_config() -> list[Group]:
 def _init_reserve_rows(bare: Wallet, op_at: int) -> list[Group]:
     """INIT_RESERVE (CONFIG steps 8a-8g, 10b, 12b): 0 → 1, 0 → 2, 1 → 2, and a negative per step."""
     account = address_of(bare)
-    st = consts.ANCHORED
+    st = settled(bare)
     one = (slh_id(0), ZERO, ZERO, ZERO)
     two = (slh_id(0), slh_id(1), ZERO, ZERO)
     block, _, _ = update_block(bare, account, st, consts.OP_INIT_RESERVE, 0, new_key_ids=one)
@@ -1231,7 +1242,7 @@ def row_update_spend() -> list[Group]:
     w = wallet("updspend", pq=False)
     bare = wallet("updspend bare")
     account, bare_account = address_of(w), address_of(bare)
-    st = consts.ANCHORED
+    st = settled(w)
     block, after, st_after = update_block(w, account, st, consts.OP_REPLACE, 2, curve_key(4, "updspend new"))
     final = spend_op(after, account, st_after, (eth(RECIPIENT, 4),))
     data = update_and_spend([block], final)
@@ -1327,11 +1338,14 @@ def row_publish() -> list[Group]:
     other = consts.SEL_PUBLISH + encoding.encode_hash_opening(wallet("publish other").hash_opening())
     g = group("a-publish/pos", anchored(w), data, "success", to=account)
     g.value_of(23, "success")
-    g.storage(account, STATE, consts.ANCHORED | consts.LOCK, "success", "pos-lock")
+    g.storage(account, STATE, settled(w) | consts.LOCK, "success", "pos-lock")
+    # PUBLISH reads neither MODE_PQ nor UPGRADED: an upgraded account still publishes its configuration.
+    g.storage(account, STATE, settled(w) | consts.UPGRADED, "success", "pos-upgraded")
     g.storage(account, STATE, 0, "BadState", "n1-not-anchored")
     g.calldata("n2-truncated", data[:-1], "BadEncoding")
     g.calldata("n2-trailing", data + b"\x00", "BadEncoding")
     g.calldata("n3-commitment", other, "BadConfig")
+    g.storage(account, STATE, consts.ANCHORED, "BadConfig", "n3-not-rotated")
     g.storage(account, ROOT, int.from_bytes(keccak(b"another root"), "big"), "BadConfig", "n3-root")
     g.storage(account, consts.PUBLISHED_SLOT, 1 << 48, "Duplicate", "n4-duplicate")
     return [g]
@@ -1341,7 +1355,7 @@ def row_exec4337() -> list[Group]:
     """EXEC4337 and VALIDATE (sender = EntryPoint at the top level)."""
     w = wallet("exec")
     account = address_of(w)
-    st = consts.ANCHORED
+    st = settled(w)
     pre = anchored(w)
     pre.accounts[EP] = replace(pre.accounts[EP], balance=100)
     data = exec4337(w, st, (eth(RECIPIENT, 6),))
@@ -1357,7 +1371,11 @@ def row_exec4337() -> list[Group]:
     g.storage(account, STATE, st | consts.LOCK, "BadState", "n2-lock")
     # After MIGRA the port selects the module; this world installs none.
     g.storage(account, STATE, st | consts.MODE_PQ, "NoModule", "n2-mode-pq")
+    # An upgraded account selects no module: the port answers BadState, in MODE_PQ as well.
+    g.storage(account, STATE, st | consts.UPGRADED, "BadState", "n2-upgraded")
+    g.storage(account, STATE, st | consts.MODE_PQ | consts.UPGRADED, "BadState", "n2-mode-pq-upgraded")
     g.storage(account, STATE, 0, "BadState", "n2-not-anchored")
+    g.storage(account, STATE, consts.ANCHORED, "BadConfig", "n5-not-rotated")
     g.calldata("n3-truncated", data[:-1], "BadEncoding")
     g.calldata("n4-update-nonce", put(data, 4 + W, b"\x00\x01"), "BadConfig")
     g.calldata("n5-config", flip(data, 4), "BadConfig")
@@ -1389,6 +1407,8 @@ def row_exec4337() -> list[Group]:
     for label, flag in (
         ("mode-pq", consts.MODE_PQ),
         ("lock", consts.LOCK),
+        ("upgraded", consts.UPGRADED),
+        ("mode-pq-upgraded", consts.MODE_PQ | consts.UPGRADED),
     ):
         rejected = paid.storage(account, STATE, st | flag, "success", "fail-" + label)
         _require(
@@ -1446,7 +1466,7 @@ def _validate_birth_rows() -> list[Group]:
     zero.calldata("fail-signature-after-birth", validate_data(raw_op, 5, keccak(b"other")), "success")
     born_world = anchored(w)
     born_world.accounts[EP] = replace(born_world.accounts[EP], balance=100)
-    st = consts.ANCHORED
+    st = settled(w)
     signed = user_op(w, account, exec4337(w, st), suffix=segment)
     signed_prefix = signed[8][: len(signed[8]) - len(segment)]
     on_anchored = group(
@@ -1498,8 +1518,9 @@ def row_views() -> list[Group]:
     """EIP-1271, HOOKS, the views and the value rule of the closed view list (interface §4.2)."""
     w = wallet("views")
     account = address_of(w)
+    st = settled(w)
     pre = anchored(w)
-    locked = anchored(w, st=consts.ANCHORED | consts.LOCK)
+    locked = anchored(w, st=st | consts.LOCK)
     message = keccak(b"message")
     good = wrapper(w, account, digest.message_ballot(account, CHAIN_A, message, DEADLINE))
     call_1271 = consts.ABI_IS_VALID_SIGNATURE + abi_encode(["bytes32", "bytes"], [message, good])
@@ -1519,7 +1540,15 @@ def row_views() -> list[Group]:
     magic = group("a-1271/pos-magic", pre, call_1271, "success", to=account)
     magic.calldata("fail", bad_1271, "success")
     magic.value_of(1, b"")
-    magic.storage(account, STATE, 0, "success", "fail-not-anchored")
+    for label, closed in (
+        ("not-anchored", 0),
+        ("not-rotated", consts.ANCHORED),
+        ("mode-pq", st | consts.MODE_PQ),
+        ("upgraded", st | consts.UPGRADED),
+        ("mode-pq-upgraded", st | consts.MODE_PQ | consts.UPGRADED),
+    ):
+        rejected = magic.storage(account, STATE, closed, "success", "fail-" + label)
+        _require(rejected["expected"]["returndata"] == _ERC1271_FAIL_WORD, "a-1271 closed state: " + label)
     split = group("a-decode/split", pre, machine.decode_input(0, b"", good, ZERO), "success", to=account)
     split.value_of(1, b"")
     split.calldata("n1-mode", machine.decode_input(3, b"", good, ZERO), "BadEncoding")
@@ -1527,8 +1556,10 @@ def row_views() -> list[Group]:
     split.calldata("n4c-call-data", machine.decode_input(1, consts.SEL_SPEND, good, ZERO), "BadEncoding")
     decoded = group("a-decode/message", pre, machine.decode_input(2, b"", good, message), "success", to=account)
     decoded.storage(account, STATE, 0, "BadState", "n3-not-anchored")
-    decoded.storage(account, STATE, consts.ANCHORED | consts.MODE_PQ, "BadState", "n3-mode-pq")
-    decoded.storage(account, STATE, consts.ANCHORED | consts.LOCK, "success", "pos-lock")
+    decoded.storage(account, STATE, st | consts.MODE_PQ, "BadState", "n3-mode-pq")
+    decoded.storage(account, STATE, st | consts.UPGRADED, "BadState", "n3-upgraded")
+    decoded.storage(account, STATE, consts.ANCHORED, "BadConfig", "n5d-not-rotated")
+    decoded.storage(account, STATE, st | consts.LOCK, "success", "pos-lock")
     # The hooks ignore LOCK and accept value.
     on_721 = group("a-hooks/pos-721-locked", locked, hook_721, "success", to=account)
     on_721.value_of(2, "success")
@@ -1584,6 +1615,10 @@ def row_unknown() -> list[Group]:
     echo = group("a-unknown/pos2-delegate-echo", pre, b"\x99\x88\x77\x66\x55", "success", to=account)
     echo.value_of(5, "success", "n1-value")
     echo.storage(account, STATE, consts.ANCHORED, "NoModule", "n3-mode-off")
+    # An upgraded account selects no module, with or without MODE_PQ, although an admissible one is installed.
+    echo.storage(account, STATE, st | consts.UPGRADED, "NoModule", "n3-upgraded")
+    echo.storage(account, STATE, consts.ANCHORED | consts.UPGRADED, "NoModule", "n3-upgraded-mode-off")
+    echo.storage(account, STATE, st | consts.LOCK, "NoModule", "n3-lock")
     echo.storage(account, MODULE_WORD, 0, "NoModule", "n3-no-module")
     echo.storage(account, MODULE_HASH_WORD, int.from_bytes(keccak(b"another module"), "big"), "NoModule", "n3-hash")
     write = group("a-unknown/pos2-delegate-write", writer, b"\x99", "success", to=account)
@@ -1625,14 +1660,15 @@ def upgrade_data(w: Wallet, account: bytes, n: int, target: bytes = MODULE, code
 
 
 def row_upgrade() -> list[Group]:
-    """Upgrade authorization, transport and pre-guard forwarding."""
+    """Upgrade authorization, transport and the closed ports of an upgraded account."""
     w = born("upgrade", pq_keys=(0,))
     account = address_of(w)
     pre = anchored(w, MODULE=module_fixture())
     data = upgrade_data(w, account, 3)
     curve = group("a-upgrade/curve", pre, data, "success", to=account)
     curve.value_of(7, "success")
-    curve.storage(account, STATE, consts.ANCHORED | consts.LOCK, "BadState", "lock")
+    curve.storage(account, STATE, settled(w) | consts.LOCK, "BadState", "lock")
+    curve.storage(account, STATE, consts.ANCHORED, "BadConfig", "not-rotated")
     curve.calldata("missing-tag", data[:4], "BadEncoding")
     curve.calldata("truncated-epoch", data[:8], "BadEncoding")
     curve.calldata("zero-epoch", put(data, 5, bytes(4)), "BadState")
@@ -1662,9 +1698,14 @@ def row_upgrade() -> list[Group]:
     transport.value_of(7, "success")
     transport.calldata("known-inner", tag + consts.SEL_UPGRADE, "BadEncoding")
     transport.storage(pq_account, consts.PQ_SCHEME_SLOT, 0, "NoModule", "missing-b")
-    known = group("a-upgrade/known-to-a", post, consts.SEL_INIT, "success", to=pq_account)
-    known.storage(pq_account, MODULE_WORD, 0, "NoModule", "missing-a")
-    return [curve, first, replay, subsequent, transport, known]
+    # The upgraded account holds an admissible module and selects it on no port: a known compact operation meets
+    # its own state guard and an unknown selector finds no module, whatever the module word holds.
+    known = group("a-upgrade/known-closed", post, consts.SEL_INIT, "BadState", to=pq_account)
+    known.storage(pq_account, MODULE_WORD, 0, "BadState", "missing-a")
+    unknown = group("a-upgrade/unknown-closed", post, b"\x99\x88\x77\x66\x55", "NoModule", to=pq_account)
+    unknown.value_of(5, "success", "value")
+    unknown.storage(pq_account, MODULE_WORD, 0, "NoModule", "missing-a")
+    return [curve, first, replay, subsequent, transport, known, unknown]
 
 
 def _pq_world(w: Wallet, st: int, module_word: int = 0, **extra: world.AccountEntry) -> world.WorldState:
@@ -1689,7 +1730,7 @@ def row_pq_cert() -> list[Group]:
     groups = []
     for pq, label in ((False, "curve"), (True, "pq")):
         mode = consts.MODE_PQ if pq else 0
-        st = consts.ANCHORED | mode
+        st = settled(w, consts.ANCHORED | mode)
         cert, after = pq_cert_op(w, account, new_ids, pq, new_keys)
         data = encoding.encode_operation(encoding.PqCert((cert,)))
         opening_len = consts.PQ_OPENING_LEN if pq else len(encoding.encode_hash_opening(w.hash_opening()))
@@ -1698,8 +1739,10 @@ def row_pq_cert() -> list[Group]:
         g = group(f"a-pqcert/{label}/pqproof/pos", _pq_world(w, st), data, "success", to=account)
         g.value_of(6, "success")
         g.storage(account, STATE, st | consts.LOCK, "BadState", "n1-lock")
+        g.storage(account, STATE, st | consts.UPGRADED, "BadState", "n1-upgraded")
         if not pq:
             g.storage(account, STATE, 0, "BadState", "n1-not-anchored")
+            g.storage(account, STATE, consts.ANCHORED, "BadConfig", "n3a-not-rotated")
         g.calldata("n2-zero", put(data, 4, b"\x00"), "BadEncoding")
         g.calldata("n2-five", put(data, 4, b"\x05"), "BadEncoding")
         # Step 2 on the bare count 0 with nothing after it.
@@ -1722,8 +1765,13 @@ def row_pq_cert() -> list[Group]:
             encoding.encode_pq_opening(bare.pq_opening()) if pq else encoding.encode_hash_opening(bare.hash_opening())
         )
         certificate = opening + b"".join(new_ids) + bytes(consts.PQ_PAIR_LEN)
+        bare_st = settled(bare, consts.ANCHORED | mode)
         zero_root = group(
-            f"a-pqcert/{label}/pos-publish-zero-root", _pq_world(bare, st), _publish(bare), "success", to=bare_account
+            f"a-pqcert/{label}/pos-publish-zero-root",
+            _pq_world(bare, bare_st),
+            _publish(bare),
+            "success",
+            to=bare_account,
         )
         zero_root.calldata("n3b-zero-root", consts.SEL_PQ_CERT + b"\x01" + certificate, "BadConfig")
         # Step 3: the second certificate opens the staged state and root left by the first one.
@@ -1747,7 +1795,7 @@ def row_pq_cert() -> list[Group]:
     over = encoding.encode_pq_opening(exhausted.pq_opening()) + b"".join(new_ids) + bytes(consts.PQ_PAIR_LEN)
     last = group(
         "a-pqcert/pq/pos-publish-exhausted",
-        _pq_world(exhausted, consts.ANCHORED | consts.MODE_PQ),
+        _pq_world(exhausted, settled(exhausted, consts.ANCHORED | consts.MODE_PQ)),
         _publish(exhausted),
         "success",
         to=address_of(exhausted),
@@ -1761,7 +1809,7 @@ def row_pq_cert() -> list[Group]:
     groups.append(
         group(
             "a-pqcert/pq/pos-last-epoch",
-            _pq_world(penultimate, consts.ANCHORED | consts.MODE_PQ),
+            _pq_world(penultimate, settled(penultimate, consts.ANCHORED | consts.MODE_PQ)),
             encoding.encode_operation(encoding.PqCert((final_cert,))),
             "success",
             to=penultimate_account,
@@ -1774,7 +1822,7 @@ def row_migra() -> list[Group]:
     """MIGRA (interface §9)."""
     w = wallet("migra", pq=True)
     account = address_of(w)
-    st = consts.ANCHORED
+    st = settled(w)
     data = migra(w, account, (), w, MODULE, MODULE_HASH)
     new_ids, new_keys = rotated_ids()
     cert, after = pq_cert_op(w, account, new_ids, True, new_keys)
@@ -1783,7 +1831,7 @@ def row_migra() -> list[Group]:
     tail_at = 5 + consts.PQ_OPENING_LEN
     g = group("a-migra/pos-module", pre, data, "success", to=account)
     for name, flag in (("mode-pq", consts.MODE_PQ), ("lock", consts.LOCK), ("upgraded", consts.UPGRADED)):
-        g.storage(account, STATE, st | flag, "NoModule" if flag == consts.UPGRADED else "BadState", f"n1-{name}")
+        g.storage(account, STATE, st | flag, "BadState", f"n1-{name}")
     g.calldata("n2-five", put(data, 4, b"\x05"), "BadEncoding")
     g.calldata("n4-grammar", put(data, 5, bytes(4)), "BadEncoding")
     g.storage(account, ROOT, int.from_bytes(keccak(b"other root"), "big"), "BadConfig", "n4-root")
@@ -2142,6 +2190,7 @@ MATRIX_VIEWS = (
 )
 _VALIDATION_FAILED_WORD = hb(VALIDATION_FAILED.to_bytes(W, "big"))
 _MAGIC_WORD = hb(abi_encode(["bytes4"], [ERC1271_MAGIC]))
+_ERC1271_FAIL_WORD = hb(abi_encode(["bytes4"], [ERC1271_FAIL]))
 
 
 def _entry_of(data: bytes) -> str:
@@ -2330,8 +2379,9 @@ def seq_pq() -> list[Run]:
 
     m = wallet("s11", pq=True)
     m_account = address_of(m)
-    run11 = Run("s-11-after-migra", {"A": (_pq_world(m, consts.ANCHORED), CTX_A)})
-    m_op = user_op(m, m_account, exec4337(m, consts.ANCHORED))
+    m_st = settled(m)
+    run11 = Run("s-11-after-migra", {"A": (_pq_world(m, m_st), CTX_A)})
+    m_op = user_op(m, m_account, exec4337(m, m_st))
     m_hash = digest.user_op_hash(digest.PackedUserOperation(*m_op[:8], b""), CHAIN_A, EP)
     m_validate = consts.ABI_VALIDATE_USER_OP + abi_encode(
         [consts.PACKED_USER_OPERATION, "bytes32", "uint256"], [m_op, m_hash, 5]
@@ -2427,11 +2477,11 @@ def seq_pq() -> list[Run]:
     c = wallet("s26", pq=True)
     c_account = address_of(c)
     signed_migra = migra(c, c_account, (), c, consts.ZERO_ADDRESS, ZERO)
-    run26 = Run("s-26-migra-after-curve-update", {"A": (_pq_world(c, consts.ANCHORED), CTX_A)})
+    run26 = Run("s-26-migra-after-curve-update", {"A": (_pq_world(c, settled(c)), CTX_A)})
     run26.step(
         "A",
         c_account,
-        config(update_block(c, c_account, consts.ANCHORED, consts.OP_REPLACE, 2, curve_key(3, "s26 new"))[0]),
+        config(update_block(c, c_account, settled(c), consts.OP_REPLACE, 2, curve_key(3, "s26 new"))[0]),
         "success",
     )
     run26.step("A", c_account, signed_migra, "success")
@@ -2456,11 +2506,11 @@ def seq_modules_and_counters() -> list[Run]:
 
     v = wallet("s21")
     v_account = address_of(v)
-    near = consts.ANCHORED | (consts.MAX_NONCE - 1)
+    near = settled(v, consts.ANCHORED | (consts.MAX_NONCE - 1))
     run21 = Run("s-21-native-counter", {"A": (anchored(v, st=near), CTX_A)})
     run21.step("A", v_account, spend(v, v_account, near), "success")
     run21.step("A", v_account, spend(v, v_account, near + 1), "Overflow")
-    near_update = consts.ANCHORED | ((consts.MAX_UPDATE_NONCE - 1) << consts.UPDATE_NONCE_SHIFT)
+    near_update = settled(v, consts.ANCHORED | ((consts.MAX_UPDATE_NONCE - 1) << consts.UPDATE_NONCE_SHIFT))
     last, _, st_last = update_block(v, v_account, near_update, consts.OP_REPLACE, 2, curve_key(1, "s21 last"))
     run21b = Run("s-21-update-counter", {"A": (anchored(v, st=near_update), CTX_A)})
     run21b.step("A", v_account, config(last), "success")

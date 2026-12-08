@@ -1380,11 +1380,8 @@ def test_curve_recipe_rejects_incoherent_fields(transported: list[g.Doc]) -> Non
 
         cases.append((f"{shape} on another commitment", _refusal(doc, i, detach), binding))
         cases.append((f"{shape} on another reserve", _refusal(doc, i, detach_root), binding))
-        # An unrotated opening binds through CREATE2. A fabricated previous snapshot still fails replay.
-        opening = g._opening(c["opening"])
-        born = commitment.create2_address(opening.c, consts.init_hash(raw(doc["components"]["impl"])))
-        reason = "expected.slots: differs from oracle replay" if born == raw(doc["world"]["account"]) else binding
-        cases.append((f"{shape} on an unrotated state", _refusal(doc, i, unrotate), reason))
+        # A state without ROTATED opens no commitment, not even the birth one through CREATE2.
+        cases.append((f"{shape} on an unrotated state", _refusal(doc, i, unrotate), binding))
         if shape == "spend":
             current = "expected.outcome: declared success, oracle returned BadAuth"
             expired = "expected.outcome: declared success, oracle returned Expired"
@@ -1736,7 +1733,7 @@ def test_world_rejects_outcomes_it_does_not_decide(histories: list[g.Doc]) -> No
         result(5, outcome="success", returndata="0x", events=[]),
     )
     case("locked echo refuses forwarding", cycle, slots, state(2, flag=consts.LOCK), mark(3, "NoModule"))
-    case("upgraded echo forwards", cycle, slots, state(2, flag=consts.UPGRADED), mark(3, "NoModule"))
+    case("upgraded echo refuses forwarding", cycle, slots, state(2, flag=consts.UPGRADED), mark(3, "NoModule"))
     case("component as module before the migration", cycle, slots, coded, echoed, state(4, clear=consts.MODE_PQ))
 
     # The account is the clone that the birth opening names.
@@ -1981,7 +1978,7 @@ def test_forwarding_guards_in_order(native_history: g.Doc) -> None:
         for module in (bytes(20), w.RECIPIENT, echo):
             before["module"] = _hex(w.word(int.from_bytes(module, "big")))
             before["moduleHash"] = _hex(g.ECHO_HASH if hash_ok else bytes(32))
-            forwards = anchored and not locked and (pq or upgraded) and module == echo and hash_ok
+            forwards = anchored and not locked and pq and not upgraded and module == echo and hash_ok
             want = (
                 ("success", b"") if value else ("success", raw(data)) if forwards else ("NoModule", w.error("NoModule"))
             )
@@ -2000,17 +1997,21 @@ def test_forwarding_guards_in_order(native_history: g.Doc) -> None:
     )
     assert g._forward(raw(data), 0, before, doc["world"]) == ("NoModule", w.error("NoModule"))
 
-    # With only the upgrade bit enabling delegation, code presence and hash still precede the delegate.
-    before["state"] = _hex(w.word(consts.ANCHORED | consts.UPGRADED))
+    # In PQ mode, code presence and hash still precede the delegate. The reserved upgrade bit selects no module:
+    # it refuses before the module is examined, with or without MODE_PQ.
+    migrated = consts.ANCHORED | consts.MODE_PQ
     for address, runtime_hash in (
         (doc["components"]["impl"], g.digest.keccak(b"glaux_impl")),
         (doc["world"]["account"], machine.clone_code_hash(raw(doc["components"]["impl"]))),
     ):
-        before.update(module=_hex(w.word(int(address, 16))), moduleHash=_hex(bytes(32)))
+        before.update(state=_hex(w.word(migrated)), module=_hex(w.word(int(address, 16))), moduleHash=_hex(bytes(32)))
         assert g._forward(raw(data), 0, before, doc["world"]) == ("NoModule", w.error("NoModule"))
         before["moduleHash"] = _hex(runtime_hash)
         with pytest.raises(ValueError, match="^world.module: delegation outside the corpus domain$"):
             g._forward(raw(data), 0, before, doc["world"])
+        for flags in (consts.ANCHORED | consts.UPGRADED, migrated | consts.UPGRADED):
+            before["state"] = _hex(w.word(flags))
+            assert g._forward(raw(data), 0, before, doc["world"]) == ("NoModule", w.error("NoModule"))
 
 
 @pytest.mark.parametrize(
@@ -2672,17 +2673,35 @@ def test_normative_rejected_codec_fields(bank: g.Signer) -> None:
                 g.validate(doc)
 
 
-def test_unrotated_curve_transport_binds_the_account(native_history: g.Doc) -> None:
+def test_unrotated_state_opens_no_commitment(native_history: g.Doc) -> None:
     doc = json.loads(json.dumps(native_history))
     birth, step = doc["steps"]
+    account = raw(doc["world"]["account"])
     before = birth["expected"]["slots"].copy()
-    before["state"] = _hex(w.word(int(before["state"], 16) & ~consts.ROTATED))
+    # The birth writes ROTATED with the high bits of its commitment: that state is a valid synthetic start.
+    assert int(before["state"], 16) & consts.ROTATED
     doc.update(pre=dict(slots=before, opening=step["curve"]["opening"], curveKeys=[1, 2, 3]), steps=[step])
-    step["expected"]["slots"]["state"] = _hex(w.word(int(before["state"], 16) + 1))
     g.validate(doc)
-    step["curve"]["transport"] = "stale"
-    with pytest.raises(ValueError, match="curve.transport: does not match"):
+    # Without ROTATED the same high bits open nothing, although the opening is the CREATE2 birth of the account.
+    opening = g._opening(step["curve"]["opening"])
+    init_hash = consts.init_hash(raw(doc["components"]["impl"]))
+    assert account == commitment.create2_address(opening.c, init_hash)
+    before["state"] = _hex(w.word(int(before["state"], 16) & ~consts.ROTATED))
+    assert not commitment.check_commitment(int(before["state"], 16), opening.c, account, init_hash)
+    # The synthetic start still pins the high bits, but the recipe can no longer declare its transport current.
+    assert step["curve"]["transport"] == "current"
+    with pytest.raises(ValueError, match=r"^curve\.transport: does not match the state before the step$"):
         g.validate(doc)
+    with pytest.raises(ValueError, match=r"^curve\.transport: does not match the state before the step$"):
+        g._curve(step["curve"], before, account)
+    # Declared stale, the recipe is well formed and the oracle itself refuses the unrotated state on replay.
+    step["curve"]["transport"] = "stale"
+    g._curve(step["curve"], before, account)
+    assert step["expected"]["outcome"] == "success"
+    with pytest.raises(ValueError, match=r"^expected\.outcome: declared success, oracle returned BadConfig$"):
+        g.validate(doc)
+    step["expected"] = dict(outcome="BadConfig", slots=before, events=[], returndata=_hex(w.error("BadConfig")))
+    assert g.validate(doc) is None
 
 
 INFRASTRUCTURE_CALL = "^world.calls: a call to infrastructure is outside the corpus domain$"

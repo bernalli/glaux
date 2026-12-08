@@ -73,10 +73,10 @@
     },
     {
       "path": "commit/commit-checkCommitment.json",
-      "sha256": "0xfddd124b46f705030a27873974dda58466fcc359dc8f4718342c238154e0676a",
+      "sha256": "0xa4965703f30a013a8ed03fdec016a7a01ab53f91cbed0772dc907d0c37c98f9f",
       "seed": "0xfa37f80e8bd7f71c",
       "op": "commit.checkCommitment",
-      "count": "0x2d"
+      "count": "0x30"
     },
     {
       "path": "commit/commit-create2Address.json",

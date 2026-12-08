@@ -235,14 +235,6 @@ abstract contract SigCorpus is BirthKit {
         bool nativePresent = _cP256NativePresent();
         bytes memory oracle = P256_SOFT_ADDR.code;
         if (nativePresent) _cExpectNoSoft(oracle);
-        bytes[6] memory failures = [
-            bytes(""),
-            bytes(hex"5f5ffd"), // Empty revert.
-            bytes(hex"60015f52601f6001f3"), // 31 bytes: numeric one, wrong length.
-            bytes(hex"60015f5260405ff3"), // 64 bytes, first word one, wrong length.
-            bytes(hex"60025f5260205ff3"), // One word, value two.
-            bytes(hex"5b600056") // Infinite loop: actual OOG, no synthetic revert.
-        ];
         for (uint8 f = _cFirst(surface); f < _cEnd(surface); f++) {
             for (uint8 kind = 1; kind <= 2; kind++) {
                 if (!nativePresent) vm.etch(address(0x100), "");
@@ -251,34 +243,52 @@ abstract contract SigCorpus is BirthKit {
                 VoteOp memory goodVote = _cDigest(c);
                 bytes memory good = signVote(c.b, 0, goodVote);
                 bytes memory wrong = signVote(c.b, 0, VoteOp(goodVote.digest ^ bytes32(uint256(1)), goodVote.voteBody));
-                for (uint256 j = 0; j < failures.length; j++) {
-                    if (!nativePresent) vm.etch(address(0x100), "");
-                    vm.etch(P256_SOFT_ADDR, oracle);
-                    _cCheck(c, _cPrefix(c, good), "", true);
-                    if (nativePresent) _cCheck(c, _cPrefix(c, wrong), errBadAuth(), true);
-                    vm.etch(P256_SOFT_ADDR, failures[j]);
-                    if (nativePresent) {
-                        _cCheck(c, _cPrefix(c, good), "", true);
-                        _cCheck(c, _cPrefix(c, wrong), errBadAuth(), true);
-                        continue;
-                    }
-                    _cCheck(c, _cPrefix(c, good), errBadAuth(), true);
-                    if (j == failures.length - 1) continue; // Two exhausting native probes can OOG the decoder.
-                    vm.etch(P256_SOFT_ADDR, oracle);
-                    vm.etch(address(0x100), failures[j]);
-                    _cCheck(c, _cPrefix(c, good), "", true);
-                    _cCheck(c, _cPrefix(c, wrong), errBadAuth(), true);
-                    // Native positive while software is unavailable; mutate ONLY the native code afterwards.
-                    vm.etch(address(0x100), oracle);
-                    vm.etch(P256_SOFT_ADDR, failures[j]);
-                    _cCheck(c, _cPrefix(c, good), "", true);
-                    vm.etch(address(0x100), failures[j]);
-                    _cCheck(c, _cPrefix(c, good), errBadAuth(), true);
-                }
+                _cBackendCase(c, good, wrong, oracle, nativePresent);
                 if (nativePresent) _cSoftAlwaysOne(c, good, wrong, oracle);
                 if (!nativePresent) vm.etch(address(0x100), "");
                 vm.etch(P256_SOFT_ADDR, oracle);
             }
+        }
+    }
+
+    function _cBackendCase(
+        CCase memory c,
+        bytes memory good,
+        bytes memory wrong,
+        bytes memory oracle,
+        bool nativePresent
+    ) private {
+        bytes[6] memory failures = [
+            bytes(""),
+            bytes(hex"5f5ffd"), // Empty revert.
+            bytes(hex"60015f52601f6001f3"), // 31 bytes: numeric one, wrong length.
+            bytes(hex"60015f5260405ff3"), // 64 bytes, first word one, wrong length.
+            bytes(hex"60025f5260205ff3"), // One word, value two.
+            bytes(hex"5b600056") // Infinite loop: actual OOG, no synthetic revert.
+        ];
+        for (uint256 j = 0; j < failures.length; j++) {
+            if (!nativePresent) vm.etch(address(0x100), "");
+            vm.etch(P256_SOFT_ADDR, oracle);
+            _cCheck(c, _cPrefix(c, good), "", true);
+            if (nativePresent) _cCheck(c, _cPrefix(c, wrong), errBadAuth(), true);
+            vm.etch(P256_SOFT_ADDR, failures[j]);
+            if (nativePresent) {
+                _cCheck(c, _cPrefix(c, good), "", true);
+                _cCheck(c, _cPrefix(c, wrong), errBadAuth(), true);
+                continue;
+            }
+            _cCheck(c, _cPrefix(c, good), errBadAuth(), true);
+            if (j == failures.length - 1) continue; // Two exhausting native probes can OOG the decoder.
+            vm.etch(P256_SOFT_ADDR, oracle);
+            vm.etch(address(0x100), failures[j]);
+            _cCheck(c, _cPrefix(c, good), "", true);
+            _cCheck(c, _cPrefix(c, wrong), errBadAuth(), true);
+            // Native positive while software is unavailable; mutate ONLY the native code afterwards.
+            vm.etch(address(0x100), oracle);
+            vm.etch(P256_SOFT_ADDR, failures[j]);
+            _cCheck(c, _cPrefix(c, good), "", true);
+            vm.etch(address(0x100), failures[j]);
+            _cCheck(c, _cPrefix(c, good), errBadAuth(), true);
         }
     }
 

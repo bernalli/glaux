@@ -46,22 +46,14 @@ library GlauxCommit {
         return address(uint160(uint256(keccak256(abi.encodePacked(bytes1(0xff), NICK, c, creationHash)))));
     }
 
-    /// @dev Checks the caller's account address before rotation, or its stored high commitment afterwards.
-    function checkCommitment(uint256 st, bytes32 c, bytes32 creationHash) internal view {
-        if (st & ROTATED != 0) {
-            if ((uint256(c) ^ st) >> 64 != 0) revert BadConfig();
-        } else if (create2Address(c, creationHash) != address(this)) {
-            revert BadConfig();
-        }
+    /// @dev Checks the stored high 192-bit commitment; `ROTATED` is always set on anchored accounts (spec §5.4).
+    function checkCommitment(uint256 st, bytes32 c, bytes32) internal pure {
+        if (st & ROTATED == 0 || (uint256(c) ^ st) >> 64 != 0) revert BadConfig();
     }
 
-    /// @dev Spec §6.2. The account performing the check supplies its own address through CALLER.
-    function checkCommitmentFor(address account, uint256 st, bytes32 c, bytes32 creationHash) internal pure {
-        if (st & ROTATED != 0) {
-            if ((uint256(c) ^ st) >> 64 != 0) revert BadConfig();
-        } else if (create2Address(c, creationHash) != account) {
-            revert BadConfig();
-        }
+    /// @dev Spec §6.2. Checks the stored high 192-bit commitment; `ROTATED` is always set on anchored accounts.
+    function checkCommitmentFor(address, uint256 st, bytes32 c, bytes32) internal pure {
+        if (st & ROTATED == 0 || (uint256(c) ^ st) >> 64 != 0) revert BadConfig();
     }
 
     function withCommitment(uint256 st, bytes32 c) internal pure returns (uint256) {

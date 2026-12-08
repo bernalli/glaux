@@ -251,10 +251,9 @@ library CurveRef {
         return (st & LOW64) | ROTATED | ((uint256(c) >> COMMITMENT_SHIFT) << COMMITMENT_SHIFT);
     }
 
-    /// @notice The predicate of checkCommitment: with ROTATED the high 192 bits match, else the CREATE2 relation.
-    function commitmentHolds(uint256 st, bytes32 c, address account, bytes32 initHash_) internal pure returns (bool) {
-        if (st & ROTATED != 0) return ((uint256(c) ^ st) >> COMMITMENT_SHIFT) == 0;
-        return GlauxRef.create2(NICK, c, initHash_) == account;
+    /// @notice The predicate of checkCommitment: ROTATED must be set and the high 192 bits must match (spec §5.4).
+    function commitmentHolds(uint256 st, bytes32 c, address, bytes32) internal pure returns (bool) {
+        return (st & ROTATED) != 0 && ((uint256(c) ^ st) >> COMMITMENT_SHIFT) == 0;
     }
 
     /// @notice flags | nonce | updateNonce << 40 (no commitment).

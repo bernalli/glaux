@@ -919,8 +919,8 @@ contract PqbReaderTest is PqbKit {
         _refused(j.without(j.root(), _at(j, "pre")), "missing birth");
     }
 
-    /// @dev Spec §5.4: before the first rotation an opening is transported by the CREATE2 binding of the birth,
-    /// not by the high bits of the state. The synthetic opening is not the birth commitment of this account.
+    /// @dev Spec §5.4: every anchored account carries ROTATED and the high 192-bit commitment in STATE_SLOT; clearing
+    /// ROTATED makes the opening stale and returns BadConfig.
     function test_pre_transportBeforeTheFirstRotationIsTheBirthBinding() public view {
         Json memory j = _doc(D_SYNTHETIC);
         bytes32 state = _wordIn(j, _at(j, "pre.slots.state"), "state");

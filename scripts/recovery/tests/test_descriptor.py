@@ -1,10 +1,16 @@
 """Tests for the versioned v1 recovery descriptor schema, validation, and equivocation checks."""
 
+import copy
+import dataclasses
+import functools
 import json
+from collections.abc import Callable, Sequence
+from typing import Any
 
 import pytest
 
-from scripts.recovery import codec, crypto, descriptor
+from scripts.oracle.glaux_oracle import slh as oracle_slh
+from scripts.recovery import codec, crypto, descriptor, signers
 
 IMPL = bytes.fromhex("f1" * 20)
 ENTRY = bytes.fromhex("e2" * 20)
@@ -13,17 +19,13 @@ SLH_VERIFIER = bytes.fromhex("a4" * 20)
 CHECKS = bytes.fromhex("a5" * 20)
 COLD = bytes.fromhex("a6" * 20)
 
-KEY_A = bytes.fromhex("01" * 64)
-KEY_B = bytes.fromhex("02" * 64)
-KEY_C = bytes.fromhex("11" * 20)
-KEY_D = bytes.fromhex("22" * 20)
-KEY_E = bytes.fromhex("33" * 20)
-KEY_F = bytes.fromhex("44" * 20)
-
-SLH_PK_0 = bytes.fromhex("aa" * 32)
-SLH_PK_1 = bytes.fromhex("bb" * 32)
-SLH_SIG_0 = bytes.fromhex("55" * 7856)
-SLH_SIG_1 = bytes.fromhex("66" * 7856)
+# Signers of fixed public test scalars, one per key kind. `validate_descriptor` verifies every birth proof, vote
+# and possession proof offline by default, so the fixture below is signed for real.
+SIGNER_A = signers.LocalP256Signer(int.from_bytes(bytes.fromhex("a1" * 32), "big"))
+SIGNER_B = signers.LocalWebAuthnP256Signer(int.from_bytes(bytes.fromhex("b2" * 32), "big"))
+SIGNER_C = signers.LocalSecp256k1Signer(bytes.fromhex("c3" * 32), kind=crypto.KIND_SECP256K1_RAW)
+SIGNER_D = signers.LocalSecp256k1Signer(bytes.fromhex("d4" * 32), kind=crypto.KIND_SECP256K1_EIP712)
+SIGNER_E = signers.LocalSecp256k1Signer(bytes.fromhex("e5" * 32), kind=crypto.KIND_SECP256K1_RAW)
 
 SALT_0 = b"\x00" * 32
 SALT_1 = bytes.fromhex("10" * 32)
@@ -31,31 +33,127 @@ SALT_2 = bytes.fromhex("20" * 32)
 SALT_3 = bytes.fromhex("30" * 32)
 
 
-def _sig(kind: int, marker: int) -> codec.CurveSig:
-    if kind == crypto.KIND_P256_WEBAUTHN:
-        return codec.CurveSig(
-            kind=kind,
-            word0=bytes([marker]) * 32,
-            word1=bytes([marker + 1]) * 32,
-            authenticator_data=bytes([0x41]) * 37,
-            client_data_fields=b'"origin":"https://example.invalid"',
+@functools.lru_cache(maxsize=None)
+def _slh_keypairs() -> tuple[tuple[bytes, bytes], tuple[bytes, bytes]]:
+    """Two deterministic SLH-DSA-SHA2-128s `(sk, pk)` pairs, derived once: pure Python key generation is slow."""
+    return oracle_slh.keypair(bytes([0xAA]) * 48), oracle_slh.keypair(bytes([0xBB]) * 48)
+
+
+def _sign(signer: signers.CurveSigner, account: bytes, wrapped_digest: bytes, struct_hash: bytes) -> codec.CurveSig:
+    """Sign the readable EIP-712 `struct_hash` with a kind 4 key, or the EIP-191 `wrapped_digest` with kinds 1-3."""
+    typed = signer.kind == crypto.KIND_SECP256K1_EIP712
+    return signer.sign_digest(account, struct_hash if typed else wrapped_digest)
+
+
+def _commitment(seats: Sequence[signers.CurveSigner], pq_root: bytes, salt: bytes) -> bytes:
+    slot_hashes = tuple(seat.slot_hash for seat in seats)
+    return crypto.config_commitment(len(seats), slot_hashes, crypto.x_hash(pq_root, salt))
+
+
+def _opening(
+    seats: Sequence[signers.CurveSigner], voters: tuple[int, int], pq_root: bytes, salt: bytes, commitment: bytes
+) -> codec.CurveOpening:
+    i0, i1 = voters
+    return codec.CurveOpening(
+        n=len(seats),
+        i0=i0,
+        i1=i1,
+        kind0=seats[i0].kind,
+        key0=seats[i0].public_key,
+        kind1=seats[i1].kind,
+        key1=seats[i1].public_key,
+        slot_hashes=tuple(seat.slot_hash for seat in seats),
+        x=crypto.x_hash(pq_root, salt),
+        c=commitment,
+    )
+
+
+def _votes(
+    account: bytes,
+    seats: Sequence[signers.CurveSigner],
+    opening: codec.CurveOpening,
+    op_digest: bytes,
+    vote_struct: Callable[[int, bytes], bytes],
+) -> tuple[codec.CurveSig, codec.CurveSig]:
+    """Sign both votes of an update block: `GlauxVote` for kinds 1-3, the readable `vote_struct` for kind 4."""
+    sig0, sig1 = (
+        _sign(
+            seats[voter],
+            account,
+            crypto.vote_digest(account, op_digest, voter, seats[voter].slot_hash),
+            vote_struct(voter, seats[voter].slot_hash),
         )
-    return codec.CurveSig(kind=kind, word0=bytes([marker]) * 32, word1=bytes([marker + 1]) * 32)
+        for voter in (opening.i0, opening.i1)
+    )
+    return sig0, sig1
 
 
-def _build_fixture_descriptor(n: int = 4, *, with_updates: bool = True) -> dict[str, object]:
-    keys = [
-        (crypto.KIND_P256_RAW, KEY_A),
-        (crypto.KIND_P256_WEBAUTHN, KEY_B),
-        (crypto.KIND_SECP256K1_RAW, KEY_C),
-        (crypto.KIND_SECP256K1_EIP712, KEY_D),
-    ][:n]
-    slot_hashes = tuple(crypto.slot_hash(k, m) for k, m in keys)
+def _classical_block(
+    account: bytes,
+    seats: Sequence[signers.CurveSigner],
+    commitment: bytes,
+    *,
+    voters: tuple[int, int],
+    update_nonce: int,
+    op: int,
+    index: int,
+    pq_root: bytes,
+    old_salt: bytes,
+    new_salt: bytes,
+    incoming: signers.CurveSigner | None = None,
+) -> codec.UpdateBlock:
+    """Build a `REPLACE`, `ADD` or `REMOVE` block with both votes and the incoming possession proof really signed."""
+    opening = _opening(seats, voters, pq_root, old_salt, commitment)
+    subject = crypto.ZERO_WORD if incoming is None else incoming.slot_hash
+    op_digest = crypto.config_digest(account, update_nonce, op, index, subject, new_salt)
+    sig0, sig1 = _votes(
+        account,
+        seats,
+        opening,
+        op_digest,
+        lambda voter, slot: crypto.config_vote_struct_hash(update_nonce, op, index, subject, new_salt, voter, slot),
+    )
+    if incoming is None:
+        return codec.UpdateBlock(
+            opening=opening,
+            sig0=sig0,
+            sig1=sig1,
+            op=op,
+            index=index,
+            pq_root=pq_root,
+            old_salt=old_salt,
+            new_salt=new_salt,
+        )
+    # The candidate signs the change itself: the `GlauxConfig` digest, or the struct as typed data for kind 4.
+    change_struct = crypto.config_struct_hash(update_nonce, op, index, subject, new_salt)
+    return codec.UpdateBlock(
+        opening=opening,
+        sig0=sig0,
+        sig1=sig1,
+        op=op,
+        index=index,
+        pq_root=pq_root,
+        old_salt=old_salt,
+        new_salt=new_salt,
+        new_kind=incoming.kind,
+        new_key=incoming.public_key,
+        possession_sig=_sign(incoming, account, op_digest, change_struct),
+    )
+
+
+@functools.lru_cache(maxsize=None)
+def _build_fixture_descriptor_cached(n: int, with_updates: bool) -> dict[str, object]:
+    """Build the signed fixture once per `(n, with_updates)`: the two SLH-DSA signatures are slow in pure Python."""
+    seats: list[signers.CurveSigner] = [SIGNER_A, SIGNER_B, SIGNER_C, SIGNER_D][:n]
+    slot_hashes = tuple(seat.slot_hash for seat in seats)
     key_ids0 = (b"\x00" * 32,) * 4
     pq_epoch0 = 0
     pq_root0 = crypto.pq_root(pq_epoch0, key_ids0)
     x0 = crypto.x_hash(pq_root0, SALT_0)
     c0 = crypto.config_commitment(n, slot_hashes, x0)
+
+    init_h = crypto.init_hash(IMPL)
+    account = crypto.create2_address(c0, init_h, crypto.NICK)
 
     opening0 = codec.HashOpening(
         n=n,
@@ -67,20 +165,18 @@ def _build_fixture_descriptor(n: int = 4, *, with_updates: bool = True) -> dict[
         x=x0,
         c=c0,
     )
-    birth_proofs = tuple(
-        codec.BirthCurveProof(kind=k, key=m, slot_hash=crypto.slot_hash(k, m), sig=_sig(k, 0x10 + idx))
-        for idx, (k, m) in enumerate(keys)
-    )
-    birth_seg = codec.BirthSegment(opening=opening0, curve_proofs=birth_proofs, pq_proofs=())
+    birth_proofs = []
+    for idx, seat in enumerate(seats):
+        # Kinds 1-3 sign the EIP-191 wrapped `GlauxBirth` digest; kind 4 signs the struct as EIP-712 typed data.
+        struct_hash, digest = crypto.birth_digest(account, c0, idx, seat.slot_hash)
+        sig = _sign(seat, account, digest, struct_hash)
+        birth_proofs.append(
+            codec.BirthCurveProof(kind=seat.kind, key=seat.public_key, slot_hash=seat.slot_hash, sig=sig)
+        )
+    birth_seg = codec.BirthSegment(opening=opening0, curve_proofs=tuple(birth_proofs), pq_proofs=())
     birth_bytes = codec.encode_birth_segment(birth_seg)
 
-    init_h = crypto.init_hash(IMPL)
-    account = crypto.create2_address(c0, init_h, crypto.NICK)
-
     updates: list[dict[str, object]] = []
-    cur_n = n
-    cur_hashes = list(slot_hashes)
-    cur_keys = list(keys)
     cur_pq_epoch = pq_epoch0
     cur_key_ids = key_ids0
     cur_pq_root = pq_root0
@@ -89,37 +185,23 @@ def _build_fixture_descriptor(n: int = 4, *, with_updates: bool = True) -> dict[
 
     if with_updates:
         if n == 3:
-            # Update 1: ADD D at index 3
-            co1 = codec.CurveOpening(
-                n=cur_n,
-                i0=0,
-                i1=2,
-                kind0=cur_keys[0][0],
-                key0=cur_keys[0][1],
-                kind1=cur_keys[2][0],
-                key1=cur_keys[2][1],
-                slot_hashes=tuple(cur_hashes),
-                x=crypto.x_hash(cur_pq_root, cur_salt),
-                c=cur_c,
-            )
-            b1 = codec.UpdateBlock(
-                opening=co1,
-                sig0=_sig(co1.kind0, 0x31),
-                sig1=_sig(co1.kind1, 0x32),
+            # Update 1: ADD D at index 3 using A (0) and C (2)
+            b1 = _classical_block(
+                account,
+                seats,
+                cur_c,
+                voters=(0, 2),
+                update_nonce=1,
                 op=crypto.OP_ADD,
                 index=3,
                 pq_root=cur_pq_root,
                 old_salt=cur_salt,
                 new_salt=SALT_1,
-                new_kind=crypto.KIND_SECP256K1_EIP712,
-                new_key=KEY_D,
-                possession_sig=_sig(crypto.KIND_SECP256K1_EIP712, 0x33),
+                incoming=SIGNER_D,
             )
-            cur_n = 4
-            cur_hashes.append(crypto.slot_hash(crypto.KIND_SECP256K1_EIP712, KEY_D))
-            cur_keys.append((crypto.KIND_SECP256K1_EIP712, KEY_D))
+            seats.append(SIGNER_D)
             cur_salt = SALT_1
-            cur_c = crypto.config_commitment(cur_n, tuple(cur_hashes), crypto.x_hash(cur_pq_root, cur_salt))
+            cur_c = _commitment(seats, cur_pq_root, cur_salt)
             updates.append(
                 {
                     "update_nonce": 1,
@@ -130,35 +212,22 @@ def _build_fixture_descriptor(n: int = 4, *, with_updates: bool = True) -> dict[
             )
         else:
             # Update 1: REPLACE slot 0 (A -> E) using C (2) and D (3)
-            co1 = codec.CurveOpening(
-                n=cur_n,
-                i0=2,
-                i1=3,
-                kind0=cur_keys[2][0],
-                key0=cur_keys[2][1],
-                kind1=cur_keys[3][0],
-                key1=cur_keys[3][1],
-                slot_hashes=tuple(cur_hashes),
-                x=crypto.x_hash(cur_pq_root, cur_salt),
-                c=cur_c,
-            )
-            b1 = codec.UpdateBlock(
-                opening=co1,
-                sig0=_sig(co1.kind0, 0x41),
-                sig1=_sig(co1.kind1, 0x42),
+            b1 = _classical_block(
+                account,
+                seats,
+                cur_c,
+                voters=(2, 3),
+                update_nonce=1,
                 op=crypto.OP_REPLACE,
                 index=0,
                 pq_root=cur_pq_root,
                 old_salt=cur_salt,
                 new_salt=SALT_1,
-                new_kind=crypto.KIND_SECP256K1_RAW,
-                new_key=KEY_E,
-                possession_sig=_sig(crypto.KIND_SECP256K1_RAW, 0x43),
+                incoming=SIGNER_E,
             )
-            cur_hashes[0] = crypto.slot_hash(crypto.KIND_SECP256K1_RAW, KEY_E)
-            cur_keys[0] = (crypto.KIND_SECP256K1_RAW, KEY_E)
+            seats[0] = SIGNER_E
             cur_salt = SALT_1
-            cur_c = crypto.config_commitment(cur_n, tuple(cur_hashes), crypto.x_hash(cur_pq_root, cur_salt))
+            cur_c = _commitment(seats, cur_pq_root, cur_salt)
             updates.append(
                 {
                     "update_nonce": 1,
@@ -168,41 +237,47 @@ def _build_fixture_descriptor(n: int = 4, *, with_updates: bool = True) -> dict[
                 }
             )
 
-            # Update 2: INIT_RESERVE (m=0 -> m=2)
-            co2 = codec.CurveOpening(
-                n=cur_n,
-                i0=2,
-                i1=3,
-                kind0=cur_keys[2][0],
-                key0=cur_keys[2][1],
-                kind1=cur_keys[3][0],
-                key1=cur_keys[3][1],
-                slot_hashes=tuple(cur_hashes),
-                x=crypto.x_hash(cur_pq_root, cur_salt),
-                c=cur_c,
+            # Update 2: INIT_RESERVE (m=0 -> m=2) using C (2) and D (3)
+            keypairs = _slh_keypairs()
+            new_ids = (crypto.key_id(keypairs[0][1]), b"\x00" * 32, crypto.key_id(keypairs[1][1]), b"\x00" * 32)
+            new_pq_epoch = cur_pq_epoch + 1
+            new_pq_root = crypto.pq_root(new_pq_epoch, new_ids)
+            old_pq_root = cur_pq_root
+            co2 = _opening(seats, (2, 3), old_pq_root, cur_salt, cur_c)
+            # The subject of the `GlauxConfig` digest of an INIT_RESERVE is the new reserve root.
+            d2 = crypto.config_digest(account, 2, crypto.OP_INIT_RESERVE, 0, new_pq_root, SALT_2)
+            sig0, sig1 = _votes(
+                account,
+                seats,
+                co2,
+                d2,
+                lambda voter, slot: crypto.reserve_config_vote_struct_hash(
+                    2, old_pq_root, new_pq_epoch, new_ids, SALT_2, voter, slot
+                ),
             )
-            new_ids = (crypto.key_id(SLH_PK_0), b"\x00" * 32, crypto.key_id(SLH_PK_1), b"\x00" * 32)
+            reserve_proofs = []
+            for pos, (slh_sk, slh_pk) in zip((0, 2), keypairs, strict=True):
+                # Each added reserve key signs its `GlauxPqReserveKey` digest: pure mode, empty context.
+                reserve_digest = crypto.pq_reserve_key_digest(account, d2, old_pq_root, new_pq_root, pos, new_ids[pos])
+                reserve_proofs.append(codec.PqSig(index=pos, pk=slh_pk, sig=oracle_slh.sign(slh_sk, reserve_digest)))
             b2 = codec.UpdateBlock(
                 opening=co2,
-                sig0=_sig(co2.kind0, 0x51),
-                sig1=_sig(co2.kind1, 0x52),
+                sig0=sig0,
+                sig1=sig1,
                 op=crypto.OP_INIT_RESERVE,
                 index=0,
-                pq_root=cur_pq_root,
+                pq_root=old_pq_root,
                 old_salt=cur_salt,
                 new_salt=SALT_2,
                 new_key_ids=new_ids,
-                old_pq_opening=codec.PqOpening(pq_epoch=cur_pq_epoch, key_ids=cur_key_ids, pq_root=cur_pq_root),
-                reserve_proofs=(
-                    codec.PqSig(index=0, pk=SLH_PK_0, sig=SLH_SIG_0),
-                    codec.PqSig(index=2, pk=SLH_PK_1, sig=SLH_SIG_1),
-                ),
+                old_pq_opening=codec.PqOpening(pq_epoch=cur_pq_epoch, key_ids=cur_key_ids, pq_root=old_pq_root),
+                reserve_proofs=tuple(reserve_proofs),
             )
-            cur_pq_epoch += 1
+            cur_pq_epoch = new_pq_epoch
             cur_key_ids = new_ids
-            cur_pq_root = crypto.pq_root(cur_pq_epoch, cur_key_ids)
+            cur_pq_root = new_pq_root
             cur_salt = SALT_2
-            cur_c = crypto.config_commitment(cur_n, tuple(cur_hashes), crypto.x_hash(cur_pq_root, cur_salt))
+            cur_c = _commitment(seats, cur_pq_root, cur_salt)
             updates.append(
                 {
                     "update_nonce": 2,
@@ -212,33 +287,22 @@ def _build_fixture_descriptor(n: int = 4, *, with_updates: bool = True) -> dict[
                 }
             )
 
-            # Update 3: REMOVE slot 3
-            co3 = codec.CurveOpening(
-                n=cur_n,
-                i0=0,
-                i1=2,
-                kind0=cur_keys[0][0],
-                key0=cur_keys[0][1],
-                kind1=cur_keys[2][0],
-                key1=cur_keys[2][1],
-                slot_hashes=tuple(cur_hashes),
-                x=crypto.x_hash(cur_pq_root, cur_salt),
-                c=cur_c,
-            )
-            b3 = codec.UpdateBlock(
-                opening=co3,
-                sig0=_sig(co3.kind0, 0x61),
-                sig1=_sig(co3.kind1, 0x62),
+            # Update 3: REMOVE slot 3 using E (0) and C (2)
+            b3 = _classical_block(
+                account,
+                seats,
+                cur_c,
+                voters=(0, 2),
+                update_nonce=3,
                 op=crypto.OP_REMOVE,
                 index=3,
                 pq_root=cur_pq_root,
                 old_salt=cur_salt,
                 new_salt=SALT_3,
             )
-            cur_n = 3
-            cur_hashes = cur_hashes[:3]
+            seats = seats[:3]
             cur_salt = SALT_3
-            cur_c = crypto.config_commitment(cur_n, tuple(cur_hashes), crypto.x_hash(cur_pq_root, cur_salt))
+            cur_c = _commitment(seats, cur_pq_root, cur_salt)
             updates.append(
                 {
                     "update_nonce": 3,
@@ -291,6 +355,11 @@ def _build_fixture_descriptor(n: int = 4, *, with_updates: bool = True) -> dict[
             },
         ],
     }
+
+
+def _build_fixture_descriptor(n: int = 4, *, with_updates: bool = True) -> dict[str, object]:
+    """Return a private deep copy of the cached signed fixture, so that a caller can mutate it freely."""
+    return copy.deepcopy(_build_fixture_descriptor_cached(n, with_updates))
 
 
 @pytest.mark.parametrize("n", [3, 4])
@@ -488,3 +557,182 @@ def test_descriptor_loader_raises_only_descriptor_error_on_malformed_text() -> N
         descriptor.load_descriptor_json("[" * 100_000 + "]" * 100_000)
     with pytest.raises(descriptor.DescriptorError):
         descriptor.load_descriptor_json("1" * 5_000)
+
+
+def _flip_bit(data: bytes) -> bytes:
+    """Flip exactly one bit: the lowest bit of the last byte."""
+    return data[:-1] + bytes([data[-1] ^ 0x01])
+
+
+def _tamper_curve_sig(sig: codec.CurveSig) -> codec.CurveSig:
+    return dataclasses.replace(sig, word0=_flip_bit(sig.word0))
+
+
+def _tamper_birth_proof(payload: dict[str, object]) -> None:
+    """Flip one bit in the birth proof signature of classical slot 0, leaving the opening untouched."""
+    birth: Any = payload["birth"]
+    segment, _ = codec.parse_birth_segment(bytes.fromhex(birth["segment_bytes"][2:]))
+    proof = segment.curve_proofs[0]
+    proofs = (dataclasses.replace(proof, sig=_tamper_curve_sig(proof.sig)), *segment.curve_proofs[1:])
+    tampered = dataclasses.replace(segment, curve_proofs=proofs)
+    birth["segment_bytes"] = "0x" + codec.encode_birth_segment(tampered).hex()
+
+
+def _tamper_update(
+    payload: dict[str, object], position: int, op: int, mutate: Callable[[codec.UpdateBlock], codec.UpdateBlock]
+) -> None:
+    """Re-encode the update block at `position` after `mutate`, which changes one signature and nothing else."""
+    updates: Any = payload["updates"]
+    block, _ = codec.parse_update_block(bytes.fromhex(updates[position]["block_bytes"][2:]))
+    assert block.op == op
+    updates[position]["block_bytes"] = "0x" + codec.encode_update_block(mutate(block)).hex()
+
+
+def _tamper_vote(block: codec.UpdateBlock) -> codec.UpdateBlock:
+    return dataclasses.replace(block, sig0=_tamper_curve_sig(block.sig0))
+
+
+def _tamper_typed_vote(block: codec.UpdateBlock) -> codec.UpdateBlock:
+    """Flip one bit of `sig1`, the vote of the second revealed voter, which must be a kind 4 EIP-712 seat."""
+    assert block.opening.kind1 == crypto.KIND_SECP256K1_EIP712
+    return dataclasses.replace(block, sig1=_tamper_curve_sig(block.sig1))
+
+
+def _tamper_possession(block: codec.UpdateBlock) -> codec.UpdateBlock:
+    assert block.possession_sig is not None
+    return dataclasses.replace(block, possession_sig=_tamper_curve_sig(block.possession_sig))
+
+
+def _tamper_reserve_proof(block: codec.UpdateBlock) -> codec.UpdateBlock:
+    proof = block.reserve_proofs[0]
+    proofs = (dataclasses.replace(proof, sig=_flip_bit(proof.sig)), *block.reserve_proofs[1:])
+    return dataclasses.replace(block, reserve_proofs=proofs)
+
+
+PQ_BIRTH_INDEX = 1
+
+
+@functools.lru_cache(maxsize=None)
+def _build_pq_birth_descriptor_cached() -> dict[str, object]:
+    """Build once a signed descriptor born with one reserve key: SLH-DSA signing is slow in pure Python.
+
+    The birth opens `pq_epoch` 1 with the fingerprint of that key at position `PQ_BIRTH_INDEX`. Its segment carries
+    the `GlauxBirthPq` possession proof of the key after the `GlauxBirth` proofs of the four classical seats.
+    """
+    seats: tuple[signers.CurveSigner, ...] = (SIGNER_A, SIGNER_B, SIGNER_C, SIGNER_D)
+    slot_hashes = tuple(seat.slot_hash for seat in seats)
+    slh_sk, slh_pk = _slh_keypairs()[0]
+    key_ids = tuple(crypto.key_id(slh_pk) if pos == PQ_BIRTH_INDEX else crypto.ZERO_WORD for pos in range(4))
+    pq_epoch = 1
+    pq_root = crypto.pq_root(pq_epoch, key_ids)
+    x = crypto.x_hash(pq_root, SALT_0)
+    commitment = crypto.config_commitment(len(seats), slot_hashes, x)
+    account = crypto.create2_address(commitment, crypto.init_hash(IMPL), crypto.NICK)
+
+    opening = codec.HashOpening(
+        n=len(seats),
+        slot_hashes=slot_hashes,
+        pq_epoch=pq_epoch,
+        key_ids=key_ids,
+        salt=SALT_0,
+        pq_root=pq_root,
+        x=x,
+        c=commitment,
+    )
+    curve_proofs = []
+    for idx, seat in enumerate(seats):
+        struct_hash, digest = crypto.birth_digest(account, commitment, idx, seat.slot_hash)
+        sig = _sign(seat, account, digest, struct_hash)
+        curve_proofs.append(
+            codec.BirthCurveProof(kind=seat.kind, key=seat.public_key, slot_hash=seat.slot_hash, sig=sig)
+        )
+    # The reserve key signs its `GlauxBirthPq` digest: pure mode, empty context.
+    pq_digest = crypto.birth_pq_digest(account, commitment, PQ_BIRTH_INDEX, key_ids[PQ_BIRTH_INDEX])
+    pq_proof = codec.PqSig(index=PQ_BIRTH_INDEX, pk=slh_pk, sig=oracle_slh.sign(slh_sk, pq_digest))
+    segment = codec.BirthSegment(opening=opening, curve_proofs=tuple(curve_proofs), pq_proofs=(pq_proof,))
+
+    # The deployment, the anchor and the two network copies are those of the fixture without updates; the account,
+    # the birth and the configuration each copy holds are replaced by the ones of this birth.
+    payload = copy.deepcopy(_build_fixture_descriptor_cached(4, False))
+    payload["account"] = "0x" + account.hex()
+    birth: Any = payload["birth"]
+    birth["commitment"] = "0x" + commitment.hex()
+    birth["segment_bytes"] = "0x" + codec.encode_birth_segment(segment).hex()
+    snapshots: Any = payload["snapshots"]
+    for snapshot in snapshots:
+        snapshot["pq_epoch"] = pq_epoch
+        snapshot["commitment"] = "0x" + commitment.hex()
+        snapshot["pq_root"] = "0x" + pq_root.hex()
+    return payload
+
+
+def _tamper_birth_pq_proof(payload: dict[str, object]) -> None:
+    """Change one byte of the `GlauxBirthPq` proof signature by one bit, leaving its key and the opening untouched."""
+    birth: Any = payload["birth"]
+    segment, _ = codec.parse_birth_segment(bytes.fromhex(birth["segment_bytes"][2:]))
+    proof = segment.pq_proofs[0]
+    proofs = (dataclasses.replace(proof, sig=_flip_bit(proof.sig)), *segment.pq_proofs[1:])
+    tampered = dataclasses.replace(segment, pq_proofs=proofs)
+    birth["segment_bytes"] = "0x" + codec.encode_birth_segment(tampered).hex()
+
+
+def test_descriptor_rejects_tampered_birth_update_possession_and_slh_signatures() -> None:
+    """One flipped signature bit fails the default offline verification; `verify_signatures=False` skips only that."""
+    cases: list[tuple[str, Callable[[dict[str, object]], None]]] = [
+        ("birth proof of classical slot 0 is not a valid kind 1 signature", _tamper_birth_proof),
+        (
+            "update_nonce=1 vote of slot 2 is not a valid kind 3 signature",
+            lambda payload: _tamper_update(payload, 0, crypto.OP_REPLACE, _tamper_vote),
+        ),
+        (
+            # The second voter of the REPLACE is the kind 4 seat: it signs the readable `GlauxConfigVote`.
+            "update_nonce=1 vote of slot 3 is not a valid kind 4 signature",
+            lambda payload: _tamper_update(payload, 0, crypto.OP_REPLACE, _tamper_typed_vote),
+        ),
+        (
+            "update_nonce=1 possession proof of the incoming key is not a valid kind 3 signature",
+            lambda payload: _tamper_update(payload, 0, crypto.OP_REPLACE, _tamper_possession),
+        ),
+        (
+            # The same seat votes on the INIT_RESERVE, where kind 4 signs the readable `GlauxReserveConfigVote`.
+            "update_nonce=2 vote of slot 3 is not a valid kind 4 signature",
+            lambda payload: _tamper_update(payload, 1, crypto.OP_INIT_RESERVE, _tamper_typed_vote),
+        ),
+        (
+            "update_nonce=2 possession proof of PQ key 0 is not a valid SLH-DSA signature",
+            lambda payload: _tamper_update(payload, 1, crypto.OP_INIT_RESERVE, _tamper_reserve_proof),
+        ),
+    ]
+    untouched = _validate(_build_fixture_descriptor(n=4, with_updates=True))
+
+    for message, tamper in cases:
+        payload = _build_fixture_descriptor(n=4, with_updates=True)
+        tamper(payload)
+        parsed = descriptor.load_descriptor_json(json.dumps(payload))
+        with pytest.raises(descriptor.DescriptorError, match=message):
+            descriptor.validate_descriptor(parsed)
+        # Signatures enter no commitment: structure alone derives the same state as the untouched history.
+        assert descriptor.validate_descriptor(parsed, verify_signatures=False) == untouched, message
+
+    # The flag switches off signature verification only: a structural break still fails without it.
+    broken = _build_fixture_descriptor(n=4, with_updates=True)
+    _tamper_birth_proof(broken)
+    snapshots: Any = broken["snapshots"]
+    snapshots[0]["commitment"] = "0x" + "ff" * 32
+    with pytest.raises(descriptor.DescriptorError, match="disagrees with derived state"):
+        descriptor.validate_descriptor(descriptor.load_descriptor_json(json.dumps(broken)), verify_signatures=False)
+
+    # Birth PQ proof (`GlauxBirthPq`): a reserve key held from birth, at pq_epoch 1, proves possession with SLH-DSA
+    # over `crypto.birth_pq_digest`. The untouched birth passes the default verification with its proof checked.
+    pq_born = _validate(copy.deepcopy(_build_pq_birth_descriptor_cached()))
+    assert pq_born.pq_epoch == 1
+    assert [pos for pos, word in enumerate(pq_born.key_ids) if word != crypto.ZERO_WORD] == [PQ_BIRTH_INDEX]
+
+    # One changed byte of that proof fails it, and only the signature verification notices.
+    pq_tampered = copy.deepcopy(_build_pq_birth_descriptor_cached())
+    _tamper_birth_pq_proof(pq_tampered)
+    pq_parsed = descriptor.load_descriptor_json(json.dumps(pq_tampered))
+    pq_message = f"birth proof of PQ key {PQ_BIRTH_INDEX} is not a valid SLH-DSA signature"
+    with pytest.raises(descriptor.DescriptorError, match=pq_message):
+        descriptor.validate_descriptor(pq_parsed)
+    assert descriptor.validate_descriptor(pq_parsed, verify_signatures=False) == pq_born

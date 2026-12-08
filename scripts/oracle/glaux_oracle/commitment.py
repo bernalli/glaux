@@ -8,9 +8,11 @@ Formulas (spec §5.3 and §5.4):
     X                   = keccak256(0x11 ‖ pqRoot ‖ salt)
     c                   = keccak256(0x10 ‖ uint8 n ‖ slotHash[0] ‖ … ‖ slotHash[n-1] ‖ X)
 
-    checkCommitment(st, c): ROTATED → ((uint256(c) ^ st) >> 64) == 0
-                            else    → create2(NICK, c, INIT_HASH) == address(this)
+    checkCommitment(st, c): ROTATED and ((uint256(c) ^ st) >> 64) == 0
     withCommitment(st, c) = (st & LOW64) | ROTATED | ((uint256(c) >> 64) << 64)
+
+A state without ROTATED opens no commitment: the birth itself writes ROTATED with the
+high bits of its commitment, and INIT alone binds an opening to the CREATE2 address.
 
 `pq_root` applies only the zero rule; the rule tying a zero vector to a zero
 epoch is grammar, checked by the parsers in `encoding`.
@@ -93,14 +95,15 @@ def _require_state(st: int) -> int:
 
 
 def check_commitment(st: int, c: bytes, account: bytes, init_hash_value: bytes) -> bool:
-    """`checkCommitment(st, c)` of §5.4: the high 192 bits after a rotation, the full CREATE2 binding before."""
+    """`checkCommitment(st, c)` of §5.4: ROTATED and the high 192 bits of `c`; it fails closed without ROTATED.
+
+    `account` and `init_hash_value` are checked as arguments and take no part in the verdict.
+    """
     _require_state(st)
     require_bytes("c", c, consts.WORD_LENGTH)
     require_bytes("account", account, consts.ADDRESS_LENGTH)
     require_bytes("init_hash", init_hash_value, consts.WORD_LENGTH)
-    if st & consts.ROTATED:
-        return ((int.from_bytes(c, "big") ^ st) >> consts.COMMIT_SHIFT) == 0
-    return create2_address(c, init_hash_value) == account
+    return bool(st & consts.ROTATED) and ((int.from_bytes(c, "big") ^ st) >> consts.COMMIT_SHIFT) == 0
 
 
 def require_commitment(st: int, c: bytes, account: bytes, init_hash_value: bytes) -> None:

@@ -14,7 +14,7 @@ import {GlauxVerify} from "./lib/GlauxVerify.sol";
 import {GlauxState} from "./lib/GlauxState.sol";
 
 // Runtime hash of GlauxCold with the test-world addresses. Recompute at release.
-bytes32 constant COLD_HASH = 0x3276a531791a6d70ec3fcc6d6f95d32509fa4983b24b3a621f974936ae07e274;
+bytes32 constant COLD_HASH = 0xeabe28433b7f6a04faee88e08c0e90d04fcdeaf4103f3739f5f20d699b52510a;
 
 /// @notice Account implementation for deterministic clones.
 contract GlauxAccount is GlauxChecksBridge {
@@ -54,48 +54,42 @@ contract GlauxAccount is GlauxChecksBridge {
         if (msg.data.length >= 4) {
             bytes4 sel = msg.sig;
             if (sel == G.SEL_SPEND) {
-                _spend(_baseState());
+                _spend(GlauxState.loadState());
                 return;
             }
             if (sel == G.SEL_UPDATE_SPEND) {
-                _baseState();
                 _updateAndSpend();
                 return;
             }
             if (sel == G.SEL_CONFIG || sel == G.SEL_PQ_CERT || sel == G.SEL_MIGRA || sel == G.SEL_PQ_MODULE) {
-                _baseState();
                 _callCold();
                 return;
             }
             if (sel == G.SEL_PQ_SPEND) {
-                _pqSpend(_baseState());
+                _pqSpend(GlauxState.loadState());
                 return;
             }
             if (sel == G.SEL_INIT) {
-                _initialize(_baseState());
+                _initialize(GlauxState.loadState());
                 return;
             }
             if (sel == G.SEL_PUBLISH) {
-                _publishConfig(_baseState());
+                _publishConfig(GlauxState.loadState());
                 return;
             }
             if (sel == G.SEL_EXEC4337) {
-                _execute4337(_baseState());
+                _execute4337(GlauxState.loadState());
                 return;
             }
         }
+        // @dev Spec §5.9: unconditional ETH receipt precedes unknown-selector module forwarding (§5.10), so a
+        // reverting module cannot block deposits. ETH spends use zero-value module calls or `execute4337WithCallGas`.
         if (msg.value != 0) return;
         uint256 beforeState = GlauxState.loadState();
-        if (beforeState & (G.ANCHORED | G.LOCK) != G.ANCHORED || beforeState & (G.MODE_PQ | G.UPGRADED) == 0) {
+        if (beforeState & (G.ANCHORED | G.LOCK | G.MODE_PQ | G.UPGRADED) != (G.ANCHORED | G.MODE_PQ)) {
             revert G.NoModule();
         }
         _forwardModule(beforeState);
-    }
-
-    /// @dev Known compact ports select the updated module before entering any base operation (spec §8.1).
-    function _baseState() private returns (uint256 st) {
-        st = GlauxState.loadState();
-        if (st & G.UPGRADED != 0) _forwardModule(st);
     }
 
     function _forwardModule(uint256 beforeState) private {
@@ -256,6 +250,9 @@ contract GlauxAccount is GlauxChecksBridge {
     }
 
     /// @dev The signed list was fully parsed before taking the lock. Ignore successful return data.
+    /// The signed `minCallGas` is the exact gas budget of its call. The EIP-150 63/64 threshold checked before
+    /// the call guarantees that the whole budget is available, so a relayer cannot starve a subcall with a low gas
+    /// limit, and `call(m, ...)` forwards that budget and no more, so a target fallback cannot drain unbounded gas.
     function _runCalls(uint256 p) internal {
         uint256 limit = msg.data.length;
         uint256 count = GlauxCodec.u8(p, limit);
@@ -405,15 +402,15 @@ contract GlauxAccount is GlauxChecksBridge {
         emit Configured(uint8(opening.n), opening.slotHashes, opening.pqEpoch, opening.keyIds, opening.salt);
     }
 
-    /// @dev `_baseState` has already routed an upgraded account to its module. After MIGRA the port is served
-    /// by the admissible module only for the EntryPoint, on an anchored account with LOCK clear (spec §6.5).
+    /// @dev The port is closed unless the account is anchored with LOCK and UPGRADED clear. After MIGRA it is served
+    /// by the admissible module only, and only for the EntryPoint (spec §6.5).
+    /// `G.LOCK` is intentionally not acquired here, so a UserOperation batch may call the account itself on
+    /// `SEL_CONFIG` or `SEL_SPEND`. Stale execution is prevented instead by re-checking the signed `expectedConfig`
+    /// and `expectedUpdateNonce` against the current state before the first call (spec §7.2).
     function _execute4337(uint256 st) private {
         if (msg.sender != G.ENTRYPOINT) revert G.BadState();
-        GlauxState.requireAnchored(st);
-        if (st & (G.LOCK | G.MODE_PQ) != 0) {
-            GlauxState.requireClear(st, G.LOCK);
-            _forwardModule(st);
-        }
+        if (st & (G.ANCHORED | G.LOCK | G.UPGRADED) != G.ANCHORED) revert G.BadState();
+        if (st & G.MODE_PQ != 0) _forwardModule(st);
         (bytes32 config, uint16 updateNonce, uint256 callsAt) = _executionBody(4, msg.data.length);
         if (updateNonce != GlauxState.updateNonceOf(st)) revert G.BadConfig();
         GlauxCommit.checkCommitment(st, config, INIT_HASH);
@@ -428,14 +425,11 @@ contract GlauxAccount is GlauxChecksBridge {
         returns (uint256 validationData)
     {
         uint256 st = GlauxState.loadState();
-        if (st & G.UPGRADED != 0) {
-            _forwardIfAdmissible(st);
-            return 1;
-        }
         if (msg.sender != G.ENTRYPOINT) return 1;
-        if (st & (G.LOCK | G.MODE_PQ) != 0) {
-            // After MIGRA the EntryPoint reaches the admissible module, never under LOCK and never unanchored.
-            if (st & (G.LOCK | G.ANCHORED) == G.ANCHORED) _forwardIfAdmissible(st);
+        if (st & (G.LOCK | G.MODE_PQ | G.UPGRADED) != 0) {
+            // After MIGRA the EntryPoint reaches the admissible module, never under LOCK, never unanchored and
+            // never with UPGRADED set. Every outcome that is not forwarded returns 1 with zero prefund.
+            if (st & (G.LOCK | G.ANCHORED | G.UPGRADED) == G.ANCHORED) _forwardIfAdmissible(st);
             return 1;
         }
 
@@ -475,11 +469,14 @@ contract GlauxAccount is GlauxChecksBridge {
     }
 
     /// @notice Return the ERC-1271 magic value for a valid message signature.
+    /// @dev Declared `nonpayable` rather than `view`: Solidity allows the `DELEGATECALL` that forwards to the module
+    /// of a `MODE_PQ` account only in a non-view function. External callers still invoke selector
+    /// `0x1626ba7e` via `STATICCALL`.
     function isValidSignature(bytes32 hash, bytes calldata signature) external returns (bytes4) {
         uint256 st = GlauxState.loadState();
-        if (st & (G.MODE_PQ | G.UPGRADED) != 0) {
-            // An upgraded account always forwards; after MIGRA alone the account must also be anchored.
-            if (st & (G.UPGRADED | G.ANCHORED) != 0) _forwardIfAdmissible(st);
+        if (st & G.MODE_PQ != 0) {
+            // After MIGRA the account forwards only when anchored with UPGRADED clear, under LOCK or not.
+            if (st & (G.ANCHORED | G.UPGRADED) == G.ANCHORED) _forwardIfAdmissible(st);
             return bytes4(0xffffffff);
         }
         (bool ok, uint256 result,,) =

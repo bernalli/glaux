@@ -407,7 +407,7 @@ contract GlauxColdBoundaryTest is Test {
 
     // ---------------------------------------------------------------------------------------- certificate body
 
-    /// @notice Upgraded dispatch (spec §8.1) and the base state guard both precede the certificate checks.
+    /// @notice The base state guard (including UPGRADED fail-closed) precedes the certificate checks.
     function test_cert_stateGuard_badStateBeforeChecks() public {
         vm.expectCall(CHECKS_ADDR, bytes(""), 0);
         uint256 tested;
@@ -420,7 +420,7 @@ contract GlauxColdBoundaryTest is Test {
             if (st == ANCHORED || st == (ANCHORED | MODE_PQ)) continue;
             ++tested;
             vm.store(account, bytes32(STATE_SLOT), bytes32(st));
-            bytes4 expected = (st & UPGRADED) != 0 ? NoModule.selector : BadState.selector;
+            bytes4 expected = BadState.selector;
             _expectError(account, "", expected, "guarded state, empty body");
             _expectError(account, hex"01", expected, "guarded state, one certificate announced");
             assertEq(_slot(account, STATE_SLOT), st, "state changed");

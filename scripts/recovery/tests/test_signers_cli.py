@@ -599,7 +599,7 @@ def test_cli_validate_inspect_export_discover_plan_and_sign_update(
     assert exported_summary["update_nonce"] == 1
     assert desc_out.exists()
     # Without --protocol-version the descriptor carries the current protocol version.
-    assert descriptor.load_descriptor_json(desc_out.read_text(encoding="utf-8")).protocol_version == "0.2.0"
+    assert descriptor.load_descriptor_json(desc_out.read_text(encoding="utf-8")).protocol_version == "0.3.0"
 
     # 2) validate-descriptor
     rc = cli.main(["validate-descriptor", "--descriptor", str(desc_out)], rpc_factory=rpc_factory)
@@ -786,7 +786,7 @@ def test_export_descriptor_after_certificate_snapshots_the_live_pq_epoch() -> No
 
     exported = signers.export_descriptor_from_view(view, deployment=dep)
     # The default protocol version is the current one; an explicit version is kept as given.
-    assert exported.protocol_version == "0.2.0"
+    assert exported.protocol_version == "0.3.0"
     explicit = signers.export_descriptor_from_view(view, deployment=dep, protocol_version="0.1.1")
     assert explicit.protocol_version == "0.1.1"
     (snap,) = exported.snapshots
@@ -802,9 +802,15 @@ def test_export_descriptor_after_certificate_snapshots_the_live_pq_epoch() -> No
     assert (pinned_snap.block_number, pinned_snap.block_hash) == (42, _fake_block_hash(42))
     assert (pinned_snap.update_nonce, pinned_snap.pq_epoch) == (3, 1)
 
-    # A moved root without a verified live epoch must fail closed instead of writing a contradictory snapshot.
+    # The view lists the PqChanged as a reserve change: the export carries it and the replay reaches the live root.
+    (cert_change,) = view.pq_changes
+    assert cert_change == descriptor.PqChangeRecord(after_update_nonce=3, pq_epoch=1, key_ids=CERT_KEY_IDS)
+    assert exported.pq_changes == reloaded.pq_changes == (cert_change,)
+
+    # A moved root that neither a recorded change nor a verified live epoch explains must fail closed instead of
+    # writing a contradictory snapshot.
     with pytest.raises(signers.SignerError, match="pq_epoch"):
-        signers.export_descriptor_from_view(dataclasses.replace(view, pq_epoch=None), deployment=dep)
+        signers.export_descriptor_from_view(dataclasses.replace(view, pq_epoch=None, pq_changes=()), deployment=dep)
     with pytest.raises(signers.SignerError, match="uninitialized"):
         signers.export_descriptor_from_view(dataclasses.replace(view, needs_birth=True), deployment=dep)
 
