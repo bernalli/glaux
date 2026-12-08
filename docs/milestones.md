@@ -92,7 +92,7 @@ Every temporary gap outside `v0.1.0` is tracked in the table below, with its sta
 
 ## Before any mainnet use
 
-Release `v0.3.0` runs in the local test bench only (`COLD_HASH`/`CHECKS_HASH`/`P256_SOFT_HASH` bind local test-world addresses). No mainnet use of real funds is permitted until all pre-mainnet items in [Open items after v0.1.0](#open-items-after-v010) and [evidence](evidence.md) are closed:
+Release `v0.3.0` runs in the local test bench only (`COLD_HASH` and `CHECKS_HASH` bind local test-world addresses). No mainnet use of real funds is permitted until all pre-mainnet items in [Open items after v0.1.0](#open-items-after-v010) and [evidence](evidence.md) are closed:
 
 1. Residual quorum assurance for correlated or third-party keys.
 2. Remaining fault injection, mutation testing, and long fuzzing campaigns recorded per commit.

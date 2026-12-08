@@ -45,7 +45,7 @@ python -m scripts.bundler.probe_bundler --rpc-url https://bundler.example --ops-
 
 ### What the probe sends and what it reports
 
-- **No keys.** Senders, factory data, and signatures are fixed public placeholders of the right shape. No key material is read or produced, so neither the dry run nor a live probe needs a private key.
+- **No keys required for built-in profiles.** In the default profile run (without `--ops-json`), senders, factory data, and signatures are fixed public placeholders of the right shape, so neither a dry run nor a default live probe needs a private key. With `--ops-json`, the probe reads pre-signed public `PackedUserOperation` JSON payloads and still never touches private keys.
 - **No secrets in the report.** The report never contains the RPC URL, which may embed an API key. Requests carry the generic `User-Agent: erc4337-bundler-probe`.
 - **Structured JSON.** The live report holds `entrypoint`, `entrypoint_supported`, `supported_entrypoints`, `entrypoint_error`, and one `results` entry per profile and phase with an `outcome` object: `category`, `aa_code`, `error_code`, `verification_gas_limit`, and `message` (truncated to 300 characters).
 - **One category per answer**, assigned with a fixed precedence:
@@ -56,7 +56,7 @@ python -m scripts.bundler.probe_bundler --rpc-url https://bundler.example --ops-
 
   A successful estimate is `accepted` and records the returned `verificationGasLimit`.
 
-Because every payload is an unsigned placeholder, a category describes how the bundler treats that shape, not a verdict on a signed Glaux operation. The probe's unit tests in [`scripts/bundler/tests/test_probe_bundler.py`](../scripts/bundler/tests/test_probe_bundler.py) run offline through a fake transport and fail if any test reaches the network.
+For the built-in unsigned placeholder profiles, a category describes how the bundler treats that shape (`EntryPoint` reachability and error classification), not a verdict on a signed Glaux operation; passing real signed operations via `--ops-json` exercises full `validateUserOp` (including P-256 `0x100` checks). The probe's unit tests in [`scripts/bundler/tests/test_probe_bundler.py`](../scripts/bundler/tests/test_probe_bundler.py) run offline through a fake transport and fail if any test reaches the network.
 
 ## Local ERC-4337 validation matrix
 

@@ -85,7 +85,7 @@ validateUserOp(op, userOpHash, missing) returns (uint256 validationData):
   if st & (LOCK | MODE_PQ | UPGRADED) != 0:
     // In v0.3.0 UPGRADED stays reserved-zero and fails closed (future §8 forwarding is inactive).
     // With MODE_PQ set, ANCHORED set, and LOCK/UPGRADED clear, forward to the admissible §6.5 module.
-    if st & (LOCK | ANCHORED | UPGRADED) == G.ANCHORED: forwardIfAdmissible(st)
+    if st & (LOCK | ANCHORED | UPGRADED) == ANCHORED: forwardIfAdmissible(st)
     return 1                                                  // LOCK/UPGRADED set, unanchored, or no admissible module; zero prefund
   try this.decodeValidation(0, emptyBytes, op.signature, bytes32(0)) returns (a,b,c):
     prefixEnd = a; birthLength = b
@@ -110,7 +110,7 @@ validateUserOp(op, userOpHash, missing) returns (uint256 validationData):
 
 isValidSignature(hash, signature) nonpayable returns (bytes4):
   st = sload(STATE_SLOT)
-  if st & G.MODE_PQ != 0:
+  if st & MODE_PQ != 0:
     // In v0.3.0 UPGRADED stays reserved-zero and fails closed (future §8 forwarding is inactive).
     // With MODE_PQ set, ANCHORED set, and UPGRADED clear, delegate to the §6.5 module (LOCK set or clear); §5.10 check.
     if st & (ANCHORED | UPGRADED) == ANCHORED: forwardIfAdmissible(st)
