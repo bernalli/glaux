@@ -727,11 +727,11 @@ library CurveOps {
 abstract contract CurveFixture is Test {
     address internal constant IMPL = address(uint160(0xA001));
     address internal constant ENTRY = address(uint160(0xA002));
-    address internal constant P256_SOFT = address(uint160(0xA003));
-    address internal constant SLH_VERIFIER = address(uint160(0xA004));
+    address internal constant P256_SOFT = 0xA8Aa7d6525aB427D1A4a51cE2a4b2ad7D97d6EF3;
+    address internal constant SLH_VERIFIER = 0x8E54Ce06A80620061bf0c54251F5F888b800CAf9;
 
-    address internal constant CHECKS = address(0xA005);
-    address internal constant COLD = address(0xA006);
+    address internal constant CHECKS = 0xe57C6AD3eAac7bf64b8D423aE6B80accD467D8C4;
+    address internal constant COLD = 0xa334c6ca01C9747e2c831fc7eB2fEEB47dF23997;
 
     string internal constant ACCOUNT_ARTIFACT = "GlauxAccount.sol:GlauxAccount";
     string internal constant P256_ARTIFACT = "P256Verifier.sol:P256Verifier";

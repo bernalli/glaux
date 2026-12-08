@@ -7,10 +7,10 @@ import {GlauxCold} from "../../src/GlauxCold.sol";
 import {BadState, P256_SOFT_HASH} from "../../src/lib/GlauxConstants.sol";
 
 contract GlauxColdHashTest is Test {
-    address internal constant P256_SOFT_ADDR = address(0xA003);
-    address internal constant SLH_VERIFIER_ADDR = address(0xA004);
-    address internal constant CHECKS_ADDR = address(0xA005);
-    address internal constant COLD_ADDR = address(0xA006);
+    address internal constant P256_SOFT_ADDR = 0xA8Aa7d6525aB427D1A4a51cE2a4b2ad7D97d6EF3;
+    address internal constant SLH_VERIFIER_ADDR = 0x8E54Ce06A80620061bf0c54251F5F888b800CAf9;
+    address internal constant CHECKS_ADDR = 0xe57C6AD3eAac7bf64b8D423aE6B80accD467D8C4;
+    address internal constant COLD_ADDR = 0xa334c6ca01C9747e2c831fc7eB2fEEB47dF23997;
     /// @dev A second address for a curve backend: empty until a test places code there.
     address internal constant OTHER_SOFT_ADDR = address(0xA013);
     string internal constant ACCOUNT_ARTIFACT = "GlauxAccount.sol:GlauxAccount";

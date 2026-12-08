@@ -16,14 +16,14 @@
         "components": {
           "impl": "0x000000000000000000000000000000000000a001",
           "entry": "0x000000000000000000000000000000000000a002",
-          "p256Soft": "0x000000000000000000000000000000000000a003",
-          "slhVerifier": "0x000000000000000000000000000000000000a004"
+          "p256Soft": "0xa8aa7d6525ab427d1a4a51ce2a4b2ad7d97d6ef3",
+          "slhVerifier": "0x8e54ce06a80620061bf0c54251f5f888b800caf9"
         },
         "accounts": {
           "0x000000000000000000000000000000000000a001": {"kind": "glaux_impl", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},
           "0x000000000000000000000000000000000000a002": {"kind": "glaux_entry", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},
-          "0x000000000000000000000000000000000000a003": {"kind": "p256_soft", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},
-          "0x000000000000000000000000000000000000a004": {"kind": "slh_verifier", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},
+          "0xa8aa7d6525ab427d1a4a51ce2a4b2ad7d97d6ef3": {"kind": "p256_soft", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},
+          "0x8e54ce06a80620061bf0c54251f5f888b800caf9": {"kind": "slh_verifier", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},
           "0x0000000071727de22e5e9d8baf0edac6f37da032": {"kind": "entrypoint", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {"deposits": {}, "nonces": {}}},
           "0x4e59b44847b379578588920ca78fbf26c0b4956c": {"kind": "nick", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},
           "0xefc2c1444ebcc4db75e7613d20c6a62ff67a167c": {"kind": "sender_creator", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},
@@ -51,14 +51,14 @@
           "components": {
             "impl": "0x000000000000000000000000000000000000a001",
             "entry": "0x000000000000000000000000000000000000a002",
-            "p256Soft": "0x000000000000000000000000000000000000a003",
-            "slhVerifier": "0x000000000000000000000000000000000000a004"
+            "p256Soft": "0xa8aa7d6525ab427d1a4a51ce2a4b2ad7d97d6ef3",
+            "slhVerifier": "0x8e54ce06a80620061bf0c54251f5f888b800caf9"
           },
           "accounts": {
             "0x000000000000000000000000000000000000a001": {"kind": "glaux_impl", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},
             "0x000000000000000000000000000000000000a002": {"kind": "glaux_entry", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},
-            "0x000000000000000000000000000000000000a003": {"kind": "p256_soft", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},
-            "0x000000000000000000000000000000000000a004": {"kind": "slh_verifier", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},
+            "0xa8aa7d6525ab427d1a4a51ce2a4b2ad7d97d6ef3": {"kind": "p256_soft", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},
+            "0x8e54ce06a80620061bf0c54251f5f888b800caf9": {"kind": "slh_verifier", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},
             "0x0000000071727de22e5e9d8baf0edac6f37da032": {"kind": "entrypoint", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {"deposits": {}, "nonces": {}}},
             "0x4e59b44847b379578588920ca78fbf26c0b4956c": {"kind": "nick", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},
             "0xefc2c1444ebcc4db75e7613d20c6a62ff67a167c": {"kind": "sender_creator", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},
@@ -110,14 +110,14 @@
           "components": {
             "impl": "0x000000000000000000000000000000000000a001",
             "entry": "0x000000000000000000000000000000000000a002",
-            "p256Soft": "0x000000000000000000000000000000000000a003",
-            "slhVerifier": "0x000000000000000000000000000000000000a004"
+            "p256Soft": "0xa8aa7d6525ab427d1a4a51ce2a4b2ad7d97d6ef3",
+            "slhVerifier": "0x8e54ce06a80620061bf0c54251f5f888b800caf9"
           },
           "accounts": {
             "0x000000000000000000000000000000000000a001": {"kind": "glaux_impl", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},
             "0x000000000000000000000000000000000000a002": {"kind": "glaux_entry", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},
-            "0x000000000000000000000000000000000000a003": {"kind": "p256_soft", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},
-            "0x000000000000000000000000000000000000a004": {"kind": "slh_verifier", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},
+            "0xa8aa7d6525ab427d1a4a51ce2a4b2ad7d97d6ef3": {"kind": "p256_soft", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},
+            "0x8e54ce06a80620061bf0c54251f5f888b800caf9": {"kind": "slh_verifier", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},
             "0x0000000071727de22e5e9d8baf0edac6f37da032": {"kind": "entrypoint", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {"deposits": {}, "nonces": {}}},
             "0x4e59b44847b379578588920ca78fbf26c0b4956c": {"kind": "nick", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},
             "0xefc2c1444ebcc4db75e7613d20c6a62ff67a167c": {"kind": "sender_creator", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},
@@ -169,14 +169,14 @@
           "components": {
             "impl": "0x000000000000000000000000000000000000a001",
             "entry": "0x000000000000000000000000000000000000a002",
-            "p256Soft": "0x000000000000000000000000000000000000a003",
-            "slhVerifier": "0x000000000000000000000000000000000000a004"
+            "p256Soft": "0xa8aa7d6525ab427d1a4a51ce2a4b2ad7d97d6ef3",
+            "slhVerifier": "0x8e54ce06a80620061bf0c54251f5f888b800caf9"
           },
           "accounts": {
             "0x000000000000000000000000000000000000a001": {"kind": "glaux_impl", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},
             "0x000000000000000000000000000000000000a002": {"kind": "glaux_entry", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},
-            "0x000000000000000000000000000000000000a003": {"kind": "p256_soft", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},
-            "0x000000000000000000000000000000000000a004": {"kind": "slh_verifier", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},
+            "0xa8aa7d6525ab427d1a4a51ce2a4b2ad7d97d6ef3": {"kind": "p256_soft", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},
+            "0x8e54ce06a80620061bf0c54251f5f888b800caf9": {"kind": "slh_verifier", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},
             "0x0000000071727de22e5e9d8baf0edac6f37da032": {"kind": "entrypoint", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {"deposits": {}, "nonces": {}}},
             "0x4e59b44847b379578588920ca78fbf26c0b4956c": {"kind": "nick", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},
             "0xefc2c1444ebcc4db75e7613d20c6a62ff67a167c": {"kind": "sender_creator", "balance": "0x0", "nonce": "0x1", "codeSize": "0x1", "codeHash": "0x0000000000000000000000000000000000000000000000000000000000000000", "storage": {}, "fixture": {}},

@@ -41,8 +41,8 @@ contract TwinHashTest is Test {
     TwinHashHarness private h;
 
     function setUp() public {
-        address p256Soft = address(0xA003);
-        address slhVerifier = address(0xA004);
+        address p256Soft = 0xA8Aa7d6525aB427D1A4a51cE2a4b2ad7D97d6EF3;
+        address slhVerifier = 0x8E54Ce06A80620061bf0c54251F5F888b800CAf9;
         deployCodeTo("GlauxSlhVerifier.sol:GlauxSlhVerifier", slhVerifier);
         deployCodeTo("P256Verifier.sol:P256Verifier", p256Soft);
         bytes memory args = abi.encode(p256Soft, slhVerifier);

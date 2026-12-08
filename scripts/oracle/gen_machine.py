@@ -105,7 +105,9 @@ def at(number: int) -> bytes:
     return number.to_bytes(consts.ADDRESS_LENGTH, "big")
 
 
-IMPL, ENTRY, P256_SOFT, SLH_VERIFIER = at(0xA001), at(0xA002), at(0xA003), at(0xA004)
+IMPL, ENTRY = at(0xA001), at(0xA002)
+P256_SOFT = bytes.fromhex("a8aa7d6525ab427d1a4a51ce2a4b2ad7d97d6ef3")
+SLH_VERIFIER = bytes.fromhex("8e54ce06a80620061bf0c54251f5f888b800caf9")
 ORIGIN, COINBASE, RECIPIENT = at(0xB001), at(0xB002), at(0xB003)
 TOKEN, REVERTER, MODULE, CALLER, FACTORY_EOA = at(0xC001), at(0xC002), at(0xC003), at(0xC004), at(0xC005)
 EP, CREATOR, NICK = consts.ENTRYPOINT, consts.SENDER_CREATOR, consts.NICK

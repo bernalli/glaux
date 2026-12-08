@@ -43,6 +43,16 @@ INVALID_SALTS = [
     pytest.param("0x" + "zz" * 32, "ValueError", id="non-hex"),
     pytest.param("0x" + "1" * 63, "ValueError", id="odd-digits"),
 ]
+#: Placeholder addresses of the pre-canonical test world, written out independently of the module.
+PLACEHOLDER_ADDRESSES = ["0x" + "00" * 18 + low for low in ("a003", "a004", "a005", "a006")]
+#: Label hashed into the `v1` salt of each role, in deployment order.
+V1_LABELS = {"F": "F", "V": "V", "C": "C", "R": "R", "I": "I", "Entry": "E"}
+#: Command lines without exactly one known salt source: (arguments, fragment of the usage error).
+SALT_SOURCE_ERRORS = [
+    pytest.param(["--salt", SALT_HEX, "--salt-scheme", "v1"], "not allowed with argument --salt", id="both"),
+    pytest.param([], "one of the arguments --salt --salt-scheme is required", id="neither"),
+    pytest.param(["--salt-scheme", "v2"], "argument --salt-scheme: invalid choice: 'v2'", id="unknown-scheme"),
+]
 #: The one method every urllib opener sends its requests through, saved before `_offline` replaces it.
 REAL_OPEN = urllib.request.OpenerDirector.open
 
@@ -129,23 +139,30 @@ def _creation(out: Path, contract: str) -> bytes:
     return bytes.fromhex(document["bytecode"]["object"][2:])
 
 
-def _compute(out: Path, salt: bytes = SALT) -> dict[str, Any]:
-    """Return the manifest of the build in `out` with `salt` on every step."""
-    return mf.compute_dag_manifest(mf.load_forge_artifacts(out), dict.fromkeys(mf.CONTRACT, salt))
+def _compute(out: Path, salt: bytes | dict[str, bytes] = SALT) -> dict[str, Any]:
+    """Return the manifest of the build in `out` with `salt` on every step, or with one salt per role."""
+    salts = salt if isinstance(salt, dict) else dict.fromkeys(mf.CONTRACT, salt)
+    return mf.compute_dag_manifest(mf.load_forge_artifacts(out), salts)
 
 
-def _deployable(out: Path, salt: bytes = SALT) -> dict[str, Any]:
-    """Write a build whose creation codes embed the materialized pins of `salt` and return its manifest.
+def _embedded(out: Path, salt: bytes | dict[str, bytes] = SALT, omit: frozenset[str] = frozenset()) -> dict[str, Any]:
+    """Write a build whose creation codes embed every materialized pin of `salt` except `omit`; return its manifest.
 
     A pin depends on the addresses of earlier steps, so the values are embedded in rounds until they are stable.
     """
     embedded: dict[str, bytes] = {}
     for _ in range(4):
         result = _compute(_write(out, _documents(embedded)), salt)
-        if result["deployable"]:
+        kept = {name: pin for name, pin in result["pins"].items() if name not in omit}
+        if all(all(pin["embedded_in"].values()) for pin in kept.values()):
             return result
-        embedded = {name: bytes.fromhex(pin["value"][2:]) for name, pin in result["pins"].items()}
+        embedded = {name: bytes.fromhex(pin["value"][2:]) for name, pin in kept.items()}
     raise AssertionError("the embedded pins did not converge")
+
+
+def _deployable(out: Path, salt: bytes | dict[str, bytes] = SALT) -> dict[str, Any]:
+    """Write a build whose creation codes embed the materialized pins of `salt` and return its manifest."""
+    return _embedded(out, salt)
 
 
 def _reference_address(salt: bytes, initcode: bytes) -> str:
@@ -228,12 +245,96 @@ def test_manifest_pins_are_the_hashes_of_the_materialized_runtimes(tmp_path: Pat
     result = _deployable(tmp_path / "out")
     pins, addresses = result["pins"], result["addresses"]
 
+    assert list(pins) == ["P256_SOFT_HASH", "SLH_VERIFIER_HASH", "CHECKS_HASH", "COLD_HASH"]
     assert pins["P256_SOFT_HASH"]["value"] == "0x" + keccak(_template("P256Verifier")[0]).hex()
+    assert pins["SLH_VERIFIER_HASH"]["value"] == "0x" + keccak(_template("GlauxSlhVerifier")[0]).hex()
     assert pins["CHECKS_HASH"]["value"] == _materialized("GlauxChecks", addresses)
     assert pins["COLD_HASH"]["value"] == _materialized("GlauxCold", addresses)
     assert pins["P256_SOFT_HASH"]["embedded_in"] == {"GlauxChecks": True, "GlauxCold": True, "GlauxAccount": True}
+    assert pins["SLH_VERIFIER_HASH"]["embedded_in"] == {"GlauxChecks": True}
     assert pins["CHECKS_HASH"]["embedded_in"] == {"GlauxCold": True, "GlauxAccount": True}
     assert pins["COLD_HASH"]["embedded_in"] == {"GlauxAccount": True}
+
+
+def test_the_manifest_is_deployable_only_once_the_checks_embed_the_slh_verifier_pin(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    complete = _deployable(tmp_path / "complete")
+    missing = _embedded(tmp_path / "missing", omit=frozenset({"SLH_VERIFIER_HASH"}))
+    value = "0x" + keccak(_template("GlauxSlhVerifier")[0]).hex()
+
+    assert complete["pins"]["SLH_VERIFIER_HASH"] == {"value": value, "embedded_in": {"GlauxChecks": True}}
+    assert complete["deployable"] is True
+    assert bytes.fromhex(value[2:]) in _creation(tmp_path / "complete", "GlauxChecks")
+    assert missing["pins"]["SLH_VERIFIER_HASH"] == {"value": value, "embedded_in": {"GlauxChecks": False}}
+    others = [pin for name, pin in missing["pins"].items() if name != "SLH_VERIFIER_HASH"]
+    assert len(others) == 3
+    assert all(all(pin["embedded_in"].values()) for pin in others)
+    assert missing["deployable"] is False
+    assert mf.main(["--salt", SALT_HEX, "--out", str(tmp_path / "missing")]) == 1
+    assert json.loads(capsys.readouterr().out) == missing
+
+
+def test_each_step_reports_the_runtime_code_hash_that_the_manifest_materializes(tmp_path: Path) -> None:
+    result = _deployable(tmp_path / "out")
+    pins = result["pins"]
+    expected = {
+        "F": pins["P256_SOFT_HASH"]["value"],
+        "V": pins["SLH_VERIFIER_HASH"]["value"],
+        "C": pins["CHECKS_HASH"]["value"],
+        "R": pins["COLD_HASH"]["value"],
+        "I": None,
+        "Entry": None,
+    }
+
+    assert {step["role"]: step["runtime_codehash"] for step in result["steps"]} == expected
+
+
+@pytest.mark.parametrize("contract", ["P256Verifier", "GlauxSlhVerifier"])
+def test_a_fixed_verifier_with_immutables_is_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], contract: str
+) -> None:
+    documents = _documents()
+    documents[contract]["deployedBytecode"]["immutableReferences"] = {"7": [{"start": 0, "length": 32}]}
+    out = _write(tmp_path / "out", documents)
+
+    assert mf.load_forge_artifacts(out)[contract].immutables == {"7": (0,)}
+    with pytest.raises(mf.ManifestError) as caught:
+        _compute(out)
+    assert str(caught.value) == f"{contract}: unexpected immutables"
+    assert mf.main(["--salt", SALT_HEX, "--out", str(out)]) == 2
+    assert capsys.readouterr().err == f"manifest: ManifestError: {contract}: unexpected immutables\n"
+
+
+def test_the_placeholders_are_the_four_addresses_of_the_test_world(tmp_path: Path) -> None:
+    addresses = _compute(_write(tmp_path / "out", _documents()))["addresses"]
+
+    assert mf.PLACEHOLDERS == frozenset(PLACEHOLDER_ADDRESSES)
+    assert len(mf.PLACEHOLDERS) == 4
+    mf.check_no_placeholder(addresses)
+
+
+@pytest.mark.parametrize("placeholder", PLACEHOLDER_ADDRESSES)
+@pytest.mark.parametrize("role", ["F", "V", "C", "R"])
+def test_a_role_at_a_placeholder_address_of_the_test_world_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, role: str, placeholder: str
+) -> None:
+    artifacts = mf.load_forge_artifacts(_write(tmp_path / "out", _documents()))
+    salts = dict.fromkeys(mf.CONTRACT, SALT)
+    expected = f"{role} collides with the placeholder address {placeholder}"
+    derive, roles = mf.create2_address, iter(mf.CONTRACT)
+
+    def collide(deployer: str, salt: bytes, initcode: bytes) -> str:
+        """Derive each address in deployment order, with the placeholder in place of the address of `role`."""
+        return to_checksum_address(placeholder) if next(roles) == role else derive(deployer, salt, initcode)
+
+    with pytest.raises(mf.ManifestError) as direct:
+        mf.check_no_placeholder(mf.compute_dag_manifest(artifacts, salts)["addresses"] | {role: placeholder})
+    assert str(direct.value) == expected
+    monkeypatch.setattr(mf, "create2_address", collide)
+    with pytest.raises(mf.ManifestError) as caught:
+        mf.compute_dag_manifest(artifacts, salts)
+    assert str(caught.value) == expected
 
 
 def test_both_materialization_methods_agree_with_a_direct_hash(tmp_path: Path) -> None:
@@ -285,7 +386,47 @@ def test_manifest_cli_exits_one_while_a_pin_is_missing(tmp_path: Path, capsys: p
     assert mf.main(["--salt", SALT_HEX, "--out", str(out)]) == 1
     report = json.loads(capsys.readouterr().out)
     assert report["deployable"] is False
-    assert not any(pin["embedded_in"]["GlauxAccount"] for pin in report["pins"].values())
+    assert not any(flag for pin in report["pins"].values() for flag in pin["embedded_in"].values())
+
+
+def test_the_v1_salt_scheme_hashes_the_label_of_each_role() -> None:
+    salts = mf.v1_salts()
+
+    assert list(salts) == [role for role, _, _ in mf.DAG]
+    assert salts == {role: keccak(b"glaux/deploy/v1/" + label.encode()) for role, label in V1_LABELS.items()}
+    assert salts["Entry"] == keccak(b"glaux/deploy/v1/E")
+    assert salts["Entry"] != keccak(b"glaux/deploy/v1/Entry")
+    assert len(set(salts.values())) == 6
+    assert all(len(salt) == 32 for salt in salts.values())
+
+
+def test_manifest_cli_derives_one_salt_per_role_under_the_v1_scheme(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = tmp_path / "out"
+    salts = {role: keccak(b"glaux/deploy/v1/" + label.encode()) for role, label in V1_LABELS.items()}
+    expected = _deployable(out, salts)
+
+    assert mf.main(["--salt-scheme", "v1", "--out", str(out)]) == 0
+    captured = capsys.readouterr()
+    assert captured.out == json.dumps(expected, indent=2, sort_keys=True) + "\n"
+    assert captured.err == ""
+    assert [step["salt"] for step in expected["steps"]] == ["0x" + salts[role].hex() for role in mf.CONTRACT]
+    assert expected["addresses"] != _compute(out)["addresses"]
+
+
+@pytest.mark.parametrize(("arguments", "diagnostic"), SALT_SOURCE_ERRORS)
+def test_manifest_cli_requires_exactly_one_known_salt_source(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], arguments: list[str], diagnostic: str
+) -> None:
+    out = _write(tmp_path / "out", _documents())
+
+    with pytest.raises(SystemExit) as caught:
+        mf.main([*arguments, "--out", str(out)])
+    assert caught.value.code == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert diagnostic in captured.err
 
 
 @pytest.mark.parametrize(("salt", "diagnostic"), INVALID_SALTS)

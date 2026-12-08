@@ -2,16 +2,25 @@
 """Run Foundry branch coverage in an isolated temp copy and enforce 100% src/ branch coverage.
 
 Foundry's `forge coverage` compiles with the optimizer disabled so LCOV source maps stay
-exact. Because Glaux constructors pin the optimized runtime code hashes (`CHECKS_HASH` and
-`COLD_HASH`), running `forge coverage` directly against production sources fails in fixture
-`setUp()` when deploying `GlauxCold` and `GlauxAccount`.
+exact. Because Glaux constructors pin the optimized runtime code hashes (`SLH_VERIFIER_HASH`,
+`CHECKS_HASH` and `COLD_HASH`), running `forge coverage` directly against production sources
+fails in fixture `setUp()` when deploying `GlauxChecks`, `GlauxCold` and `GlauxAccount`.
 
 This CI helper copies the repository into a temporary directory (never modifying the working
 tree or `foundry.toml`), computes the unoptimized runtime code hashes for `GlauxChecks`,
 `GlauxCold`, and `GlauxSlhVerifier` with the pre-canonical test-world immutables via
-`check_checks_hash`, patches those three pin constants (`CHECKS_HASH`, `COLD_HASH`,
-`SLH_VERIFIER_RUNTIME_KECCAK`) in the temporary copy, runs `forge coverage --report lcov`, and
-gates 100% branch coverage across `src/` via `check_branch_coverage`.
+`check_checks_hash`, and patches the pin constants in the temporary copy:
+
+* `SLH_VERIFIER_HASH` in `src/lib/GlauxConstants.sol` and, when present,
+  `SLH_VERIFIER_RUNTIME_KECCAK` in `test/pqa/PqaVectorPins.sol`, both with the unoptimized
+  `GlauxSlhVerifier` runtime hash;
+* `CHECKS_HASH` in `src/GlauxCold.sol` with the unoptimized materialized `GlauxChecks` runtime
+  hash;
+* `COLD_HASH` in `src/GlauxAccount.sol` with the unoptimized materialized `GlauxCold` runtime
+  hash.
+
+It then runs `forge coverage --report lcov` and gates 100% branch coverage across `src/` via
+`check_branch_coverage`.
 """
 
 from __future__ import annotations
@@ -35,7 +44,7 @@ import check_checks_hash as cch  # noqa: E402
 NO_MATCH_PATH = "test/pqb-{migra,modlock,pqspend}/*"
 NO_MATCH_CONTRACT = (
     "^(ParityWrite|PqbPropsTest|PqbKitParityTest|PqbReaderTest"
-    "|CorpusReplayTest|GlauxSizeTest|GlauxCoreGatesTest)$"
+    "|CorpusReplayTest|GlauxSizeTest|GlauxCoreGatesTest|NickDagTest)$"
 )
 NO_MATCH_TEST = (
     "^(test_presentVectorPreservesDirectReadBytes"
@@ -52,6 +61,7 @@ NO_MATCH_TEST = (
 
 COPY_DIRS = ("src", "test", "lib", "script")
 COPY_FILES = ("foundry.toml", "remappings.txt")
+COMMENT_RE = re.compile(r"//[^\n]*|/\*.*?\*/", re.DOTALL)
 EXECUTABLE_SOL_RE = re.compile(r"\b(?:function|constructor|fallback|receive)\b")
 
 
@@ -62,7 +72,8 @@ def expected_branch_files(repo_root: Path) -> set[str]:
     if not src_dir.is_dir():
         return expected
     for sol in sorted(src_dir.rglob("*.sol")):
-        if EXECUTABLE_SOL_RE.search(sol.read_text(encoding="utf-8")):
+        stripped = COMMENT_RE.sub("", sol.read_text(encoding="utf-8"))
+        if EXECUTABLE_SOL_RE.search(stripped):
             expected.add(sol.relative_to(repo_root).as_posix())
     return expected
 
@@ -112,7 +123,11 @@ def replace_hash_constant(path: Path, name: str, value_hex: str) -> None:
 
 
 def compute_unoptimized_pins(temp_root: Path, out_rel: str = "out") -> dict[str, str]:
-    """Compute unoptimized pre-canonical CHECKS_HASH, COLD_HASH, and SLH_VERIFIER_RUNTIME_KECCAK."""
+    """Compute unoptimized pre-canonical CHECKS_HASH, COLD_HASH, and SLH_VERIFIER_RUNTIME_KECCAK.
+
+    `SLH_VERIFIER_RUNTIME_KECCAK` is the keccak256 of the `GlauxSlhVerifier` runtime, which has
+    no immutable; it is the unoptimized value of both `SLH_VERIFIER_HASH` and the PQA vector pin.
+    """
     cfg_path = temp_root / ".github/tools/checks_hash_config.json"
     config = cch.parse_config(cch.read_json(cfg_path, cfg_path.as_posix()), cfg_path.as_posix())
     addresses = config.addresses["pre_canonical"]
@@ -126,8 +141,23 @@ def compute_unoptimized_pins(temp_root: Path, out_rel: str = "out") -> dict[str,
     slh_path = temp_root / out_rel / "GlauxSlhVerifier.sol/GlauxSlhVerifier.json"
     slh_doc = cch.read_json(slh_path, slh_path.as_posix())
     slh_runtime = cch._code(slh_doc, "deployedBytecode", slh_path.as_posix())
+    slh_slots = cch._immutable_slots(
+        slh_doc["deployedBytecode"].get("immutableReferences", {}), slh_runtime, "GlauxSlhVerifier"
+    )
+    cch.require(not slh_slots, "GlauxSlhVerifier: unexpected immutable references")
     pins["SLH_VERIFIER_RUNTIME_KECCAK"] = cch.hex0x(cch.keccak256(slh_runtime))
     return pins
+
+
+def patch_unoptimized_pins(temp_root: Path, pins: dict[str, str]) -> None:
+    """Write the unoptimized pins of `compute_unoptimized_pins` into the temporary copy."""
+    slh = pins["SLH_VERIFIER_RUNTIME_KECCAK"]
+    replace_hash_constant(temp_root / "src/lib/GlauxConstants.sol", "SLH_VERIFIER_HASH", slh)
+    replace_hash_constant(temp_root / "src/GlauxCold.sol", "CHECKS_HASH", pins["CHECKS_HASH"])
+    replace_hash_constant(temp_root / "src/GlauxAccount.sol", "COLD_HASH", pins["COLD_HASH"])
+    pqa_pins = temp_root / "test/pqa/PqaVectorPins.sol"
+    if pqa_pins.is_file():
+        replace_hash_constant(pqa_pins, "SLH_VERIFIER_RUNTIME_KECCAK", slh)
 
 
 def run_cmd(cmd: list[str], *, cwd: Path, extra_env: dict[str, str] | None = None) -> None:
@@ -170,11 +200,7 @@ def run_coverage(
         )
 
         pins = compute_unoptimized_pins(temp_root, out_rel="out")
-        replace_hash_constant(temp_root / "src/GlauxCold.sol", "CHECKS_HASH", pins["CHECKS_HASH"])
-        replace_hash_constant(temp_root / "src/GlauxAccount.sol", "COLD_HASH", pins["COLD_HASH"])
-        pqa_pins = temp_root / "test/pqa/PqaVectorPins.sol"
-        if pqa_pins.is_file():
-            replace_hash_constant(pqa_pins, "SLH_VERIFIER_RUNTIME_KECCAK", pins["SLH_VERIFIER_RUNTIME_KECCAK"])
+        patch_unoptimized_pins(temp_root, pins)
 
         run_cmd(
             [

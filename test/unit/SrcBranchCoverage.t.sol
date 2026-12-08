@@ -108,10 +108,10 @@ contract ColdDelegateFrame {
 /// @notice Targeted negative unit tests exercising every defensive guard branch in src/ libraries,
 /// GlauxEntry, GlauxChecks, and GlauxCold's cross-check boundary against CHECKS.
 contract SrcBranchCoverageTest is Test {
-    address internal constant P256_SOFT_ADDR = address(0xA003);
-    address internal constant SLH_VERIFIER_ADDR = address(0xA004);
-    address internal constant CHECKS_ADDR = address(0xA005);
-    address internal constant COLD_ADDR = address(0xA006);
+    address internal constant P256_SOFT_ADDR = 0xA8Aa7d6525aB427D1A4a51cE2a4b2ad7D97d6EF3;
+    address internal constant SLH_VERIFIER_ADDR = 0x8E54Ce06A80620061bf0c54251F5F888b800CAf9;
+    address internal constant CHECKS_ADDR = 0xe57C6AD3eAac7bf64b8D423aE6B80accD467D8C4;
+    address internal constant COLD_ADDR = 0xa334c6ca01C9747e2c831fc7eB2fEEB47dF23997;
 
     uint256 internal constant RESERVE_BODY_MAX = PQ_OPENING_LEN + 128 + 4 * PQ_PROOF_LEN;
 
@@ -128,6 +128,7 @@ contract SrcBranchCoverageTest is Test {
 
     function setUp() public {
         lib = new DirectLibHarness();
+        deployCodeTo("GlauxSlhVerifier.sol:GlauxSlhVerifier", SLH_VERIFIER_ADDR);
         deployCodeTo("P256Verifier.sol:P256Verifier", P256_SOFT_ADDR);
         deployCodeTo("GlauxChecks.sol:GlauxChecks", abi.encode(P256_SOFT_ADDR, SLH_VERIFIER_ADDR), CHECKS_ADDR);
         deployCodeTo("GlauxCold.sol:GlauxCold", abi.encode(P256_SOFT_ADDR, CHECKS_ADDR), COLD_ADDR);

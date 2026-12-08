@@ -20,10 +20,10 @@ contract MarkerModule {
 }
 
 contract GlauxDesignatorEmptyCalldataTest is Test {
-    address private constant P256_SOFT_ADDR = address(0xA003);
-    address private constant SLH_VERIFIER_ADDR = address(0xA004);
-    address private constant CHECKS_ADDR = address(0xA005);
-    address private constant COLD_ADDR = address(0xA006);
+    address private constant P256_SOFT_ADDR = 0xA8Aa7d6525aB427D1A4a51cE2a4b2ad7D97d6EF3;
+    address private constant SLH_VERIFIER_ADDR = 0x8E54Ce06A80620061bf0c54251F5F888b800CAf9;
+    address private constant CHECKS_ADDR = 0xe57C6AD3eAac7bf64b8D423aE6B80accD467D8C4;
+    address private constant COLD_ADDR = 0xa334c6ca01C9747e2c831fc7eB2fEEB47dF23997;
     address private constant MODULE_ADDR = address(0xB012);
     address private constant HOLDER = address(0xB020);
     address private constant CLONE = address(0xB021);

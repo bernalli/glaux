@@ -14,10 +14,10 @@ contract GlauxChecks {
     address private immutable P256_SOFT;
     address private immutable SLH_VERIFIER;
 
-    /// @notice Bind the curve backend and the SLH verifier. The curve backend must carry the pinned code and the
-    /// SLH verifier must be another contract (spec §5.1).
+    /// @notice Bind the curve backend and the SLH verifier. Both verifiers must carry their pinned runtime code
+    /// (spec §5.1).
     constructor(address p256Soft, address slhVerifier) {
-        if (p256Soft.codehash != G.P256_SOFT_HASH || slhVerifier == p256Soft) revert G.BadState();
+        if (p256Soft.codehash != G.P256_SOFT_HASH || slhVerifier.codehash != G.SLH_VERIFIER_HASH) revert G.BadState();
         P256_SOFT = p256Soft;
         SLH_VERIFIER = slhVerifier;
     }

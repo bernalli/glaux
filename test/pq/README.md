@@ -37,28 +37,19 @@ export GLAUX_KIT_PARITY_CASES=test/vectors/cases
 ## Expected failures
 
 The global gas-margin gate (`test/tools/glaux_gas_margin.py --expected-reds`)
-reads the closed list in `test/tools/glaux_expected_reds.txt` (206 keys,
+reads the closed list in `test/tools/glaux_expected_reds.txt` (74 keys,
 including 7 `# over the limit` marks). Of those, 61 keys belong to
 `test/parity/`, `test/pqa/`, and `test/replay/`.
 
-The remaining 145 keys fall into these groups.
-
-- 132 tests in `test/pq/PqbProps.t.sol` (`test_mutations_fields_0{0,1}_{det,hedged}_*`).
-  Each test replays a VS-9 control history before running a range of mutation
-  cases. The 10 controls follow `vs-9-control-{hash,pq,migra,spend,module}-{det,hedged}`.
-  Every control fails at step 0, the birth. The corpus declares its echo module
-  at `0x…a005`, where the bench installs the checks contract. The echo overwrites
-  that contract, and the PQ birth reverts with `BadState()` (`0x8523b62a`). The
-  reader reports the actual and expected outcomes and return data, and names
-  the address collision as a possible cause.
-- 11 tests in `test/pqb-modlock/ModLockOrderTrace.t.sol` and 2 tests in
-  `test/account/UpgradedDispatchMatrix.t.sol` (`test_returnGuard_*`). They use
-  `vm.startDebugTraceRecording` to read the execution order. Without `-vvv`,
-  they fail with `no tracer initiated, consider adding -vvv flag`. The list
-  includes them because the default suite run omits `-vvv`; run them separately
-  with `-vvv` to verify them. Under `-vvv`, `test_matrix_isValidSignature`
-  reports a Foundry tracer artifact on a reverted callvalue check and is verified
-  by the default non-`-vvv` run.
+The remaining 13 keys are trace tests: 11 tests in
+`test/pqb-modlock/ModLockOrderTrace.t.sol` and 2 tests in
+`test/account/UpgradedDispatchMatrix.t.sol` (`test_returnGuard_*`). They use
+`vm.startDebugTraceRecording` to read the execution order. Without `-vvv`,
+they fail with `no tracer initiated, consider adding -vvv flag`. The list
+includes them because the default suite run omits `-vvv`; run them separately
+with `-vvv` to verify them. Under `-vvv`, `test_matrix_isValidSignature`
+reports a Foundry tracer artifact on a reverted callvalue check and is verified
+by the default non-`-vvv` run.
 
 Run the trace tests with `-vvv` as a required verification step. All 11
 `ModLockOrderTrace` tests and both `test_returnGuard_*` tests pass with these
@@ -69,8 +60,26 @@ forge test --match-path test/pqb-modlock/ModLockOrderTrace.t.sol -vvv
 forge test --match-path test/account/UpgradedDispatchMatrix.t.sol --match-test '^test_returnGuard_' -vvv
 ```
 
-While the address collision persists, the 132 tests stop before any mutation
-case runs. The VS-9 mutation shards contain 3,262 cases (1,000 + 1,000 + 631 + 631).
+## PqbProps mutation cases
+
+The 132 tests in `test/pq/PqbProps.t.sol`
+(`test_mutations_fields_0{0,1}_{det,hedged}_*`) are no longer expected
+failures. Each test replays a VS-9 control history before running a range of
+mutation cases. The 10 controls follow
+`vs-9-control-{hash,pq,migra,spend,module}-{det,hedged}`. The corpus declares
+its echo module at `0x…a005`. Earlier bench layouts installed the checks and
+cold contracts at `0x…a005`/`0x…a006`, so the echo overwrote the checks
+contract and every control reverted at step 0, the birth, with `BadState()`
+(`0x8523b62a`).
+
+That collision is resolved now that `GlauxChecks` and `GlauxCold` sit at their
+deterministic NICK CREATE2 testnet-qualification candidate addresses
+(`codehash.lock` records `canonical: false`; not a canonical deployment). All
+136 tests in `test/pq/PqbProps.t.sol` pass locally once the untracked PQB
+corpus is generated as described above. CI still excludes `PqbPropsTest`
+because that corpus is not tracked.
+
+The VS-9 mutation shards contain 3,262 cases (1,000 + 1,000 + 631 + 631).
 The `det` and `hedged` modes have the same counts per control.
 
 - Hash-opening certificate — 614 per mode.
@@ -79,19 +88,4 @@ The `det` and `hedged` modes have the same counts per control.
 - PQ spend — 152 per mode.
 - Module change — 141 per mode.
 
-No other test in `test/pq/PqbProps.t.sol` runs those 3,262 cases. The mutation
-cases remain blocked until the `0xa005`/`0xa006` address collision (tied to
-the `COLD_HASH`/`CHECKS_HASH` literals) is resolved when those literals are
-canonically recomputed.
-
-`test/tools/glaux_expected_pqbprops_reds.txt` records the exact failure point
-for each of the 132 tests. It starts with a header containing the count and
-SHA-256, followed by one line per test in ascending order.
-
-```text
-<key>\t<vector id> step <n>\t<sha256 of the failure reason>
-```
-
-Fields are tab-separated with no spaces around tabs. No CI job reads or
-enforces this file; it is a recorded baseline for manual comparison, where
-every line must match.
+No other test in `test/pq/PqbProps.t.sol` runs those 3,262 cases.

@@ -2,14 +2,14 @@
 
 This page tracks what is specified, what has been exercised in the local test bench, and which real-world demonstrations and measurements are still required before claiming production readiness.
 
-> **Status:** glaux is an unaudited reference implementation. Release `v0.3.0` runs in the local test bench only (`COLD_HASH`/`CHECKS_HASH` bind local test-world addresses; `codehash.lock` records `canonical: false`); do not use it to hold real funds. A green CI check on the local test bench is not proof of real-device compatibility, independent recovery, or mainnet security.
+> **Status:** glaux is an unaudited reference implementation. Release `v0.3.0` runs in the local test bench only; do not use it to hold real funds. On the current tree, the constructor code-hash pins bind the deterministic NICK CREATE2 addresses of a testnet-qualification candidate (`deploy/glaux-k1-testnet-candidate.json`; `codehash.lock` records `canonical: false`); this is not a canonical deployment. A green CI check on the local test bench is not proof of real-device compatibility, independent recovery, or mainnet security.
 
 ## Evidence levels
 
 | Level | Meaning |
 |---|---|
 | **Specified** | Defined in the normative [Specification](spec/README.md) (`v0.3.0`). |
-| **Exercised in local test bench** | Compiled and tested in Foundry/Python on local test-world addresses (`COLD_HASH`/`CHECKS_HASH`), subject to documented CI exclusions. |
+| **Exercised in local test bench** | Compiled and tested in Foundry/Python with constructor pins that bind the deterministic NICK CREATE2 addresses of a testnet-qualification candidate (`deploy/glaux-k1-testnet-candidate.json`; `codehash.lock` records `canonical: false`; this is not a canonical deployment), subject to documented CI exclusions. |
 | **Reproduced independently** | Demonstrated end to end from a clean environment by a separately implemented client or external comparison fixture with pinned commit and inputs. |
 | **Qualified on real devices/networks** | Measured and verified on real commercial signing hardware, public networks, and bundlers under the release qualification criteria ([Specification §4.4](spec/spec-part-01.md#44-network-and-release-qualification), [§9](spec/spec-part-03.md#9-device-compatibility)). |
 
@@ -29,12 +29,12 @@ Every acceptance item below states a core protocol or ownership claim, the test 
 | `E8` | Honest comparative fixtures | Run the identical birth, two-rotation, key-retirement, and untouched-network recovery scenario on pinned configurations of glaux, Sequence v3, standard Safe, and Coinbase Smart Wallet; publish setups, services required, costs, and equivalent or negative results. | Local two-chain Anvil fixtures (`scripts/e8/`, out-of-tree pinned builds) reproduced across Glaux `v0.1.1`, Sequence v3 (`e20df65d`), Safe `v1.5.0`, and Coinbase Smart Wallet `v1.1.0` for 3-key sequential retirement and 4-key simultaneous `A+B` loss in [`e8-comparative-fixtures.md`](e8-comparative-fixtures.md). Closed in `v0.2.0` for the ERC-4337/ERC-1271 gap tracked under [Issue #14](https://github.com/bernalli/glaux/issues/14): after MIGRA (`MODE_PQ`), ERC-4337 validation/execution and ERC-1271 forward to the admissible post-quantum module (`ModePqForward4337And1271` passes). Comparative fixture figures are from `v0.1.1` bytecode and are not re-measured on `v0.2.0` or `v0.3.0`; public multi-testnet runs, rollup L1 data fees, non-`secp256k1` comparators, and external Safe fork cells remain pending |
 | `E9` | Long-history replay cost curve | Measure calldata size, gas, rollup L1 data fees, and transaction splitting for `1`, `10`, `50`, `100`, and `255` rotations on an untouched copy (both with `0x100` and `P256SoftVerifier`), plus recovery without archive nodes. | Local Foundry calldata, execution-gas, EIP-7623 floor, and multi-tx split curves (`k` = `1`–`255`) measured on Prague (`P256SoftVerifier`) and Osaka (`0x100`) on an already-anchored clone in [`replay-cost-curve.md`](replay-cost-curve.md); birth cost on an untouched copy (`BirthSegment`), live rollup L1 data fees, and public-network archive-free recovery remain open ([Issue #8](https://github.com/bernalli/glaux/issues/8)) |
 | `E10` | Per-network `MIGRA` and post-quantum continuity | On a reserve with two or more tested SLH-DSA signers, deliver `MIGRA` on one copy while leaving another classical, verify classical rejection (`ecrecover`/`0x100`/ERC-4337/ERC-1271) on the migrated copy, and execute `pqSpend`. | Tested in local test bench; real signer and multi-testnet qualification pending ([Issue #7](https://github.com/bernalli/glaux/issues/7)) |
-| `E11` | External assurance and pre-mainnet gates | Resolve excluded mutation coverage (`132` `PqbProps` / `3,262` cases), correlated-key quorum assurance, red-team review, canonical deployment literals, and independent external security audit. | Open pre-mainnet work ([Issue #6](https://github.com/bernalli/glaux/issues/6)) |
+| `E11` | External assurance and pre-mainnet gates | Resolve excluded mutation coverage (`132` `PqbProps` / `3,262` cases), correlated-key quorum assurance, red-team review, independent external security audit, and the post-audit canonical ceremony (canonical salts, literals, and addresses). | Open pre-mainnet work. The `132` `PqbProps` (`3,262` VS-9 mutation cases) address-collision blocker is resolved locally against the testnet-candidate pins: all `136` `PqbProps` tests pass locally once the untracked PQB corpus is generated, while CI still excludes `PqbPropsTest` ([CI scope](#current-ci-scope-and-exclusions)). Correlated-key quorum assurance, red-team review, the external security audit, and the post-audit canonical ceremony remain open ([Issue #6](https://github.com/bernalli/glaux/issues/6)) |
 | `E12` | Unassisted user recovery drill | Observe independent users completing setup, backup export, and recovery drills without developer help; measure completion, errors, and abandonment. | Open |
 
 ## Release `v0.3.0` local measurements
 
-Provenance for every figure in this section: Foundry `1.7.1`; `solc 0.8.28+commit.7893614a` with the legacy pipeline (`via_ir = false`) for account contracts and `solc 0.8.21` for `P256Verifier`; `foundry.toml` (Prague) and `foundry.osaka.toml` (Osaka), both with `isolate = true` on Osaka; `src/` bytecode locked in `codehash.lock` (`canonical: false`). These are local test-bench results on test-world addresses. Items that need physical devices, external RPC history, or external forks stay `pending` until measured; no figure below is extrapolated.
+Provenance for every figure in this section: Foundry `1.7.1`; `solc 0.8.28+commit.7893614a` with the legacy pipeline (`via_ir = false`) for account contracts and `solc 0.8.21` for `P256Verifier`; `foundry.toml` (Prague) and `foundry.osaka.toml` (Osaka), both with `isolate = true` on Osaka; `src/` bytecode locked in `codehash.lock` (`canonical: false`). These are local test-bench results with constructor pins bound to the deterministic NICK CREATE2 addresses of the testnet-qualification candidate (`canonical: false`), not results from a canonical deployment or a public network. Runtime sizes are unchanged from `v0.3.0`; `GlauxChecks` initcode increases by `25 B` to `18,428 B` to embed `SLH_VERIFIER_HASH` (see [contract sizes](#contract-sizes-n28)). Items that need physical devices, external RPC history, or external forks stay `pending` until measured; no figure below is extrapolated.
 
 | ID | Item | Live result at `v0.3.0` | Status |
 |---|---|---|---|
@@ -53,19 +53,32 @@ Provenance for every figure in this section: Foundry `1.7.1`; `solc 0.8.28+commi
 | Contract | Runtime | Margin below EIP-170 (`24,576 B`) | Initcode | Margin below EIP-3860 (`49,152 B`) |
 |---|---:|---:|---:|---:|
 | `GlauxAccount` | `20,366 B` | `4,210 B` | `20,948 B` | `28,204 B` |
-| `GlauxChecks` | `18,121 B` | `6,455 B` | `18,403 B` | `30,749 B` |
+| `GlauxChecks` | `18,121 B` | `6,455 B` | `18,428 B` | `30,724 B` |
 | `GlauxCold` | `15,276 B` | `9,300 B` | `15,596 B` | `33,556 B` |
 | `GlauxEntry` | `5,428 B` | `19,148 B` | `5,710 B` | `43,442 B` |
 | `GlauxSlhVerifier` | `2,058 B` | `22,518 B` | `2,086 B` | `47,066 B` |
 | `P256Verifier` | `3,470 B` | `21,106 B` | `3,497 B` | `45,655 B` |
 
-`GlauxAccount` runtime is also `2,162 B` below `22,528 B` (EIP-170 minus `2,048 B`). Test-world constructor pins: `COLD_HASH = 0xeabe28433b7f6a04faee88e08c0e90d04fcdeaf4103f3739f5f20d699b52510a`, `CHECKS_HASH = 0x60ef903a26a28727c15789c267ffe6e1895f26f80d47aca201b25750d476dec6`, `P256_SOFT_HASH = 0x861fcab33b8882c3e9d109fdeaf29d2c8b62a06079561b1c0b106c1ce04575f4`. Canonical deployment literals do not exist yet.
+`GlauxAccount` runtime is also `2,162 B` below `22,528 B` (EIP-170 minus `2,048 B`). Compared to `v0.3.0`, all six runtime sizes are unchanged and `GlauxChecks` initcode grows by `25 B` (`18,403 B` -> `18,428 B`) to embed the `SLH_VERIFIER_HASH` constructor pin.
+
+Testnet-candidate constructor pins (`canonical: false`): `COLD_HASH = 0xe0ebef9d923004d78916b34db712c86f331fd6ba08d011dd73beb104024ba36d`, `CHECKS_HASH = 0x429d0a301bce2e1fb56a79a0f4e7f4f43694ba066136867cae52eaba40bf806b`, `SLH_VERIFIER_HASH = 0xe12f569992d5fe0c2c122e12f661ee1af45c14df882f3c4f37258f42b4207039`, `P256_SOFT_HASH = 0x861fcab33b8882c3e9d109fdeaf29d2c8b62a06079561b1c0b106c1ce04575f4`. Canonical deployment literals do not exist yet.
+
+The pins bind the deterministic NICK CREATE2 addresses recorded in `deploy/glaux-k1-testnet-candidate.json` (`canonical: false`), with `NICK = 0x4e59b44847b379578588920cA78FbF26c0B4956C` and `SALT_X = keccak256("glaux/deploy/v1/" || X)` for each role `X`. These testnet-qualification candidate addresses are for public testnet qualification only and are not a canonical deployment:
+
+| Role | Contract | Testnet-candidate address |
+|---|---|---|
+| `F` | `P256Verifier` | `0xA8Aa7d6525aB427D1A4a51cE2a4b2ad7D97d6EF3` |
+| `V` | `GlauxSlhVerifier` | `0x8E54Ce06A80620061bf0c54251F5F888b800CAf9` |
+| `C` | `GlauxChecks` | `0xe57C6AD3eAac7bf64b8D423aE6B80accD467D8C4` |
+| `R` | `GlauxCold` | `0xa334c6ca01C9747e2c831fc7eB2fEEB47dF23997` |
+| `I` | `GlauxAccount` | `0x1A999bA7D65EB904F8ff6769dBaB16c02Bcb27b7` |
+| `E` | `GlauxEntry` | `0x8075ec877039BA54ae3931C98c6f2014E0E18edE` |
 
 ## Current CI scope and exclusions
 
 The current [CI workflow](../.github/workflows/ci.yml) verifies reproducible `src/` bytecode (`codehash_lock.py`, identical across Prague and Osaka), runs the Python oracle and tool tests across four shards, checks documentation separately, and runs the offline Foundry test suite with explicit exclusions documented in [`test/pq/README.md`](../test/pq/README.md#expected-failures):
 
-- **Excluded Solidity tests:** `543` test methods on Prague and `618` on Osaka, including `132` `PqbProps` negative mutation tests (`3,262` VS-9 cases blocked by a local fixture-address collision tied to test-world `COLD_HASH`/`CHECKS_HASH` literals), `13` `-vvv` trace tests, and the Solidity-to-oracle parity writer (`ParityRead` runs in full).
+- **Excluded Solidity tests:** `543` test methods on Prague and `618` on Osaka, including `132` `PqbProps` negative mutation tests (`3,262` VS-9 cases), `13` `-vvv` trace tests, and the Solidity-to-oracle parity writer (`ParityRead` runs in full). The former `PqbProps` fixture-address collision on `0xa005`/`0xa006` is resolved now that `GlauxChecks` and `GlauxCold` sit at their deterministic NICK CREATE2 testnet-candidate addresses: locally, `PqbProps` runs `136/136` tests and all `3,262` VS-9 cases once the untracked PQB corpus is generated, while CI still excludes `PqbPropsTest` because the 7,585-file PQB corpus is untracked.
 - **Live Anvil recovery and comparative tests:** `scripts/recovery/tests/test_e2e_anvil.py` (`E2`–`E4` prototype evidence) and the live test cases in `scripts/e8/tests/` (`E8` comparative fixtures) skip in CI because the Python job has neither `anvil`, compiled contract artifacts, nor out-of-tree upstream clones; the offline `scripts/e8/tests/` unit tests run in CI, and the live suites run locally when `GLAUX_OUT_DIR` and `E8_UPSTREAM_DIR` are provided.
 - **Leak scan coverage:** CI runs `gitleaks` and `tree_scan.py` on test fixtures; `check_docs_consistency.py` checks root and `docs/` Markdown files for stale status banners, broken links/anchors, unlinked specification references, factual regressions, and forbidden internal tokens.
 

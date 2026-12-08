@@ -4,17 +4,20 @@ pragma solidity =0.8.28;
 import {Test} from "forge-std/Test.sol";
 import {CHECKS_HASH} from "../../src/GlauxCold.sol";
 import {GlauxChecks} from "../../src/GlauxChecks.sol";
-import {BadState, P256_SOFT_HASH} from "../../src/lib/GlauxConstants.sol";
+import {BadState, P256_SOFT_HASH, SLH_VERIFIER_HASH} from "../../src/lib/GlauxConstants.sol";
 
 contract GlauxChecksHashTest is Test {
-    address internal constant P256_SOFT_ADDR = address(0xA003);
-    address internal constant SLH_VERIFIER_ADDR = address(0xA004);
+    address internal constant P256_SOFT_ADDR = 0xA8Aa7d6525aB427D1A4a51cE2a4b2ad7D97d6EF3;
+    address internal constant SLH_VERIFIER_ADDR = 0x8E54Ce06A80620061bf0c54251F5F888b800CAf9;
     /// @dev A second address for a curve backend: empty until a test places code there.
     address internal constant OTHER_SOFT_ADDR = address(0xA013);
+    /// @dev A second address for an SLH verifier: empty until a test places code there.
+    address internal constant OTHER_SLH_ADDR = address(0xA014);
     string internal constant CHECKS_ARTIFACT = "GlauxChecks.sol:GlauxChecks";
     string internal constant COLD_ARTIFACT = "GlauxCold.sol:GlauxCold";
     string internal constant ACCOUNT_ARTIFACT = "GlauxAccount.sol:GlauxAccount";
     string internal constant P256_SOFT_ARTIFACT = "P256Verifier.sol:P256Verifier";
+    string internal constant SLH_VERIFIER_ARTIFACT = "GlauxSlhVerifier.sol:GlauxSlhVerifier";
 
     address internal checks;
 
@@ -93,13 +96,64 @@ contract GlauxChecksHashTest is Test {
         _expectChecksBadState(OTHER_SOFT_ADDR, SLH_VERIFIER_ADDR);
     }
 
-    /// @notice The checks constructor refuses the curve backend as the SLH verifier: the two roles are bound to two
-    /// addresses for good, and no runtime check repeats it (spec §5.1).
+    /// @notice The checks constructor refuses the curve backend as the SLH verifier: it pins both verifier code hashes
+    /// and P256_SOFT_HASH != SLH_VERIFIER_HASH, so the two roles are bound to two addresses for good and no runtime
+    /// check repeats it (spec §5.1).
     function test_checksConstructor_rejectsCurveBackendAsSlhVerifier() public {
+        assertTrue(P256_SOFT_HASH != SLH_VERIFIER_HASH, "the two verifier pins coincide");
         assertEq(P256_SOFT_ADDR.codehash, P256_SOFT_HASH, "fixture: the curve backend is not the pinned runtime");
         _expectChecksBadState(P256_SOFT_ADDR, P256_SOFT_ADDR);
         vm.expectRevert(BadState.selector);
         new GlauxChecks(P256_SOFT_ADDR, P256_SOFT_ADDR);
+    }
+
+    // ---------------------------------------------------------------------------- SLH verifier pin: GlauxChecks
+
+    /// @notice SLH_VERIFIER_HASH is the runtime hash of GlauxSlhVerifier, as compiled and as placed by the fixture.
+    function test_slhVerifierHash_matchesRuntime() public view {
+        assertEq(keccak256(vm.getDeployedCode(SLH_VERIFIER_ARTIFACT)), SLH_VERIFIER_HASH, "artifact runtime hash");
+        assertEq(SLH_VERIFIER_ADDR.codehash, SLH_VERIFIER_HASH, "fixture runtime hash");
+    }
+
+    /// @notice SLH_VERIFIER_HASH is a literal of the creation code of GlauxChecks and takes no byte of its runtime,
+    /// neither the template nor the deployed code with its immutables filled in (spec §5.1).
+    function test_slhVerifierHash_literalInChecksCreationCodeOnly() public view {
+        assertGt(_occurrences32(vm.getCode(CHECKS_ARTIFACT), SLH_VERIFIER_HASH), 0, "SLH_VERIFIER_HASH missing from BC");
+        assertEq(
+            _occurrences32(vm.getDeployedCode(CHECKS_ARTIFACT), SLH_VERIFIER_HASH),
+            0,
+            "SLH_VERIFIER_HASH in the checks runtime template"
+        );
+        assertEq(_occurrences32(checks.code, SLH_VERIFIER_HASH), 0, "SLH_VERIFIER_HASH in the deployed runtime");
+    }
+
+    /// @notice The checks constructor refuses an SLH verifier without code: the zero address, an untouched address
+    /// and an address with a balance (spec §5.1). Control: the same constructor accepts the pinned runtime.
+    function test_checksConstructor_rejectsSlhVerifierWithoutCode() public {
+        _createChecks(P256_SOFT_ADDR, SLH_VERIFIER_ADDR);
+
+        _expectChecksBadState(P256_SOFT_ADDR, address(0));
+
+        assertEq(OTHER_SLH_ADDR.code.length, 0, "fixture: the empty address has code");
+        _expectChecksBadState(P256_SOFT_ADDR, OTHER_SLH_ADDR);
+
+        _fundWithoutCode(OTHER_SLH_ADDR);
+        _expectChecksBadState(P256_SOFT_ADDR, OTHER_SLH_ADDR);
+    }
+
+    /// @notice The checks constructor refuses an SLH verifier whose runtime differs from the pinned one by one bit.
+    /// Control: the unchanged runtime at the same address is accepted.
+    function test_checksConstructor_rejectsSlhVerifierWithOneChangedBit() public {
+        bytes memory runtime = SLH_VERIFIER_ADDR.code;
+        assertEq(keccak256(runtime), SLH_VERIFIER_HASH, "fixture: the source runtime is not the pinned one");
+        vm.etch(OTHER_SLH_ADDR, runtime);
+        _createChecks(P256_SOFT_ADDR, OTHER_SLH_ADDR);
+
+        runtime[0] ^= bytes1(0x01);
+        vm.etch(OTHER_SLH_ADDR, runtime);
+        assertEq(OTHER_SLH_ADDR.code.length, runtime.length, "fixture: the changed runtime has another length");
+        assertTrue(OTHER_SLH_ADDR.codehash != SLH_VERIFIER_HASH, "fixture: the changed runtime keeps the pinned hash");
+        _expectChecksBadState(P256_SOFT_ADDR, OTHER_SLH_ADDR);
     }
 
     // --------------------------------------------------------------------------- curve backend pin: GlauxCold
@@ -163,7 +217,9 @@ contract GlauxChecksHashTest is Test {
         address otherF = address(new GlauxChecks(OTHER_SOFT_ADDR, SLH_VERIFIER_ADDR));
         assertTrue(otherF.codehash != CHECKS_HASH, "fixture: another curve backend, same hash");
         _expectConstructorBadState(otherF);
-        address otherV = address(new GlauxChecks(P256_SOFT_ADDR, address(0xA014)));
+        // The other SLH verifier carries the pinned runtime, so the checks constructor accepts it.
+        vm.etch(OTHER_SLH_ADDR, SLH_VERIFIER_ADDR.code);
+        address otherV = address(new GlauxChecks(P256_SOFT_ADDR, OTHER_SLH_ADDR));
         assertTrue(otherV.codehash != CHECKS_HASH, "fixture: another SLH verifier, same hash");
         _expectConstructorBadState(otherV);
         assertGt(P256_SOFT_ADDR.code.length, 0, "fixture: the curve backend has no code");

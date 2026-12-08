@@ -4,7 +4,7 @@ This page describes what glaux delivered in `v0.1.0`, the pre-canonical hardenin
 
 ## Status
 
-**Unaudited reference implementation. Release `v0.3.0` runs in the local test bench only (`COLD_HASH`/`CHECKS_HASH` bind local test-world addresses); do not use it to hold real funds.** No external audit has been performed, no canonical deployment or published salts exist, no network is qualified yet, and no bug bounty exists. An external security audit and a public demonstration across several test networks are planned, seeking funding, with no dates.
+**Unaudited reference implementation. Release `v0.3.0` runs in the local test bench only; do not use it to hold real funds.** The current tree carries deterministic NICK CREATE2 testnet-qualification candidate salts (`keccak256("glaux/deploy/v1/" || role)`), constructor pins (`P256_SOFT_HASH`, `SLH_VERIFIER_HASH`, `CHECKS_HASH`, `COLD_HASH`), and a manifest (`deploy/glaux-k1-testnet-candidate.json`, `canonical: false`) for public testnet qualification only; this is not a canonical deployment. Canonical salts, literals, and addresses, and any mainnet deployment, are produced only by the post-audit canonical ceremony. No external audit has been performed, no canonical deployment or canonical salts exist, no network is qualified yet, and no bug bounty exists. An external security audit and a public demonstration across several test networks are planned, seeking funding, with no dates.
 
 ## What v0.1.0 delivers
 
@@ -60,9 +60,9 @@ Release `v0.3.0` hardens the pre-canonical `src/` bytecode, eliminates dead bran
 
 ### Next steps after v0.3.0
 
-- **Canonical testnet qualification.** Publish canonical salts, deployable `COLD_HASH`/`CHECKS_HASH`/`P256_SOFT_HASH` literals, and per-network qualification records on public testnets.
+- **Testnet-qualification candidate (prepared).** The deterministic NICK CREATE2 candidate manifest (`deploy/glaux-k1-testnet-candidate.json`, `canonical: false`), its salts (`keccak256("glaux/deploy/v1/" || role)`), and the constructor pins `P256_SOFT_HASH`, `SLH_VERIFIER_HASH`, `CHECKS_HASH`, and `COLD_HASH` are prepared, and the local `PqbProps` fixture-address collision is resolved against them ([evidence](evidence.md#current-ci-scope-and-exclusions)). Live broadcast on several public testnets and per-network qualification records remain open.
 - **Audit.** Pre-audit red-team review and an independent external security audit, seeking funding with no dates.
-- **Canonical deployment.** Only after per-network qualification and the audit: canonical `COLD_HASH`, `CHECKS_HASH`, and `P256_SOFT_HASH` literals, published salts and manifests, and canonical addresses ([network qualification](#network-qualification)).
+- **Canonical deployment.** Only after per-network qualification and the audit: the post-audit canonical ceremony produces canonical `P256_SOFT_HASH`, `SLH_VERIFIER_HASH`, `CHECKS_HASH`, and `COLD_HASH` literals, canonical salts and manifests, and canonical addresses ([network qualification](#network-qualification)).
 
 ## Open items after v0.1.0
 
@@ -92,7 +92,7 @@ Every temporary gap outside `v0.1.0` is tracked in the table below, with its sta
 
 ## Before any mainnet use
 
-Release `v0.3.0` runs in the local test bench only (`COLD_HASH` and `CHECKS_HASH` bind local test-world addresses). No mainnet use of real funds is permitted until all pre-mainnet items in [Open items after v0.1.0](#open-items-after-v010) and [evidence](evidence.md) are closed:
+Release `v0.3.0` runs in the local test bench only. The current tree's testnet-qualification candidate salts, constructor pins, and manifest (`deploy/glaux-k1-testnet-candidate.json`, `canonical: false`) serve public testnet qualification only and are not a canonical deployment; canonical salts, literals, and addresses come only from the post-audit canonical ceremony. No mainnet use of real funds is permitted until all pre-mainnet items in [Open items after v0.1.0](#open-items-after-v010) and [evidence](evidence.md) are closed:
 
 1. Residual quorum assurance for correlated or third-party keys.
 2. Remaining fault injection, mutation testing, and long fuzzing campaigns recorded per commit.
@@ -105,7 +105,7 @@ Any controlled mainnet experiment requires a separately documented scope and its
 
 ## Network qualification
 
-The contracts are network independent: no constructor reads the chain ID ([Specification §5.1](spec/spec-part-02.md#51-components-and-addresses)). Once canonical salts and manifests are published (not yet in `v0.3.0`), using the deterministic deployment proxy, fixed published salts, and reproducible bytecode produces the same CREATE2 address on every eligible EVM network for the same initial keys and post-quantum fingerprints ([multichain](multichain.md), [Specification §5.1](spec/spec-part-02.md#51-components-and-addresses)).
+The contracts are network independent: no constructor reads the chain ID ([Specification §5.1](spec/spec-part-02.md#51-components-and-addresses)). The current tree carries deterministic NICK CREATE2 testnet-qualification candidate salts (`keccak256("glaux/deploy/v1/" || role)`), constructor pins (`P256_SOFT_HASH`, `SLH_VERIFIER_HASH`, `CHECKS_HASH`, `COLD_HASH`), and a manifest (`deploy/glaux-k1-testnet-candidate.json`, `canonical: false`) for public testnet qualification only; canonical salts, literals, addresses, and manifests are produced only by the post-audit canonical ceremony and are not published yet. In both cases, using the deterministic deployment proxy, fixed salts, and reproducible bytecode produces the same CREATE2 address on every eligible EVM network for the same initial keys and post-quantum fingerprints ([multichain](multichain.md), [Specification §5.1](spec/spec-part-02.md#51-components-and-addresses)).
 
 No network is declared qualified yet, and no canonical deployment exists. Account creation is planned on Ethereum, Base, and Arbitrum; the final set of networks depends on deployment and support.
 

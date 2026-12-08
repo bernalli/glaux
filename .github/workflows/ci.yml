@@ -121,7 +121,7 @@ jobs:
           .venv/bin/python scripts/tools/codehash_lock.py --check --out cache/codehash-default
           .venv/bin/python scripts/tools/codehash_lock.py --check --out cache/codehash-osaka
           .venv/bin/python scripts/tools/profile_bytecode_identity.py --a cache/codehash-default --b cache/codehash-osaka
-          .venv/bin/python .github/tools/check_checks_hash.py .github/tools/checks_hash_config.json --pre-canonical
+          .venv/bin/python .github/tools/check_checks_hash.py .github/tools/checks_hash_config.json --pre-canonical --manifest deploy/glaux-k1-testnet-candidate.json
 
       - name: Run default-profile Solidity tests offline
         if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.packages.outcome == 'success' }}
@@ -130,7 +130,7 @@ jobs:
           # (b) test/pqb-{migra,modlock,pqspend}/, PqbPropsTest, PqbKitParityTest, PqbReaderTest, and
           #     PqbMissingVectorTest::test_presentVectorPreservesDirectReadBytes (require the untracked 7,585-file PQB corpus
           #     and parity cases documented in test/pq/README.md; PQB generator/reader smoke runs in pytest),
-          # (c) CorpusReplayTest, 3 ReplayPropertiesTest cases, and 8 PQA cases listed in test/tools/glaux_expected_reds.txt (206 keys),
+          # (c) CorpusReplayTest, 3 ReplayPropertiesTest cases, and 8 PQA cases listed in test/tools/glaux_expected_reds.txt (74 keys),
           # (d) UpgradedDispatchMatrixTest::test_returnGuard_* (2 tests) and ModLockOrderTraceTest (11 tests), which require -vvv per test/pq/README.md.
           forge test --offline \
             --no-match-path 'test/pqb-{migra,modlock,pqspend}/*' \

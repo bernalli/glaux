@@ -20,10 +20,10 @@ contract GlauxSizeTest is Test {
     address internal constant NICK = 0x4e59b44847b379578588920cA78FbF26c0B4956C;
     // Constructor arguments in the test world (same values as the test base).
     address internal constant IMPL_ADDR = address(0xA001);
-    address internal constant P256_SOFT_ADDR = address(0xA003);
-    address internal constant SLH_VERIFIER_ADDR = address(0xA004);
-    address internal constant CHECKS_ADDR = address(0xA005);
-    address internal constant COLD_ADDR = address(0xA006);
+    address internal constant P256_SOFT_ADDR = 0xA8Aa7d6525aB427D1A4a51cE2a4b2ad7D97d6EF3;
+    address internal constant SLH_VERIFIER_ADDR = 0x8E54Ce06A80620061bf0c54251F5F888b800CAf9;
+    address internal constant CHECKS_ADDR = 0xe57C6AD3eAac7bf64b8D423aE6B80accD467D8C4;
+    address internal constant COLD_ADDR = 0xa334c6ca01C9747e2c831fc7eB2fEEB47dF23997;
 
     string internal constant ACCOUNT_ARTIFACT = "GlauxAccount.sol:GlauxAccount";
     string internal constant COLD_ARTIFACT = "GlauxCold.sol:GlauxCold";

@@ -136,6 +136,8 @@ contract GlauxCoreGatesTest is CurveFixture {
         address otherF = deployCode(CHECKS_ARTIFACT, abi.encode(OTHER_SOFT, SLH_VERIFIER));
         assertTrue(otherF.codehash != CHECKS.codehash, "fixture: another curve backend, same checks runtime");
         _expectConstructorBadState(P256_SOFT, COLD, otherF);
+        // The other SLH verifier carries the pinned runtime, so the checks constructor accepts it.
+        vm.etch(address(0xA014), SLH_VERIFIER.code);
         address otherV = deployCode(CHECKS_ARTIFACT, abi.encode(P256_SOFT, address(0xA014)));
         assertTrue(otherV.codehash != CHECKS.codehash, "fixture: another SLH verifier, same checks runtime");
         _expectConstructorBadState(P256_SOFT, COLD, otherV);
