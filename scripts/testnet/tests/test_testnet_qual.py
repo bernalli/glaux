@@ -2,7 +2,9 @@
 
 The manifest tests build minimal Forge artifacts in a temporary directory. The qualification tests answer every
 JSON-RPC request from an in-memory node, either through the injected transport or underneath `http_rpc_call`.
-A fixture refuses any real network access.
+The manifest-backed DAG checks run against the same node, extended with a fake deployment of the six contracts,
+and the candidate manifest of the repository is checked against its own calldata. A fixture refuses any real
+network access.
 """
 
 import http.client
@@ -26,11 +28,25 @@ from scripts.testnet import qualify_network as qn
 
 SALT = bytes(range(1, 33))
 SALT_HEX = "0x" + SALT.hex()
-#: Contract -> (AST id, {declaration AST id: (immutable name, role written in, slot indices)}).
+#: Contract -> (AST id, {declaration AST id: (immutable name, value written in, slot indices)}). A value is the
+#: address of a role, or `INIT_HASH`, the keccak256 of the clone creation code of `I`.
 LAYOUT: dict[str, tuple[int, dict[int, tuple[str, str, tuple[int, ...]]]]] = {
     "GlauxChecks": (100, {101: ("P256_SOFT", "F", (0,)), 102: ("SLH_VERIFIER", "V", (1,))}),
     "GlauxCold": (200, {201: ("P256_SOFT", "F", (0, 3)), 202: ("CHECKS", "C", (1,)), 203: ("SELF", "R", (2,))}),
+    "GlauxAccount": (
+        300,
+        {
+            301: ("P256_SOFT", "F", (0,)),
+            302: ("COLD", "R", (1,)),
+            303: ("CHECKS", "C", (2,)),
+            304: ("INIT_HASH", "INIT_HASH", (3,)),
+        },
+    ),
+    "GlauxEntry": (400, {401: ("IMPL", "I", (0,)), 402: ("INIT_HASH", "INIT_HASH", (1,))}),
 }
+#: Clone creation code around the 20-byte implementation: constructor and runtime head, then runtime tail.
+CLONE_HEAD = "3d603480600a3d3981f3" + "3615603257363d3d373d3d3d363d73"
+CLONE_TAIL = "5af43d82803e903d91603057fd5bf3" + "5b00"
 #: Published CREATE2 examples with a zero salt and the one-byte init code `0x00`: (deployer, address).
 EIP_1014_VECTORS = [
     ("0x0000000000000000000000000000000000000000", "0x4D1A2e2bB4F88F0250f26Ffff098B0b30B26BF38"),
@@ -172,13 +188,21 @@ def _reference_address(salt: bytes, initcode: bytes) -> str:
 
 
 def _materialized(contract: str, addresses: dict[str, str]) -> str:
-    """Return the keccak256 of the runtime of `contract` with its address immutables written in, as `0x` hex."""
+    """Return the keccak256 of the runtime of `contract` with its immutables written in, as `0x` hex.
+
+    The value `INIT_HASH` is the keccak256 of the clone creation code of `I`, written out independently of the
+    module; any other value is the address of a role.
+    """
     runtime, starts = _template(contract)
     code = bytearray(runtime)
     for _, role, indices in LAYOUT[contract][1].values():
+        if role == "INIT_HASH":
+            word = keccak(bytes.fromhex(CLONE_HEAD + addresses["I"][2:] + CLONE_TAIL))
+        else:
+            word = _word(addresses[role])
         for index in indices:
             start = starts[index]
-            code[start : start + 32] = _word(addresses[role])
+            code[start : start + 32] = word
     return "0x" + keccak(bytes(code)).hex()
 
 
@@ -213,7 +237,16 @@ def test_load_forge_artifacts_binds_the_immutables_to_their_ast_names(tmp_path: 
     assert artifacts["GlauxChecks"].immutables == {"P256_SOFT": (checks[0],), "SLH_VERIFIER": (checks[1],)}
     expected = {"P256_SOFT": (cold[0], cold[3]), "CHECKS": (cold[1],), "SELF": (cold[2],)}
     assert artifacts["GlauxCold"].immutables == expected
+    account, entry = _template("GlauxAccount")[1], _template("GlauxEntry")[1]
+    assert artifacts["GlauxAccount"].immutables == {
+        "P256_SOFT": (account[0],),
+        "COLD": (account[1],),
+        "CHECKS": (account[2],),
+        "INIT_HASH": (account[3],),
+    }
+    assert artifacts["GlauxEntry"].immutables == {"IMPL": (entry[0],), "INIT_HASH": (entry[1],)}
     assert artifacts["P256Verifier"].immutables == {}
+    assert artifacts["GlauxSlhVerifier"].immutables == {}
 
 
 def test_manifest_derives_every_address_and_calldata_from_the_salt(tmp_path: Path) -> None:
@@ -277,17 +310,74 @@ def test_the_manifest_is_deployable_only_once_the_checks_embed_the_slh_verifier_
 
 def test_each_step_reports_the_runtime_code_hash_that_the_manifest_materializes(tmp_path: Path) -> None:
     result = _deployable(tmp_path / "out")
-    pins = result["pins"]
+    pins, addresses, steps = result["pins"], result["addresses"], result["steps"]
     expected = {
-        "F": pins["P256_SOFT_HASH"]["value"],
-        "V": pins["SLH_VERIFIER_HASH"]["value"],
-        "C": pins["CHECKS_HASH"]["value"],
-        "R": pins["COLD_HASH"]["value"],
-        "I": None,
-        "Entry": None,
+        "F": "0x" + keccak(_template("P256Verifier")[0]).hex(),
+        "V": "0x" + keccak(_template("GlauxSlhVerifier")[0]).hex(),
+        "C": _materialized("GlauxChecks", addresses),
+        "R": _materialized("GlauxCold", addresses),
+        "I": _materialized("GlauxAccount", addresses),
+        "Entry": _materialized("GlauxEntry", addresses),
     }
 
-    assert {step["role"]: step["runtime_codehash"] for step in result["steps"]} == expected
+    assert {step["role"]: step["runtime_codehash"] for step in steps} == expected
+    assert all(re.fullmatch("0x[0-9a-f]{64}", codehash) is not None for codehash in expected.values())
+    assert len(set(expected.values())) == 6
+    pinned = ["P256_SOFT_HASH", "SLH_VERIFIER_HASH", "CHECKS_HASH", "COLD_HASH"]
+    assert [expected[role] for role in ("F", "V", "C", "R")] == [pins[name]["value"] for name in pinned]
+    nodes = [
+        {
+            "role": "E" if step["role"] == "Entry" else step["role"],
+            "contract": step["contract"],
+            "address": step["address"],
+            "salt": step["salt"],
+            "args": step["constructor_args"],
+            "initcode_keccak": step["initcode_keccak"],
+            "runtime_codehash": step["runtime_codehash"],
+        }
+        for step in steps
+    ]
+    assert result["nick_dag"] == {"deployer": mf.NICK, "nodes": nodes}
+    assert [node["role"] for node in nodes] == ["F", "V", "C", "R", "I", "E"]
+
+
+def test_generated_manifest_roundtrips_through_qualify_network_extractor(tmp_path: Path) -> None:
+    result = _deployable(tmp_path / "out")
+    steps, addresses = result["steps"], result["addresses"]
+    # The extractor returns the nodes and the address of `I`; it reads `nick_dag.nodes` first.
+    nodes, account = qn.extract_manifest_nodes(result)
+
+    assert [step["role"] for step in steps] == ["F", "V", "C", "R", "I", "Entry"]
+    assert len(nodes) == 6
+    assert [node["role"] for node in nodes] == ["F", "V", "C", "R", "I", "E"]
+    for node, step in zip(nodes, steps, strict=True):
+        assert node["contract"] == step["contract"]
+        assert node["address"] == step["address"] == addresses[step["role"]]
+        assert node["runtime_codehash"] is not None
+        assert node["runtime_codehash"] == step["runtime_codehash"]
+        assert re.fullmatch("0x[0-9a-f]{64}", node["runtime_codehash"]) is not None
+    assert account == addresses["I"]
+    # The manifest as a verifier reads it from a file yields the same nodes.
+    assert qn.extract_manifest_nodes(json.loads(json.dumps(result, sort_keys=True))) == (nodes, account)
+    # Without `nick_dag` the extractor falls back to `steps`: the same six nodes, the entry contract as `Entry`.
+    without_nick_dag = {key: value for key, value in result.items() if key != "nick_dag"}
+    assert "nick_dag" in result
+    assert "nick_dag" not in without_nick_dag
+    steps_nodes, steps_account = qn.extract_manifest_nodes(without_nick_dag)
+    assert len(steps_nodes) == 6
+    assert steps_nodes == [node | {"role": step["role"]} for node, step in zip(nodes, steps, strict=True)]
+    assert steps_account == account
+
+
+def test_clone_init_hash_matches_known_candidate_implementation() -> None:
+    digest = mf.clone_init_hash("0x1A999bA7D65EB904F8ff6769dBaB16c02Bcb27b7")
+
+    assert digest.hex() == "8447dabf3bee9808548b9786b3c393767b54c849979d11fe8a23300f36d0efe9"
+    assert (mf.CLONE_INIT_PREFIX.hex(), mf.CLONE_INIT_SUFFIX.hex()) == (CLONE_HEAD, CLONE_TAIL)
+    assert (len(mf.CLONE_INIT_PREFIX), len(mf.CLONE_INIT_SUFFIX)) == (25, 17)
+    assert (mf.CLONE_INIT_PREFIX, mf.CLONE_INIT_SUFFIX) == (qn.CLONE_INIT_PREFIX, qn.CLONE_INIT_SUFFIX)
+    with pytest.raises(mf.ManifestError, match="invalid address '0x1234'"):
+        mf.clone_init_hash("0x1234")
 
 
 @pytest.mark.parametrize("contract", ["P256Verifier", "GlauxSlhVerifier"])
@@ -753,10 +843,12 @@ def _windows(recent: int, deep: int) -> Callable[[int], Any]:
 class FakeNode:
     """In-memory JSON-RPC endpoint of one healthy network; a test overrides the replies it wants to break.
 
-    A reply set to a `Refused` instance is raised instead of returned.
+    A reply set to a `Refused` instance is raised instead of returned. `calls` holds the replies of further
+    contracts to an `eth_call`, by `(address, calldata)`.
     """
 
     def __init__(self, network: qn.Network = ARBITRUM) -> None:
+        self.calls: dict[tuple[str, str], Any] = {}
         self.oracle = network.fee_oracle
         words = ORACLE_WORDS[self.oracle[0]] if self.oracle else 0
         self.chain_id: Any = hex(network.chain_id)
@@ -787,7 +879,9 @@ class FakeNode:
         return reply
 
     def _call(self, to: str, data: str) -> Any:
-        """Answer an `eth_call` to the precompile or to the fee oracle; any other address has no code."""
+        """Answer an `eth_call` listed in `calls`, to the precompile or to the fee oracle; any other finds no code."""
+        if (to, data) in self.calls:
+            return self.calls[(to, data)]
         if to == qn.P256_PRECOMPILE:
             return self.p256.get(data, "0x")
         if self.oracle is not None and to == self.oracle[1] and data.startswith(self.oracle[2]):
@@ -1521,3 +1615,603 @@ def test_scrub_url_redacts_a_short_credential_without_rewriting_the_placeholder(
     assert result.replace("<redacted>", "").count("<") == result.replace("<redacted>", "").count(">") == 0
     assert qn._scrub_url(f"cannot reach {url}", url) == "cannot reach <redacted>"
     assert qn._scrub_url(f"cannot reach {url.upper()}", url) == "cannot reach <redacted>"
+
+
+#: Candidate manifest of the repository; it is only read from disk.
+CANDIDATE_MANIFEST = Path(__file__).resolve().parents[3] / "deploy" / "glaux-k1-testnet-candidate.json"
+#: Selector of `initHash()`, derived independently of the module.
+INIT_HASH_SELECTOR = "0x" + keccak(b"initHash()")[:4].hex()
+#: Role and contract of the six DAG nodes as `nick_dag.nodes` writes them, in deployment order.
+DAG_NODES = [
+    ("F", "P256Verifier"),
+    ("V", "GlauxSlhVerifier"),
+    ("C", "GlauxChecks"),
+    ("R", "GlauxCold"),
+    ("I", "GlauxAccount"),
+    ("E", "GlauxEntry"),
+]
+DAG_ROLES = [role for role, _ in DAG_NODES]
+DAG_CONTRACT = dict(DAG_NODES)
+#: Fake deployment of the DAG: the address and the runtime code of each node, by role.
+DAG_ADDRESS = {
+    role: to_checksum_address("0x" + bytes([0xA1 + index] * 20).hex()) for index, role in enumerate(DAG_ROLES)
+}
+DAG_CODE = {role: b"\x60\x80\x60\x40\x52" + contract.encode() for role, contract in DAG_NODES}
+#: Check order of a report built with a manifest: the two DAG checks follow `p256_precompile`.
+DAG_CHECKS = [*CHECKS[:5], "dag_nodes", "account_init_hash", *CHECKS[5:]]
+#: Marks a node field to remove in `_broken`.
+ABSENT = object()
+BAD_COUNT = "the manifest must list exactly 6 DAG nodes in `nick_dag.nodes` or in `steps`"
+BAD_ROLES = "the DAG nodes must cover the roles F, V, C, R, I and E (or Entry) exactly once"
+BAD_ROLE = "DAG node 4: `role` must be a non-empty string"
+BAD_CONTRACT = "DAG node 4 (I): `contract` must be a non-empty string"
+BAD_ADDRESS = "DAG node 4 (I): `address` must be `0x` and 40 hex digits"
+BAD_CODEHASH = "DAG node 4 (I): `runtime_codehash` must be `0x` and 64 hex digits"
+
+
+def _codehash(code: bytes) -> str:
+    """Return the keccak256 of `code` as `0x` hex."""
+    return "0x" + keccak(code).hex()
+
+
+def _clone_init_hash(implementation: str) -> str:
+    """Return the `initHash()` of a clone of `implementation`, written out independently of the module."""
+    creation = bytes.fromhex(CLONE_HEAD + implementation[2:] + CLONE_TAIL)
+    assert len(creation) == 62
+    return _codehash(creation)
+
+
+#: The word that `initHash()` returns on the `I` of the fake deployment.
+INIT_HASH = _clone_init_hash(DAG_ADDRESS["I"])
+
+
+def _dag_manifest(key: str = "nick_dag", entry: str = "E") -> dict[str, Any]:
+    """Return a manifest that pins the fake deployment, under `nick_dag.nodes` or under `steps`."""
+    nodes = [
+        {
+            "role": entry if role == "E" else role,
+            "contract": contract,
+            "address": DAG_ADDRESS[role],
+            "runtime_codehash": _codehash(DAG_CODE[role]),
+        }
+        for role, contract in DAG_NODES
+    ]
+    return {"nick_dag": {"nodes": nodes}} if key == "nick_dag" else {"steps": nodes}
+
+
+def _dag_nodes() -> list[Any]:
+    """Return a fresh copy of the six nodes that pin the fake deployment."""
+    return _dag_manifest()["nick_dag"]["nodes"]
+
+
+def _listing(nodes: Any) -> dict[str, Any]:
+    """Return a manifest whose `nick_dag.nodes` is `nodes`."""
+    return {"nick_dag": {"nodes": nodes}}
+
+
+def _broken(field: str, value: Any, index: int = 4) -> dict[str, Any]:
+    """Return the manifest with `value` in `field` of the node at `index` (`I` by default); `ABSENT` removes it."""
+    manifest = _dag_manifest()
+    node = manifest["nick_dag"]["nodes"][index]
+    if value is ABSENT:
+        del node[field]
+    else:
+        node[field] = value
+    return manifest
+
+
+def _write_manifest(tmp_path: Path, manifest: Any) -> Path:
+    """Write `manifest` as a JSON file and return its path."""
+    path = tmp_path / "manifest.json"
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    return path
+
+
+def _deployed(network: qn.Network = ARBITRUM) -> FakeNode:
+    """Return a healthy node of `network` that carries the six DAG contracts and answers `initHash()` on `I`."""
+    node = FakeNode(network)
+    node.code.update({DAG_ADDRESS[role]: "0x" + code.hex() for role, code in DAG_CODE.items()})
+    node.calls[(DAG_ADDRESS["I"], INIT_HASH_SELECTOR)] = INIT_HASH
+    return node
+
+
+def _deployed_everywhere() -> dict[str, FakeNode]:
+    """Return one node with the DAG deployed per known network, keyed by the default RPC URL."""
+    return {network.rpc: _deployed(network) for network in qn.NETWORKS.values()}
+
+
+def _remove(node: FakeNode, role: str) -> None:
+    """Remove the contract of `role` from `node`: its address carries no code and answers no call."""
+    del node.code[DAG_ADDRESS[role]]
+    for key in [key for key in node.calls if key[0] == DAG_ADDRESS[role]]:
+        del node.calls[key]
+
+
+def _qualify_dag(node: FakeNode, manifest: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Qualify Arbitrum Sepolia against `node` with `manifest`, the manifest of the fake deployment by default."""
+    chosen = _dag_manifest() if manifest is None else manifest
+    return qn.qualify_network(ARBITRUM, _transport({ARBITRUM.rpc: node}), manifest=chosen)
+
+
+def _node_report(role: str, status: str = "deployed", found: bytes | None = None) -> dict[str, Any]:
+    """Return the `dag_nodes` entry of `role` with `status` for the code `found` there, the pinned code by default."""
+    code = DAG_CODE[role] if found is None else found
+    return {
+        "role": role,
+        "contract": DAG_CONTRACT[role],
+        "address": DAG_ADDRESS[role],
+        "status": status,
+        "bytes": len(code),
+        "expected_codehash": _codehash(DAG_CODE[role]),
+        "found_codehash": _codehash(code) if code else None,
+    }
+
+
+def _init_hash_report(found: str) -> dict[str, str]:
+    """Return the `account_init_hash` detail when `initHash()` on `I` replies `found`."""
+    return {"address": DAG_ADDRESS["I"], "expected": INIT_HASH, "found": found}
+
+
+def _statuses(entry: dict[str, Any]) -> list[str]:
+    """Return the status of every DAG node of a report entry, in report order."""
+    return [item["status"] for item in _detail(entry, "dag_nodes")["nodes"]]
+
+
+#: Manifests that `extract_manifest_nodes` refuses: (manifest, fragment of the error).
+INVALID_MANIFESTS = [
+    pytest.param([], "the manifest is not a JSON object", id="not-an-object"),
+    pytest.param({}, BAD_COUNT, id="no-nodes"),
+    pytest.param(_listing({}), BAD_COUNT, id="nodes-not-a-list"),
+    pytest.param(_listing([]) | _dag_manifest("steps"), BAD_COUNT, id="empty-nodes-beside-valid-steps"),
+    pytest.param(_listing(_dag_nodes()[:5]), BAD_COUNT, id="five-nodes"),
+    pytest.param(_listing(_dag_nodes() * 2), BAD_COUNT, id="twelve-nodes"),
+    pytest.param({"steps": _dag_nodes()[1:]}, BAD_COUNT, id="five-steps"),
+    pytest.param(_listing([*_dag_nodes()[:5], "E"]), "DAG node 5 is not a JSON object", id="node-not-an-object"),
+    pytest.param(_broken("role", ABSENT), BAD_ROLE, id="no-role"),
+    pytest.param(_broken("role", 5), BAD_ROLE, id="role-not-a-string"),
+    pytest.param(_broken("role", "X"), BAD_ROLES, id="unknown-role"),
+    pytest.param(_broken("role", "i"), BAD_ROLES, id="lower-case-role"),
+    pytest.param(_broken("role", "F"), BAD_ROLES, id="duplicate-role"),
+    pytest.param(_broken("role", "Entry", 0), BAD_ROLES, id="both-entry-roles"),
+    pytest.param(_broken("contract", ABSENT), BAD_CONTRACT, id="no-contract"),
+    pytest.param(_broken("contract", ""), BAD_CONTRACT, id="empty-contract"),
+    pytest.param(_broken("address", ABSENT), BAD_ADDRESS, id="no-address"),
+    pytest.param(_broken("address", None), BAD_ADDRESS, id="null-address"),
+    pytest.param(_broken("address", 0xA5), BAD_ADDRESS, id="address-not-a-string"),
+    pytest.param(_broken("address", "0x" + "a5" * 19), BAD_ADDRESS, id="19-byte-address"),
+    pytest.param(_broken("address", "0x" + "a5" * 21), BAD_ADDRESS, id="21-byte-address"),
+    pytest.param(_broken("address", "0x" + "zz" * 20), BAD_ADDRESS, id="non-hex-address"),
+    pytest.param(_broken("address", "a5" * 21), BAD_ADDRESS, id="address-without-prefix"),
+    pytest.param(_broken("address", "0X" + "a5" * 20), BAD_ADDRESS, id="address-with-upper-case-prefix"),
+    pytest.param(_broken("address", "0x" + "a5" * 20 + "\n"), BAD_ADDRESS, id="address-with-newline"),
+    pytest.param(_broken("runtime_codehash", ABSENT), BAD_CODEHASH, id="no-codehash"),
+    pytest.param(_broken("runtime_codehash", None), BAD_CODEHASH, id="null-codehash"),
+    pytest.param(_broken("runtime_codehash", 0), BAD_CODEHASH, id="codehash-not-a-string"),
+    pytest.param(_broken("runtime_codehash", "0x" + "11" * 31), BAD_CODEHASH, id="31-byte-codehash"),
+    pytest.param(_broken("runtime_codehash", "0x" + "11" * 33), BAD_CODEHASH, id="33-byte-codehash"),
+    pytest.param(_broken("runtime_codehash", "0x" + "zz" * 32), BAD_CODEHASH, id="non-hex-codehash"),
+    pytest.param(_broken("runtime_codehash", "11" * 33), BAD_CODEHASH, id="codehash-without-prefix"),
+]
+#: Manifest files that cannot be decoded: (content, or None for no file; name of the error reported).
+UNREADABLE_MANIFESTS = [
+    pytest.param(None, "FileNotFoundError", id="missing-file"),
+    pytest.param(b"", "JSONDecodeError", id="empty-file"),
+    pytest.param(b"{", "JSONDecodeError", id="truncated-json"),
+    pytest.param(b"not json", "JSONDecodeError", id="not-json"),
+    pytest.param(b"\xff\xfe{}", "UnicodeDecodeError", id="not-utf-8"),
+    pytest.param(b"null", "ValueError", id="json-null"),
+]
+#: Code found at a node that is not the pinned code: each maps the pinned code to non-empty other code.
+DRIFTS = [
+    pytest.param(lambda code: code + b"\x00", id="one-byte-longer"),
+    pytest.param(lambda code: code[:-1], id="one-byte-shorter"),
+    pytest.param(lambda code: bytes(len(code)), id="same-length"),
+    pytest.param(lambda code: b"\x00", id="single-byte"),
+]
+#: Replies of `initHash()` that must not pass.
+INIT_HASH_FAILURES = [
+    pytest.param("0x", id="empty"),
+    pytest.param(ZERO_WORD, id="zero-word"),
+    pytest.param(_clone_init_hash(DAG_ADDRESS["R"]), id="hash-of-another-implementation"),
+    pytest.param(INIT_HASH[:-2], id="31-bytes"),
+    pytest.param(INIT_HASH + "00" * 32, id="two-words"),
+    pytest.param("0x" + "00" * 32 + INIT_HASH[2:], id="hash-in-the-second-word"),
+]
+
+
+def test_the_init_hash_constants_are_the_selector_and_the_clone_creation_code() -> None:
+    assert qn.INIT_HASH_SELECTOR == INIT_HASH_SELECTOR == "0xbce633c5"
+    assert (qn.CLONE_INIT_PREFIX.hex(), qn.CLONE_INIT_SUFFIX.hex()) == (CLONE_HEAD, CLONE_TAIL)
+    assert len(qn.CLONE_INIT_PREFIX) + 20 + len(qn.CLONE_INIT_SUFFIX) == 62
+    assert (qn.DAG_ROLES, qn.DAG_ENTRY_ROLES) == (("F", "V", "C", "R", "I"), ("E", "Entry"))
+
+
+@pytest.mark.parametrize("key", ["nick_dag", "steps"])
+@pytest.mark.parametrize("entry", ["E", "Entry"])
+def test_the_nodes_are_read_from_nick_dag_or_from_steps_with_either_entry_role(key: str, entry: str) -> None:
+    manifest = _dag_manifest(key, entry)
+    listed = manifest["nick_dag"]["nodes"] if key == "nick_dag" else manifest["steps"]
+    nodes, account = qn.extract_manifest_nodes(manifest)
+
+    assert list(manifest) == [key]
+    assert nodes == listed
+    assert [node["role"] for node in nodes] == [*DAG_ROLES[:5], entry]
+    assert account == DAG_ADDRESS["I"]
+    assert _qualify_dag(_deployed(), manifest)["qualified"] is True
+
+
+def test_extract_manifest_nodes_keeps_four_fields_and_lowercases_the_code_hash() -> None:
+    manifest = _dag_manifest()
+    for node in manifest["nick_dag"]["nodes"]:
+        node["runtime_codehash"] = "0x" + node["runtime_codehash"][2:].upper()
+        node |= {"salt": SALT_HEX, "args": [], "initcode_keccak": None}
+    nodes, account = qn.extract_manifest_nodes(manifest)
+
+    assert nodes == _dag_manifest()["nick_dag"]["nodes"]
+    assert [node["address"] for node in nodes] == [DAG_ADDRESS[role] for role in DAG_ROLES]
+    assert all(node["address"] == to_checksum_address(node["address"]) for node in nodes)
+    assert account == DAG_ADDRESS["I"]
+    assert _qualify_dag(_deployed(), manifest)["qualified"] is True
+
+
+def test_nick_dag_nodes_take_precedence_over_steps() -> None:
+    steps = [node | {"runtime_codehash": None} for node in _dag_manifest("steps")["steps"]]
+    nodes, _ = qn.extract_manifest_nodes(_dag_manifest() | {"steps": steps})
+
+    assert nodes == _dag_manifest()["nick_dag"]["nodes"]
+    with pytest.raises(ValueError, match=re.escape("DAG node 0 (F): `runtime_codehash` must be")):
+        qn.extract_manifest_nodes({"steps": steps})
+    with pytest.raises(ValueError, match=re.escape("DAG node 0 (F): `runtime_codehash` must be")):
+        qn.extract_manifest_nodes({"nick_dag": {"nodes": None}, "steps": steps})
+
+
+def test_the_nodes_are_checked_in_manifest_order() -> None:
+    manifest = _listing(_dag_manifest()["nick_dag"]["nodes"][::-1])
+    nodes, account = qn.extract_manifest_nodes(manifest)
+    node = _deployed()
+    entry = _qualify_dag(node, manifest)
+
+    assert [item["role"] for item in nodes] == DAG_ROLES[::-1]
+    assert account == DAG_ADDRESS["I"]
+    assert entry["qualified"] is True
+    assert _detail(entry, "dag_nodes") == {"nodes": [_node_report(role) for role in DAG_ROLES[::-1]]}
+    assert node.sent("eth_getCode")[2:8] == [DAG_ADDRESS[role] for role in DAG_ROLES[::-1]]
+
+
+@pytest.mark.parametrize(("manifest", "message"), INVALID_MANIFESTS)
+def test_extract_manifest_nodes_refuses_an_invalid_manifest(manifest: Any, message: str) -> None:
+    with pytest.raises(ValueError, match=re.escape(message)):
+        qn.extract_manifest_nodes(manifest)
+
+
+@pytest.mark.parametrize(("manifest", "message"), INVALID_MANIFESTS)
+def test_an_invalid_manifest_is_refused_before_any_request(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], manifest: Any, message: str
+) -> None:
+    nodes, target = _deployed_everywhere(), tmp_path / "report.json"
+    path = _write_manifest(tmp_path, manifest)
+    argv = ["--networks", ALL_NETWORKS, "--json-out", str(target), "--manifest", str(path)]
+
+    with pytest.raises(ValueError, match=re.escape(message)):
+        qn.qualify_network(ARBITRUM, _transport(nodes), manifest=manifest)
+    with pytest.raises(ValueError, match=re.escape(message)):
+        qn.build_report(list(qn.NETWORKS), _transport(nodes), manifest=manifest)
+    assert qn.main(argv, _transport(nodes)) == 2
+    assert all(node.requests == [] for node in nodes.values())
+    assert not target.exists()
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.startswith("qualify_network: invalid manifest: ValueError: ")
+    assert message in captured.err
+
+
+@pytest.mark.parametrize(("content", "error"), UNREADABLE_MANIFESTS)
+def test_qualification_cli_exits_two_on_an_unreadable_manifest_before_any_request(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], content: bytes | None, error: str
+) -> None:
+    path, target = tmp_path / "manifest.json", tmp_path / "report.json"
+    if content is not None:
+        path.write_bytes(content)
+    nodes = _deployed_everywhere()
+    argv = ["--networks", ALL_NETWORKS, "--manifest", str(path), "--json-out", str(target)]
+
+    assert qn.main(argv, _transport(nodes)) == 2
+    assert all(node.requests == [] for node in nodes.values())
+    assert not target.exists()
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.startswith(f"qualify_network: invalid manifest: {error}: ")
+    assert captured.err.endswith("\n")
+
+
+@pytest.mark.parametrize("network", list(qn.NETWORKS.values()), ids=list(qn.NETWORKS))
+def test_a_deployed_dag_passes_the_two_manifest_checks(network: qn.Network) -> None:
+    entry = qn.qualify_network(network, _transport({network.rpc: _deployed(network)}), manifest=_dag_manifest())
+
+    assert [check["name"] for check in entry["checks"]] == DAG_CHECKS
+    assert all(check["ok"] is True for check in entry["checks"])
+    assert entry["qualified"] is True
+    assert (entry["chain_id"], entry["rpc"]) == (network.chain_id, "default")
+    assert _statuses(entry) == ["deployed"] * 6
+    assert _detail(entry, "dag_nodes") == {"nodes": [_node_report(role) for role in DAG_ROLES]}
+    assert _detail(entry, "account_init_hash") == _init_hash_report(INIT_HASH)
+    assert json.loads(json.dumps(entry, sort_keys=True)) == entry
+
+
+def test_the_dag_is_read_with_one_code_request_per_node_and_one_init_hash_call() -> None:
+    node = _deployed()
+    _qualify_dag(node)
+
+    assert len(node.sent("eth_getCode")) == 10
+    assert node.sent("eth_getCode")[2:8] == [DAG_ADDRESS[role] for role in DAG_ROLES]
+    targets = [qn.P256_PRECOMPILE, qn.P256_PRECOMPILE, DAG_ADDRESS["I"], ARBITRUM.fee_oracle[1]]
+    assert [call["to"] for call in node.sent("eth_call")] == targets
+    assert node.sent("eth_call")[2] == {"to": DAG_ADDRESS["I"], "data": "0xbce633c5"}
+    assert all(params[1] == "latest" for method, params in node.requests if method in ("eth_getCode", "eth_call"))
+
+
+def test_without_a_manifest_the_report_and_the_requests_are_unchanged() -> None:
+    plain, node = FakeNode(), _deployed()
+    entry = qn.qualify_network(ARBITRUM, _transport({ARBITRUM.rpc: node}), manifest=None)
+
+    assert entry == _qualify(plain)
+    assert [check["name"] for check in entry["checks"]] == CHECKS
+    assert node.requests == plain.requests
+    assert not any(call["to"] == DAG_ADDRESS["I"] for call in node.sent("eth_call"))
+
+
+@pytest.mark.parametrize("role", DAG_ROLES)
+def test_a_partial_deployment_reports_the_missing_node(role: str) -> None:
+    node = _deployed()
+    _remove(node, role)
+    entry = _qualify_dag(node)
+    index = DAG_ROLES.index(role)
+    expected = [_node_report(other) for other in DAG_ROLES]
+    expected[index] = _node_report(role, "missing", b"")
+
+    assert _failed(entry) == (["dag_nodes", "account_init_hash"] if role == "I" else ["dag_nodes"])
+    assert entry["qualified"] is False
+    assert _statuses(entry) == ["missing" if other == role else "deployed" for other in DAG_ROLES]
+    missing = _detail(entry, "dag_nodes")["nodes"][index]
+    assert (missing["role"], missing["status"]) == (role, "missing")
+    assert (missing["bytes"], missing["found_codehash"]) == (0, None)
+    assert _detail(entry, "dag_nodes") == {"nodes": expected}
+    assert _detail(entry, "account_init_hash") == _init_hash_report("0x" if role == "I" else INIT_HASH)
+
+
+def test_a_network_without_the_dag_reports_six_missing_nodes() -> None:
+    entry = _qualify_dag(FakeNode())
+
+    assert _qualify(FakeNode())["qualified"] is True
+    assert _failed(entry) == ["dag_nodes", "account_init_hash"]
+    assert entry["qualified"] is False
+    assert _statuses(entry) == ["missing"] * 6
+    assert _detail(entry, "account_init_hash") == _init_hash_report("0x")
+
+
+@pytest.mark.parametrize("drift", DRIFTS)
+@pytest.mark.parametrize("role", DAG_ROLES)
+def test_bytecode_drift_reports_the_mismatched_node(role: str, drift: Callable[[bytes], bytes]) -> None:
+    node = _deployed()
+    other = drift(DAG_CODE[role])
+    node.code[DAG_ADDRESS[role]] = "0x" + other.hex()
+    entry = _qualify_dag(node)
+    found = _detail(entry, "dag_nodes")["nodes"][DAG_ROLES.index(role)]
+
+    assert _failed(entry) == ["dag_nodes"]
+    assert entry["qualified"] is False
+    assert _statuses(entry) == ["mismatch" if item == role else "deployed" for item in DAG_ROLES]
+    assert found == _node_report(role, "mismatch", other)
+    assert (found["status"], found["bytes"]) == ("mismatch", len(other))
+    assert found["found_codehash"] == "0x" + keccak(other).hex()
+    assert found["found_codehash"] != found["expected_codehash"] == "0x" + keccak(DAG_CODE[role]).hex()
+
+
+@pytest.mark.parametrize(
+    ("reply", "error"),
+    [
+        pytest.param(Refused("header not found"), "eth_getCode: header not found", id="rpc-error"),
+        pytest.param(None, "malformed data result", id="null-result"),
+    ],
+)
+def test_a_dag_code_read_that_errors_is_a_structured_failure(reply: Any, error: str) -> None:
+    node = _deployed()
+    node.code[DAG_ADDRESS["C"]] = reply
+    entry = _qualify_dag(node)
+
+    assert _failed(entry) == ["dag_nodes"]
+    assert entry["qualified"] is False
+    assert _detail(entry, "dag_nodes") == {"error": error}
+    assert node.sent("eth_getCode")[2:5] == [DAG_ADDRESS[role] for role in ("F", "V", "C")]
+
+
+@pytest.mark.parametrize("reply", INIT_HASH_FAILURES)
+def test_a_wrong_init_hash_reply_fails_account_init_hash(reply: str) -> None:
+    node = _deployed()
+    node.calls[(DAG_ADDRESS["I"], INIT_HASH_SELECTOR)] = reply
+    entry = _qualify_dag(node)
+
+    assert _failed(entry) == ["account_init_hash"]
+    assert entry["qualified"] is False
+    assert _detail(entry, "account_init_hash") == _init_hash_report(reply)
+    assert _statuses(entry) == ["deployed"] * 6
+
+
+def test_an_init_hash_reply_in_upper_case_hex_passes() -> None:
+    node = _deployed()
+    node.calls[(DAG_ADDRESS["I"], INIT_HASH_SELECTOR)] = "0x" + INIT_HASH[2:].upper()
+    entry = _qualify_dag(node)
+
+    assert entry["qualified"] is True
+    assert _detail(entry, "account_init_hash") == _init_hash_report(INIT_HASH)
+
+
+@pytest.mark.parametrize(
+    ("reply", "error"),
+    [
+        pytest.param(Refused("execution reverted"), "eth_call: execution reverted", id="rpc-error"),
+        pytest.param(None, "malformed data result", id="null-result"),
+    ],
+)
+def test_an_init_hash_call_that_errors_is_a_structured_failure(reply: Any, error: str) -> None:
+    node = _deployed()
+    node.calls[(DAG_ADDRESS["I"], INIT_HASH_SELECTOR)] = reply
+    entry = _qualify_dag(node)
+
+    assert _failed(entry) == ["account_init_hash"]
+    assert entry["qualified"] is False
+    assert _detail(entry, "account_init_hash") == {"error": error}
+
+
+def test_a_manifest_report_on_an_rpc_override_keeps_the_url_out() -> None:
+    entry = qn.qualify_network(ARBITRUM, _transport({OVERRIDE_URL: _deployed()}), OVERRIDE_URL, _dag_manifest())
+
+    assert entry["qualified"] is True
+    assert entry["rpc"] == "override"
+    assert not any(part in json.dumps(entry) for part in ("secret", "rpc.invalid"))
+
+
+def test_an_unreachable_endpoint_fails_the_manifest_checks_without_leaking_the_url(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def unreachable(request: urllib.request.Request, timeout: float | None = None) -> io.BytesIO:
+        raise urllib.error.URLError("connection refused")
+
+    _serve(monkeypatch, unreachable)
+    entry = qn.qualify_network(ARBITRUM, rpc_url=OVERRIDE_URL, manifest=_dag_manifest())
+
+    assert _failed(entry) == DAG_CHECKS
+    assert _detail(entry, "dag_nodes") == {"error": "eth_getCode: transport failure (URLError)"}
+    assert _detail(entry, "account_init_hash") == {"error": "eth_call: transport failure (URLError)"}
+    assert not any(part in json.dumps(entry) for part in ("secret", "rpc.invalid"))
+
+
+def test_build_report_verifies_the_dag_on_every_network() -> None:
+    nodes, names = _deployed_everywhere(), list(qn.NETWORKS)
+    report = qn.build_report(names, _transport(nodes), manifest=_dag_manifest())
+
+    assert report == qn.build_report(names, _transport(_deployed_everywhere()), None, _dag_manifest())
+    assert report["schema"] == "testnet-qualification/1"
+    assert report["qualified"] is True
+    assert list(report["networks"]) == names
+    for entry in report["networks"].values():
+        assert [check["name"] for check in entry["checks"]] == DAG_CHECKS
+        assert _statuses(entry) == ["deployed"] * 6
+
+    _remove(nodes[BASE.rpc], "V")
+    nodes[ETHEREUM.rpc].calls[(DAG_ADDRESS["I"], INIT_HASH_SELECTOR)] = ZERO_WORD
+    report = qn.build_report(names, _transport(nodes), manifest=_dag_manifest())
+    expected = {"arbitrum-sepolia": [], "base-sepolia": ["dag_nodes"], "ethereum-sepolia": ["account_init_hash"]}
+    assert report["qualified"] is False
+    assert {name: _failed(entry) for name, entry in report["networks"].items()} == expected
+    assert qn.build_report(names, _transport(nodes))["qualified"] is True
+
+
+def test_qualification_cli_verifies_the_dag_of_a_manifest_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    argv = ["--networks", ALL_NETWORKS, "--manifest", str(_write_manifest(tmp_path, _dag_manifest()))]
+
+    assert qn.main(argv, _transport(_deployed_everywhere())) == 0
+    captured = capsys.readouterr()
+    report = json.loads(captured.out)
+    assert report == qn.build_report(list(qn.NETWORKS), _transport(_deployed_everywhere()), manifest=_dag_manifest())
+    assert report["qualified"] is True
+    assert captured.out == json.dumps(report, indent=2, sort_keys=True) + "\n"
+    for entry in report["networks"].values():
+        assert [check["name"] for check in entry["checks"]] == DAG_CHECKS
+        assert _statuses(entry) == ["deployed"] * 6
+        assert _detail(entry, "account_init_hash") == _init_hash_report(INIT_HASH)
+    assert captured.err.splitlines() == [f"{name}: QUALIFIED" for name in qn.NETWORKS]
+
+
+def test_qualification_cli_exits_one_and_names_the_failed_dag_checks(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    nodes, target = _deployed_everywhere(), tmp_path / "report.json"
+    _remove(nodes[BASE.rpc], "I")
+    nodes[ETHEREUM.rpc].code[DAG_ADDRESS["R"]] = "0x" + (DAG_CODE["R"] + b"\x00").hex()
+    manifest = _write_manifest(tmp_path, _dag_manifest("steps", "Entry"))
+    argv = ["--networks", ALL_NETWORKS, "--manifest", str(manifest), "--json-out", str(target)]
+
+    assert qn.main(argv, _transport(nodes)) == 1
+    report = json.loads(target.read_text(encoding="utf-8"))
+    assert report["qualified"] is False
+    assert {name: entry["qualified"] for name, entry in report["networks"].items()} == {
+        "arbitrum-sepolia": True,
+        "base-sepolia": False,
+        "ethereum-sepolia": False,
+    }
+    assert _statuses(report["networks"]["base-sepolia"]) == ["deployed"] * 4 + ["missing", "deployed"]
+    assert _statuses(report["networks"]["ethereum-sepolia"]) == ["deployed"] * 3 + ["mismatch"] + ["deployed"] * 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.splitlines() == [
+        "arbitrum-sepolia: QUALIFIED",
+        "base-sepolia: NOT QUALIFIED (dag_nodes, account_init_hash)",
+        "ethereum-sepolia: NOT QUALIFIED (dag_nodes)",
+    ]
+
+
+def test_the_default_http_transport_verifies_the_dag_of_a_manifest_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _serve(monkeypatch, _urlopen(_deployed_everywhere()))
+    argv = ["--networks", ALL_NETWORKS, "--manifest", str(_write_manifest(tmp_path, _dag_manifest()))]
+
+    assert qn.main(argv) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["qualified"] is True
+    assert all(_statuses(entry) == ["deployed"] * 6 for entry in report["networks"].values())
+
+
+def test_the_candidate_manifest_of_the_repository_is_consistent_with_its_calldata() -> None:
+    manifest = json.loads(CANDIDATE_MANIFEST.read_text(encoding="utf-8"))
+    steps, dag = manifest["steps"], manifest["nick_dag"]["nodes"]
+
+    assert len(steps) == 6
+    assert len(dag) == 6
+    assert manifest["deployer"] == mf.NICK == qn.NICK
+    for step, node in zip(steps, dag, strict=True):
+        assert step["calldata"].startswith("0x" + step["salt"][2:])
+        salt = bytes.fromhex(step["salt"][2:])
+        initcode = bytes.fromhex(step["calldata"][2:])[len(salt) :]
+        assert len(salt) == 32
+        assert "0x" + keccak(initcode).hex() == step["initcode_keccak"]
+        assert mf.create2_address(mf.NICK, salt, initcode) == step["address"]
+        assert mf.create2_address(mf.NICK, salt, initcode) == node["address"]
+        assert step["to"] == mf.NICK
+        assert (node["contract"], node["salt"], node["initcode_keccak"]) == (
+            step["contract"],
+            step["salt"],
+            step["initcode_keccak"],
+        )
+    assert [step["role"] for step in steps] == [*DAG_ROLES[:5], "Entry"]
+    assert [(node["role"], node["contract"]) for node in dag] == DAG_NODES
+    assert manifest["addresses"] == {step["role"]: step["address"] for step in steps}
+
+
+def test_the_candidate_manifest_of_the_repository_yields_the_six_pinned_nodes() -> None:
+    manifest = json.loads(CANDIDATE_MANIFEST.read_text(encoding="utf-8"))
+    nodes, account = qn.extract_manifest_nodes(manifest)
+    expected = [
+        {key: node[key] for key in ("role", "contract", "address", "runtime_codehash")}
+        for node in manifest["nick_dag"]["nodes"]
+    ]
+
+    assert nodes == expected
+    assert [node["role"] for node in nodes] == DAG_ROLES
+    assert account == manifest["addresses"]["I"] == nodes[4]["address"]
+    assert len({node["address"].lower() for node in nodes}) == 6
+    pinned = [step["runtime_codehash"] for step in manifest["steps"]]
+    # `steps` pins the same six runtime code hashes as `nick_dag.nodes`, so `steps` alone can back the DAG checks.
+    assert pinned == [node["runtime_codehash"] for node in nodes]
+    steps_nodes, steps_account = qn.extract_manifest_nodes({"steps": manifest["steps"]})
+    assert steps_account == account
+    assert len(steps_nodes) == 6
+    assert [node["runtime_codehash"] for node in steps_nodes] == pinned
+    # A null code hash in `steps` is still refused: the fallback fails closed.
+    steps_copy = [dict(step) for step in manifest["steps"]]
+    steps_copy[4]["runtime_codehash"] = None
+    with pytest.raises(ValueError, match=re.escape("DAG node 4 (I): `runtime_codehash` must be")):
+        qn.extract_manifest_nodes({"steps": steps_copy})

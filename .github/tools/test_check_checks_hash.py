@@ -23,6 +23,7 @@ SOURCES = {
     "GlauxCold": "src/GlauxCold.sol",
     "GlauxAccount": "src/GlauxAccount.sol",
 }
+ENTRY = "src/GlauxEntry.sol"
 BRIDGE = "src/lib/GlauxChecksBridge.sol"
 NODE_IDS = {
     "checks_unit": 1,
@@ -38,6 +39,17 @@ NODE_IDS = {
     "cold_f": 23,
     "cold_r": 24,
     "account_x": 30,
+    # Emitted only when the tree includes the full DAG (`include_entry`).
+    "account_unit": 40,
+    "account_import": 41,
+    "account": 42,
+    "account_f": 43,
+    "account_r": 44,
+    "account_init": 45,
+    "entry_unit": 50,
+    "entry": 51,
+    "entry_i": 52,
+    "entry_init": 53,
 }
 
 
@@ -67,7 +79,7 @@ def contract(node_id, name, bases, members):
     }
 
 
-def immutable(node_id, name, scope):
+def immutable(node_id, name, scope, type_string="address"):
     return {
         "nodeType": "VariableDeclaration",
         "id": node_id,
@@ -75,7 +87,7 @@ def immutable(node_id, name, scope):
         "scope": scope,
         "stateVariable": True,
         "mutability": "immutable",
-        "typeDescriptions": {"typeString": "address"},
+        "typeDescriptions": {"typeString": type_string},
     }
 
 
@@ -103,6 +115,7 @@ class Tree:
         self.account_tail = b""
         self.build_info = True
         self.artifact_ast = False
+        self.include_entry = False
         self.pins: dict[str, bytes] = {}
         self.config = {
             "version": 1,
@@ -129,7 +142,7 @@ class Tree:
         ]
         bridge_members = [immutable(m["bridge_c"], "CHECKS", m["bridge"])]
         cold_members = [immutable(n["cold_f"], "P256_SOFT", n["cold"]), immutable(n["cold_r"], "SELF", n["cold"])]
-        return {
+        units = {
             SOURCES["GlauxChecks"]: source_unit(
                 SOURCES["GlauxChecks"],
                 n["checks_unit"],
@@ -147,6 +160,28 @@ class Tree:
                 ],
             ),
         }
+        if self.include_entry:
+            account_members = [
+                immutable(n["account_f"], "P256_SOFT", n["account"]),
+                immutable(n["account_r"], "COLD", n["account"]),
+                immutable(n["account_init"], "INIT_HASH", n["account"], "bytes32"),
+            ]
+            entry_members = [
+                immutable(n["entry_i"], "IMPL", n["entry"]),
+                immutable(n["entry_init"], "INIT_HASH", n["entry"], "bytes32"),
+            ]
+            units[SOURCES["GlauxAccount"]] = source_unit(
+                SOURCES["GlauxAccount"],
+                n["account_unit"],
+                [
+                    {"nodeType": "ImportDirective", "id": n["account_import"], "absolutePath": BRIDGE},
+                    contract(n["account"], "GlauxAccount", [n["account"], m["bridge"]], account_members),
+                ],
+            )
+            units[ENTRY] = source_unit(
+                ENTRY, n["entry_unit"], [contract(n["entry"], "GlauxEntry", [n["entry"]], entry_members)]
+            )
+        return units
 
     def write(self) -> None:
         shutil.rmtree(self.root / "out", ignore_errors=True)
@@ -160,6 +195,12 @@ class Tree:
             ),
             "GlauxAccount": (b"\x60\x04", [(n["account_x"], None)]),
         }
+        if self.include_entry:
+            # The full DAG materializes the account runtime: P256_SOFT, COLD, CHECKS and INIT_HASH.
+            layouts["GlauxAccount"] = (
+                b"\x60\x04",
+                [(n["account_f"], "F"), (n["account_r"], "R"), (n["bridge_c"], "C"), (n["account_init"], None)],
+            )
         hashed = {name: pin for pin, (name, _, _) in gate.PINS.items()}
         # Fixed-code verifiers: no immutable, one zero word that a test can claim as a slot.
         templates = {
@@ -209,6 +250,26 @@ class Tree:
             if self.artifact_ast and SOURCES[name] in asts:
                 doc["ast"] = asts[SOURCES[name]]
             self.put(f"out/{name}.sol/{name}.json", doc)
+        if self.include_entry:
+            # IMPL and INIT_HASH: two zeroed 32-byte slots.
+            templates["GlauxEntry"] = b"\x60\x06" + bytes(64) + b"\xfe"
+            refs["GlauxEntry"] = {
+                str(n["entry_i"]): [{"start": 2, "length": 32}],
+                str(n["entry_init"]): [{"start": 34, "length": 32}],
+            }
+            entry_doc = {
+                "abi": [],
+                "bytecode": {"object": hex0x(b"\x60\x80\x60\x06\xfe"), "linkReferences": {}},
+                "deployedBytecode": {
+                    "object": hex0x(templates["GlauxEntry"]),
+                    "linkReferences": {},
+                    "immutableReferences": refs["GlauxEntry"],
+                },
+                "metadata": {"settings": {"compilationTarget": {ENTRY: "GlauxEntry"}}},
+            }
+            if self.artifact_ast:
+                entry_doc["ast"] = asts[ENTRY]
+            self.put("out/GlauxEntry.sol/GlauxEntry.json", entry_doc)
         if self.artifact_ast:
             empty = {"object": "0x", "linkReferences": {}}
             self.put(
@@ -216,15 +277,18 @@ class Tree:
                 {"abi": [], "bytecode": empty, "deployedBytecode": empty, "ast": asts[BRIDGE]},
             )
         if self.build_info:
+            unit_sources = {name: SOURCES[name] for name in gate.MATERIALIZED}
+            if self.include_entry:
+                unit_sources.update(GlauxAccount=SOURCES["GlauxAccount"], GlauxEntry=ENTRY)
             contracts = {
-                SOURCES[name]: {
+                path: {
                     name: {
                         "evm": {
                             "deployedBytecode": {"object": templates[name].hex(), "immutableReferences": refs[name]}
                         }
                     }
                 }
-                for name in gate.MATERIALIZED
+                for name, path in unit_sources.items()
             }
             sources = {path: {"id": index, "ast": ast} for index, (path, ast) in enumerate(sorted(asts.items()))}
             self.put("out/build-info/unit.json", {"output": {"sources": sources, "contracts": contracts}})
@@ -482,6 +546,439 @@ class ManifestTests(GateTestCase):
         status, _, err = self.cli("--pre-canonical", "--manifest", str(manifest))
         self.assertEqual(status, 1)
         self.assertIn("missing checks_hash section", err)
+
+
+def _flip_last_byte(hex_str: str) -> str:
+    raw = bytearray.fromhex(hex_str[2:])
+    raw[-1] ^= 0x01
+    return "0x" + raw.hex()
+
+
+class FullDagManifestTests(GateTestCase):
+    def _build_full_manifest(self) -> dict:
+        deployer = bytes.fromhex(gate.NICK_DEPLOYER[2:])
+        salts = {
+            role: digest(f"glaux/deploy/v1/{'E' if role == 'Entry' else role}".encode())
+            for role, _, _ in gate.DAG_STEPS
+        }
+
+        def build_tree(addrs: dict[str, str]) -> None:
+            self.tree = Tree(self.root, addrs)
+            self.tree.config["addresses"]["pre_canonical"] = dict(addrs)
+            self.tree.include_entry = True
+            self.tree.write()
+
+        def creation(contract: str) -> bytes:
+            doc = json.loads((self.root / f"out/{contract}.sol/{contract}.json").read_text(encoding="utf-8"))
+            return bytes.fromhex(doc["bytecode"]["object"][2:])
+
+        def runtime_bytes(contract: str) -> int:
+            doc = json.loads((self.root / f"out/{contract}.sol/{contract}.json").read_text(encoding="utf-8"))
+            return len(bytes.fromhex(doc["deployedBytecode"]["object"][2:]))
+
+        def materialized_hash(contract: str, words: dict[int, bytes]) -> str:
+            doc = json.loads((self.root / f"out/{contract}.sol/{contract}.json").read_text(encoding="utf-8"))
+            deployed = doc["deployedBytecode"]
+            code = bytearray.fromhex(deployed["object"][2:])
+            self.assertEqual({int(ref) for ref in deployed["immutableReferences"]}, set(words))
+            for ref, spans in deployed["immutableReferences"].items():
+                for span in spans:
+                    code[span["start"] : span["start"] + 32] = words[int(ref)]
+            return hex0x(digest(bytes(code)))
+
+        def runtime_hash(role: str, pins: dict[str, str], addrs: dict[str, str]) -> str:
+            pin_map = {
+                "F": "P256_SOFT_HASH",
+                "V": "SLH_VERIFIER_HASH",
+                "C": "CHECKS_HASH",
+                "R": "COLD_HASH",
+            }
+            if role in pin_map:
+                return pins[pin_map[role]]
+            ids = self.tree.ids(self.tree.shift)
+            init_hash = gate.clone_init_hash(bytes.fromhex(addrs["I"][2:]))
+            if role == "I":
+                return materialized_hash(
+                    "GlauxAccount",
+                    {
+                        ids["account_f"]: word(addrs["F"]),
+                        ids["account_r"]: word(addrs["R"]),
+                        ids["bridge_c"]: word(addrs["C"]),
+                        ids["account_init"]: init_hash,
+                    },
+                )
+            return materialized_hash("GlauxEntry", {ids["entry_i"]: word(addrs["I"]), ids["entry_init"]: init_hash})
+
+        # Pass 1: F, V, C addresses depend only on fixed verifier runtimes.
+        f_init = creation("P256Verifier")
+        v_init = creation("GlauxSlhVerifier")
+        f_addr = hex0x(gate.create2_address(deployer, salts["F"], digest(f_init)))
+        v_addr = hex0x(gate.create2_address(deployer, salts["V"], digest(v_init)))
+        c_init = creation("GlauxChecks") + word(f_addr) + word(v_addr)
+        c_addr = hex0x(gate.create2_address(deployer, salts["C"], digest(c_init)))
+
+        # Pass 2: rebuild with F, V, C so GlauxCold embeds CHECKS_HASH(F, V).
+        build_tree({"F": f_addr, "V": v_addr, "C": c_addr, "R": PRE["R"]})
+        r_init = creation("GlauxCold") + word(f_addr) + word(c_addr)
+        r_addr = hex0x(gate.create2_address(deployer, salts["R"], digest(r_init)))
+
+        # Pass 3: rebuild with final F, V, C, R so GlauxAccount embeds COLD_HASH(F, C, R).
+        build_tree({"F": f_addr, "V": v_addr, "C": c_addr, "R": r_addr})
+        status, emitted_raw, err = self.cli("--pre-canonical", "--emit")
+        self.assertEqual((status, err), (0, ""))
+        emitted = json.loads(emitted_raw)
+        pins = emitted["checks_hash"]["pins"]
+
+        addrs: dict[str, str] = {}
+        steps = []
+        nodes = []
+        for idx, (role, contract, arg_roles) in enumerate(gate.DAG_STEPS):
+            c_args = [addrs[arg] for arg in arg_roles]
+            initcode = creation(contract) + b"".join(word(arg) for arg in c_args)
+            init_keccak = hex0x(digest(initcode))
+            addr = hex0x(gate.create2_address(deployer, salts[role], bytes.fromhex(init_keccak[2:])))
+            addrs[role] = addr
+            rt_hash = runtime_hash(role, pins, addrs)
+            steps.append(
+                {
+                    "step": idx + 1,
+                    "role": role,
+                    "contract": contract,
+                    "to": gate.NICK_DEPLOYER,
+                    "salt": hex0x(salts[role]),
+                    "constructor_args": c_args,
+                    "calldata": hex0x(salts[role] + initcode),
+                    "cast_send": (
+                        f"cast send {gate.NICK_DEPLOYER} {hex0x(salts[role] + initcode)}"
+                        " --rpc-url <rpc-url> --account <keystore>"
+                    ),
+                    "initcode_keccak": init_keccak,
+                    "address": addr,
+                    "runtime_codehash": rt_hash,
+                }
+            )
+            nodes.append(
+                {
+                    "role": "E" if role == "Entry" else role,
+                    "contract": contract,
+                    "address": addr,
+                    "salt": hex0x(salts[role]),
+                    "initcode_keccak": init_keccak,
+                    "args": c_args,
+                    "runtime_codehash": rt_hash,
+                }
+            )
+
+        chain_steps = [
+            {
+                "step": step["step"],
+                "role": step["role"],
+                "contract": step["contract"],
+                "address": step["address"],
+                "runtime_codehash": step["runtime_codehash"],
+                "runtime_bytes": runtime_bytes(step["contract"]),
+                "tx_hash": hex0x(digest(f"test-sepolia/tx/{idx}".encode())),
+                "block_number": 1_000 + idx,
+                "gas_used": 21_000 + idx,
+            }
+            for idx, step in enumerate(steps)
+        ]
+
+        return {
+            "schema": "create2-dag-manifest/1",
+            "canonical": False,
+            "deployable": True,
+            "deployer": gate.NICK_DEPLOYER,
+            "addresses": addrs,
+            "chains": {
+                "test-sepolia": {
+                    "chain_id": 11155111,
+                    "date": "2026-12-08",
+                    "nick": gate.NICK_DEPLOYER,
+                    "init_hash": hex0x(gate.clone_init_hash(bytes.fromhex(addrs["I"][2:]))),
+                    "steps": chain_steps,
+                },
+            },
+            "checks_hash": emitted["checks_hash"],
+            "pins": {name: {"value": val} for name, val in pins.items()},
+            "steps": steps,
+            "nick_dag": {"deployer": gate.NICK_DEPLOYER, "nodes": nodes},
+        }
+
+    def test_valid_full_dag_manifest_passes(self):
+        doc = self._build_full_manifest()
+        manifest = self.root / "full_manifest.json"
+        manifest.write_text(json.dumps(doc), encoding="utf-8")
+        self.assertEqual(self.cli("--pre-canonical", "--manifest", str(manifest)), (0, "check_checks_hash: OK\n", ""))
+
+    def test_full_dag_manifest_rejects_1byte_mutations(self):
+        base = self._build_full_manifest()
+        manifest = self.root / "full_manifest.json"
+
+        cases = []
+        for idx in range(len(gate.DAG_STEPS)):
+            cases.append((
+                f"steps[{idx}].calldata",
+                "calldata mismatch",
+                lambda d, i=idx: d["steps"][i].update(calldata=_flip_last_byte(d["steps"][i]["calldata"])),
+            ))
+            cases.append((
+                f"nick_dag.nodes[{idx}].runtime_codehash",
+                "runtime_codehash mismatch",
+                lambda d, i=idx: d["nick_dag"]["nodes"][i].update(
+                    runtime_codehash=_flip_last_byte(d["nick_dag"]["nodes"][i]["runtime_codehash"])
+                ),
+            ))
+        cases.extend([
+            (
+                "addresses.Entry",
+                "addresses.Entry mismatch",
+                lambda d: d["addresses"].update(Entry=_flip_last_byte(d["addresses"]["Entry"])),
+            ),
+            (
+                "pins.CHECKS_HASH",
+                "pins.CHECKS_HASH drift",
+                lambda d: d["pins"]["CHECKS_HASH"].update(value=_flip_last_byte(d["pins"]["CHECKS_HASH"]["value"])),
+            ),
+            (
+                "canonical=true",
+                "canonical must be False",
+                lambda d: d.update(canonical=True),
+            ),
+            (
+                "nick_dag.nodes[4].runtime_codehash=None",
+                "runtime_codehash: invalid hex",
+                lambda d: d["nick_dag"]["nodes"][4].update(runtime_codehash=None),
+            ),
+        ])
+
+        for label, pattern, mutate in cases:
+            with self.subTest(case=label):
+                doc = json.loads(json.dumps(base))
+                mutate(doc)
+                manifest.write_text(json.dumps(doc), encoding="utf-8")
+                status, out, err = self.cli("--pre-canonical", "--manifest", str(manifest))
+                self.assertEqual((status, out), (1, ""))
+                self.assertIn(pattern, err)
+
+    def _run_manifest(self, doc: dict) -> tuple[int, str, str]:
+        manifest = self.root / "full_manifest.json"
+        manifest.write_text(json.dumps(doc), encoding="utf-8")
+        return self.cli("--pre-canonical", "--manifest", str(manifest))
+
+    def _assert_rejects(self, base: dict, cases) -> None:
+        for label, pattern, mutate in cases:
+            with self.subTest(case=label):
+                doc = json.loads(json.dumps(base))
+                mutate(doc)
+                status, out, err = self._run_manifest(doc)
+                self.assertEqual((status, out), (1, ""))
+                self.assertIn(pattern, err)
+
+    def test_clone_init_hash_matches_glaux_commit(self):
+        impl = bytes(range(1, 21))
+        # GlauxCommit.cloneInitCode(impl), segment by segment.
+        segments = ("3d603480600a3d3981f3", "3615603257", "363d3d373d3d3d363d73")
+        init_code = bytes.fromhex("".join(segments) + impl.hex() + "5af43d82803e903d91603057fd5bf3" + "5b00")
+        self.assertEqual(len(init_code), 62)
+        self.assertEqual(gate.clone_init_hash(impl), digest(init_code))
+        with self.assertRaisesRegex(gate.CheckError, "clone_init_hash: impl must be 20 bytes"):
+            gate.clone_init_hash(bytes(32))
+
+    def test_runtime_codehash_is_anchored_to_the_build(self):
+        # The same wrong hash in the step and in the node: consistent with each other, not with the build.
+        base = self._build_full_manifest()
+
+        def corrupt(doc, i):
+            wrong = _flip_last_byte(doc["steps"][i]["runtime_codehash"])
+            doc["steps"][i]["runtime_codehash"] = wrong
+            doc["nick_dag"]["nodes"][i]["runtime_codehash"] = wrong
+
+        self._assert_rejects(
+            base,
+            [
+                (
+                    f"steps+nodes[{i}]",
+                    f"steps[{i}]: runtime_codehash mismatch with build",
+                    lambda d, i=i: corrupt(d, i),
+                )
+                for i in range(len(gate.DAG_STEPS))
+            ],
+        )
+
+    def test_step_runtime_codehash_is_required(self):
+        base = self._build_full_manifest()
+        self._assert_rejects(
+            base,
+            [
+                (
+                    f"steps[{i}].runtime_codehash=None",
+                    f"steps[{i}].runtime_codehash: invalid hex",
+                    lambda d, i=i: d["steps"][i].update(runtime_codehash=None),
+                )
+                for i in (0, 4)
+            ],
+        )
+
+    def test_manifest_without_nick_dag(self):
+        base = self._build_full_manifest()
+        del base["nick_dag"]
+        self.assertEqual(self._run_manifest(base), (0, "check_checks_hash: OK\n", ""))
+
+        def flip(doc, i):
+            doc["steps"][i]["runtime_codehash"] = _flip_last_byte(doc["steps"][i]["runtime_codehash"])
+
+        self._assert_rejects(
+            base,
+            [
+                (
+                    f"steps[{i}].runtime_codehash",
+                    f"steps[{i}]: runtime_codehash mismatch with build",
+                    lambda d, i=i: flip(d, i),
+                )
+                for i in (0, 4)
+            ],
+        )
+
+    def test_step_number_and_cast_send(self):
+        base = self._build_full_manifest()
+
+        def cast_send(change):
+            def mutate(doc):
+                doc["steps"][0]["cast_send"] = change(doc["steps"][0]["cast_send"])
+
+            return mutate
+
+        def wrong_calldata(text):
+            parts = text.split(" ")
+            parts[3] = _flip_last_byte(parts[3])
+            return " ".join(parts)
+
+        self._assert_rejects(
+            base,
+            [
+                ("steps[0].step=True", "steps[0]: expected step 1", lambda d: d["steps"][0].update(step=True)),
+                ("steps[0].step missing", "steps[0]: expected step 1", lambda d: d["steps"][0].pop("step")),
+                ("steps[0].cast_send calldata", "steps[0]: cast_send mismatch", cast_send(wrong_calldata)),
+                (
+                    "steps[0].cast_send flag",
+                    "steps[0]: cast_send mismatch",
+                    cast_send(lambda text: text.replace("--rpc-url", "--rpc")),
+                ),
+                (
+                    "steps[0].cast_send trailing",
+                    "steps[0]: cast_send mismatch",
+                    cast_send(lambda text: text + " ; true"),
+                ),
+                (
+                    "steps[0].cast_send non-string",
+                    "steps[0]: cast_send mismatch",
+                    cast_send(lambda text: text.split()),
+                ),
+            ],
+        )
+
+    def test_nick_dag_deployer_role_contract_and_args(self):
+        base = self._build_full_manifest()
+        self._assert_rejects(
+            base,
+            [
+                (
+                    "nick_dag.deployer",
+                    "manifest: nick_dag.deployer mismatch",
+                    lambda d: d["nick_dag"].update(deployer=_flip_last_byte(d["nick_dag"]["deployer"])),
+                ),
+                (
+                    "nick_dag.nodes[0].role=I",
+                    "nick_dag.nodes[0]: expected role 'F'",
+                    lambda d: d["nick_dag"]["nodes"][0].update(role="I"),
+                ),
+                (
+                    "nick_dag.nodes[4].contract",
+                    "nick_dag.nodes[4]: expected contract 'GlauxAccount'",
+                    lambda d: d["nick_dag"]["nodes"][4].update(contract="GlauxEntry"),
+                ),
+                (
+                    "nick_dag.nodes[4].args",
+                    "nick_dag.nodes[4]: args mismatch",
+                    lambda d: d["nick_dag"]["nodes"][4]["args"].reverse(),
+                ),
+            ],
+        )
+
+    def test_chains_record_matches_the_build(self):
+        base = self._build_full_manifest()
+        chain = base["chains"]["test-sepolia"]
+        self.assertEqual(chain["chain_id"], 11155111)
+        self.assertEqual(
+            [step["runtime_bytes"] for step in chain["steps"]],
+            [
+                len(bytes.fromhex(self._artifact(contract)["deployedBytecode"]["object"][2:]))
+                for _, contract, _ in gate.DAG_STEPS
+            ],
+        )
+        self.assertEqual(self._run_manifest(base), (0, "check_checks_hash: OK\n", ""))
+
+    def _artifact(self, contract: str) -> dict:
+        return json.loads((self.root / f"out/{contract}.sol/{contract}.json").read_text(encoding="utf-8"))
+
+    def test_chains_fail_closed(self):
+        base = self._build_full_manifest()
+        where = "manifest: chains.test-sepolia"
+
+        def chain(doc):
+            return doc["chains"]["test-sepolia"]
+
+        def duplicate_chain_id(doc):
+            doc["chains"]["test-sepolia-copy"] = json.loads(json.dumps(chain(doc)))
+
+        def zero_tx_hash(doc):
+            chain(doc)["steps"][2]["tx_hash"] = "0x" + "00" * 32
+
+        self._assert_rejects(
+            base,
+            [
+                ("chains={}", "manifest: chains must be a non-empty object", lambda d: d.update(chains={})),
+                (
+                    "duplicate chain_id",
+                    "manifest: chains.test-sepolia-copy: invalid or duplicate chain_id",
+                    duplicate_chain_id,
+                ),
+                (
+                    "init_hash",
+                    f"{where}: init_hash mismatch",
+                    lambda d: chain(d).update(init_hash=_flip_last_byte(chain(d)["init_hash"])),
+                ),
+                (
+                    "nick",
+                    f"{where}: nick mismatch",
+                    lambda d: chain(d).update(nick=_flip_last_byte(chain(d)["nick"])),
+                ),
+                (
+                    "steps[4].runtime_codehash",
+                    f"{where}.steps[4]: runtime_codehash mismatch with build",
+                    lambda d: chain(d)["steps"][4].update(
+                        runtime_codehash=_flip_last_byte(chain(d)["steps"][4]["runtime_codehash"])
+                    ),
+                ),
+                (
+                    "steps[4].runtime_bytes",
+                    f"{where}.steps[4]: runtime_bytes mismatch with build",
+                    lambda d: chain(d)["steps"][4].update(runtime_bytes=chain(d)["steps"][4]["runtime_bytes"] + 1),
+                ),
+                (
+                    "steps[0].address",
+                    f"{where}.steps[0]: address mismatch",
+                    lambda d: chain(d)["steps"][0].update(address=_flip_last_byte(chain(d)["steps"][0]["address"])),
+                ),
+                ("steps[2].tx_hash=0", f"{where}.steps[2]: zero tx_hash", zero_tx_hash),
+                (
+                    "steps[1].block_number=True",
+                    f"{where}.steps[1]: invalid block_number",
+                    lambda d: chain(d)["steps"][1].update(block_number=True),
+                ),
+            ],
+        )
 
 
 class LockTests(GateTestCase):

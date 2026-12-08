@@ -17,6 +17,19 @@ Every check is a read-only JSON-RPC request. For each requested network:
   blocks answers, and a deep window either answers consistently or is refused.
   A refused deep window is reported but does not disqualify the network.
 
+With a deployment manifest (`--manifest`), two more read-only checks run right
+after `p256_precompile`:
+
+- `dag_nodes`: each of the six deterministic CREATE2 contracts (`F`, `V`, `C`,
+  `R`, `I`, `E`) carries code whose keccak256 is the runtime code hash that the
+  manifest pins; a node is reported as `deployed`, `missing` or `mismatch`;
+- `account_init_hash`: `initHash()` of `GlauxAccount` (`I`) returns the keccak256
+  of the 62-byte clone creation code of that address.
+
+The nodes are read from `nick_dag.nodes` of the manifest or, without it, from
+`steps`. A manifest that cannot be read or whose nodes are invalid is refused
+before any request is sent.
+
 The report is deterministic for a given set of replies: fixed check order, sorted
 keys, no timestamps and no RPC URL (an override may embed a credential). The
 HTTP transport refuses a redirected reply and a reply above `MAX_REPLY_BYTES`.
@@ -24,9 +37,10 @@ HTTP transport refuses a redirected reply and a reply above `MAX_REPLY_BYTES`.
 Usage::
 
     python -m scripts.testnet.qualify_network --networks arbitrum-sepolia,base-sepolia,ethereum-sepolia
-        [--json-out FILE] [--rpc net=url]
+        [--json-out FILE] [--rpc net=url] [--manifest FILE]
 
-The return code is 0 when every requested network qualifies and 1 otherwise.
+The return code is 0 when every requested network qualifies, 1 otherwise and 2
+when the manifest cannot be read or is invalid.
 """
 
 import argparse
@@ -78,6 +92,17 @@ LOG_WINDOW = 1_000
 DEEP_LOG_WINDOW = 100_000
 #: Number of 32-byte words each fee oracle read returns.
 FEE_ORACLE_WORDS = {"arb_gas_info": 6, "op_gas_price_oracle": 1}
+
+#: Roles of the DAG nodes of a deployment manifest; the entry contract is written `E` or `Entry`.
+DAG_ROLES = ("F", "V", "C", "R", "I")
+DAG_ENTRY_ROLES = ("E", "Entry")
+#: Selector of `initHash()`: `bytes4(keccak256("initHash()"))`.
+INIT_HASH_SELECTOR = "0xbce633c5"
+#: The 62-byte EIP-1167 clone creation code is this prefix, the 20-byte implementation address and this suffix.
+CLONE_INIT_PREFIX = bytes.fromhex("3d603480600a3d3981f33615603257363d3d373d3d3d363d73")
+CLONE_INIT_SUFFIX = bytes.fromhex("5af43d82803e903d91603057fd5bf35b00")
+_ADDRESS = re.compile(r"0x[0-9a-fA-F]{40}")
+_CODEHASH = re.compile(r"0x[0-9a-fA-F]{64}")
 
 #: Transport: `(url, method, params) -> result`, raising `RpcError` on any failure.
 RpcCall = Callable[[str, str, list[Any]], Any]
@@ -284,8 +309,94 @@ def _check_logs(call: Callable[[str, list[Any]], Any], head: list[int]) -> Check
     return ok, detail | {"deep_blocks": DEEP_LOG_WINDOW, "deep": deep}
 
 
-def qualify_network(network: Network, rpc_call: RpcCall = http_rpc_call, rpc_url: str | None = None) -> dict:
-    """Run every check against one network and return its report entry."""
+def extract_manifest_nodes(manifest: dict[str, Any]) -> tuple[list[dict[str, str]], str]:
+    """Return the six DAG nodes of a deployment manifest, in manifest order, and the address of `I`.
+
+    The nodes are read from `nick_dag.nodes` or, when the manifest has none, from `steps`. Exactly six nodes are
+    required: one per role `F`, `V`, `C`, `R` and `I`, plus the entry contract, written `E` or `Entry`. Each node
+    must carry a `0x` address of 20 bytes and a `0x` runtime code hash of 32 bytes; a null hash, which `steps` holds
+    for a runtime that the manifest does not materialize, is refused. A returned node keeps only `role`, `contract`
+    and `address` as written and `runtime_codehash` in lower case. Any violation raises `ValueError`.
+    """
+    if not isinstance(manifest, dict):
+        raise ValueError("the manifest is not a JSON object")
+    dag = manifest.get("nick_dag")
+    nodes = dag.get("nodes") if isinstance(dag, dict) else None
+    if nodes is None:
+        nodes = manifest.get("steps")
+    if not isinstance(nodes, list) or len(nodes) != len(DAG_ROLES) + 1:
+        raise ValueError("the manifest must list exactly 6 DAG nodes in `nick_dag.nodes` or in `steps`")
+    normalized: list[dict[str, str]] = []
+    for index, node in enumerate(nodes):
+        if not isinstance(node, dict):
+            raise ValueError(f"DAG node {index} is not a JSON object")
+        role, contract = node.get("role"), node.get("contract")
+        address, codehash = node.get("address"), node.get("runtime_codehash")
+        if not isinstance(role, str) or not role:
+            raise ValueError(f"DAG node {index}: `role` must be a non-empty string")
+        if not isinstance(contract, str) or not contract:
+            raise ValueError(f"DAG node {index} ({role}): `contract` must be a non-empty string")
+        if not isinstance(address, str) or _ADDRESS.fullmatch(address) is None:
+            raise ValueError(f"DAG node {index} ({role}): `address` must be `0x` and 40 hex digits")
+        if not isinstance(codehash, str) or _CODEHASH.fullmatch(codehash) is None:
+            raise ValueError(f"DAG node {index} ({role}): `runtime_codehash` must be `0x` and 64 hex digits")
+        normalized.append(
+            {"role": role, "contract": contract, "address": address, "runtime_codehash": codehash.lower()}
+        )
+    # Six nodes over these six roles: each role is present exactly once.
+    roles = sorted(node["role"] for node in normalized)
+    if roles not in [sorted((*DAG_ROLES, entry)) for entry in DAG_ENTRY_ROLES]:
+        raise ValueError("the DAG nodes must cover the roles F, V, C, R, I and E (or Entry) exactly once")
+    return normalized, next(node["address"] for node in normalized if node["role"] == "I")
+
+
+def _check_dag_nodes(call: Callable[[str, list[Any]], Any], nodes: list[dict[str, str]]) -> Check:
+    """Require every DAG node to carry code whose keccak256 is the runtime code hash that the manifest pins."""
+    results: list[dict[str, Any]] = []
+    for node in nodes:
+        raw = _data(call("eth_getCode", [node["address"], "latest"]))
+        found = "0x" + keccak(raw).hex() if len(raw) > 0 else None
+        if found is None:
+            status = "missing"
+        elif found == node["runtime_codehash"]:
+            status = "deployed"
+        else:
+            status = "mismatch"
+        results.append(
+            {
+                "role": node["role"],
+                "contract": node["contract"],
+                "address": node["address"],
+                "status": status,
+                "bytes": len(raw),
+                "expected_codehash": node["runtime_codehash"],
+                "found_codehash": found,
+            }
+        )
+    return all(item["status"] == "deployed" for item in results), {"nodes": results}
+
+
+def _check_init_hash(call: Callable[[str, list[Any]], Any], i_address: str) -> Check:
+    """Require `initHash()` of `GlauxAccount` to be the keccak256 of the clone creation code of its address."""
+    creation = CLONE_INIT_PREFIX + bytes.fromhex(i_address[2:]) + CLONE_INIT_SUFFIX
+    expected_init_hash = "0x" + keccak(creation).hex()
+    reply = _data(call("eth_call", [{"to": i_address, "data": INIT_HASH_SELECTOR}, "latest"]))
+    found = "0x" + reply.hex()
+    ok = len(reply) == WORD and found == expected_init_hash
+    return ok, {"address": i_address, "expected": expected_init_hash, "found": found}
+
+
+def qualify_network(
+    network: Network,
+    rpc_call: RpcCall = http_rpc_call,
+    rpc_url: str | None = None,
+    manifest: dict[str, Any] | None = None,
+) -> dict:
+    """Run every check against one network and return its report entry.
+
+    With `manifest`, the checks `dag_nodes` and `account_init_hash` follow `p256_precompile`; a manifest whose DAG
+    nodes are invalid raises `ValueError` before any request is sent.
+    """
     url = rpc_url or network.rpc
     head: list[int] = []
 
@@ -300,6 +411,13 @@ def qualify_network(network: Network, rpc_call: RpcCall = http_rpc_call, rpc_url
         head.append(_quantity(call("eth_blockNumber", [])))
         return head[0] > 0, {"head": head[0]}
 
+    dag_checks: tuple[tuple[str, Callable[[], Check]], ...] = ()
+    if manifest is not None:
+        nodes, i_address = extract_manifest_nodes(manifest)
+        dag_checks = (
+            ("dag_nodes", lambda: _check_dag_nodes(call, nodes)),
+            ("account_init_hash", lambda: _check_init_hash(call, i_address)),
+        )
     plan: tuple[tuple[str, Callable[[], Check]], ...] = (
         ("chain_id", chain_id),
         ("block_number", block_number),
@@ -309,6 +427,7 @@ def qualify_network(network: Network, rpc_call: RpcCall = http_rpc_call, rpc_url
             lambda: _check_code(call, ENTRYPOINT_V07, ENTRYPOINT_V07_RUNTIME_BYTES, ENTRYPOINT_V07_RUNTIME_KECCAK),
         ),
         ("p256_precompile", lambda: _check_p256(call)),
+        *dag_checks,
         ("safe_singleton", lambda: _check_code(call, SAFE_V141_SINGLETON, None)),
         ("safe_proxy_factory", lambda: _check_code(call, SAFE_PROXY_FACTORY, None)),
         ("fee_oracle", lambda: _check_fee_oracle(call, network.fee_oracle)),
@@ -329,9 +448,20 @@ def qualify_network(network: Network, rpc_call: RpcCall = http_rpc_call, rpc_url
     }
 
 
-def build_report(names: list[str], rpc_call: RpcCall = http_rpc_call, urls: dict[str, str] | None = None) -> dict:
-    """Qualify the named networks, each on its default RPC unless `urls` overrides it, and return the report."""
-    networks = {name: qualify_network(NETWORKS[name], rpc_call, (urls or {}).get(name)) for name in names}
+def build_report(
+    names: list[str],
+    rpc_call: RpcCall = http_rpc_call,
+    urls: dict[str, str] | None = None,
+    manifest: dict[str, Any] | None = None,
+) -> dict:
+    """Qualify the named networks, each on its default RPC unless `urls` overrides it, and return the report.
+
+    With `manifest`, every network is also checked for the DAG of that manifest; a manifest whose DAG nodes are
+    invalid raises `ValueError` before any request is sent.
+    """
+    if manifest is not None:
+        extract_manifest_nodes(manifest)
+    networks = {name: qualify_network(NETWORKS[name], rpc_call, (urls or {}).get(name), manifest) for name in names}
     qualified = all(entry["qualified"] for entry in networks.values())
     return {"schema": SCHEMA, "qualified": qualified, "networks": networks}
 
@@ -342,6 +472,9 @@ def main(argv: list[str] | None = None, rpc_call: RpcCall = http_rpc_call) -> in
     parser.add_argument("--networks", required=True, help="comma-separated names: " + ", ".join(NETWORKS))
     parser.add_argument("--json-out", type=Path, help="write the JSON report to this file instead of stdout")
     parser.add_argument("--rpc", action="append", default=[], metavar="NET=URL", help="override one network's RPC")
+    parser.add_argument(
+        "--manifest", type=Path, default=None, metavar="FILE", help="also verify the DAG of this deployment manifest"
+    )
     args = parser.parse_args(argv)
     names = list(dict.fromkeys(name.strip() for name in args.networks.split(",") if name.strip()))
     if not names or any(name not in NETWORKS for name in names):
@@ -352,8 +485,17 @@ def main(argv: list[str] | None = None, rpc_call: RpcCall = http_rpc_call) -> in
         if name not in names or not url.startswith(("https://", "http://")):
             parser.error("--rpc takes NET=URL with a requested network and an http(s) URL")
         overrides[name] = url
+    manifest: dict[str, Any] | None = None
+    if args.manifest is not None:
+        # Read and validated here, before any request leaves; `ValueError` covers malformed JSON and UTF-8 as well.
+        try:
+            manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
+            extract_manifest_nodes(manifest)
+        except (OSError, ValueError) as exc:
+            print(f"qualify_network: invalid manifest: {type(exc).__name__}: {exc}", file=sys.stderr)
+            return 2
 
-    report = build_report(names, rpc_call, overrides)
+    report = build_report(names, rpc_call, overrides, manifest)
     text = json.dumps(report, indent=2, sort_keys=True) + "\n"
     if args.json_out is not None:
         args.json_out.write_text(text, encoding="utf-8")

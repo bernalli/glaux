@@ -1,6 +1,6 @@
 # Security Policy
 
-**glaux is an unaudited reference implementation. Release `v0.3.0` (pre-canonical hardening with a new contract tree) runs in the local test bench only (`COLD_HASH` / `CHECKS_HASH` constructor literals bind local test-world addresses, and no canonical deployment salts or manifests ship yet); do not deploy with real funds.**
+**glaux is an unaudited reference implementation. Release `v0.3.0` (pre-canonical hardening with a new contract tree) runs in the local test bench only (on the current tree, the constructor code-hash pins, including `COLD_HASH` / `CHECKS_HASH`, bind the deterministic NICK CREATE2 addresses of an unaudited testnet-qualification candidate, `deploy/glaux-k1-testnet-candidate.json` with `canonical: false`, deployed for qualification testing on Arbitrum Sepolia, Base Sepolia, and Ethereum Sepolia; this is not a canonical deployment, and no canonical salts or qualified networks exist yet); do not deploy with real funds.**
 
 ## Supported versions
 

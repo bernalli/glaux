@@ -63,6 +63,8 @@ Let `K` be `keccak256` and `D(s, x)` be the last 20 bytes of `K(0xff || NICK || 
 - `sI` is the published fixed salt of the implementation; `I = D(sI, BI || abi.encode(F, R, C))`. `BI` embeds both literals: `COLD_HASH` and the same `CHECKS_HASH` as `BR`.
 - `INIT_HASH = K(cloneInitCode(I))`; `account = D(c, cloneInitCode(I))`.
 
+> **Note (non-normative).** Pre-canonical testnet-qualification builds use a separate candidate salt namespace, `keccak256("glaux/deploy/v1/" || role)` for each role (`F`, `V`, `C`, `R`, `I`, and `E` for `GlauxEntry`), and record `canonical: false` in their manifest. Candidate addresses and pins carry no canonical status. The normative `glaux.immutable.*.v1` salts above are reserved strictly for the post-audit canonical deployment ceremony.
+
 `GlauxAccount` has no `SLH_VERIFIER` immutable: the single SLH driver of the immutable core resides in `C` ([§6.2](#62-reserve-vector-and-epoch)).
 
 The constructor of `GlauxChecks` takes `F` and `V`. It requires `EXTCODEHASH(F) == P256_SOFT_HASH` (`p256Soft.codehash == P256_SOFT_HASH`) and `EXTCODEHASH(V) == SLH_VERIFIER_HASH` (`slhVerifier.codehash == SLH_VERIFIER_HASH`), reverting with `BadState()` if either fails; it then sets immutables `P256_SOFT = F` and `SLH_VERIFIER = V`. Because the two runtime hashes differ, the two checks also imply `V != F`; because that inequality is fixed at construction, the SLH driver ([§6.2](#62-reserve-vector-and-epoch)) does not repeat that comparison on each call.

@@ -494,6 +494,95 @@ class DocsConsistencyGateTests(unittest.TestCase):
             (wf / "ci.yml").write_text("name: CI\nrun: forge test\n", encoding="utf-8")
             self.assertIn("CI_DOC_DRIFT", {f.code for f in gate.check_repo(root)})
 
+    def test_rejects_each_stale_claim(self) -> None:
+        cases = (
+            ("docs/faq.md", "Pre-creation sign-in via ERC-6492 is not yet tested end to end."),
+            ("docs/client-guidance.md", "End-to-end ERC-6492 testing remains pending."),
+            ("docs/threat-model.md", "The release includes Qualified account creation with fingerprints."),
+            ("docs/post-quantum.md", "It covers qualified account creation with post-quantum fingerprints."),
+            (
+                "docs/overview.md",
+                "`GlauxChecks` also rejects an SLH verifier address equal to the software P-256 verifier address.",
+            ),
+            (
+                "docs/whitepaper.md",
+                "`GlauxChecks` also refuses an SLH verifier address equal to the software P-256 verifier address.",
+            ),
+            ("docs/primitives.md", "`GlauxChecks` 18,121 B (initcode 18,403 B)."),
+            ("docs/spec/spec-part-01.md", "`GlauxChecks` `18,121 B` / `18,403 B`."),
+            ("README.md", "`GlauxChecks` runtime 18,121 B, initcode 18,403 B."),
+        )
+        for rel, claim in cases:
+            with self.subTest(rel=rel, claim=claim):
+                with tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    _write_clean_fixture(root)
+                    page = root / rel
+                    page.write_text(page.read_text(encoding="utf-8") + "\n" + claim + "\n", encoding="utf-8")
+                    self.assertEqual([(f.code, f.path) for f in gate.check_repo(root)], [("STALE_CLAIM", rel)])
+
+    def test_rejects_stale_claim_phrasing_and_inflection_variants(self) -> None:
+        banner = "# Doc\n\nRelease `v0.1.1` runs in the local test bench only; do not use real funds.\n"
+        cases = (
+            # Exact wording that the narrower patterns let through.
+            (
+                "docs/primitives.md",
+                "ERC-6492 is designed to be compatible with ERC-6492 verifiers, with end-to-end testing pending.",
+            ),
+            ("docs/multichain.md", "GlauxChecks (refusing an SLH verifier address equal to it)."),
+            (
+                "docs/bundler-and-erc6492.md",
+                "Accounts with post-quantum fingerprints remain outside ERC-6492 pre-creation sign-in "
+                "until post-quantum account creation is qualified.",
+            ),
+            # Further inflections of the same three retired claims.
+            ("docs/faq.md", "End-to-end ERC-6492 testing pending."),
+            ("docs/concepts.md", "For ERC-6492 verifiers, end-to-end testing remains pending."),
+            ("docs/overview.md", "`GlauxChecks` keeps rejecting an SLH verifier address equal to the fallback."),
+            ("docs/threat-model.md", "The constructor Rejects an SLH verifier address equal to the fallback."),
+            ("docs/post-quantum.md", "ERC-6492 stays closed until post-quantum creation is qualified."),
+        )
+        for rel, claim in cases:
+            with self.subTest(rel=rel, claim=claim):
+                with tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    _write_clean_fixture(root)
+                    page = root / rel
+                    base = page.read_text(encoding="utf-8") if page.is_file() else banner
+                    page.write_text(base, encoding="utf-8")
+                    self.assertEqual(gate.check_repo(root), [])
+                    page.write_text(base + "\n" + claim + "\n", encoding="utf-8")
+                    self.assertEqual([(f.code, f.path) for f in gate.check_repo(root)], [("STALE_CLAIM", rel)])
+
+    def test_stale_claim_exemptions_are_narrow(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_clean_fixture(root)
+            additions = {
+                # Historical release notes may keep the v0.3.0 initcode and the retired constructor wording.
+                "CHANGELOG.md": (
+                    "- `GlauxChecks` 18,121 B (initcode 18,403 B).\n"
+                    "- `GlauxChecks` refuses an SLH verifier address equal to the software P-256 verifier address.\n"
+                ),
+                # The evidence page records the v0.3.0 -> current initcode delta.
+                "docs/evidence.md": "Initcode grows (`18,403 B` -> `18,428 B`); at the tag: initcode 18,403 B.\n",
+                # A line that also states the current initcode is allowed anywhere.
+                "docs/overview.md": "`GlauxChecks` initcode 18,428 B (initcode 18,403 B at the tag).\n",
+                # Fenced code blocks are not prose.
+                "docs/faq.md": "```text\nERC-6492 is not yet tested end to end; qualified account creation.\n```\n",
+            }
+            for rel, text in additions.items():
+                page = root / rel
+                page.write_text(page.read_text(encoding="utf-8") + "\n" + text, encoding="utf-8")
+            self.assertEqual(gate.check_repo(root), [])
+
+            # CHANGELOG.md is exempt only from the initcode and constructor patterns.
+            changelog = root / "CHANGELOG.md"
+            changelog.write_text(
+                changelog.read_text(encoding="utf-8") + "\nERC-6492 is not yet tested end to end.\n", encoding="utf-8"
+            )
+            self.assertEqual([(f.code, f.path) for f in gate.check_repo(root)], [("STALE_CLAIM", "CHANGELOG.md")])
+
     def test_live_repository_passes_docs_consistency_gate(self) -> None:
         findings = gate.check_repo(REPO_ROOT)
         self.assertEqual(findings, [], "\n".join(f.format() for f in findings))

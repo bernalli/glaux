@@ -33,6 +33,10 @@ contract NickDagTest is Test {
     address internal constant ADDR_I = 0x1A999bA7D65EB904F8ff6769dBaB16c02Bcb27b7;
     address internal constant ADDR_E = 0x8075ec877039BA54ae3931C98c6f2014E0E18edE;
 
+    /// @dev The candidate runtime codehashes of I and E, matching `deploy/glaux-k1-testnet-candidate.json`.
+    bytes32 internal constant IMPL_CODEHASH = 0x239375e61a29e08e8493ad5d1e9cfb33fa64d399bfe8dbbe4013889e81d2a39e;
+    bytes32 internal constant ENTRY_CODEHASH = 0x30eae6c684f89d8d5f3b0e8d49f0fd4311943062ee41f392c417478ed9e71fac;
+
     string internal constant P256_SOFT_ARTIFACT = "P256Verifier.sol:P256Verifier";
     string internal constant SLH_VERIFIER_ARTIFACT = "GlauxSlhVerifier.sol:GlauxSlhVerifier";
     string internal constant CHECKS_ARTIFACT = "GlauxChecks.sol:GlauxChecks";
@@ -91,13 +95,16 @@ contract NickDagTest is Test {
     // ----------------------------------------------------------------------------------------------- code hashes
 
     /// @notice The runtime hash at F, V, C and R equals the pin of src/: P256_SOFT_HASH, SLH_VERIFIER_HASH,
-    /// CHECKS_HASH and COLD_HASH. The hashes of I and E have no pin and are logged.
+    /// CHECKS_HASH and COLD_HASH; the runtime hash at I and E equals the candidate manifest constants IMPL_CODEHASH
+    /// and ENTRY_CODEHASH.
     function test_dag_runtimeHashesEqualSrcPins() public {
         Dag memory d = _deployDag();
         assertEq(d.f.codehash, P256_SOFT_HASH, "F runtime hash differs from P256_SOFT_HASH");
         assertEq(d.v.codehash, SLH_VERIFIER_HASH, "V runtime hash differs from SLH_VERIFIER_HASH");
         assertEq(d.c.codehash, CHECKS_HASH, "C runtime hash differs from CHECKS_HASH");
         assertEq(d.r.codehash, COLD_HASH, "R runtime hash differs from COLD_HASH");
+        assertEq(d.i.codehash, IMPL_CODEHASH, "I runtime hash differs from manifest");
+        assertEq(d.e.codehash, ENTRY_CODEHASH, "E runtime hash differs from manifest");
         console.log(string.concat("C codehash=", vm.toString(d.c.codehash)));
         console.log(string.concat("R codehash=", vm.toString(d.r.codehash)));
         console.log(string.concat("I codehash=", vm.toString(d.i.codehash)));

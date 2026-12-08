@@ -11,11 +11,18 @@ Every address follows from the creation code, the constructor arguments and
 the salt alone, so the manifest is computed offline. `P256_SOFT_HASH` and
 `SLH_VERIFIER_HASH` are the keccak256 of the runtimes of `F` and `V`, which
 carry no immutables. `CHECKS_HASH` and `COLD_HASH` are the keccak256 of the
-runtimes of `C` and `R` with their address immutables written in. Each of the
-latter two is computed twice, by patching the immutable spans in place and by
-reassembling the runtime from its untouched slices, and the two results must
-agree. A pin is deployable only once the creation code of every contract that
-checks it embeds the materialized value; `deployable` reports it.
+runtimes of `C` and `R` with their address immutables written in. The runtimes
+of `I` and `Entry` are materialized the same way; besides addresses they carry
+`INIT_HASH`, the keccak256 of the 62-byte clone creation code of `I`
+(`GlauxCommit.initHash`). Each of the four materialized hashes is computed
+twice, by patching the immutable spans in place and by reassembling the runtime
+from its untouched slices, and the two results must agree. A pin is deployable
+only once the creation code of every contract that checks it embeds the
+materialized value; `deployable` reports it.
+
+Every step therefore reports the `runtime_codehash` of its deployed runtime,
+none of them null. `nick_dag.nodes` lists the same six nodes with the entry
+contract in role `E`; the manifest verifiers read the DAG from either list.
 
 The salt is either one bytes32 value used on every step (`--salt`) or a named
 scheme with one salt per role (`--salt-scheme`). Scheme `v1` gives each role
@@ -70,8 +77,17 @@ DAG = (
     ("Entry", "GlauxEntry", ("I",)),
 )
 CONTRACT = {role: contract for role, contract, _ in DAG}
-#: Address immutables of the materialized runtimes: role -> {declaration name: role written in}.
-IMMUTABLES = {"C": {"P256_SOFT": "F", "SLH_VERIFIER": "V"}, "R": {"P256_SOFT": "F", "CHECKS": "C", "SELF": "R"}}
+#: Clone creation code of `GlauxCommit.cloneInitCode(impl)`: prefix (25 B) || impl (20 B) || suffix (17 B).
+CLONE_INIT_PREFIX = bytes.fromhex("3d603480600a3d3981f33615603257363d3d373d3d3d363d73")
+CLONE_INIT_SUFFIX = bytes.fromhex("5af43d82803e903d91603057fd5bf35b00")
+#: Immutables of the materialized runtimes: role -> {declaration name: value written in}. A value is the address
+#: of a role, or `INIT_HASH`, the keccak256 of the clone creation code of `I`.
+IMMUTABLES = {
+    "C": {"P256_SOFT": "F", "SLH_VERIFIER": "V"},
+    "R": {"P256_SOFT": "F", "CHECKS": "C", "SELF": "R"},
+    "I": {"P256_SOFT": "F", "COLD": "R", "CHECKS": "C", "INIT_HASH": "INIT_HASH"},
+    "Entry": {"IMPL": "I", "INIT_HASH": "INIT_HASH"},
+}
 #: Hash pins: (name, role whose runtime is hashed, roles whose creation code must embed the hash).
 PINS = (
     ("P256_SOFT_HASH", "F", ("C", "R", "I")),
@@ -110,6 +126,12 @@ def create2_address(deployer: str, salt: bytes, initcode: bytes) -> str:
         raise ManifestError("the salt must be 32 bytes")
     digest = keccak(b"\xff" + _word(deployer)[12:] + bytes(salt) + keccak(initcode))
     return to_checksum_address("0x" + digest[12:].hex())
+
+
+def clone_init_hash(impl_address: str) -> bytes:
+    """Return `GlauxCommit.initHash(impl)`: the keccak256 of the 62-byte clone creation code of `impl_address`."""
+    raw_impl = _word(impl_address)[12:]
+    return keccak(CLONE_INIT_PREFIX + raw_impl + CLONE_INIT_SUFFIX)
 
 
 def _spans(artifact: Artifact, words: Mapping[str, bytes]) -> list[tuple[int, bytes]]:
@@ -227,12 +249,15 @@ def compute_dag_manifest(
         "F": keccak(artifacts[CONTRACT["F"]].runtime),
         "V": keccak(artifacts[CONTRACT["V"]].runtime),
     }
+    word_values: dict[str, bytes] = {role: _word(address) for role, address in addresses.items()} | {
+        "INIT_HASH": clone_init_hash(addresses["I"])
+    }
     for role, binding in IMMUTABLES.items():
-        words = {name: _word(addresses[target]) for name, target in binding.items()}
+        words = {name: word_values[target] for name, target in binding.items()}
         hashes[role] = materialized_hash(artifacts[CONTRACT[role]], words)
-    # The runtimes of `I` and `Entry` carry immutables that are not materialized here, so their code hash is null.
+    # `F` and `V` are hashed as built and the other four are materialized, so every step has a runtime code hash.
     for step in steps:
-        step["runtime_codehash"] = "0x" + hashes[step["role"]].hex() if step["role"] in hashes else None
+        step["runtime_codehash"] = "0x" + hashes[step["role"]].hex()
     pins = {
         name: {
             "value": "0x" + hashes[role].hex(),
@@ -249,6 +274,21 @@ def compute_dag_manifest(
         "pins": pins,
         "deployable": all(all(pin["embedded_in"].values()) for pin in pins.values()),
         "steps": steps,
+        "nick_dag": {
+            "deployer": deployer,
+            "nodes": [
+                {
+                    "role": "E" if step["role"] == "Entry" else step["role"],
+                    "contract": step["contract"],
+                    "address": step["address"],
+                    "salt": step["salt"],
+                    "args": list(step["constructor_args"]),
+                    "initcode_keccak": step["initcode_keccak"],
+                    "runtime_codehash": step["runtime_codehash"],
+                }
+                for step in steps
+            ],
+        },
     }
 
 

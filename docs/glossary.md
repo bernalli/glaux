@@ -98,7 +98,7 @@ The 23-byte code `0xef0100 ‖ address` that EIP-7702 places on a delegated acco
 
 ### Entry contract
 
-The stateless contract that creates an account inside its first operation, serves as the ERC-4337 factory and is designed to serve as the factory that ERC-6492 verifiers call (not yet tested end to end) ([Specification §5.1](spec/spec-part-02.md#51-components-and-addresses), [Specification §5.8](spec/spec-part-02.md#58-atomic-creation-with-full-proofs), [Specification §7.3](spec/spec-part-03.md#73-message-signatures)).
+The stateless contract that creates an account inside its first operation, serves as the ERC-4337 factory and is designed to serve as the factory that ERC-6492 verifiers call (local end-to-end tests and counterfactual `eth_call` probes on three Sepolia testnets pass; external third-party verifiers on public networks remain unverified) ([Specification §5.1](spec/spec-part-02.md#51-components-and-addresses), [Specification §5.8](spec/spec-part-02.md#58-atomic-creation-with-full-proofs), [Specification §7.3](spec/spec-part-03.md#73-message-signatures)).
 
 ### EntryPoint
 

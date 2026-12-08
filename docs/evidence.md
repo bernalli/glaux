@@ -2,7 +2,7 @@
 
 This page tracks what is specified, what has been exercised in the local test bench, and which real-world demonstrations and measurements are still required before claiming production readiness.
 
-> **Status:** glaux is an unaudited reference implementation. Release `v0.3.0` runs in the local test bench only; do not use it to hold real funds. On the current tree, the constructor code-hash pins bind the deterministic NICK CREATE2 addresses of a testnet-qualification candidate (`deploy/glaux-k1-testnet-candidate.json`; `codehash.lock` records `canonical: false`); this is not a canonical deployment. A green CI check on the local test bench is not proof of real-device compatibility, independent recovery, or mainnet security.
+> **Status:** glaux is an unaudited reference implementation. Release `v0.3.0` runs in the local test bench only; do not use it to hold real funds. On the current tree, the constructor code-hash pins bind the deterministic NICK CREATE2 addresses of an unaudited testnet-qualification candidate (`deploy/glaux-k1-testnet-candidate.json`; `codehash.lock` records `canonical: false`), deployed for qualification testing on Arbitrum Sepolia, Base Sepolia, and Ethereum Sepolia ([deployment record](#public-testnet-candidate-deployment-canonical-false)); this is not a canonical deployment, and no network is qualified yet. A green CI check on the local test bench is not proof of real-device compatibility, independent recovery, or mainnet security.
 
 ## Evidence levels
 
@@ -73,6 +73,20 @@ The pins bind the deterministic NICK CREATE2 addresses recorded in `deploy/glaux
 | `R` | `GlauxCold` | `0xa334c6ca01C9747e2c831fc7eB2fEEB47dF23997` |
 | `I` | `GlauxAccount` | `0x1A999bA7D65EB904F8ff6769dBaB16c02Bcb27b7` |
 | `E` | `GlauxEntry` | `0x8075ec877039BA54ae3931C98c6f2014E0E18edE` |
+
+### Public testnet-candidate deployment (`canonical: false`)
+
+On 2026-12-08 the six-node candidate DAG (`F..E`) was broadcast deterministically through `NICK` on three public testnets and verified on-chain. This is an unaudited testnet candidate (`canonical: false`) deployed for qualification testing only; it is not a canonical deployment and must never hold real funds. Full transaction hashes and receipts are recorded in `deploy/glaux-k1-testnet-candidate.json`.
+
+- **Arbitrum Sepolia (`421614`):** blocks `336075610..336075669`; `14,302,904` gas total across `F..E` (`GlauxAccount` `4,449,459` gas); `0.000286 ETH` total cost.
+- **Base Sepolia (`84532`):** blocks `69138390..69138427`; `14,302,904` gas total across `F..E` (`GlauxAccount` `4,449,459` gas); `0.000086 ETH` total cost.
+- **Ethereum Sepolia (`11155111`):** blocks `12296720..12296725`; `101,339,730` gas total across `F..E` (`GlauxAccount` `31,698,861` gas and `GlauxChecks` `28,238,190` gas under the live Sepolia code-deposit gas repricing); `0.000038 ETH` total cost.
+
+On all three networks, the six deployed addresses (table above), the six runtime byte lengths (`F` `3,470 B`, `V` `2,058 B`, `C` `18,121 B`, `R` `15,276 B`, `I` `20,366 B`, `E` `5,428 B`), the six `runtime_codehash` values, and `GlauxAccount.initHash()` (`0x8447dabf3bee9808548b9786b3c393767b54c849979d11fe8a23300f36d0efe9`) match byte-for-byte.
+
+Read-only ERC-6492 counterfactual `eth_call` probes against the live deployed `GlauxEntry` and `GlauxAccount` on all three networks (`Arbitrum Sepolia` head `336079979`, `Base Sepolia` head `69144394`, `Ethereum Sepolia` head `12296803`) passed 12/12 across all four classical key types (`P256_RAW`, `P256_WEBAUTHN`, `SECP256K1_RAW`, `SECP256K1_EIP712`: valid signature `0x01`, 1-bit-flipped digest `0x00`, and post-probe `eth_getCode == 0x`); external third-party public-network ERC-6492 verifiers remain unverified.
+
+This record establishes deterministic, byte-identical placement only. It does not qualify any network: per-network qualification (`E2`–`E10`, live ERC-4337 bundler acceptance, and real-device tests) and an external security audit remain open, and no network is declared qualified yet.
 
 ## Current CI scope and exclusions
 
