@@ -10,11 +10,21 @@ import {GlauxWrapperKit} from "./GlauxDecode.t.sol";
 contract SignedCallGasTest is GlauxWrapperKit {
     address private constant DEST = address(0x123456);
     address private constant BACKEND = address(0x123457);
+    /// @dev Fresh address that holds METER while `_preEntryGas` measures; no account call touches it.
+    address private constant METER_PROBE = address(0x123458);
+    /// @dev Empty account called to detect `isolate = true`; no account call touches it.
+    address private constant ISOLATION_PROBE = address(0x123459);
+    /// @dev GAS, MSTORE, REVERT with the gas at entry minus two.
+    bytes private constant METER = hex"5a5f5260205ffd";
     /// @dev Largest power of ten below 2^32; its bisection range (about 1.03G gas) fits in what the 2^30 gas test
     /// frame can forward.
     uint32 private constant M_EXEC = 1_000_000_000;
     /// @dev Gas this frame spends between the forwarding check of a trial and its CALL (prank, argument copy, CALL).
     uint256 private constant TRIAL_MARGIN = 50_000;
+    /// @dev Gas of the `_preEntryGas` call, above the intrinsic gas and the EIP-7623 floor of its payloads.
+    uint256 private constant PROBE_GAS = 100_000;
+    /// @dev EIP-2929: a cold account access costs 2,600 where a warm one costs 100.
+    uint256 private constant COLD_ACCOUNT_SURCHARGE = 2_500;
 
     function _signed(BBirth memory b, bytes memory data, uint256 limit)
         private
@@ -103,7 +113,6 @@ contract SignedCallGasTest is GlauxWrapperKit {
     }
 
     function _boundary(BBirth memory b, uint32 m, uint256 value, bool cold, bool delegated) private {
-        bytes memory meter = hex"5a5f5260205ffd"; // GAS, MSTORE, REVERT with gas at entry minus two
         address code = delegated ? BACKEND : DEST;
         vm.etch(code, hex"5b00"); // JUMPDEST costs exactly one gas, including in the m = 1 control.
         if (delegated) vm.etch(DEST, abi.encodePacked(hex"ef0100", BACKEND));
@@ -127,7 +136,7 @@ contract SignedCallGasTest is GlauxWrapperKit {
         assertTrue(ok);
         assertEq(DEST.balance, before + value);
         if (uint256(m) + (value == 0 ? 0 : 2300) >= 32) {
-            vm.etch(code, meter);
+            vm.etch(code, METER);
             // The successful trial above warmed the target and its delegate: cool them again, so the child is
             // measured at the access temperature of the frontier.
             if (cold) {
@@ -216,27 +225,72 @@ contract SignedCallGasTest is GlauxWrapperKit {
         return child + (child - 1) / 63;
     }
 
-    // Calibrate only the frame's fixed work on a different budget. The input width, first
-    // transfer, storage and access temperatures are identical. The minimum for the signed
-    // operation follows from the two EIP-150 boundaries (clone and account).
+    /// @dev Under `isolate = true` forge runs each top-level CALL as a separate transaction and charges the caller the
+    /// whole transaction gas, intrinsic cost included, so a value-free call to an empty account costs at least 21,000.
+    /// Without isolation the same call costs one cold account access (2,600) plus the call overhead.
+    function _callsAreIsolated() private returns (bool) {
+        uint256 g0 = gasleft();
+        (bool ok,) = ISOLATION_PROBE.call("");
+        uint256 used = g0 - gasleft();
+        assertTrue(ok, "isolation probe failed");
+        return used >= 21_000;
+    }
+
+    /// @dev Gas that a top-level call with `payload` spends before the first instruction of its target, measured with
+    /// METER at a fresh address and the same calldata. Without isolation the target receives the whole gas of the
+    /// call: zero. Under `isolate = true` the call is a transaction whose intrinsic gas forge charges against the gas
+    /// of the call before the target runs, so EIP-150 does not apply to it.
+    function _preEntryGas(bytes memory payload, bool isolated) private returns (uint256 pre) {
+        uint256 snapshot = vm.snapshotState();
+        vm.etch(METER_PROBE, METER);
+        (bool ok, bytes memory ret) = _attemptExact(METER_PROBE, payload, PROBE_GAS);
+        require(vm.revertToStateAndDelete(snapshot), "meter state");
+        assertFalse(ok, "the meter did not revert");
+        assertEq(ret.length, 32, "meter word");
+        pre = PROBE_GAS - (abi.decode(ret, (uint256)) + 2);
+        assertEq(pre != 0, isolated, "gas spent before entry does not match the isolation probe");
+    }
+
+    /// @dev Gas spent from the gas of a top-level call to the clone with `payload` before the DELEGATECALL of the
+    /// clone keeps back 1/64: the gas before entry, then the nonempty clone path (fixed instructions 42, DELEGATECALL
+    /// 100, CALLDATACOPY 3 per word and memory expansion from zero). Without isolation the implementation is warm from
+    /// the earlier calls of the test. An isolated transaction starts with only its sender, its target, the coinbase
+    /// and the precompiles warm (EIP-2929, EIP-3651), so the DELEGATECALL pays a cold access to the implementation.
+    function _beforeSplit(bytes memory payload, bool isolated) private returns (uint256) {
+        uint256 words = (payload.length + 31) / 32;
+        uint256 cloneCost = 142 + 6 * words + words * words / 512;
+        if (isolated) cloneCost += COLD_ACCOUNT_SURCHARGE;
+        return _preEntryGas(payload, isolated) + cloneCost;
+    }
+
+    // Calibrate only the frame's fixed work on a different budget. The input width, the calldata gas, the first
+    // transfer, storage and access temperatures are identical. The minimum for the signed operation follows from the
+    // two EIP-150 boundaries (clone and account); the gas spent before the clone's DELEGATECALL is outside both, so it
+    // is taken out of the baseline before the clone boundary is inverted and added back after.
     function _predictedLimit(BBirth memory b, ECall[] memory calls) private returns (uint256) {
         uint32 budget = calls[1].minCallGas;
         calls[1].minCallGas = 64;
         bytes memory referenceData = GlauxEncoder.opExec4337(b.c, 0, calls);
         uint256 baseline = _threshold(b.acct, referenceData, 64);
         calls[1].minCallGas = budget;
-        uint256 words = (referenceData.length + 31) / 32;
-        // Nonempty clone path: fixed instructions 42, warm DELEGATECALL 100,
-        // CALLDATACOPY 3 per word and memory expansion from zero.
-        uint256 cloneCost = 142 + 6 * words + words * words / 512;
-        uint256 available = baseline - cloneCost;
+        bytes memory data = GlauxEncoder.opExec4337(b.c, 0, calls);
+        bool isolated = _callsAreIsolated();
+        // At the least succeeding limit the account receives exactly the entry gas it needs: x - floor(x / 64) takes
+        // every value, so the inversion is exact.
+        uint256 available = baseline - _beforeSplit(referenceData, isolated);
         uint256 entry = available - available / 64;
-        return cloneCost + _eip150Input(entry - _eip150Input(64) + _eip150Input(budget));
+        return _beforeSplit(data, isolated) + _eip150Input(entry - _eip150Input(64) + _eip150Input(budget));
     }
 
+    /// @dev The calibration binds the frontier to the guard of the second call. The first call transfers value to
+    /// DEST, so DEST holds a balance beforehand: the transfer then needs the ordinary call overhead, not the
+    /// new-account one, which would decide the frontier at the first call instead (the two bounds and their
+    /// frontiers are measured in CallOverheadNewAccount.t.sol). At the predicted limit the same operation to an
+    /// empty DEST is refused by the guard of the first call.
     function test_signedCallGasLimitMinimumAndOneBelow() public {
         BBirth memory b = _bornDefault();
         vm.deal(b.acct, 1 ether);
+        vm.deal(DEST, 1);
         ECall[] memory calls = new ECall[](2);
         calls[0] = ECall(DEST, 1, 1, "");
         calls[1] = ECall(BACKEND, 0, 65536, "");
@@ -244,6 +298,7 @@ contract SignedCallGasTest is GlauxWrapperKit {
         assertEq(_validation(b, _signed(b, data, 500_000)), _vd(_vu()));
         uint256 before = DEST.balance;
         uint256 limit = _predictedLimit(b, calls);
+        _emptyTargetRefused(b, data, limit);
         for (uint256 i; i < 2; ++i) {
             uint256 gasLimit = limit - 1 + i;
             PackedUserOperation memory op = _signed(b, data, gasLimit);
@@ -253,5 +308,18 @@ contract SignedCallGasTest is GlauxWrapperKit {
             if (!ok) assertEq(ret, errBadState());
             assertEq(DEST.balance, before + i);
         }
+    }
+
+    /// @dev With DEST emptied (no balance, no code), `limit` is below what the guard of the first call needs for a
+    /// transfer that may create DEST: BadState() and no transfer. The state, DEST included, is restored afterwards.
+    function _emptyTargetRefused(BBirth memory b, bytes memory data, uint256 limit) private {
+        uint256 snapshot = vm.snapshotState();
+        vm.deal(DEST, 0);
+        assertEq(DEST.code.length, 0, "DEST has code");
+        (bool ok, bytes memory ret) = _attemptExact(b.acct, data, limit);
+        assertFalse(ok, "a transfer to an empty account ran at the frontier of an existing one");
+        assertEq(ret, errBadState(), "the refusal is not the call guard");
+        assertEq(DEST.balance, 0, "the transfer to the empty account landed");
+        require(vm.revertToStateAndDelete(snapshot), "empty target state");
     }
 }

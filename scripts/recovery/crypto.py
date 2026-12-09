@@ -38,6 +38,12 @@ TAG_PQ: Final = 0x12
 PQ_SLOTS: Final = 4
 SLH_PK_LEN: Final = 32
 SLH_SIG_LEN: Final = 7856
+# Compact sizes of the post-quantum elements (`PqOpening`, `PqSig`, `PqPair`) and the bound on the certificates of
+# one `SEL_PQ_CERT` or `SEL_MIGRA` call (Specification §5.6).
+PQ_OPENING_LEN: Final = 4 + PQ_SLOTS * 32
+PQ_SIG_LEN: Final = 1 + SLH_PK_LEN + SLH_SIG_LEN
+PQ_PAIR_LEN: Final = 2 * PQ_SIG_LEN
+MAX_CERTIFICATES: Final = 4
 MIN_AD_LEN: Final = 37
 MAX_AD_LEN: Final = 255
 MAX_CF_LEN: Final = 1966
@@ -91,6 +97,19 @@ SEL_HANDLE_AGGREGATED_OPS: Final = _sel(f"handleAggregatedOps({','.join(HANDLE_A
 # operation, after its execution phase. `success` is false when the `callData` of the operation reverted.
 TOPIC_USER_OP_EVENT: Final = keccak(text="UserOperationEvent(bytes32,address,address,uint256,bool,uint256,uint256)")
 
+# Multicall3, at the same address on every network that carries it. Its six batch entry points are read one level
+# deep. The selectors are derived from the signatures, never copied.
+MULTICALL3: Final = bytes.fromhex("ca11bde05977b3631167028862be2a173976ca11")
+MULTICALL3_CALL_ABI: Final = "(address,bytes)"
+MULTICALL3_CALL3_ABI: Final = "(address,bool,bytes)"
+MULTICALL3_CALL3_VALUE_ABI: Final = "(address,bool,uint256,bytes)"
+SEL_MULTICALL3_AGGREGATE: Final = _sel(f"aggregate({MULTICALL3_CALL_ABI}[])")
+SEL_MULTICALL3_AGGREGATE3: Final = _sel(f"aggregate3({MULTICALL3_CALL3_ABI}[])")
+SEL_MULTICALL3_AGGREGATE3_VALUE: Final = _sel(f"aggregate3Value({MULTICALL3_CALL3_VALUE_ABI}[])")
+SEL_MULTICALL3_TRY_AGGREGATE: Final = _sel(f"tryAggregate(bool,{MULTICALL3_CALL_ABI}[])")
+SEL_MULTICALL3_BLOCK_AND_AGGREGATE: Final = _sel(f"blockAndAggregate({MULTICALL3_CALL_ABI}[])")
+SEL_MULTICALL3_TRY_BLOCK_AND_AGGREGATE: Final = _sel(f"tryBlockAndAggregate(bool,{MULTICALL3_CALL_ABI}[])")
+
 ABI_STATE: Final = _sel("state()")
 ABI_MODULE: Final = _sel("module()")
 ABI_INIT_HASH: Final = _sel("initHash()")
@@ -107,6 +126,13 @@ BIRTHPQ_TYPEHASH: Final = keccak(text="GlauxBirthPq(bytes32 config,uint8 index,b
 PQRESERVEKEY_TYPEHASH: Final = keccak(
     text="GlauxPqReserveKey(bytes32 configDigest,bytes32 oldPqRoot,bytes32 newPqRoot,uint8 index,bytes32 keyId)"
 )
+PQCERT_TYPEHASH: Final = keccak(text="GlauxPqCert(bytes32 oldPqRoot,bytes32 newPqRoot)")
+PQCERTKEY_TYPEHASH: Final = keccak(
+    text="GlauxPqCertKey(bytes32 oldPqRoot,bytes32 newPqRoot,uint8 index,bytes32 subject)"
+)
+MIGRA_TYPEHASH: Final = keccak(text="GlauxMigra(bytes32 pqRoot,address module,bytes32 moduleCodeHash)")
+# `keccak256("")`: a module code hash that names no code (Specification §5.6).
+EMPTY_CODE_HASH: Final = keccak(b"")
 CONFIG_VOTE_TYPEHASH: Final = keccak(
     text=(
         "GlauxConfigVote(uint16 updateNonce,uint8 op,uint8 index,bytes32 subject,bytes32 newSalt,"
@@ -257,6 +283,32 @@ def pq_root(pq_epoch: int, key_ids: Sequence[bytes]) -> bytes:
     if all(word == ZERO_WORD for word in key_ids):
         return ZERO_WORD
     return keccak(bytes([TAG_PQ]) + pq_epoch.to_bytes(4, "big") + b"".join(key_ids))
+
+
+def new_key_mask(old_key_ids: Sequence[bytes], new_key_ids: Sequence[bytes]) -> int:
+    """Return the mask of the fingerprints a certificate adds (`GlauxCodec.newKeyMask`).
+
+    Bit `j` is set when `new_key_ids[j]` is non-zero and equals none of the four old fingerprints, whatever its
+    position among them. Each set bit calls for one possession proof.
+    """
+    if len(old_key_ids) != PQ_SLOTS or len(new_key_ids) != PQ_SLOTS:
+        raise ValueError(f"key id vectors must have {PQ_SLOTS} entries")
+    for idx, word in enumerate((*old_key_ids, *new_key_ids)):
+        require_bytes(f"key_ids[{idx}]", word, WORD_LEN)
+    old = set(old_key_ids)
+    return sum(1 << pos for pos, word in enumerate(new_key_ids) if word != ZERO_WORD and word not in old)
+
+
+def valid_module_pair(module: bytes, module_code_hash: bytes) -> bool:
+    """Tell whether `(module, module_code_hash)` is admissible (`GlauxState.validModulePair`).
+
+    No module carries the zero code hash; a module carries a code hash that is neither zero nor `keccak256("")`.
+    """
+    require_bytes("module", module, ADDRESS_LEN)
+    require_bytes("module_code_hash", module_code_hash, WORD_LEN)
+    if module == ZERO_ADDRESS:
+        return module_code_hash == ZERO_WORD
+    return module_code_hash not in (ZERO_WORD, EMPTY_CODE_HASH)
 
 
 def x_hash(pq_root_word: bytes, salt: bytes) -> bytes:
@@ -417,6 +469,40 @@ def pq_reserve_key_digest(
         + _word("new_pq_root", new_pq_root)
         + _uint_word("index", index, 8)
         + _word("key_id_word", key_id_word)
+    )
+    return wrap_eip191(account, struct_hash)
+
+
+def pq_cert_digest(account: bytes, old_pq_root: bytes, new_pq_root: bytes) -> bytes:
+    """Compute the `GlauxPqCert` digest both keys of a certificate pair sign (`GlauxChecks._authorizeCertificate`).
+
+    It binds the account and the two roots only: neither the chain nor the opening the certificate travels with.
+    """
+    struct_hash = keccak(PQCERT_TYPEHASH + _word("old_pq_root", old_pq_root) + _word("new_pq_root", new_pq_root))
+    return wrap_eip191(account, struct_hash)
+
+
+def pq_cert_key_digest(
+    account: bytes, old_pq_root: bytes, new_pq_root: bytes, index: int, key_id_word: bytes
+) -> bytes:
+    """Compute the `GlauxPqCertKey` digest a key a certificate adds signs to prove possession."""
+    struct_hash = keccak(
+        PQCERTKEY_TYPEHASH
+        + _word("old_pq_root", old_pq_root)
+        + _word("new_pq_root", new_pq_root)
+        + _uint_word("index", index, 8)
+        + _word("key_id_word", key_id_word)
+    )
+    return wrap_eip191(account, struct_hash)
+
+
+def migra_digest(account: bytes, pq_root_word: bytes, module: bytes, module_code_hash: bytes) -> bytes:
+    """Compute the `GlauxMigra` digest the pair of a `SEL_MIGRA` tail signs (`GlauxChecks._migraTail`)."""
+    struct_hash = keccak(
+        MIGRA_TYPEHASH
+        + _word("pq_root_word", pq_root_word)
+        + _addr_word("module", module)
+        + _word("module_code_hash", module_code_hash)
     )
     return wrap_eip191(account, struct_hash)
 

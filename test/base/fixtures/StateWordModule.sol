@@ -28,10 +28,12 @@ struct StateWordPlan {
     bool relay;
     /// abi.encode(success, returndata) of that CALL replaces `out`; a failure does not revert. Wins over `relay`.
     bool capture;
-    /// Last, SSTORE(STATE_SLOT, (entry & finalAnd) ^ finalXor), `entry` being the word read at entry.
+    /// Last, SSTORE(STATE_SLOT, ((entry & finalAnd) ^ finalXor) + finalAdd), `entry` being the word read at entry and
+    /// the addition taken modulo 2^256. A non-zero `finalAdd` advances the nonce instead of toggling it.
     bool writeFinal;
     uint256 finalAnd;
     uint256 finalXor;
+    uint256 finalAdd;
     /// REVERT with the output instead of RETURN.
     bool exitRevert;
     bytes out;
@@ -65,6 +67,7 @@ contract StateWordModule {
     bool private immutable WRITE_FINAL;
     uint256 private immutable FINAL_AND;
     uint256 private immutable FINAL_XOR;
+    uint256 private immutable FINAL_ADD;
     bool private immutable EXIT_REVERT;
     address private immutable OUT;
 
@@ -86,6 +89,7 @@ contract StateWordModule {
         WRITE_FINAL = p.writeFinal;
         FINAL_AND = p.finalAnd;
         FINAL_XOR = p.finalXor;
+        FINAL_ADD = p.finalAdd;
         EXIT_REVERT = p.exitRevert;
         OUT = address(new StateWordBlob(p.out));
     }
@@ -137,7 +141,9 @@ contract StateWordModule {
         }
 
         if (WRITE_FINAL) {
-            word = (entry & FINAL_AND) ^ FINAL_XOR;
+            unchecked {
+                word = ((entry & FINAL_AND) ^ FINAL_XOR) + FINAL_ADD;
+            }
             assembly ("memory-safe") {
                 sstore(slot, word)
             }

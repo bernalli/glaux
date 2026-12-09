@@ -243,6 +243,14 @@ contract StorageAccessesBenchCalibrationTest is StorageAccessesCalibrationChecks
         Vm.AccountAccess[] diff;
     }
 
+    /// @dev One run of a one-step story seen by `vm.accesses` and by a StorageWindow, with the child slot after it.
+    struct RecordedRun {
+        bool ok;
+        bytes32[] recorded;
+        Vm.StorageAccess[] window;
+        uint256 childSlot;
+    }
+
     function setUp() public {
         ledger = new CalibrationLedger();
         notebook = address(ledger.NOTEBOOK());
@@ -448,6 +456,58 @@ contract StorageAccessesBenchCalibrationTest is StorageAccessesCalibrationChecks
         calExpectEntries(inside, expected, "later state diff");
     }
 
+    // ================================================================================== record versus window
+
+    /// @notice A delegated store in the storage of the ledger, made by a child that reverts and that the ledger
+    /// catches, seen by the two recorders of the same run: `vm.record()` with `vm.accesses(ledger)`, and a
+    /// StorageWindow. The same story with a child that succeeds is the reference.
+    /// The window holds the undone store with its owner, its values and its undone mark, and tells it from the kept
+    /// one. `vm.accesses` returns bare slots: no owner beyond the address asked, no values, no undone mark. It
+    /// either drops the undone store or reports it exactly as the kept one, so it cannot tell an attempted store
+    /// from a kept one, and a count of zero from it proves nothing. Only the window can back a zero.
+    /// @dev The counts are logged before any assertion, so that a red run still shows what this forge does. Of
+    /// `vm.accesses` the test pins only what holds whichever way the recorder treats reverted frames; it never
+    /// takes a zero from it as a result.
+    function test_bench_record_vs_window_revertedDelegatedStore() public {
+        address target = address(ledger);
+        uint256 snapshot = vm.snapshotState();
+        RecordedRun memory undone = _recordAndWindow(target, true);
+        assertTrue(vm.revertToState(snapshot), "record vs window: snapshot restore");
+        RecordedRun memory kept = _recordAndWindow(target, false);
+        uint256 undoneInWindow = StorageWindow.attemptedStoresOf(undone.window, target);
+        emit log_named_uint("undone child: stores in vm.accesses", undone.recorded.length);
+        emit log_named_uint("undone child: attempted stores in the window", undoneInWindow);
+        emit log_named_uint("kept child: stores in vm.accesses", kept.recorded.length);
+        emit log_named_uint(
+            "kept child: attempted stores in the window", StorageWindow.attemptedStoresOf(kept.window, target)
+        );
+
+        assertTrue(undone.ok, "undone child: outcome");
+        assertTrue(kept.ok, "kept child: outcome");
+        assertEq(undone.childSlot, CAL_CHILD_START, "undone child: child slot");
+        assertEq(kept.childSlot, CAL_CHILD_NOTE, "kept child: child slot");
+
+        // The window: the undone store, in the storage of the ledger and marked as undone; the kept one, not marked.
+        Vm.StorageAccess[] memory want = new Vm.StorageAccess[](1);
+        want[0] = calEntry(target, CAL_CHILD_SLOT, true, CAL_CHILD_START, CAL_CHILD_NOTE, true);
+        calExpectEntries(undone.window, want, "undone child: window");
+        assertEq(undoneInWindow, 1, "undone child: attempted stores in the window");
+        assertEq(StorageWindow.keptStoresOf(undone.window, target), 0, "undone child: kept stores in the window");
+        want[0] = calEntry(target, CAL_CHILD_SLOT, true, CAL_CHILD_START, CAL_CHILD_NOTE, false);
+        calExpectEntries(kept.window, want, "kept child: window");
+        assertEq(StorageWindow.keptStoresOf(kept.window, target), 1, "kept child: kept stores in the window");
+
+        // vm.accesses: the kept delegated store is listed under the storage owner, as its bare slot.
+        assertEq(kept.recorded.length, 1, "kept child: stores in vm.accesses");
+        assertEq(kept.recorded[0], bytes32(CAL_CHILD_SLOT), "kept child: slot in vm.accesses");
+        // The undone one is never seen more than by the window, and is either dropped or listed exactly as the
+        // kept one: nothing in the list tells the two runs apart.
+        assertLe(undone.recorded.length, undoneInWindow, "undone child: vm.accesses lists more than the window");
+        bool dropped = undone.recorded.length == 0;
+        bool sameAsKept = keccak256(abi.encode(undone.recorded)) == keccak256(abi.encode(kept.recorded));
+        assertTrue(dropped || sameAsKept, "undone child: vm.accesses tells the undone store from the kept one");
+    }
+
     // ============================================================================================= fixtures
 
     /// @notice The three contracts of the stories keep their storage opcodes in the bytecode that the tests
@@ -502,6 +562,30 @@ contract StorageAccessesBenchCalibrationTest is StorageAccessesCalibrationChecks
         bytes memory input = abi.encodeCall(CalibrationLedger.play, (calibrationSecondStory(), false));
         (bool ok,) = target.call(input);
         assertTrue(ok, "second story: outcome");
+    }
+
+    /// @dev One delegated store of CAL_CHILD_NOTE in the child slot of the ledger, by a child that reverts after it
+    /// when `undone` is set (the ledger catches it), run once with `vm.record()` and a StorageWindow both open.
+    /// `recorded` holds the stores that `vm.accesses(target)` lists for the run alone: the list is read twice
+    /// before the call, so that the mark is right whether a read empties the list or not.
+    function _recordAndWindow(address target, bool undone) private returns (RecordedRun memory run) {
+        CalibrationStep[] memory steps = new CalibrationStep[](1);
+        steps[0] = CalibrationStep(CalibrationStepKind.DelegateScribe, CAL_CHILD_SLOT, CAL_CHILD_NOTE, undone);
+        bytes memory input = abi.encodeCall(CalibrationLedger.play, (steps, false));
+        vm.record();
+        vm.accesses(target);
+        (, bytes32[] memory stale) = vm.accesses(target);
+        uint256 recordMark = stale.length;
+        uint256 mark = StorageWindow.open();
+        (run.ok,) = target.call(input);
+        run.window = StorageWindow.read(mark);
+        (, bytes32[] memory written) = vm.accesses(target);
+        vm.stopRecord();
+        run.recorded = new bytes32[](written.length - recordMark);
+        for (uint256 i = 0; i < run.recorded.length; i++) {
+            run.recorded[i] = written[recordMark + i];
+        }
+        run.childSlot = uint256(vm.load(target, bytes32(CAL_CHILD_SLOT)));
     }
 
     /// @dev The entries of the second story after a first story that survived: the store of the ledger frame

@@ -11,7 +11,14 @@ description = "Generated public test vectors"
 paths = ['''^test/vectors/.*\.json$''', '''^test/birthpq-vectors/.*\.json$''', '''^test/sequences/''']
 
 [[allowlists]]
-description = "Exact name of the Solidity secp256k1 key-kind constant"
+description = "Exact Solidity, SDK, and E8 constant or fixture identifiers"
 targetRules = ["generic-api-key"]
 regexTarget = "secret"
-regexes = ['^G\.KIND_SECP256K1_RAW$']
+regexes = [
+  '^G\.KIND_SECP256K1_RAW$',
+  '^KIND_SECP256K1_RAW$',
+  '^KIND_SECP256K1_EIP712$',
+  '^erc4337_empty_recipient$',
+  '^defaults\.key[12]$',
+  '^OTHER_P256_KEY$',
+]

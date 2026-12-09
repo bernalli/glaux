@@ -2,7 +2,6 @@
 pragma solidity =0.8.28;
 
 import {Vm} from "forge-std/Vm.sol";
-import {Expect} from "../lib/Expect.sol";
 import {GlauxEncoder, GlauxGen, EHashOpening, EOpening, ESig, Rng} from "../lib/GlauxEncoder.sol";
 import {GlauxTestBase} from "../base/GlauxTestBase.sol";
 import {IGlauxAccount} from "../base/IGlauxAccount.sol";
@@ -177,9 +176,10 @@ contract GlauxStorageDiffTest is GlauxTestBase {
         }
     }
 
-    /// @notice An unknown selector or 1-3 bytes of calldata with value > 0 is accepted with empty returndata, writes
-    /// no slot and emits nothing (row UNKNOWN step 1; spec §5.5, line 1073; §5.9, lines 1382-1383).
-    function test_I07_UNKNOWN_1_valuePositive_writesNoSlotNoLog() public {
+    /// @notice An unknown selector or 1-3 bytes of calldata with value > 0 reverts NoModule outside active PQ mode:
+    /// the value is not credited, no slot is written and nothing is emitted (row UNKNOWN step 1; spec §5.5; §5.9;
+    /// §5.10).
+    function test_I07_UNKNOWN_1_valuePositive_NoModule_writesNoSlotNoLog() public {
         bytes[] memory probes = _unknownProbes();
         address[] memory subjects = _subjects();
         for (uint256 i = 0; i < subjects.length; i++) {
@@ -513,14 +513,10 @@ contract GlauxStorageDiffTest is GlauxTestBase {
         }
     }
 
-    /// @dev Row UNKNOWN: value > 0 accepts with empty returndata (step 1); value 0 reverts NoModule (step 3).
+    /// @dev Row UNKNOWN on a subject of this file (never in active PQ mode): with any value, 0 included, the call
+    /// reverts with exactly NoModule() and both balances are unchanged, so a positive value is not credited.
     function _unknown(address acct, uint256 value, bytes memory cd) private {
-        if (value > 0) {
-            bytes memory ret = callOkValue(acct, value, cd);
-            assertEq(ret.length, 0, "UNKNOWN 1: returndata not empty");
-        } else {
-            Expect.expectRevertExact(acct, 0, cd, errNoModule());
-        }
+        expectRevertExactKeepsBalances(acct, value, cd, errNoModule());
     }
 
     // ========================================================================================== data and world

@@ -105,6 +105,24 @@ contract ColdDelegateFrame {
     }
 }
 
+/// @dev Answers every call with the creation hash of the clones of its own address, as the initHash() view of an
+/// implementation does, so GlauxEntry accepts it as an implementation.
+contract SelfInitHashImpl {
+    bytes32 private immutable HASH;
+
+    constructor() {
+        HASH = GlauxCommit.initHash(address(this));
+    }
+
+    fallback() external payable {
+        bytes32 h = HASH;
+        assembly {
+            mstore(0, h)
+            return(0, 32)
+        }
+    }
+}
+
 /// @notice Targeted negative unit tests exercising every defensive guard branch in src/ libraries,
 /// GlauxEntry, GlauxChecks, and GlauxCold's cross-check boundary against CHECKS.
 contract SrcBranchCoverageTest is Test {
@@ -139,7 +157,8 @@ contract SrcBranchCoverageTest is Test {
     // --------------------------------------------------------------------------- GlauxEntry & libraries
 
     function test_entry_stateReadFailure_revertsBadState() public {
-        address fakeImpl = address(0xBEE1);
+        // The constructor requires an implementation that reports the creation hash of its own clones.
+        address fakeImpl = address(new SelfInitHashImpl());
         GlauxEntry entry = new GlauxEntry(fakeImpl);
         bytes32 c = keccak256("glaux.unit.entry.bad-state");
         address clone = GlauxCommit.create2Address(c, GlauxCommit.initHash(fakeImpl));

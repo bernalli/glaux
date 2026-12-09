@@ -43,7 +43,9 @@ Usage::
 `--pre-canonical` uses the `pre_canonical` addresses and accepts lock entries that are
 not canonical. Every other run uses the `canonical` addresses and requires
 `canonical: true` on the five lock entries. `--emit` prints the deterministic
-`checks_hash` manifest section; `--manifest` compares the build with a saved one.
+`checks_hash` manifest section; `--manifest` verifies a full CREATE2 DAG deployment
+manifest against the build: its `checks_hash` section, its `canonical` flag and its
+`steps`. A manifest without `canonical` or without `steps` is refused.
 """
 
 import argparse
@@ -761,9 +763,12 @@ def clone_init_hash(impl_addr: bytes) -> bytes:
 def check_dag_manifest(
     root: Path, config: Config, section: dict[str, Any], manifest: dict[str, Any], canonical: bool
 ) -> None:
-    """Verify a full CREATE2 DAG deployment manifest against the compiled Forge artifacts."""
-    if "canonical" in manifest:
-        require(manifest["canonical"] is canonical, f"manifest: canonical must be {canonical!r}")
+    """Verify a full CREATE2 DAG deployment manifest against the compiled Forge artifacts.
+
+    `canonical` is required: a manifest that omits it would otherwise pass for either stage.
+    """
+    require("canonical" in manifest, "manifest: missing canonical (must be a boolean)")
+    require(manifest["canonical"] is canonical, f"manifest: canonical must be {canonical!r}")
     require(manifest.get("deployable") is True, "manifest: deployable must be true")
     deployer_str = manifest.get("deployer")
     require(
@@ -996,7 +1001,11 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         "--require-canonical", action="store_true", help="use the canonical addresses; require canonical: true"
     )
     output = parser.add_mutually_exclusive_group()
-    output.add_argument("--manifest", type=Path, help="compare with the checks_hash section of a saved manifest")
+    output.add_argument(
+        "--manifest",
+        type=Path,
+        help="verify a full CREATE2 DAG deployment manifest: its checks_hash section, canonical flag and steps",
+    )
     output.add_argument("--emit", action="store_true", help="print the checks_hash manifest section")
     parser.add_argument("--root", type=Path, default=Path("."), help="repository root (default: .)")
     args = parser.parse_args(argv)
@@ -1018,8 +1027,12 @@ def main(argv: list[str] | None = None) -> int:
             saved = dig(manifest_doc, "checks_hash")
             require(saved is not None, f"{manifest_label}: missing checks_hash section")
             require(same(saved, section["checks_hash"]), "manifest: checks_hash drift")
-            if isinstance(manifest_doc, dict) and "steps" in manifest_doc:
-                check_dag_manifest(args.root, config, section, manifest_doc, canonical=not args.pre_canonical)
+            # Fail closed: a document without `steps` would otherwise skip the whole DAG verification.
+            require(
+                isinstance(manifest_doc, dict) and "steps" in manifest_doc,
+                f"{manifest_label}: missing steps: --manifest takes a full CREATE2 DAG deployment manifest",
+            )
+            check_dag_manifest(args.root, config, section, manifest_doc, canonical=not args.pre_canonical)
         print(json.dumps(section, indent=2, sort_keys=True) if args.emit else "check_checks_hash: OK")
     except (ValueError, OSError, ImportError, RecursionError) as error:
         print(f"check_checks_hash: {error}", file=sys.stderr)

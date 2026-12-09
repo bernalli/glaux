@@ -1,13 +1,7 @@
-# glaux expected reds: count=74 sha256=d5c9c703b3a790f7edd32c27add8bf6315ec2838f974eaf14c10c5e9c05b501d
+# glaux expected reds: count=65 sha256=ba6831c61f23cfe758727e50a13b6420c434c80fd71e7a6019395dfeecd6fac7
 test/account/UpgradedDispatchMatrix.t.sol:UpgradedDispatchMatrixTest::test_returnGuard_precedesCopyInCore
 test/account/UpgradedDispatchMatrix.t.sol:UpgradedDispatchMatrixTest::test_returnGuard_traceWitnessOnModel
 test/parity/ParityWrite.t.sol:ParityWrite::test_writeSolidityResults
-test/pqa/PqaProps.t.sol:PqaPropsTest::testFuzz_step7_anySignatureBit_badAuth
-test/pqa/PqaStep7.t.sol:PqaStep7Test::test_S23_step7_oneFalseProofAmongFour_badAuth
-test/pqa/PqaStep7.t.sol:PqaStep7Test::test_V17_V19_step7_wrongDomainOnSecondProof_badAuth
-test/pqa/PqaStep7.t.sol:PqaStep7Test::test_V17_V19_step7_wrongDomainSignatures_badAuth
-test/pqa/PqaStep7.t.sol:PqaStep7Test::test_V19_step7_curveFamilyDigests_badAuth
-test/pqa/PqaStep7.t.sol:PqaStep7Test::test_step7_signatureBitFlip_everyRegion_badAuth
 test/pqa/PqaWorlds.t.sol:PqaWorldsTest::test_T9_secondNetwork_bornFromPublicDataOfTheFirst_m3
 test/pqa/PqaWorlds.t.sol:PqaWorldsTest::test_T9_secondNetwork_bornFromPublicDataOfTheFirst_m4
 test/pqb-modlock/ModLockOrderTrace.t.sol:ModLockOrderTraceTest::test_FJ09L_L18_synthetic_orderDetector_acceptedForwardShowsTheCopy
@@ -70,14 +64,6 @@ test/replay/CorpusReplay.t.sol:CorpusReplayTest::test_replay_shard10_part0
 test/replay/CorpusReplay.t.sol:CorpusReplayTest::test_replay_shard10_part1
 test/replay/CorpusReplay.t.sol:CorpusReplayTest::test_replay_shard10_part2
 test/replay/CorpusReplay.t.sol:CorpusReplayTest::test_replay_shard11_part0
-test/replay/ReplayProperties.t.sol:ReplayPropertiesTest::test_gate_rejectsWrongListForSelectedBase
-test/replay/ReplayProperties.t.sol:ReplayPropertiesTest::test_list_parsesTheClosedList
-test/replay/ReplayProperties.t.sol:ReplayPropertiesTest::test_list_rejectsUnknownCorpus
 # over the limit
-test/pqa/PqaStep7.t.sol:PqaStep7Test::test_S23_step7_oneFalseProofAmongFour_badAuth
-test/pqa/PqaStep7.t.sol:PqaStep7Test::test_V17_V19_step7_wrongDomainOnSecondProof_badAuth
-test/pqa/PqaStep7.t.sol:PqaStep7Test::test_V17_V19_step7_wrongDomainSignatures_badAuth
-test/pqa/PqaStep7.t.sol:PqaStep7Test::test_V19_step7_curveFamilyDigests_badAuth
-test/pqa/PqaStep7.t.sol:PqaStep7Test::test_step7_signatureBitFlip_everyRegion_badAuth
 test/pqa/PqaWorlds.t.sol:PqaWorldsTest::test_T9_secondNetwork_bornFromPublicDataOfTheFirst_m3
 test/pqa/PqaWorlds.t.sol:PqaWorldsTest::test_T9_secondNetwork_bornFromPublicDataOfTheFirst_m4

@@ -16,6 +16,7 @@ from eth_utils import keccak
 
 from scripts.oracle.glaux_oracle import vectors, world
 from scripts.oracle.glaux_oracle.errors import VectorFormatError
+from scripts.oracle.glaux_oracle.machine import Profile
 from scripts.oracle.tests.world_support import (
     BENEFICIARY,
     DEADLINE,
@@ -983,7 +984,10 @@ def test_sequence_handle_ops_calls_must_follow_frame_order() -> None:
     document = _two_handle_ops_sequence()
     _load_sequence(document)
     result = world.apply_action(
-        world.load_world(document["worlds"]["A"]["pre"]), context(), world.load_action(document["steps"][0]["action"])
+        world.load_world(document["worlds"]["A"]["pre"]),
+        context(),
+        world.load_action(document["steps"][0]["action"]),
+        profile=Profile.V04,
     )
     expected = document["steps"][0]["expected"]
     assert result.status == expected["status"] and result.returndata == b""

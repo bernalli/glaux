@@ -25,6 +25,9 @@ error UnknownReplayBase(bytes32 implementationHash, bytes32 corpusHash);
 ///   NoModule on an unrecognized zero-value call.
 /// - `cascade:<step>`: restoring the named, observed red predecessor's missing clone-slot changes and replaying the
 ///   intervening steps removes the observed difference. A `+` joins two required predecessors in chronological order.
+/// The v0.4.0 base (the v0.4.0 implementation and the corpus generated under the oracle's v0.4.0 profile) expects
+/// no difference: its list is empty. Its two hashes are pinned from the `UnknownReplayBase` revert of the first
+/// replay of that pair. While a hash is zero the base is unpinned and selects nothing, so the key still fails closed.
 library ReplayExpectedReds {
     bytes32 private constant INITIAL_IMPLEMENTATION =
         0xbdf5dd786f9285fe956b25aed961e8524ded10130dafffbfa56ecd5aefe2fe0f;
@@ -36,6 +39,10 @@ library ReplayExpectedReds {
     bytes32 private constant BUDGET_CORPUS = 0x2926feb1fee79502381b9ad453983cc99ea3a303f0101d5097550f6942f722c2;
     bytes32 private constant PQ_BIRTH_IMPLEMENTATION =
         0xab36a3c4bc14f7aa2cac2f0a3a619b129db724e2c6cfd1d534ea7945b0b94503;
+    /// @dev `IMPL_ADDR.codehash` of the v0.4.0 implementation as the replay deploys it.
+    bytes32 private constant V040_IMPLEMENTATION = 0x1e307d65e7fa0bc05ab34dbecd1697609d39d00ebd858631a27a438c4d1b7604;
+    /// @dev The corpus digest of the v0.4.0-profile corpus.
+    bytes32 private constant V040_CORPUS = 0xa1cffda4819aec5097ebc41b0db0c6b5764eb2c058fb59432d72050c5c146aa5;
 
     function text(bytes32 implementationHash, bytes32 corpusHash) external pure returns (string memory, uint256) {
         if (implementationHash == INITIAL_IMPLEMENTATION && corpusHash == INITIAL_CORPUS) {
@@ -50,7 +57,16 @@ library ReplayExpectedReds {
         if (implementationHash == PQ_BIRTH_IMPLEMENTATION && corpusHash == BUDGET_CORPUS) {
             return (ReplayPqBirthReds.text(), 108);
         }
+        if (_v040(implementationHash, corpusHash)) {
+            return ("", 0);
+        }
         revert UnknownReplayBase(implementationHash, corpusHash);
+    }
+
+    /// @dev The v0.4.0 pair, once both of its hashes are pinned; an unpinned (zero) hash never selects it.
+    function _v040(bytes32 implementationHash, bytes32 corpusHash) private pure returns (bool) {
+        if (V040_IMPLEMENTATION == bytes32(0) || V040_CORPUS == bytes32(0)) return false;
+        return implementationHash == V040_IMPLEMENTATION && corpusHash == V040_CORPUS;
     }
 }
 

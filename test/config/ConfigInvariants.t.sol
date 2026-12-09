@@ -504,7 +504,7 @@ abstract contract ConfigInvariantsBase is CurveFixture {
             _assertAccountFollowsModel();
         }
         assertEq(handler.othersAccepted() + handler.othersRejected(), OTHER_PATHS * 4, "each path ran in both phases");
-        assertEq(handler.othersRejected(), 6, "three rejected calls in each phase");
+        assertEq(handler.othersRejected(), 10, "five rejected calls in each phase");
         assertEq(_state(glauxAccount), initialState, "I-02: other paths left the state word unchanged");
     }
 

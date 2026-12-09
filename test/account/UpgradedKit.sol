@@ -286,6 +286,20 @@ abstract contract UpgradedKit is BirthKit {
         return rewritePlan(type(uint256).max, mask, out);
     }
 
+    /// @notice A module that advances the nonce by one and returns `out`: the change of a free field that the
+    /// core-slot transition check of spec §5.10 admits on an account in PQ mode, also when repeated.
+    function bumpPlan(bytes memory out) internal pure returns (StateWordPlan memory p) {
+        p = rewritePlan(type(uint256).max, 0, out);
+        p.finalAdd = 1;
+    }
+
+    /// @notice Whether `port` delegates to the module of an account in PQ mode with UPGRADED off. The compact
+    /// selectors stay with the core, and SEL_EXEC4337 is closed after MIGRA (spec §5.10, §7.2): ERC-4337 execution
+    /// of a migrated account reaches the module through a module selector, the unknown port.
+    function forwardsInPqMode(uint8 port) internal pure returns (bool) {
+        return port == PORT_VALIDATE || port == PORT_1271 || port == PORT_UNKNOWN;
+    }
+
     // ---------------------------------------------------------------------------------------------- ports
 
     function portName(uint8 port) internal pure returns (string memory) {
@@ -505,6 +519,14 @@ abstract contract UpgradedKit is BirthKit {
     }
 
     function expectGuardBadState(address acct, address module, PortCall memory pc, string memory tag) internal {
+        expectGuardBadState(acct, module, pc, STATE_SLOT, tag);
+    }
+
+    /// @dev The same, for a module whose refused write is to `slot` of the account's storage: a core slot other
+    /// than the state word, checked by the core-slot transition rules of an account in PQ mode (spec §5.10).
+    function expectGuardBadState(address acct, address module, PortCall memory pc, uint256 slot, string memory tag)
+        internal
+    {
         Photo memory before = photo(acct);
         startDiff();
         (bool ok, bytes memory ret) = send(acct, pc, 0);
@@ -513,9 +535,7 @@ abstract contract UpgradedKit is BirthKit {
         assertFalse(ok, string.concat(tag, ": the call succeeded, BadState() was expected"));
         assertEq(ret, errBadState(), string.concat(tag, ": revert data is not BadState()"));
         assertEq(delegateCallsTo(a, module), 1, string.concat(tag, ": the module did not run exactly once"));
-        assertGe(
-            writesByCode(a, module, acct, STATE_SLOT), 1, string.concat(tag, ": no state write of the module in trace")
-        );
+        assertGe(writesByCode(a, module, acct, slot), 1, string.concat(tag, ": no write of the module in trace"));
         assertPhoto(acct, before, tag);
     }
 
@@ -544,6 +564,22 @@ abstract contract UpgradedKit is BirthKit {
         returns (Vm.AccountAccess[] memory)
     {
         return expectPropagated(acct, module, portCall(acct, port), 0, false, out, tag);
+    }
+
+    /// @notice SEL_EXEC4337 from the EntryPoint on an account whose state is not exactly ANCHORED among ANCHORED,
+    /// LOCK, MODE_PQ and UPGRADED: BadState() from the core, which never forwards this selector (spec §5.10, §7.2).
+    /// The module pair is not read, the module does not run and the pre-state of the frame is intact.
+    function expectExec4337Closed(address acct, address module, string memory tag) internal {
+        Photo memory before = photo(acct);
+        startDiff();
+        (bool ok, bytes memory ret) = send(acct, portCall(acct, PORT_EXEC4337), 0);
+        Vm.AccountAccess[] memory a = stopDiff();
+        if (ok || keccak256(ret) != keccak256(errBadState())) _logObserved(tag, ok, ret);
+        assertFalse(ok, string.concat(tag, ": execute4337 succeeded, BadState() was expected"));
+        assertEq(ret, errBadState(), string.concat(tag, ": revert data is not BadState()"));
+        assertEq(delegateCallsTo(a, module), 0, string.concat(tag, ": execute4337 reached the module"));
+        assertEq(moduleSlotAccesses(a, acct), 0, string.concat(tag, ": execute4337 read the module pair"));
+        assertPhoto(acct, before, tag);
     }
 
     // ---------------------------------------------------------------------------------------------- flows
@@ -575,7 +611,7 @@ abstract contract UpgradedKit is BirthKit {
         bytes memory check = abi.encodeCall(IGlauxAccount.isValidSignature, (nextWord(), randBytes(150)));
         address relay = address(new UpgradedStaticRelay(acct, check));
 
-        StateWordPlan memory p = flipPlan(1, "");
+        StateWordPlan memory p = bumpPlan("");
         p.quiet = true;
         p.quietSelector = IGlauxAccount.isValidSignature.selector;
         p.quietOut = abi.encode(MAGIC_WORD);
@@ -597,7 +633,7 @@ abstract contract UpgradedKit is BirthKit {
         assertEq(ret, expected, "the callback did not keep its outcome");
         // Counted over every frame: the release follows a sub-call that resumed (see writesByCode).
         assertEq(slotWrites(a, acct, STATE_SLOT), 2, "state writes: LOCK taken, LOCK released");
-        assertEq(stateOf(acct), word ^ 1, "final word: LOCK off and the module's nonce change");
+        assertEq(stateOf(acct), word + 1, "final word: LOCK off and the module's nonce change");
     }
 
     /// @notice During the Calls of a spend of the module, a non-static re-entry on SEL_CONFIG enters with LOCK on
@@ -606,7 +642,7 @@ abstract contract UpgradedKit is BirthKit {
     function expectReentryReleasesLock(address acct, bool intercepted) internal {
         // Outer behaviour, on the spend: take LOCK, call the account back on SEL_CONFIG, then release LOCK.
         // Inner behaviour, on SEL_CONFIG: turn LOCK off and return.
-        StateWordPlan memory p = flipPlan(1, FLOW_OUT);
+        StateWordPlan memory p = bumpPlan(FLOW_OUT);
         p.quiet = true;
         p.quietSelector = SEL_CONFIG;
         p.quietXor = LOCK;
@@ -631,15 +667,17 @@ abstract contract UpgradedKit is BirthKit {
         assertEq(ok, intercepted, "outcome of the spend");
         assertEq(ret, expected, "the re-entry was not rejected with BadState()");
         if (intercepted) {
-            assertEq(stateOf(acct), word ^ 1, "final word: LOCK off and the module's nonce change");
+            assertEq(stateOf(acct), word + 1, "final word: LOCK off and the module's nonce change");
         } else {
             assertPhoto(acct, before, "re-entry propagated");
         }
     }
 
+    /// @dev A user operation whose execution calls a module selector: after MIGRA, SEL_EXEC4337 is closed and the
+    /// EntryPoint reaches the module through the unknown branch (spec §7.2).
     function flowUserOp(address acct) internal returns (PackedUserOperation memory op) {
         op.sender = acct;
-        op.callData = abi.encodePacked(SEL_EXEC4337, randBytes(40));
+        op.callData = abi.encodePacked(UNKNOWN_SEL, randBytes(40));
         // verificationGasLimit and callGasLimit; fees are zero, so no prefund is due.
         op.accountGasLimits = bytes32((uint256(1_000_000) << 128) | 1_000_000);
         op.signature = randBytes(100);
@@ -663,7 +701,7 @@ abstract contract UpgradedKit is BirthKit {
     /// @notice Through the real EntryPoint with LOCK kept: the user operation is validated and executed, and the
     /// EntryPoint nonce advances.
     function expectHandleOpsKept(address acct) internal {
-        address module = deployModule(withValidation(flipPlan(1, FLOW_OUT)));
+        address module = deployModule(withValidation(bumpPlan(FLOW_OUT)));
         installModule(acct, module, 2);
         PackedUserOperation memory op = flowUserOp(acct);
         bytes32 userOpHash = IEntryPoint(ENTRYPOINT).getUserOpHash(op);
@@ -680,7 +718,7 @@ abstract contract UpgradedKit is BirthKit {
         assertEq(executionSuccesses(logs, userOpHash, acct), 1, "UserOperationEvent with success");
         assertEq(revertReasons(logs, userOpHash, acct, errBadState()), 0, "a failed execution was recorded");
         assertEq(IEntryPoint(ENTRYPOINT).getNonce(acct, 0), 1, "EntryPoint nonce");
-        assertEq(stateOf(acct), word ^ 1, "the execution's write did not stay");
+        assertEq(stateOf(acct), word + 1, "the execution's write did not stay");
     }
 
     /// @notice LOCK changed during validation: validateUserOp reverts with BadState(), the EntryPoint rejects the

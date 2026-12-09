@@ -629,7 +629,7 @@ def test_all_truncated_prefixes(mode: str, monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setattr(slh, "verify", lambda *args: True)
     for cut in range(4, len(wire)):
         with pytest.raises(GlauxError) as caught:
-            machine.plan_call(pre, ctx, ACCOUNT, wire[:cut], 0, w.ORIGIN)
+            machine.plan_call(pre, ctx, ACCOUNT, wire[:cut], 0, w.ORIGIN, profile=machine.Profile.V04)
         assert caught.value.code is ErrorCode.BAD_ENCODING, cut
 
 

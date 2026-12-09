@@ -9,19 +9,26 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+import eth_abi
 import pytest
+from eth_utils import keccak
 
 from scripts.e8 import fetch_and_build
+from scripts.e8.adapters.glaux import plan_glaux_dag
 from scripts.e8.fetch_and_build import main as cli_main
 from scripts.e8.fetch_and_build import prepare_upstreams
 from scripts.e8.manifest import (
     DEFAULT_MANIFEST_PATH,
+    GLAUX_DAG_ROLES,
+    NICK_ADDRESS,
     REPO_ROOT,
     ArtifactPin,
     ArtifactVerificationError,
     ExtraBlobPin,
     ManifestError,
     UpstreamPin,
+    create2_address,
+    dag_salt,
     ensure_outside_repo,
     extract_solidity_hex_constant,
     load_manifest,
@@ -29,6 +36,64 @@ from scripts.e8.manifest import (
     verify_glaux_artifacts,
     verify_upstream_artifacts,
 )
+
+GLAUX_KEYS = {"p256_verifier", "slh_verifier", "checks", "cold", "account", "entry"}
+# (role, key, contract, constructor args) of the DAG, in deployment order.
+_DAG_SHAPE: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
+    ("F", "p256_verifier", "P256Verifier", ()),
+    ("V", "slh_verifier", "GlauxSlhVerifier", ()),
+    ("C", "checks", "GlauxChecks", ("F", "V")),
+    ("R", "cold", "GlauxCold", ("F", "C")),
+    ("I", "account", "GlauxAccount", ("F", "R", "C")),
+    ("E", "entry", "GlauxEntry", ("I",)),
+)
+_PIN_ROLES = {"P256_SOFT_HASH": "F", "SLH_VERIFIER_HASH": "V", "CHECKS_HASH": "C", "COLD_HASH": "R"}
+
+
+def _hex_keccak(data: bytes) -> str:
+    return "0x" + keccak(data).hex()
+
+
+def _synthetic_glaux_section(out_dir: Path) -> dict[str, Any]:
+    """Write six synthetic Glaux artifacts under ``out_dir`` and return a consistent ``glaux`` manifest section."""
+    salt_prefix = "glaux/deploy/v1/"
+    addresses: dict[str, str] = {}
+    nodes: list[dict[str, Any]] = []
+    for idx, (role, key, contract, args) in enumerate(_DAG_SHAPE):
+        creation = bytes([0x60, 0x10 + idx])
+        deployed = bytes([0x60, 0x20 + idx])
+        rel = f"{contract}.sol/{contract}.json"
+        _write_synthetic_artifact(out_dir / rel, creation, deployed)
+        arg_addresses = [addresses[r] for r in args]
+        initcode = creation + eth_abi.encode(["address"] * len(arg_addresses), arg_addresses)
+        salt = dag_salt(salt_prefix, role)
+        address = create2_address(NICK_ADDRESS, salt, _hex_keccak(initcode))
+        addresses[role] = address
+        nodes.append(
+            {
+                "role": role,
+                "key": key,
+                "contract": contract,
+                "path": rel,
+                "runtime_keccak": _hex_keccak(deployed),
+                "initcode_keccak": _hex_keccak(creation),
+                "args": list(args),
+                "salt": salt,
+                "address": address,
+                "deployed_initcode_keccak": _hex_keccak(initcode),
+                # Constructor arguments materialize immutables: model that with a distinct runtime hash.
+                "deployed_runtime_codehash": _hex_keccak(deployed + (b"\x01" if args else b"")),
+            }
+        )
+    by_role = {n["role"]: n for n in nodes}
+    return {
+        "release": "v9.9.9",
+        "canonical": False,
+        "deployer": NICK_ADDRESS,
+        "salt_prefix": salt_prefix,
+        "dag": nodes,
+        "pins": {name: by_role[role]["deployed_runtime_codehash"] for name, role in _PIN_ROLES.items()},
+    }
 
 
 def _walk_keys(obj: Any) -> list[str]:
@@ -102,10 +167,95 @@ def test_default_manifest_loads_and_contains_no_license_keys() -> None:
     assert "licence" not in all_keys
 
     manifest = load_manifest()
-    assert manifest.schema == "glaux.e8-manifest.v1"
+    assert manifest.schema == "glaux.e8-manifest.v2"
     assert set(manifest.upstreams.keys()) == {"coinbase", "safe", "sequence"}
-    assert set(manifest.glaux.artifacts.keys()) == {"cold", "entry", "account"}
+    assert manifest.glaux.release == "v0.4.0"
+    assert manifest.glaux.canonical is False
+    assert manifest.glaux.deployer == NICK_ADDRESS
+    assert tuple(node.role for node in manifest.glaux.dag) == GLAUX_DAG_ROLES
+    assert {node.key for node in manifest.glaux.dag} == GLAUX_KEYS
     assert "entrypoint_v06" in manifest.upstreams["coinbase"].extra_blobs
+
+
+def test_glaux_manifest_matches_codehash_lock_and_deploy_manifest() -> None:
+    """The E8 pins are the v0.4.0 values of ``codehash.lock`` and of the Nick DAG in the deploy manifest."""
+    manifest = load_manifest()
+    lock = json.loads((REPO_ROOT / "codehash.lock").read_text(encoding="utf-8"))
+    lock_by_name = {entry["name"]: entry for entry in lock["contracts"]}
+    deploy = json.loads((REPO_ROOT / "deploy" / "glaux-k1-testnet-candidate.json").read_text(encoding="utf-8"))
+    assert deploy["nick_dag"]["deployer"] == manifest.glaux.deployer
+    deploy_nodes = deploy["nick_dag"]["nodes"]
+    assert [n["role"] for n in deploy_nodes] == list(GLAUX_DAG_ROLES)
+
+    addresses = {node.role: node.address for node in manifest.glaux.dag}
+    for node, deployed in zip(manifest.glaux.dag, deploy_nodes, strict=True):
+        assert node.contract == deployed["contract"]
+        assert node.runtime_keccak == lock_by_name[node.contract]["runtime_keccak"]
+        assert node.initcode_keccak == lock_by_name[node.contract]["initcode_keccak"]
+        assert node.address == deployed["address"]
+        assert node.salt == deployed["salt"]
+        assert node.deployed_initcode_keccak == deployed["initcode_keccak"]
+        assert node.deployed_runtime_codehash == deployed["runtime_codehash"]
+        assert [addresses[role] for role in node.args] == deployed["args"]
+    for pin_name, role in _PIN_ROLES.items():
+        assert manifest.glaux.pins[pin_name] == manifest.glaux.node(role).deployed_runtime_codehash
+
+
+def test_load_manifest_rejects_tampered_glaux_dag(tmp_path: Path) -> None:
+    base = json.loads(DEFAULT_MANIFEST_PATH.read_text(encoding="utf-8"))
+
+    def _expect(mutate: Any, match: str) -> None:
+        doc = json.loads(json.dumps(base))
+        mutate(doc["glaux"])
+        p = tmp_path / "tampered.json"
+        p.write_text(json.dumps(doc), encoding="utf-8")
+        with pytest.raises(ManifestError, match=match):
+            load_manifest(p)
+
+    _expect(lambda g: g["dag"][2].__setitem__("salt", "0x" + "00" * 32), "salt must be keccak256")
+    _expect(lambda g: g["dag"][4].__setitem__("address", NICK_ADDRESS), "differs from its CREATE2 address")
+    _expect(lambda g: g["dag"][3].__setitem__("deployed_initcode_keccak", "0x" + "11" * 32), "CREATE2 address")
+    _expect(lambda g: g["dag"][0].__setitem__("deployed_runtime_codehash", "0x" + "22" * 32), "artifact pins")
+    _expect(lambda g: g["pins"].__setitem__("COLD_HASH", "0x" + "33" * 32), "COLD_HASH must equal")
+    _expect(lambda g: g["dag"][5].__setitem__("args", ["E"]), "not an earlier DAG role")
+    _expect(lambda g: g["dag"].reverse(), "role must be 'F'")
+    _expect(lambda g: g.__setitem__("deployer", "0x" + "44" * 20), "EIP-55|Nick's factory")
+    _expect(lambda g: g.__setitem__("release", "0.4.0"), "vX.Y.Z")
+    _expect(lambda g: g["dag"][1].__setitem__("runtime_keccak", "0xABC"), "64 lowercase hex")
+
+
+def test_plan_glaux_dag_checks_initcode_and_addresses(tmp_path: Path) -> None:
+    out_dir = tmp_path / "glaux-out"
+    section = _synthetic_glaux_section(out_dir)
+    manifest_path = tmp_path / "manifest.json"
+    doc = json.loads(DEFAULT_MANIFEST_PATH.read_text(encoding="utf-8"))
+    doc["glaux"] = section
+    manifest_path.write_text(json.dumps(doc), encoding="utf-8")
+    pin = load_manifest(manifest_path).glaux
+
+    verified = verify_glaux_artifacts(out_dir, pin)
+    assert set(verified) == GLAUX_KEYS
+    plan = plan_glaux_dag(pin, verified)
+    assert [step.role for step in plan.steps] == list(GLAUX_DAG_ROLES)
+    for step, node in zip(plan.steps, pin.dag, strict=True):
+        assert step.address == node.address
+        assert step.salt == bytes.fromhex(node.salt[2:])
+        assert _hex_keccak(step.initcode) == node.deployed_initcode_keccak
+    # GlauxEntry receives exactly the GlauxAccount address as its constructor argument.
+    entry = plan.steps[-1]
+    assert entry.initcode[-32:] == b"\x00" * 12 + plan.address_of("I")
+
+    # A tampered artifact fails closed before any chain is touched.
+    _write_synthetic_artifact(out_dir / "GlauxCold.sol/GlauxCold.json", b"\x60\xff", b"\x60\x23")
+    with pytest.raises(ArtifactVerificationError, match="Initcode keccak256 mismatch"):
+        verify_glaux_artifacts(out_dir, pin)
+    tampered = dict(verified)
+    tampered["cold"] = {**verified["cold"], "creation_bytecode": b"\x60\xff"}
+    with pytest.raises(ArtifactVerificationError, match="creation code keccak256"):
+        plan_glaux_dag(pin, tampered)
+    missing = {k: v for k, v in verified.items() if k != "entry"}
+    with pytest.raises(ArtifactVerificationError, match="was not verified"):
+        plan_glaux_dag(pin, missing)
 
 
 def test_load_manifest_rejects_malformed_inputs(tmp_path: Path) -> None:
@@ -260,24 +410,14 @@ def test_prepare_upstreams_verify_only_with_synthetic_repo(tmp_path: Path) -> No
     ).stdout.strip()
 
     c_sha, d_sha = _write_synthetic_artifact(upstream_dir / "out/Demo.sol/Demo.json", b"\x60\xaa", b"\x60\xbb")
-    gc_sha, gd_sha = _write_synthetic_artifact(
-        tmp_path / "glaux-out/GlauxAccount.sol/GlauxAccount.json", b"\x60\xcc", b"\x60\xdd"
-    )
+    glaux_section = _synthetic_glaux_section(tmp_path / "glaux-out")
 
     manifest_path = tmp_path / "manifest.json"
     manifest_path.write_text(
         json.dumps(
             {
-                "schema": "glaux.e8-manifest.v1",
-                "glaux": {
-                    "artifacts": {
-                        "account": {
-                            "path": "GlauxAccount.sol/GlauxAccount.json",
-                            "creation_sha256": gc_sha,
-                            "deployed_sha256": gd_sha,
-                        }
-                    }
-                },
+                "schema": "glaux.e8-manifest.v2",
+                "glaux": glaux_section,
                 "upstreams": {
                     "demo": {
                         "name": "Demo Wallet",
@@ -312,7 +452,10 @@ def test_prepare_upstreams_verify_only_with_synthetic_repo(tmp_path: Path) -> No
         repo_root=fake_repo_root,
     )
     assert report["upstreams"]["demo"]["commit"] == commit  # type: ignore[index]
-    assert report["glaux"]["account"]["deployed_sha256"] == gd_sha  # type: ignore[index]
+    account_node = glaux_section["dag"][4]
+    assert report["glaux"]["account"]["runtime_keccak"] == account_node["runtime_keccak"]  # type: ignore[index]
+    assert report["glaux"]["account"]["address"] == account_node["address"]  # type: ignore[index]
+    assert set(report["glaux"]) == GLAUX_KEYS  # type: ignore[arg-type]
 
 
 def test_live_compiled_upstreams_match_manifest_when_configured() -> None:
@@ -330,7 +473,10 @@ def test_live_compiled_upstreams_match_manifest_when_configured() -> None:
             assert verified["commit"] == upstream.commit
     if glaux_out_env is not None:
         glaux_verified = verify_glaux_artifacts(glaux_out_env, manifest.glaux)
-        assert set(glaux_verified.keys()) == {"cold", "entry", "account"}
+        assert set(glaux_verified.keys()) == GLAUX_KEYS
+        # The constructor-argument initcode of every node lands at its manifest address.
+        plan = plan_glaux_dag(manifest.glaux, glaux_verified)
+        assert [step.address for step in plan.steps] == [node.address for node in manifest.glaux.dag]
 
 
 def test_live_env_set_but_empty_fails_loudly(monkeypatch: pytest.MonkeyPatch) -> None:

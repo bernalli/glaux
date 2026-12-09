@@ -74,7 +74,14 @@ def test_allowlist_scopes_exact_regex_and_target_rule() -> None:
     entry = regex_allowlists[0]
     assert entry.get("targetRules") == ["generic-api-key"]
     assert entry.get("regexTarget") == "secret"
-    assert entry.get("regexes") == [r"^G\.KIND_SECP256K1_RAW$"]
+    assert entry.get("regexes") == [
+        r"^G\.KIND_SECP256K1_RAW$",
+        r"^KIND_SECP256K1_RAW$",
+        r"^KIND_SECP256K1_EIP712$",
+        r"^erc4337_empty_recipient$",
+        r"^defaults\.key[12]$",
+        r"^OTHER_P256_KEY$",
+    ]
     assert set(entry) <= {"description", "targetRules", "regexTarget", "regexes"}
 
 

@@ -1,22 +1,95 @@
 {
-  "schema": "glaux.e8-manifest.v1",
+  "schema": "glaux.e8-manifest.v2",
   "glaux": {
-    "artifacts": {
-      "cold": {
+    "release": "v0.4.0",
+    "canonical": false,
+    "deployer": "0x4e59b44847b379578588920cA78FbF26c0B4956C",
+    "salt_prefix": "glaux/deploy/v1/",
+    "dag": [
+      {
+        "role": "F",
+        "key": "p256_verifier",
+        "contract": "P256Verifier",
+        "path": "P256Verifier.sol/P256Verifier.json",
+        "runtime_keccak": "0x861fcab33b8882c3e9d109fdeaf29d2c8b62a06079561b1c0b106c1ce04575f4",
+        "initcode_keccak": "0xefb84c361c4fae246070238bddd318903e0f473a390f5a70f672ec16631e5a9c",
+        "args": [],
+        "salt": "0x83d22f6b5c5e9c371e2ca7c73bccdb546d8efd2a387853838f2675af6a98f045",
+        "address": "0xA8Aa7d6525aB427D1A4a51cE2a4b2ad7D97d6EF3",
+        "deployed_initcode_keccak": "0xefb84c361c4fae246070238bddd318903e0f473a390f5a70f672ec16631e5a9c",
+        "deployed_runtime_codehash": "0x861fcab33b8882c3e9d109fdeaf29d2c8b62a06079561b1c0b106c1ce04575f4"
+      },
+      {
+        "role": "V",
+        "key": "slh_verifier",
+        "contract": "GlauxSlhVerifier",
+        "path": "GlauxSlhVerifier.sol/GlauxSlhVerifier.json",
+        "runtime_keccak": "0xe12f569992d5fe0c2c122e12f661ee1af45c14df882f3c4f37258f42b4207039",
+        "initcode_keccak": "0x5dd33a37df505e72331e54c5802107c09b5c865840d23e89fcf3ec75cd8b228c",
+        "args": [],
+        "salt": "0x1aa2b000491f5f1013239542b3ca591eccc590984e1d545669a326a54828e3b3",
+        "address": "0x8E54Ce06A80620061bf0c54251F5F888b800CAf9",
+        "deployed_initcode_keccak": "0x5dd33a37df505e72331e54c5802107c09b5c865840d23e89fcf3ec75cd8b228c",
+        "deployed_runtime_codehash": "0xe12f569992d5fe0c2c122e12f661ee1af45c14df882f3c4f37258f42b4207039"
+      },
+      {
+        "role": "C",
+        "key": "checks",
+        "contract": "GlauxChecks",
+        "path": "GlauxChecks.sol/GlauxChecks.json",
+        "runtime_keccak": "0x1dbc0c600d8f7491b795689543b779895ad972d22f69f1d13d3fa4d565916986",
+        "initcode_keccak": "0x379a4806e82d5655c7fc1a4192d75d28e9e0944dd19f078a388717913dbd2ff2",
+        "args": ["F", "V"],
+        "salt": "0x295d6e24f1790d815f06c198b8a1a2851ba66b0ccf9c390e5244fd4b730c1186",
+        "address": "0xe57C6AD3eAac7bf64b8D423aE6B80accD467D8C4",
+        "deployed_initcode_keccak": "0x520efcc1d9693ed97cce36f3aee1bbff4225fd38b188619abd27c9d566e62858",
+        "deployed_runtime_codehash": "0x429d0a301bce2e1fb56a79a0f4e7f4f43694ba066136867cae52eaba40bf806b"
+      },
+      {
+        "role": "R",
+        "key": "cold",
+        "contract": "GlauxCold",
         "path": "GlauxCold.sol/GlauxCold.json",
-        "creation_sha256": "e39518d6547575cc926258f3776d65bedfc079373b6d744492e3e7db2b256175",
-        "deployed_sha256": "39bc60960920b86ab22182db8ea99af9223329b6354943a78578fd3dd2718be7"
+        "runtime_keccak": "0x46eddac8cf18953bb1ecd23650b3cc53c2f287275fa5f6d16550ef71c008f967",
+        "initcode_keccak": "0xdcf690dfd686bb5437b270be48288f95f741161689920aac6c3a29684b99ec0d",
+        "args": ["F", "C"],
+        "salt": "0xe31bfa7a173b8318e6c1bbfd21575c530509ca82cb19f5cecef364ac3c706655",
+        "address": "0xa334c6ca01C9747e2c831fc7eB2fEEB47dF23997",
+        "deployed_initcode_keccak": "0xfba5a8895fa6c2c8dc13a3ac82d453b1c673c9343a5e1f46c716279085b06a91",
+        "deployed_runtime_codehash": "0xe0ebef9d923004d78916b34db712c86f331fd6ba08d011dd73beb104024ba36d"
       },
-      "entry": {
-        "path": "GlauxEntry.sol/GlauxEntry.json",
-        "creation_sha256": "c8d818d60a7924a0647d167b32d25c7ddc559066d587ee330b625ed9ff34dec8",
-        "deployed_sha256": "d82416c9f0a181235e93a48414f5460213ad83beb3b45466bb7c4d2e430a81b0"
-      },
-      "account": {
+      {
+        "role": "I",
+        "key": "account",
+        "contract": "GlauxAccount",
         "path": "GlauxAccount.sol/GlauxAccount.json",
-        "creation_sha256": "c63ffac7a73d90bd73061c1ca84624d8c181e23d7b4a8c67da4e410bfcc3f67d",
-        "deployed_sha256": "ecac7b24e5d72f61b5fb894236dc989a1b27f5ea770a42032d810155189c3f04"
+        "runtime_keccak": "0xb994ef71c3948c921f2e75d87fc5ff81f11c10e4fcb0f27c2b3dce368169230b",
+        "initcode_keccak": "0xcedb8edf0cac7fae92260821bf3456b7c315c06a56409e8e704dd2f6081e057b",
+        "args": ["F", "R", "C"],
+        "salt": "0x002cb8d0084e0d49330ce00246cd1a4436188f30d1bad61877c317ef788bf201",
+        "address": "0x196FEA1AB1653a28e51f38Ce4cC0d2EAbC3b9689",
+        "deployed_initcode_keccak": "0x2246e53b46a531577df5a861c62a97a67d731bc4886f6793f934bdb0481d9835",
+        "deployed_runtime_codehash": "0x534d293fc04b256a692faf920e6fb879c579bb7722c71e0a130f573a9178e0f0"
+      },
+      {
+        "role": "E",
+        "key": "entry",
+        "contract": "GlauxEntry",
+        "path": "GlauxEntry.sol/GlauxEntry.json",
+        "runtime_keccak": "0x0dd9e49580e8e35a6ca6c0969075dd28a3bfa9e5f07041ac65ec2092e5b687dd",
+        "initcode_keccak": "0xebede42768e14a1979b28a33f00e0ce37ef19af50e2aae641482893bae3a203b",
+        "args": ["I"],
+        "salt": "0x7f11ddee9fc75786582c07bb58ed27dc6b005e362fb9f8433e9fc52c8503f66e",
+        "address": "0x54FF4E4c6AB4556A9dC7525948299c2E2BaD40f6",
+        "deployed_initcode_keccak": "0xb5631db4abc8c5c1eff55cbe2e9368ef32d4d0a93775e529099fb3353ac589f2",
+        "deployed_runtime_codehash": "0x85dcf4343ea3fdf4f9be53ac79e0daba4475cd4ea722da25423a7b7a2dd3ea79"
       }
+    ],
+    "pins": {
+      "CHECKS_HASH": "0x429d0a301bce2e1fb56a79a0f4e7f4f43694ba066136867cae52eaba40bf806b",
+      "COLD_HASH": "0xe0ebef9d923004d78916b34db712c86f331fd6ba08d011dd73beb104024ba36d",
+      "P256_SOFT_HASH": "0x861fcab33b8882c3e9d109fdeaf29d2c8b62a06079561b1c0b106c1ce04575f4",
+      "SLH_VERIFIER_HASH": "0xe12f569992d5fe0c2c122e12f661ee1af45c14df882f3c4f37258f42b4207039"
     }
   },
   "upstreams": {

@@ -9,6 +9,7 @@ import {TrailKit} from "../base/TrailKit.sol";
 import {IGlauxAccount} from "../base/IGlauxAccount.sol";
 import {InitMatrixKit} from "../account/InitMatrixKit.sol";
 import {ISlhVerifier} from "../slh/SlhTestBase.sol";
+import {StorageWindow} from "../lib/StorageWindow.sol";
 import {PqaVectorPins} from "./PqaVectorPins.sol";
 
 /// @dev One birth possession proof of a vector: the fingerprint position, the SLH public key, its fingerprint, the
@@ -411,13 +412,17 @@ abstract contract PqaKit is InitMatrixKit, TrailKit {
     // ----------------------------------------------------------------------------------------- rejection checks
 
     /// @notice initialize called directly on the clone of b (created through Nick when absent) reverts with exactly
-    /// `err`, with value 0 and value > 0; slots, code, balances unchanged and no log.
+    /// `err`, with value 0 and value > 0; slots, code, balances unchanged and no log. No SSTORE runs in the storage
+    /// of the account, not even one that the rejection undoes.
+    /// @dev The stores are read through a StorageWindow, not from the state diff: a rejection may run real SLH-DSA
+    /// verifications, and the state diff would hold one record for each SHA-256 call. PqaKitWindowEquivalence.t.sol
+    /// pins that the window counts the same stores as countWrites(stateDiff, acct, true).
     function expectDirectRejected(BBirth memory b, bytes memory err, string memory label) internal {
         if (b.acct.code.length == 0) createClone(b.c);
-        startDiff();
+        uint256 mark = StorageWindow.open();
         expectInitRejected(b.acct, initCalldata(b.segment), err, label);
-        Vm.AccountAccess[] memory accesses = stopDiff();
-        assertEq(countWrites(accesses, b.acct, true), 0, string.concat(label, ": write before rejection"));
+        Vm.StorageAccess[] memory w = StorageWindow.read(mark);
+        assertEq(StorageWindow.attemptedStoresOf(w, b.acct), 0, string.concat(label, ": write before rejection"));
     }
 
     /// @notice The native birth of b through GlauxEntry reverts with exactly `err` (value 0 and value > 0): the

@@ -151,8 +151,8 @@ contract UpgradedLockReturnTest is UpgradedKit {
 
     // ===================================================================================== through the EntryPoint
 
-    /// @notice Spec §11.3 S-30: validateUserOp and execute4337 forwarded from the real EntryPoint with a module
-    /// that keeps LOCK: the user operation is validated and executed, and the EntryPoint nonce advances.
+    /// @notice Spec §11.3 S-30: validateUserOp and a module selector forwarded from the real EntryPoint with a
+    /// module that keeps LOCK: the user operation is validated and executed, and the EntryPoint nonce advances.
     function test_LOCKRET_handleOps_lockKept_userOpSucceeds_modePqOff() public {
         _handleOpsKept(false);
     }
@@ -223,19 +223,23 @@ contract UpgradedLockReturnTest is UpgradedKit {
             _assertUpgradedBlocked(false);
             return;
         }
-        // The module changes the nonce field and the scratch slot, and nothing of the mask.
-        (address acct, address module) = _account(lockAtEntry, flipPlan(1, OUT));
+        // The module advances the nonce by one and writes the scratch slot, and changes nothing of the mask.
+        (address acct, address module) = _account(lockAtEntry, bumpPlan(OUT));
         if (lockAtEntry) {
             uint256 word = stateOf(acct);
             expectPropagated(acct, module, PORT_1271, OUT, portName(PORT_1271));
-            assertEq(stateOf(acct), word ^ 1, "isValidSignature: the module's write did not stay");
+            assertEq(stateOf(acct), word + 1, "isValidSignature: the module's write did not stay");
             assertEq(stateOf(acct) & LOCK, LOCK, "isValidSignature: LOCK moved");
             return;
         }
         for (uint8 port = PORT_VALIDATE; port < PORT_COUNT; port++) {
+            if (port == PORT_EXEC4337) {
+                expectExec4337Closed(acct, module, portName(port));
+                continue;
+            }
             uint256 word = stateOf(acct);
             expectPropagated(acct, module, port, OUT, portName(port));
-            assertEq(stateOf(acct), word ^ 1, string.concat(portName(port), ": the module's write did not stay"));
+            assertEq(stateOf(acct), word + 1, string.concat(portName(port), ": the module's write did not stay"));
             assertEq(stateOf(acct) & LOCK, 0, string.concat(portName(port), ": LOCK moved"));
         }
     }
@@ -251,6 +255,10 @@ contract UpgradedLockReturnTest is UpgradedKit {
             return;
         }
         for (uint8 port = PORT_VALIDATE; port < PORT_COUNT; port++) {
+            if (port == PORT_EXEC4337) {
+                expectExec4337Closed(acct, module, portName(port));
+                continue;
+            }
             expectGuardBadState(acct, module, port, portName(port));
         }
     }
@@ -352,7 +360,7 @@ contract UpgradedLockReturnTest is UpgradedKit {
         address acct = migratedAccount();
         bytes memory check = abi.encodeCall(IGlauxAccount.isValidSignature, (nextWord(), randBytes(150)));
         address relay = address(new UpgradedStaticRelay(acct, check));
-        StateWordPlan memory p = flipPlan(1, "");
+        StateWordPlan memory p = bumpPlan("");
         p.quiet = true;
         p.quietSelector = IGlauxAccount.isValidSignature.selector;
         p.quietOut = abi.encode(MAGIC_WORD);
@@ -371,7 +379,7 @@ contract UpgradedLockReturnTest is UpgradedKit {
         assertTrue(ok, "the call failed");
         assertEq(ret, expected, "the callback did not keep its outcome");
         assertEq(slotWrites(a, acct, STATE_SLOT), 2, "state writes: LOCK taken, LOCK released");
-        assertEq(stateOf(acct), word ^ 1, "final word: LOCK off and nonce change");
+        assertEq(stateOf(acct), word + 1, "final word: LOCK off and nonce change");
     }
 
     function _reentryReleasesLock(bool modePq, bool intercepted) private {
@@ -381,7 +389,7 @@ contract UpgradedLockReturnTest is UpgradedKit {
         }
         address acct = migratedAccount();
         bytes memory inner1271 = abi.encodeCall(IGlauxAccount.isValidSignature, (nextWord(), randBytes(64)));
-        StateWordPlan memory p = flipPlan(1, FLOW_OUT);
+        StateWordPlan memory p = bumpPlan(FLOW_OUT);
         p.quiet = true;
         p.quietSelector = IGlauxAccount.isValidSignature.selector;
         p.quietXor = LOCK;
@@ -404,7 +412,7 @@ contract UpgradedLockReturnTest is UpgradedKit {
         assertEq(ok, intercepted, "outcome of outer call");
         assertEq(ret, expected, "the re-entry was not rejected with BadState()");
         if (intercepted) {
-            assertEq(stateOf(acct), word ^ 1, "final word: LOCK off and nonce change");
+            assertEq(stateOf(acct), word + 1, "final word: LOCK off and nonce change");
         } else {
             assertPhoto(acct, before, "re-entry propagated");
         }

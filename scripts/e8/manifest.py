@@ -10,15 +10,47 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = "glaux.e8-manifest.v1"
+from eth_utils import keccak, to_checksum_address
+
+SCHEMA_VERSION = "glaux.e8-manifest.v2"
 DEFAULT_MANIFEST_PATH = Path(__file__).resolve().with_name("manifest.json")
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
+# Nick's deterministic deployment proxy: the only CREATE2 factory of the Glaux deployment DAG.
+NICK_ADDRESS = "0x4e59b44847b379578588920cA78FbF26c0B4956C"
+# Deployment order of the DAG: each node's constructor checks the code hash of the nodes it receives.
+GLAUX_DAG_ROLES: tuple[str, ...] = ("F", "V", "C", "R", "I", "E")
+# Constructor code-hash pin -> DAG role whose materialized runtime it must equal.
+GLAUX_PIN_ROLES: dict[str, str] = {
+    "P256_SOFT_HASH": "F",
+    "SLH_VERIFIER_HASH": "V",
+    "CHECKS_HASH": "C",
+    "COLD_HASH": "R",
+}
+_GLAUX_KEYS = {"release", "canonical", "deployer", "salt_prefix", "dag", "pins"}
+_GLAUX_NODE_KEYS = {
+    "role",
+    "key",
+    "contract",
+    "path",
+    "runtime_keccak",
+    "initcode_keccak",
+    "args",
+    "salt",
+    "address",
+    "deployed_initcode_keccak",
+    "deployed_runtime_codehash",
+}
+
 _HEX40_RE = re.compile(r"^[0-9a-f]{40}$")
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+_KECCAK_RE = re.compile(r"^0x[0-9a-f]{64}$")
 _ADDR_RE = re.compile(r"^0x[0-9a-fA-F]{40}$")
 _DIR_NAME_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]*$")
 _SOLC_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
+_RELEASE_RE = re.compile(r"^v[0-9]+\.[0-9]+\.[0-9]+$")
+_NODE_KEY_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+_IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 class ManifestError(ValueError):
@@ -45,8 +77,43 @@ class ExtraBlobPin:
 
 
 @dataclass(frozen=True)
+class GlauxDagNode:
+    """One node of the Glaux Nick CREATE2 deployment DAG.
+
+    ``runtime_keccak`` / ``initcode_keccak`` pin the compiled artifact exactly as ``codehash.lock`` records it.
+    ``deployed_initcode_keccak`` is the keccak256 of the creation code followed by the ABI-encoded addresses of
+    ``args`` (the roles the constructor receives), and ``deployed_runtime_codehash`` is the runtime hash at
+    ``address`` once the constructor has materialized its immutables.
+    """
+
+    role: str
+    key: str
+    contract: str
+    path: str
+    runtime_keccak: str
+    initcode_keccak: str
+    args: tuple[str, ...]
+    salt: str
+    address: str
+    deployed_initcode_keccak: str
+    deployed_runtime_codehash: str
+
+
+@dataclass(frozen=True)
 class GlauxPin:
-    artifacts: dict[str, ArtifactPin]
+    release: str
+    canonical: bool
+    deployer: str
+    salt_prefix: str
+    dag: tuple[GlauxDagNode, ...]
+    pins: dict[str, str]
+
+    def node(self, role: str) -> GlauxDagNode:
+        """Return the DAG node of ``role``."""
+        for item in self.dag:
+            if item.role == role:
+                return item
+        raise KeyError(role)
 
 
 @dataclass(frozen=True)
@@ -127,6 +194,128 @@ def _parse_extra_blob_pin(raw: Any, label: str) -> ExtraBlobPin:
     )
 
 
+def dag_salt(salt_prefix: str, role: str) -> str:
+    """Return the DAG salt ``keccak256(salt_prefix || role)`` as 0x-prefixed lowercase hex."""
+    return "0x" + keccak(text=salt_prefix + role).hex()
+
+
+def create2_address(deployer: str, salt: str, initcode_keccak: str) -> str:
+    """Return the EIP-55 CREATE2 address ``keccak256(0xff || deployer || salt || initcode_keccak)[12:]``."""
+    preimage = (
+        b"\xff" + bytes.fromhex(deployer[2:]) + bytes.fromhex(salt[2:]) + bytes.fromhex(initcode_keccak[2:])
+    )
+    return to_checksum_address(keccak(preimage)[12:])
+
+
+def _require_keccak(value: Any, label: str) -> str:
+    text = _require_str(value, label)
+    if not _KECCAK_RE.match(text):
+        raise ManifestError(f"{label} must be 0x followed by 64 lowercase hex chars")
+    return text
+
+
+def _require_checksum_address(value: Any, label: str) -> str:
+    text = _require_str(value, label)
+    if not _ADDR_RE.match(text) or to_checksum_address(text) != text:
+        raise ManifestError(f"{label} must be an EIP-55 checksummed 20-byte address: {text!r}")
+    return text
+
+
+def _parse_glaux_node(raw: Any, index: int, salt_prefix: str, deployer: str, earlier: list[str]) -> GlauxDagNode:
+    label = f"manifest.glaux.dag[{index}]"
+    obj = _require_keys(raw, _GLAUX_NODE_KEYS, label)
+    role = _require_str(obj["role"], f"{label}.role")
+    if role != GLAUX_DAG_ROLES[index]:
+        raise ManifestError(
+            f"{label}.role must be {GLAUX_DAG_ROLES[index]!r} (DAG order {GLAUX_DAG_ROLES}), got {role!r}"
+        )
+    key = _require_str(obj["key"], f"{label}.key")
+    if not _NODE_KEY_RE.match(key):
+        raise ManifestError(f"{label}.key must be a lowercase identifier: {key!r}")
+    contract = _require_str(obj["contract"], f"{label}.contract")
+    if not _IDENTIFIER_RE.match(contract):
+        raise ManifestError(f"{label}.contract must be a Solidity identifier: {contract!r}")
+    path = _validate_rel_path(_require_str(obj["path"], f"{label}.path"), f"{label}.path")
+    runtime = _require_keccak(obj["runtime_keccak"], f"{label}.runtime_keccak")
+    initcode = _require_keccak(obj["initcode_keccak"], f"{label}.initcode_keccak")
+    args_raw = obj["args"]
+    if not isinstance(args_raw, list) or not all(isinstance(arg, str) for arg in args_raw):
+        raise ManifestError(f"{label}.args must be a list of DAG roles")
+    for arg in args_raw:
+        if arg not in earlier:
+            raise ManifestError(f"{label}.args references {arg!r}, which is not an earlier DAG role {earlier}")
+    salt = _require_keccak(obj["salt"], f"{label}.salt")
+    expected_salt = dag_salt(salt_prefix, role)
+    if salt != expected_salt:
+        raise ManifestError(
+            f"{label}.salt must be keccak256({salt_prefix + role!r}) = {expected_salt}, got {salt}"
+        )
+    address = _require_checksum_address(obj["address"], f"{label}.address")
+    deployed_initcode = _require_keccak(obj["deployed_initcode_keccak"], f"{label}.deployed_initcode_keccak")
+    deployed_runtime = _require_keccak(obj["deployed_runtime_codehash"], f"{label}.deployed_runtime_codehash")
+    expected_address = create2_address(deployer, salt, deployed_initcode)
+    if address != expected_address:
+        raise ManifestError(f"{label}.address {address} differs from its CREATE2 address {expected_address}")
+    if not args_raw and (deployed_initcode != initcode or deployed_runtime != runtime):
+        raise ManifestError(
+            f"{label} has no constructor arguments, so its deployed hashes must equal its artifact pins"
+        )
+    return GlauxDagNode(
+        role=role,
+        key=key,
+        contract=contract,
+        path=path,
+        runtime_keccak=runtime,
+        initcode_keccak=initcode,
+        args=tuple(args_raw),
+        salt=salt,
+        address=address,
+        deployed_initcode_keccak=deployed_initcode,
+        deployed_runtime_codehash=deployed_runtime,
+    )
+
+
+def _parse_glaux_pin(raw: Any) -> GlauxPin:
+    obj = _require_keys(raw, _GLAUX_KEYS, "manifest.glaux")
+    release = _require_str(obj["release"], "manifest.glaux.release")
+    if not _RELEASE_RE.match(release):
+        raise ManifestError(f"manifest.glaux.release must be vX.Y.Z: {release!r}")
+    if not isinstance(obj["canonical"], bool):
+        raise ManifestError("manifest.glaux.canonical must be a boolean")
+    deployer = _require_checksum_address(obj["deployer"], "manifest.glaux.deployer")
+    if deployer != NICK_ADDRESS:
+        raise ManifestError(f"manifest.glaux.deployer must be Nick's factory {NICK_ADDRESS}, got {deployer}")
+    salt_prefix = _require_str(obj["salt_prefix"], "manifest.glaux.salt_prefix")
+    dag_raw = obj["dag"]
+    if not isinstance(dag_raw, list) or len(dag_raw) != len(GLAUX_DAG_ROLES):
+        raise ManifestError(f"manifest.glaux.dag must list the {len(GLAUX_DAG_ROLES)} nodes {GLAUX_DAG_ROLES}")
+    nodes: list[GlauxDagNode] = []
+    for index, node_raw in enumerate(dag_raw):
+        nodes.append(_parse_glaux_node(node_raw, index, salt_prefix, deployer, [n.role for n in nodes]))
+    keys = [n.key for n in nodes]
+    if len(set(keys)) != len(keys):
+        raise ManifestError(f"manifest.glaux.dag keys must be distinct: {keys}")
+    pins_obj = _require_keys(obj["pins"], set(GLAUX_PIN_ROLES), "manifest.glaux.pins")
+    by_role = {n.role: n for n in nodes}
+    pins: dict[str, str] = {}
+    for pin_name, role in GLAUX_PIN_ROLES.items():
+        value = _require_keccak(pins_obj[pin_name], f"manifest.glaux.pins.{pin_name}")
+        if value != by_role[role].deployed_runtime_codehash:
+            raise ManifestError(
+                f"manifest.glaux.pins.{pin_name} must equal the runtime code hash of DAG node {role}: "
+                f"{by_role[role].deployed_runtime_codehash}, got {value}"
+            )
+        pins[pin_name] = value
+    return GlauxPin(
+        release=release,
+        canonical=obj["canonical"],
+        deployer=deployer,
+        salt_prefix=salt_prefix,
+        dag=tuple(nodes),
+        pins=pins,
+    )
+
+
 def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     """``object_pairs_hook`` that refuses duplicated keys instead of keeping the last one."""
     result: dict[str, Any] = {}
@@ -150,13 +339,7 @@ def load_manifest(path: Path | None = None) -> E8Manifest:
     if schema != SCHEMA_VERSION:
         raise ManifestError(f"Unsupported E8 manifest schema: {schema!r} (expected {SCHEMA_VERSION!r})")
 
-    glaux_obj = _require_keys(root["glaux"], {"artifacts"}, "manifest.glaux")
-    if not isinstance(glaux_obj["artifacts"], dict) or not glaux_obj["artifacts"]:
-        raise ManifestError("manifest.glaux.artifacts must be a non-empty object")
-    glaux_artifacts = {
-        k: _parse_artifact_pin(v, f"manifest.glaux.artifacts.{k}") for k, v in glaux_obj["artifacts"].items()
-    }
-    glaux_pin = GlauxPin(artifacts=glaux_artifacts)
+    glaux_pin = _parse_glaux_pin(root["glaux"])
 
     upstreams_raw = root["upstreams"]
     if not isinstance(upstreams_raw, dict) or not upstreams_raw:
@@ -350,14 +533,15 @@ def verify_artifact(base_dir: Path, pin: ArtifactPin) -> dict[str, Any]:
 
 
 def extract_solidity_hex_constant(source_path: Path, constant_name: str) -> bytes:
-    """Extract a ``bytes constant <NAME> = hex"...";`` blob from a Solidity file."""
+    """Extract a ``bytes [internal|private|public] constant <NAME> = hex"...";`` blob from a Solidity file."""
     try:
         source = source_path.read_text(encoding="utf-8")
     except OSError as exc:
         raise ArtifactVerificationError(f"Cannot read Solidity source {source_path}: {exc}") from exc
 
     pattern = re.compile(
-        rf"\bbytes\s+constant\s+{re.escape(constant_name)}\s*=\s*((?:hex\"[0-9a-fA-F_]*\"\s*)+);",
+        rf"\bbytes\s+(?:(?:internal|private|public)\s+)?constant\s+{re.escape(constant_name)}"
+        r"\s*=\s*((?:hex\"[0-9a-fA-F_]*\"\s*)+);",
         re.MULTILINE,
     )
     match = pattern.search(source)
@@ -434,9 +618,43 @@ def verify_upstream_artifacts(
     }
 
 
+def verify_keccak_artifact(base_dir: Path, node: GlauxDagNode) -> dict[str, Any]:
+    """Load one Glaux Foundry artifact and verify it against the keccak256 pins of ``codehash.lock``.
+
+    ``initcode_keccak`` covers ``bytecode.object`` and ``runtime_keccak`` covers ``deployedBytecode.object``, the
+    same fields ``scripts/tools/codehash_lock.py`` hashes. SHA-256 digests are returned for the report only.
+    """
+    artifact_path = _resolve_confined(base_dir, node.path)
+    if not artifact_path.is_file():
+        raise ArtifactVerificationError(f"Missing compiled Glaux artifact: {artifact_path}")
+    creation, deployed, abi = read_artifact_bytecode(artifact_path)
+    initcode_digest = "0x" + keccak(creation).hex()
+    runtime_digest = "0x" + keccak(deployed).hex()
+    if initcode_digest != node.initcode_keccak:
+        raise ArtifactVerificationError(
+            f"Initcode keccak256 mismatch for {node.contract} ({artifact_path}): "
+            f"got {initcode_digest}, expected {node.initcode_keccak}"
+        )
+    if runtime_digest != node.runtime_keccak:
+        raise ArtifactVerificationError(
+            f"Runtime keccak256 mismatch for {node.contract} ({artifact_path}): "
+            f"got {runtime_digest}, expected {node.runtime_keccak}"
+        )
+    return {
+        "path": artifact_path,
+        "abi": abi,
+        "creation_bytecode": creation,
+        "deployed_bytecode": deployed,
+        "initcode_keccak": initcode_digest,
+        "runtime_keccak": runtime_digest,
+        "creation_sha256": hashlib.sha256(creation).hexdigest(),
+        "deployed_sha256": hashlib.sha256(deployed).hexdigest(),
+    }
+
+
 def verify_glaux_artifacts(glaux_out_dir: Path, glaux_pin: GlauxPin) -> dict[str, dict[str, Any]]:
-    """Verify compiled Glaux Foundry artifacts in ``glaux_out_dir``."""
+    """Verify all six compiled Glaux DAG artifacts in ``glaux_out_dir``, keyed by DAG node key."""
     out_resolved = glaux_out_dir.expanduser().resolve()
     if not out_resolved.is_dir():
         raise ArtifactVerificationError(f"Missing Glaux out directory: {out_resolved}")
-    return {name: verify_artifact(out_resolved, pin) for name, pin in glaux_pin.artifacts.items()}
+    return {node.key: verify_keccak_artifact(out_resolved, node) for node in glaux_pin.dag}

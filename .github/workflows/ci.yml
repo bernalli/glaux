@@ -17,7 +17,7 @@ defaults:
 jobs:
   solidity:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -115,6 +115,11 @@ jobs:
           .venv/bin/python -m pip --isolated --disable-pip-version-check install \
             --index-url https://pypi.org/simple --require-hashes -r scripts/requirements.lock
 
+      - name: Run live Anvil recovery E2E tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.packages.outcome == 'success' }}
+        run: |
+          GLAUX_OUT_DIR=out .venv/bin/python -m pytest scripts/recovery/tests/test_e2e_anvil.py -q -rs -p no:cacheprovider --basetemp="$RUNNER_TEMP/e2e"
+
       - name: Check reproducible bytecode
         if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.packages.outcome == 'success' }}
         run: |
@@ -130,14 +135,14 @@ jobs:
           # (b) test/pqb-{migra,modlock,pqspend}/, PqbPropsTest, PqbKitParityTest, PqbReaderTest, and
           #     PqbMissingVectorTest::test_presentVectorPreservesDirectReadBytes (require the untracked 7,585-file PQB corpus
           #     and parity cases documented in test/pq/README.md; PQB generator/reader smoke runs in pytest),
-          # (c) CorpusReplayTest, 3 ReplayPropertiesTest cases, and 8 PQA cases listed in test/tools/glaux_expected_reds.txt (74 keys),
+          # (c) CorpusReplayTest and 2 PqaWorldsTest cases listed in test/tools/glaux_expected_reds.txt (65 keys),
           # (d) UpgradedDispatchMatrixTest::test_returnGuard_* (2 tests) and ModLockOrderTraceTest (11 tests), which require -vvv per test/pq/README.md.
           forge test --offline \
             --no-match-path 'test/pqb-{migra,modlock,pqspend}/*' \
             --no-match-contract '^(ParityWrite|PqbPropsTest|PqbKitParityTest|PqbReaderTest|CorpusReplayTest)$' \
-            --no-match-test '^(test_presentVectorPreservesDirectReadBytes|test_returnGuard_(precedesCopyInCore|traceWitnessOnModel)|test_gate_rejectsWrongListForSelectedBase|test_list_(parsesTheClosedList|rejectsUnknownCorpus)|testFuzz_step7_anySignatureBit_badAuth|test_S23_step7_oneFalseProofAmongFour_badAuth|test_V17_V19_step7_(wrongDomainOnSecondProof|wrongDomainSignatures)_badAuth|test_V19_step7_curveFamilyDigests_badAuth|test_step7_signatureBitFlip_everyRegion_badAuth|test_T9_secondNetwork_bornFromPublicDataOfTheFirst_m[34])\('
+            --no-match-test '^(test_presentVectorPreservesDirectReadBytes|test_returnGuard_(precedesCopyInCore|traceWitnessOnModel)|test_T9_secondNetwork_bornFromPublicDataOfTheFirst_m[34])\('
 
-      - name: Run the return-guard trace tests offline at -vvv
+      - name: Run the Prague return-guard trace tests offline at -vvv
         if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.packages.outcome == 'success' }}
         run: |
           # Exclusion (d), first part: vm.startDebugTraceRecording needs the forge 1.7.1 debug tracer, which starts only
@@ -160,7 +165,18 @@ jobs:
             --out out-osaka --cache-path cache/osaka --code-size-limit 300000 \
             --no-match-path 'test/pqb-{migra,modlock,pqspend}/*' \
             --no-match-contract '^(ParityWrite|PqbPropsTest|PqbKitParityTest|PqbReaderTest|CorpusReplayTest|SpendWorldSequencesTest|SpendWorldStepsTest)$' \
-            --no-match-test '^(test_presentVectorPreservesDirectReadBytes|test_returnGuard_(precedesCopyInCore|traceWitnessOnModel)|test_gate_rejectsWrongListForSelectedBase|test_list_(parsesTheClosedList|rejectsUnknownCorpus)|testFuzz_step7_anySignatureBit_badAuth|test_S23_step7_oneFalseProofAmongFour_badAuth|test_V17_V19_step7_(wrongDomainOnSecondProof|wrongDomainSignatures)_badAuth|test_V19_step7_curveFamilyDigests_badAuth|test_step7_signatureBitFlip_everyRegion_badAuth|test_T9_secondNetwork_bornFromPublicDataOfTheFirst_m[34]|testFuzz_worlds_body_(dynamic_offset_outside|missing_static_fields|wrong_uint8_width)|test_CONFIG_(3_badConfig_openingFieldMutated|(4_badEncoding_opOutOfDomainInitReserve|7_badEncoding_initReserveEveryIndexAboveZero)N[34])|test_F01_(op_(migra|pqCert_mode(Off|Pq)|pqModule|pqSpend)_truncationEveryByte|pq(Pair|Sig)_truncationEveryByte)_BadEncoding|test_F12_op_pqIndicesEveryNewPath_BadEncoding|test_F25_birthCurveProofs_truncationEveryByte_kind2MaximumN[34]_BadEncoding|test_SPEND_(1_badState_everyOpeningBitFlipWithZeroStateN4_F13|3_expired_validUntil(Past|Zero)WithEveryLaterCut_F01_F09_part[13]of3|4_(badEncoding_everyPrefixInsideOpening_F01|byReference_bitFlipEveryOpeningByte(After(Add|Replace)_F13|N3_F13|N4_F13_part[1-4]of4))|5_badEncoding_everyPrefixInsideSignatures_F01|6_badEncoding_valueLength33To255_F06_part[123]of3)|test_UPDSPEND_2_3_4_badEncoding_everyStrictPrefix_part2of2|test_initReserveSlh_(bindingTagOfTheDoubleFailsBadAuth|swapped(KeysAndSignatures|Signatures)FailBadAuth|swappedProofsFailBadEncoding)|test_traceOracle_(GC5_outOfDomainScalarTraceAccepted|PRE2_appliedTraceMatchesTheFullModel|PT09_firstKnownVectorCallRemoved|PT11_finalP256GroupRemoved|PT1[57]_spendCheckMovedFromTheAccountFrameTo[CR])|test_worlds_(apply_(leftoverRecorders_notInOutcome|step5_projection_revertsOracleProjectionMismatch|unmodelledWord_checkedForPresenceOnly)|birth_(curveKeys_bornInBothWorlds|journaledInEachWorld_replayRecreatesIt|probe_(oneWorldOnly|replayLosesBirth_revertsReplayMismatch|segmentDiffers_(bothBorn|rejectedInOne)))|failed_attempt_journaled|full_call_rollback|independent_external_state|journal_(deep_copy|records_sealed)|publish_(declaredSlot_oncePerWorld_replayRecreatesIt|fourSlotDomain_(badConfigIsJournaled|revertsDomainViolation))|restore_unlisted_sentinel|sender_origin_and_fault_replayed))\('
+            --no-match-test '^(test_presentVectorPreservesDirectReadBytes|test_returnGuard_(precedesCopyInCore|traceWitnessOnModel)|test_T9_secondNetwork_bornFromPublicDataOfTheFirst_m[34]|testFuzz_worlds_body_(dynamic_offset_outside|missing_static_fields|wrong_uint8_width)|test_CONFIG_(3_badConfig_openingFieldMutated|(4_badEncoding_opOutOfDomainInitReserve|7_badEncoding_initReserveEveryIndexAboveZero)N[34])|test_F01_(op_(migra|pqCert_mode(Off|Pq)|pqModule|pqSpend)_truncationEveryByte|pq(Pair|Sig)_truncationEveryByte)_BadEncoding|test_F12_op_pqIndicesEveryNewPath_BadEncoding|test_F25_birthCurveProofs_truncationEveryByte_kind2MaximumN[34]_BadEncoding|test_SPEND_(1_badState_everyOpeningBitFlipWithZeroStateN4_F13|3_expired_validUntil(Past|Zero)WithEveryLaterCut_F01_F09_part[13]of3|4_(badEncoding_everyPrefixInsideOpening_F01|byReference_bitFlipEveryOpeningByte(After(Add|Replace)_F13|N3_F13|N4_F13_part[1-4]of4))|5_badEncoding_everyPrefixInsideSignatures_F01|6_badEncoding_valueLength33To255_F06_part[123]of3)|test_UPDSPEND_2_3_4_badEncoding_everyStrictPrefix_part2of2|test_initReserveSlh_(bindingTagOfTheDoubleFailsBadAuth|swapped(KeysAndSignatures|Signatures)FailBadAuth|swappedProofsFailBadEncoding)|test_traceOracle_(GC5_outOfDomainScalarTraceAccepted|PRE2_appliedTraceMatchesTheFullModel|PT09_firstKnownVectorCallRemoved|PT11_finalP256GroupRemoved|PT1[57]_spendCheckMovedFromTheAccountFrameTo[CR])|test_worlds_(apply_(leftoverRecorders_notInOutcome|step5_projection_revertsOracleProjectionMismatch|unmodelledWord_checkedForPresenceOnly)|birth_(curveKeys_bornInBothWorlds|journaledInEachWorld_replayRecreatesIt|probe_(oneWorldOnly|replayLosesBirth_revertsReplayMismatch|segmentDiffers_(bothBorn|rejectedInOne)))|failed_attempt_journaled|full_call_rollback|independent_external_state|journal_(deep_copy|records_sealed)|publish_(declaredSlot_oncePerWorld_replayRecreatesIt|fourSlotDomain_(badConfigIsJournaled|revertsDomainViolation))|restore_unlisted_sentinel|sender_origin_and_fault_replayed))\('
+
+      - name: Run the Osaka return-guard trace tests offline at -vvv
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.packages.outcome == 'success' }}
+        run: |
+          # Exclusion (d), first part, under the Osaka profile: the 2 test_returnGuard_* tests excluded from the Osaka
+          # run above need the -vvv debug tracer (test/pq/README.md), as in the Prague step of the same name.
+          FOUNDRY_CONFIG=foundry.osaka.toml forge test --offline -vvv \
+            --out out-osaka --cache-path cache/osaka --code-size-limit 300000 \
+            --match-path 'test/account/UpgradedDispatchMatrix.t.sol' \
+            --match-contract '^UpgradedDispatchMatrixTest$' \
+            --match-test '^test_returnGuard_(precedesCopyInCore|traceWitnessOnModel)\('
 
       - name: Check Osaka component sizes offline under the strict EIP-170 limit
         if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.packages.outcome == 'success' }}
@@ -263,10 +279,69 @@ jobs:
       - name: Check documentation consistency
         run: python .github/tools/check_docs_consistency.py
 
+  sdk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: sdk
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: 'npm'
+          cache-dependency-path: sdk/package-lock.json
+
+      - name: Set up Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version-file: .python-version
+
+      - name: Install the locked Python packages for the cross-language parity test
+        working-directory: .
+        run: |
+          # sdk/test/cross-language.test.ts runs the Python oracle and recovery codecs; a missing package fails it.
+          python -m venv .venv
+          .venv/bin/python -m pip --isolated --disable-pip-version-check install \
+            --index-url https://pypi.org/simple --require-hashes -r scripts/requirements.lock
+          .venv/bin/python -c 'import cryptography, eth_abi, eth_keys, eth_utils'
+
+      - name: Install the locked npm packages
+        run: npm ci --ignore-scripts
+
+      - name: Type-check the SDK and its tests
+        run: npm run typecheck
+
+      - name: Type-check the multi-testnet example
+        run: |
+          # Same compiler settings as sdk/tsconfig.json, plus the Node.js types the example uses.
+          node_modules/.bin/tsc --noEmit --target es2022 --lib es2022 --module nodenext --moduleResolution nodenext \
+            --strict --noUncheckedIndexedAccess --exactOptionalPropertyTypes --noImplicitOverride \
+            --verbatimModuleSyntax --isolatedModules --forceConsistentCasingInFileNames --skipLibCheck \
+            --types node examples/multi-testnet-demo.ts
+
+      - name: Build the ESM, CommonJS, and declaration outputs
+        run: npm run build
+
+      - name: Run the SDK tests
+        env:
+          GLAUX_PYTHON: ${{ github.workspace }}/.venv/bin/python
+        run: npm test
+
+      - name: Run the multi-testnet example offline
+        run: node --import tsx examples/multi-testnet-demo.ts
+
   checks:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    needs: [solidity, python, docs]
+    needs: [solidity, python, docs, sdk]
     if: always()
     steps:
       - name: Verify required CI jobs passed
@@ -274,3 +349,4 @@ jobs:
           test "${{ needs.solidity.result }}" = 'success'
           test "${{ needs.docs.result }}" = 'success'
           test "${{ needs.python.result }}" = 'success'
+          test "${{ needs.sdk.result }}" = 'success'

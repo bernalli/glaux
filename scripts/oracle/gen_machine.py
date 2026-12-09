@@ -20,13 +20,22 @@ reader's own rule (`vectors.mutation_difference`), and the corpus must fill the 
 matrix of interface §5.3 (`require_callvalue_matrix`), or the generation stops.
 Sequences are `s-<nn>-<name>`: the scenario S-nn of spec §11.3 when it needs more than
 one action.
+
+Every vector and sequence is generated under one explicit `machine.Profile`: `machine_groups(profile=...)` and
+`sequence_tree(profile=...)` bind it for the generation they run, and every `world.apply_action` of the generator
+passes it. Outside those two calls no profile is bound and a builder refuses to run. A case whose outcome depends
+on the profile states both outcomes (`by_profile`). Run as a script, the generator takes `--profile spec|v04`
+(required) and refreshes the SLH signature fixture.
 """
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from functools import cache
@@ -113,6 +122,30 @@ TOKEN, REVERTER, MODULE, CALLER, FACTORY_EOA = at(0xC001), at(0xC002), at(0xC003
 EP, CREATOR, NICK = consts.ENTRYPOINT, consts.SENDER_CREATOR, consts.NICK
 CTX_A = world.WorldContext(CHAIN_A, 100, TIMESTAMP, 0, COINBASE, keccak(b"prevrandao"), 0)
 CTX_B = replace(CTX_A, chain_id=CHAIN_B)
+#: The profile of the generation in progress. It has no default: only `generating` binds it.
+_GENERATION_PROFILE: ContextVar[machine.Profile] = ContextVar("generation_profile")
+#: The `--profile` choices of the command line.
+PROFILE_CHOICES: dict[str, machine.Profile] = {profile.value: profile for profile in machine.Profile}
+
+
+@contextmanager
+def generating(profile: machine.Profile) -> Iterator[machine.Profile]:
+    """Bind `profile` for the builders run inside the block, and unbind it on exit."""
+    if type(profile) is not machine.Profile:
+        raise TypeError(f"profile must be a machine.Profile, not {type(profile).__name__}")
+    token = _GENERATION_PROFILE.set(profile)
+    try:
+        yield profile
+    finally:
+        _GENERATION_PROFILE.reset(token)
+
+
+def current_profile() -> machine.Profile:
+    """The profile bound by `generating`; RuntimeError when a builder runs outside a generation."""
+    try:
+        return _GENERATION_PROFILE.get()
+    except LookupError:
+        raise RuntimeError("no profile is bound: generate inside generating(profile)") from None
 
 
 def label_digest(label: str) -> bytes:
@@ -440,6 +473,11 @@ def anchored(w: Wallet, st: int | None = None, root: bytes | None = None, **extr
 Expect = str | bytes
 
 
+def by_profile(*, spec: Expect, v04: Expect) -> Expect:
+    """The outcome a case is built for under the profile of the generation in progress."""
+    return v04 if current_profile() is machine.Profile.V04 else spec
+
+
 def _check(vid: str, result: world.ActionResult, expect: Expect) -> None:
     """The oracle reaches the outcome the case was built for."""
     if isinstance(expect, bytes):
@@ -464,9 +502,9 @@ def vector(
     value: int = 0,
     ctx: world.WorldContext = CTX_A,
 ) -> Json:
-    """One `machine.tx` vector with the full id `identifier`."""
+    """One `machine.tx` vector with the full id `identifier`, under the profile of the generation in progress."""
     action = world.Action(sender, to, value, data, GAS)
-    result = world.apply_action(pre, ctx, action)
+    result = world.apply_action(pre, ctx, action, profile=current_profile())
     _check(identifier, result, expect)
     return {
         "id": identifier,
@@ -1371,8 +1409,9 @@ def row_exec4337() -> list[Group]:
     g.value_of(9, "success")
     g.sender_of(ORIGIN, "BadState", "n1-sender")
     g.storage(account, STATE, st | consts.LOCK, "BadState", "n2-lock")
-    # After MIGRA the port selects the module; this world installs none.
-    g.storage(account, STATE, st | consts.MODE_PQ, "NoModule", "n2-mode-pq")
+    # After MIGRA the spec port selects the module, and this world installs none; the v0.4.0 port refuses MODE_PQ
+    # with BadState before it reads a module slot.
+    g.storage(account, STATE, st | consts.MODE_PQ, by_profile(spec="NoModule", v04="BadState"), "n2-mode-pq")
     # An upgraded account selects no module: the port answers BadState, in MODE_PQ as well.
     g.storage(account, STATE, st | consts.UPGRADED, "BadState", "n2-upgraded")
     g.storage(account, STATE, st | consts.MODE_PQ | consts.UPGRADED, "BadState", "n2-mode-pq-upgraded")
@@ -1627,87 +1666,53 @@ def row_unknown() -> list[Group]:
     return [echo, write]
 
 
-@cache
-def _upgrade_pq_leg(position: int, key_index: int, d: bytes) -> PqSig:
-    sk, pk = slh_key(key_index)
-    return PqSig(position, pk, slh.sign(sk, d))
-
-
-def upgrade_data(w: Wallet, account: bytes, n: int, target: bytes = MODULE, code_hash: bytes = MODULE_HASH) -> bytes:
-    """Sign upgrade vectors using only the generator's deterministic test keys."""
-    pq = w.pq_opening()
-    occupied = [i for i, key_id in enumerate(pq.key_ids) if key_id != ZERO]
-    if len(occupied) >= 2:
-        a, b = occupied[:2]
-        d = digest.upgrade_digest(account, target, code_hash, n, pq.pq_root, ZERO)
-        pair = PqPair(_upgrade_pq_leg(a, slh_index(pq.key_ids[a]), d), _upgrade_pq_leg(b, slh_index(pq.key_ids[b]), d))
-        votes = encoding.encode_pq_pair(pair)
-    else:
-        opening = w.curve_opening()
-        d = digest.upgrade_digest(account, target, code_hash, n, pq.pq_root, opening.c)
-        votes = encoding.encode_curve_opening(opening)
-        for i in (opening.i0, opening.i1):
-            vote = digest.vote_digest(account, d, i, opening.slot_hashes[i])
-            votes += encoding.encode_curve_sig(curve_sign(w.keys[i], vote, account))
-
-    return (
-        consts.SEL_UPGRADE
-        + b"\x00"
-        + n.to_bytes(4, "big")
-        + target
-        + code_hash
-        + encoding.encode_pq_opening(pq)
-        + votes
-    )
-
-
 def row_upgrade() -> list[Group]:
-    """Upgrade authorization, transport and the closed ports of an upgraded account."""
-    w = born("upgrade", pq_keys=(0,))
+    """The reserved selector `SEL_UPGRADE` and the reserved flag UPGRADED: both fail closed.
+
+    The account has no upgrade entry: `SEL_UPGRADE` is an unknown selector (the admissible module of an anchored
+    `MODE_PQ` account with LOCK and UPGRADED clear, otherwise NoModule), and no row sets UPGRADED. On a state that
+    carries the flag every port is closed. With value, `Profile.SPEC` credits the call before any read (case
+    `credited`); `Profile.V04` keeps the state guard and forwards the value to the module (case `value`).
+    """
+    # The former tag-0 head: tag, epoch, destination and code hash. Nothing on chain reads past the selector.
+    reserved = consts.SEL_UPGRADE + b"\x00" + (3).to_bytes(4, "big") + MODULE + MODULE_HASH
+    spec = current_profile() is machine.Profile.SPEC
+    with_value = "credited" if spec else "value"
+    w = wallet("upgrade")
     account = address_of(w)
     pre = anchored(w, MODULE=module_fixture())
-    data = upgrade_data(w, account, 3)
-    curve = group("a-upgrade/curve", pre, data, "success", to=account)
-    curve.value_of(7, "success")
-    curve.storage(account, STATE, settled(w) | consts.LOCK, "BadState", "lock")
-    curve.storage(account, STATE, consts.ANCHORED, "BadConfig", "not-rotated")
-    curve.calldata("missing-tag", data[:4], "BadEncoding")
-    curve.calldata("truncated-epoch", data[:8], "BadEncoding")
-    curve.calldata("zero-epoch", put(data, 5, bytes(4)), "BadState")
-    curve.calldata("trailing", data + b"\x00", "BadEncoding")
+    curve = group("a-upgrade/curve-unknown", pre, reserved, "NoModule", to=account)
+    curve.value_of(7, "success" if spec else "NoModule", with_value)
+    curve.storage(account, STATE, settled(w) | consts.LOCK, "NoModule", "lock")
+    curve.storage(account, STATE, 0, "NoModule", "not-anchored")
+    curve.calldata("transport", consts.SEL_UPGRADE + b"\x01\x99", "NoModule")
 
-    pq = born("upgrade pq", pq_keys=(0, 1))
+    pq = wallet("upgrade pq", pq=True)
     pq_account = address_of(pq)
-    scheme_word = pack_module(MODULE, consts.MAX_MODULE_EPOCH)
+    st = consts.ANCHORED | consts.MODE_PQ
+    module_word, module_hash = pack_module(MODULE, 1), int.from_bytes(MODULE_HASH, "big")
     pre = make_world(
-        {
-            pq_account: account_entry(
-                consts.ANCHORED | consts.MODE_PQ, pq.root, scheme_word, int.from_bytes(MODULE_HASH, "big")
-            ),
-            MODULE: module_fixture(),
-        },
-        (pq_account,),
+        {pq_account: account_entry(st, pq.root, module_word, module_hash), MODULE: module_fixture()}, (pq_account,)
     )
-    pq_data = upgrade_data(pq, pq_account, 1)
-    first = group("a-upgrade/pq-first", pre, pq_data, "success", to=pq_account)
-    first.calldata("bad-signature", flip(pq_data, -1), "BadAuth")
-    post = world.apply_action(pre, CTX_A, world.Action(ORIGIN, pq_account, 0, pq_data, GAS)).world
-    replay = group("a-upgrade/replay", post, pq_data, "BadState", to=pq_account)
-    newer = upgrade_data(pq, pq_account, 5)
-    subsequent = group("a-upgrade/pq-replace", post, newer, "success", to=pq_account)
-    tag = consts.SEL_UPGRADE + b"\x01"
-    transport = group("a-upgrade/transport", post, tag + consts.SEL_UPGRADE[:3], "success", to=pq_account)
-    transport.value_of(7, "success")
-    transport.calldata("known-inner", tag + consts.SEL_UPGRADE, "BadEncoding")
-    transport.storage(pq_account, consts.PQ_SCHEME_SLOT, 0, "NoModule", "missing-b")
-    # The upgraded account holds an admissible module and selects it on no port: a known compact operation meets
-    # its own state guard and an unknown selector finds no module, whatever the module word holds.
-    known = group("a-upgrade/known-closed", post, consts.SEL_INIT, "BadState", to=pq_account)
+    # Like any unknown selector, the reserved one reaches the admissible module with the original calldata.
+    forward = group("a-upgrade/pq-forward", pre, reserved, "success", to=pq_account)
+    forward.value_of(7, "success", with_value)
+    forward.calldata("transport", consts.SEL_UPGRADE + b"\x01\x99", "success")
+    forward.storage(pq_account, STATE, st | consts.UPGRADED, "NoModule", "upgraded")
+    forward.storage(pq_account, STATE, st | consts.LOCK, "NoModule", "lock")
+    forward.storage(pq_account, MODULE_WORD, 0, "NoModule", "no-module")
+
+    # A state that carries the reserved flag selects its admissible module on no port: a known compact operation
+    # meets its own state guard and an unknown selector, the reserved one included, finds no module.
+    closed = deepcopy(pre)
+    closed.accounts[pq_account].storage[STATE] = st | consts.UPGRADED
+    known = group("a-upgrade/known-closed", closed, consts.SEL_INIT, "BadState", to=pq_account)
     known.storage(pq_account, MODULE_WORD, 0, "BadState", "missing-a")
-    unknown = group("a-upgrade/unknown-closed", post, b"\x99\x88\x77\x66\x55", "NoModule", to=pq_account)
-    unknown.value_of(5, "success", "value")
+    unknown = group("a-upgrade/unknown-closed", closed, b"\x99\x88\x77\x66\x55", "NoModule", to=pq_account)
+    unknown.value_of(5, "success" if spec else "NoModule", "value")
     unknown.storage(pq_account, MODULE_WORD, 0, "NoModule", "missing-a")
-    return [curve, first, replay, subsequent, transport, known, unknown]
+    unknown.calldata("reserved", reserved, "NoModule")
+    return [curve, forward, known, unknown]
 
 
 def _pq_world(w: Wallet, st: int, module_word: int = 0, **extra: world.AccountEntry) -> world.WorldState:
@@ -2148,7 +2153,6 @@ ROWS: tuple[Builder, ...] = (
 
 #: The compact operations, in the order of interface §3.1.
 MATRIX_COMPACT = (
-    "SEL_UPGRADE",
     "SEL_SPEND",
     "SEL_UPDATE_SPEND",
     "SEL_CONFIG",
@@ -2196,10 +2200,8 @@ _ERC1271_FAIL_WORD = hb(abi_encode(["bytes4"], [ERC1271_FAIL]))
 
 
 def _entry_of(data: bytes) -> str:
-    """The entry of interface §4.2 that a non-empty account calldata selects."""
+    """The entry of interface §4.2 that a non-empty account calldata selects (`SEL_UPGRADE` is UNKNOWN)."""
     head = data[: consts.SELECTOR_LENGTH]
-    if head == consts.SEL_UPGRADE:
-        return "SEL_UPGRADE"
     if len(data) >= consts.SELECTOR_LENGTH and head in consts.ABI_SELECTOR_NAMES:
         return consts.ABI_SELECTOR_NAMES[head]
     if len(data) >= consts.SELECTOR_LENGTH and head in consts.SELECTOR_NAMES:
@@ -2255,13 +2257,14 @@ def require_callvalue_matrix(items: Sequence[Json]) -> dict[str, dict[str, list[
     return matrix
 
 
-def machine_groups() -> list[list[Json]]:
-    """Every `machine.tx` group: a base and its mutations, never split across files.
+def machine_groups(*, profile: machine.Profile) -> list[list[Json]]:
+    """Every `machine.tx` group under `profile`: a base and its mutations, never split across files.
 
     Each group is checked with the reader's mutation rule, and the corpus must fill the callvalue
     matrix of interface §5.3.
     """
-    groups = [g.items for builder in ROWS for g in builder()]
+    with generating(profile):
+        groups = [g.items for builder in ROWS for g in builder()]
     for items in groups:
         vectors.check_machine_mutations(items)
     require_callvalue_matrix([item for items in groups for item in items])
@@ -2286,10 +2289,10 @@ class Run:
         self.steps: list[Json] = []
 
     def step(self, name: str, to: bytes, data: bytes, expect: Expect, *, sender: bytes = ORIGIN, value: int = 0) -> Any:
-        """Apply one action to world `name` and record it."""
+        """Apply one action to world `name`, under the profile of the generation in progress, and record it."""
         state, ctx = self.worlds[name]
         action = world.Action(sender, to, value, data, GAS)
-        result = world.apply_action(state, ctx, action)
+        result = world.apply_action(state, ctx, action, profile=current_profile())
         _check(f"{self.name} step {len(self.steps)}", result, expect)
         self.worlds[name] = (result.world, ctx)
         self.steps.append(
@@ -2407,12 +2410,13 @@ def seq_pq() -> list[Run]:
     _require(rejected.returndata == VALIDATION_FAILED.to_bytes(W, "big"), "s-11: validateUserOp after MIGRA")
     rejected = run11.step("A", m_account, m_1271, "success")
     _require(rejected.returndata == abi_encode(["bytes4"], [b"\xff\xff\xff\xff"]), "s-11: 1271 after MIGRA")
-    # The migration installed no module: the execution port selects it and finds none.
+    # The migration installed no module: the spec execution port selects it and finds none. The v0.4.0 port
+    # refuses MODE_PQ with BadState before it reads a module slot.
     run11.step(
         "A",
         m_account,
         exec4337(m, consts.ANCHORED),
-        "NoModule",
+        by_profile(spec="NoModule", v04="BadState"),
         sender=EP,
     )
     run11.step(
@@ -2763,22 +2767,36 @@ SEQUENCES: tuple[Callable[[], list[Run]], ...] = (
 )
 
 
-def sequence_tree() -> dict[str, bytes]:
-    """Every sequence file by name, in the writer format of interface §10, read back by the strict reader."""
+def sequence_tree(*, profile: machine.Profile) -> dict[str, bytes]:
+    """Every sequence file by name under `profile`, in the writer format of interface §10, read back by the reader."""
     tree: dict[str, bytes] = {}
-    for builder in SEQUENCES:
-        for run in builder():
-            text = json.dumps(run.document(), indent=2, ensure_ascii=True) + "\n"
-            vectors.load_document(text)
-            raw = text.encode("ascii")
-            if len(raw) > vectors.MAX_FILE_BYTES:
-                raise RuntimeError(f"sequence {run.name} holds {len(raw)} bytes")
-            tree[f"{run.name}.json"] = raw
+    with generating(profile):
+        runs = [run for builder in SEQUENCES for run in builder()]
+    for run in runs:
+        text = json.dumps(run.document(), indent=2, ensure_ascii=True) + "\n"
+        vectors.load_document(text)
+        raw = text.encode("ascii")
+        if len(raw) > vectors.MAX_FILE_BYTES:
+            raise RuntimeError(f"sequence {run.name} holds {len(raw)} bytes")
+        tree[f"{run.name}.json"] = raw
     return dict(sorted(tree.items()))
 
 
+def parse_profile(argv: Sequence[str] | None = None) -> machine.Profile:
+    """The mandatory `--profile spec|v04` of the command line."""
+    parser = argparse.ArgumentParser(description="Refresh the SLH signature fixture of the machine vectors.")
+    parser.add_argument(
+        "--profile",
+        choices=tuple(PROFILE_CHOICES),
+        required=True,
+        help="account semantics of the generation: the specification rows or the v0.4.0 runtime",
+    )
+    return PROFILE_CHOICES[parser.parse_args(None if argv is None else list(argv)).profile]
+
+
 if __name__ == "__main__":
-    # Run with python -m scripts.oracle.gen_machine to refresh the public signature fixture.
+    # Run with python -m scripts.oracle.gen_machine --profile <spec|v04> to refresh the public signature fixture.
+    chosen_profile = parse_profile()
     previous_rows = saved_signatures() if SIGNATURE_FIXTURE.exists() else {}
     fixture_rows: dict[str, dict[str, str]] = {}
     signing_times: list[float] = []
@@ -2796,9 +2814,9 @@ if __name__ == "__main__":
         return bytes.fromhex(signed[d.hex()])
 
     fixture_signature = collect_signature
-    machine_groups()
-    sequence_tree()
+    machine_groups(profile=chosen_profile)
+    sequence_tree(profile=chosen_profile)
     temporary = SIGNATURE_FIXTURE.with_suffix(".tmp")
     temporary.write_text(json.dumps(fixture_rows, sort_keys=True, indent=2) + "\n")
     temporary.replace(SIGNATURE_FIXTURE)
-    print(f"{len(signing_times)} new signatures in {sum(signing_times):.3f}s")
+    print(f"{len(signing_times)} new signatures in {sum(signing_times):.3f}s (profile {chosen_profile.value})")

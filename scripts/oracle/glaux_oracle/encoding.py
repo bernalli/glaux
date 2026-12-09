@@ -1240,28 +1240,6 @@ def parse_operation(calldata: bytes, *, mode_pq: bool = False) -> Operation:
     return operation
 
 
-def parse_upgrade_envelope(calldata: bytes) -> tuple[int, bytes]:
-    """Read the reserved tag and return its raw body without checking account state.
-
-    Tag 0 deliberately leaves the body unchecked, even when empty. Tag 1 accepts
-    only nonempty unknown calldata. A foreign or incomplete selector is outside
-    this parser's domain and raises ValueError.
-    """
-    require_bytes("calldata", calldata)
-    tag_offset = consts.SELECTOR_LENGTH
-    if calldata[: consts.SELECTOR_LENGTH] != consts.SEL_UPGRADE:
-        raise ValueError("calldata does not start with the upgrade selector")
-    if len(calldata) == tag_offset:
-        raise _bad("missing upgrade tag")
-    tag = calldata[tag_offset]
-    if tag not in (0, 1):
-        raise _bad("invalid upgrade tag")
-    payload = calldata[tag_offset + 1 :]
-    if tag == 1 and (not payload or payload[: consts.SELECTOR_LENGTH] in consts.KNOWN_SELECTORS):
-        raise _bad("upgrade transport requires nonempty unknown calldata")
-    return tag, payload
-
-
 def parse_wrapper_signature(signature: bytes) -> WrapperSignature:
     """Grammar verdict on an ERC-1271 signature: `validUntil ‖ CurveOpening ‖ CurveSig ‖ CurveSig`, exactly."""
     require_bytes("signature", signature)

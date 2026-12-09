@@ -48,6 +48,8 @@ Ids = tuple[bytes, ...]
 Pair = tuple[int, int]
 ZERO = bytes(32)
 EMPTY = bytes(20)
+#: The account semantics every history is executed under, passed explicitly to `world.apply_action`.
+CORPUS_PROFILE = machine.Profile.V04
 IMPL, ENTRY, SOFT, VERIFIER, MODULE, OTHER = (i.to_bytes(20, "big") for i in range(0xA001, 0xA007))
 COMPONENTS = dict(impl=IMPL, entry=ENTRY, p256Soft=SOFT, slhVerifier=VERIFIER)
 ECHO_RUNTIME = bytes.fromhex("366000600037366000f3")
@@ -347,10 +349,11 @@ class History[Bank: ProofSource]:
                     raise ValueError("missing independent signature evidence")
             return accepted
 
-        def counted_pair(d: bytes, ids: Ids, pair: encoding.PqPair) -> bool:
+        def counted_pair(d: bytes, ids: Ids, pair: encoding.PqPair, **backend: Any) -> bool:
+            # The machine passes its verifier hook (`verify_signature`); it still reaches the patched `slh.verify`.
             nonlocal count
             before = count
-            valid = slh.pq_pair_verify(d, ids, pair)
+            valid = slh.pq_pair_verify(d, ids, pair, **backend)
             if count - before == 1:
                 # Either leg may be tried first on chain (spec §6.2).
                 count += 1
@@ -375,6 +378,7 @@ class History[Bank: ProofSource]:
                 self.state,
                 w.context(self.chain, CLOCK),
                 world.Action(w.ORIGIN, self.account, 0, packet.data, 100_000_000),
+                profile=CORPUS_PROFILE,
             )
         expected = _observations(result, self.account)
         actual = expected["outcome"]
@@ -1484,10 +1488,13 @@ def _module_domain(slots: Doc, wd: Doc) -> None:
 
 
 def _forward(data: bytes, value: int, before: Doc, wd: Doc) -> tuple[str, bytes]:
-    """Base dispatch for an unknown selector, in guard order (spec §5.10)."""
-    if value:
-        return "success", b""
-    st = int(before["state"], 16)
+    """Base dispatch for an unknown selector, in guard order (spec §5.10).
+
+    Under v0.4.0 the fallback receives value only with empty calldata. Non-empty calldata is dispatched through
+    the module guards whatever its value, so a value never short-circuits to success here.
+    """
+    del value  # Kept for caller compatibility: under v0.4.0 the value does not select the dispatch path.
+    st =int(before["state"], 16)
     refused = "NoModule", ErrorCode.NO_MODULE.selector
     if st & (consts.ANCHORED | consts.MODE_PQ | consts.LOCK | consts.UPGRADED) != (consts.ANCHORED | consts.MODE_PQ):
         return refused
@@ -1633,7 +1640,9 @@ def _replay_step(
         entries[sender] = replace(entries[sender], balance=value)
     action = world.Action(sender, account, value, wire, 100_000_000)
     try:
-        result = world.apply_action(replace(pre, accounts=entries), w.context(chain, wd["timestamp"]), action)
+        result = world.apply_action(
+            replace(pre, accounts=entries), w.context(chain, wd["timestamp"]), action, profile=CORPUS_PROFILE
+        )
     except OracleModelError as exc:
         raise ValueError(f"world: {exc}") from exc
     actual = _observations(result, account)

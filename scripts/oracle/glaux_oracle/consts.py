@@ -353,17 +353,9 @@ ABI_DECODE_VALIDATION: Final = _selector("decodeValidation(uint8,bytes,bytes,byt
 #: Selector name by selector bytes, for every ABI function of the account.
 ABI_SELECTOR_NAMES: Final[dict[bytes, str]] = {_selector(text): name for name, text in ABI_SIGNATURES}
 
-#: Reserved dispatch entry, separate from the base operation codec and corpus.
+#: Reserved selector value with no dispatch entry: the account treats it as any unknown selector (spec §5.10),
+#: so it never sets UPGRADED. Kept only to pin that fail-closed behaviour in tests and vectors.
 SEL_UPGRADE: Final = _selector("glaux.upgrade")
-#: Account selectors forbidden as the first four bytes of a tag-1 payload.
-KNOWN_SELECTORS: Final[frozenset[bytes]] = frozenset((*SELECTOR_NAMES, *ABI_SELECTOR_NAMES, SEL_UPGRADE))
-
-# ---------------------------------------------------------------------------
-# Reserved storage words for the optional PQ scheme on upgraded copies.
-# ---------------------------------------------------------------------------
-
-PQ_SCHEME_SLOT: Final = int.from_bytes(keccak(text="glaux.account.pqScheme"), "big") - 1
-PQ_SCHEME_HASH_SLOT: Final = int.from_bytes(keccak(text="glaux.account.pqSchemeHash"), "big") - 1
 
 # ---------------------------------------------------------------------------
 # Event topics (Executed is anonymous and has no topic constant).

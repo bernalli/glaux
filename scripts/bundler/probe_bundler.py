@@ -22,13 +22,19 @@ holds a list of entries, or an object `{"operations": [...]}`; each entry is
 is sent unchanged as the first parameter of `eth_estimateUserOperationGas`.
 The probe signs nothing: the operations are signed elsewhere.
 
-The report never contains the RPC URL, which may embed an API key: every
-message taken from the bundler or the transport is scrubbed of the URL and of
-its secret-bearing parts before it is truncated.
+The RPC URL must be `https://`; plain `http://` (a local bundler, say) is
+accepted only with `--allow-insecure-rpc`. The report never contains the RPC
+URL, which may embed an API key: every message taken from the bundler or the
+transport is scrubbed of any URL and of the endpoint's secret-bearing parts
+(`scripts.tools.rpc_url.redact`) before it is truncated.
+
+The exit status is 0 only when the bundler serves EntryPoint v0.7 and accepts
+every estimation; any rejected or failed estimation exits 1, a usage error 2.
 
 Usage::
 
     python -m scripts.bundler.probe_bundler --rpc-url URL [--ops-json PATH] [--json-out FILE] [--dry-run]
+        [--allow-insecure-rpc]
 """
 
 import argparse
@@ -37,11 +43,12 @@ import json
 import re
 import sys
 import urllib.error
-import urllib.parse
 import urllib.request
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable, Sequence
+
+from scripts.tools.rpc_url import redact, redact_and_truncate, validate_rpc_url
 
 ENTRYPOINT_V07 = "0x0000000071727De22E5E9d8BAf0edAc6f37da032"
 PHASES = ("birth", "post_birth")
@@ -51,6 +58,7 @@ ESTIMATE_METHOD = "eth_estimateUserOperationGas"
 ACCEPTED = "accepted"
 PRECOMPILE_REJECTED = "precompile_0x100_rejected"
 GAS_EXCEEDED = "verification_gas_exceeded"
+SIGNATURE_ERROR = "signature_error"
 AA_VALIDATION = "aa_validation_error"
 RPC_OR_TRANSPORT = "rpc_or_transport_error"
 
@@ -65,7 +73,10 @@ P256_PRECOMPILE = 0x100
 _LOW_ADDRESS_BOUND = 0x10000  # precompiles live at low addresses; larger hex literals are accounts or data
 
 _AA_CODE = re.compile(r"\bAA\d{2}\b")
-_GAS_AA_CODE = re.compile(r"\bAA(?:26|41)\b")
+#: EntryPoint codes that report a verification gas limit exceeded (AA26, AA40, AA41).
+_GAS_AA_CODES = frozenset({"AA26", "AA40", "AA41"})
+#: EntryPoint codes that report a signature failure returned by the account (AA24) or the paymaster (AA34).
+_SIGNATURE_AA_CODES = frozenset({"AA24", "AA34"})
 _RULE_VIOLATION = re.compile(r"erc[-\s]?7562", re.IGNORECASE)
 _P256_NAME = re.compile(r"rip[-\s]?7212|eip[-\s]?7951|p256[-_\s]?verify", re.IGNORECASE)
 _P256_CURVE = re.compile(r"p-?256|secp256r1", re.IGNORECASE)
@@ -74,7 +85,9 @@ _P256_SHORT_ADDRESS = re.compile(r"\b0x0*100\b", re.IGNORECASE)
 _P256_CALL_TARGET = re.compile(r'"(?:to|target|address|callee)"\s*:\s*"0x0*100"', re.IGNORECASE)
 _PRECOMPILE_CONTEXT = re.compile(r"precompile|opcode", re.IGNORECASE)
 _HEX_LITERAL = re.compile(r"\b0x[0-9a-f]+\b", re.IGNORECASE)
-_OUT_OF_GAS = re.compile(r"out\s+of\s+gas", re.IGNORECASE)
+# "OOG" counts, except in the EntryPoint hints "AA13 initCode failed or OOG" and "reverted (or OOG)": those say that
+# the step failed, not that it ran out of gas.
+_OUT_OF_GAS = re.compile(r"out\s+of\s+gas|(?<!\bor\s)\bOOG\b", re.IGNORECASE)
 # The account's own verification gas: neither preVerificationGas nor paymasterVerificationGasLimit.
 _ACCOUNT_GAS = r"(?<!pre)(?<!pre[-_\s])(?<!paymaster)(?<!paymaster[-_\s])verification[\s_]*gas(?:[\s_]*limit)?"
 _VERIFICATION_GAS = re.compile(
@@ -83,10 +96,6 @@ _VERIFICATION_GAS = re.compile(
     rf"|{_ACCOUNT_GAS}\s*(?:is\s+|was\s+)?(?:exceed\w*|too\s+(?:high|low|small|large|little|much))",
     re.IGNORECASE,
 )
-
-_REDACTION_PLACEHOLDERS = ("<redacted-url>", "<redacted-host>", "<redacted-query>", "<redacted>")
-_MIN_QUERY_VALUE_LENGTH = 4
-_MIN_PATH_KEY_LENGTH = 8
 
 #: A transport sends one JSON-RPC call and returns the decoded response object.
 Transport = Callable[[str, list[Any]], dict[str, Any]]
@@ -141,61 +150,6 @@ class ProbeReport:
     entrypoint_error: str = ""
     results: list[ProfileResult] = field(default_factory=list)
     entrypoint: str = ENTRYPOINT_V07
-
-
-def _truncate(text: str, limit: int) -> str:
-    """Return `text` cut to at most `limit` characters."""
-    return text[:limit]
-
-
-def _redact_rpc_url(text: str, rpc_url: str) -> str:
-    """Return `text` without the RPC URL or any of its secret-bearing parts.
-
-    Scrubbed, longest match first and ignoring case: the whole URL (with and
-    without its trailing slash), the credentials, the network location and the
-    host, the query string and its parameter values, and the path segments
-    long enough to be an API key. Call it before truncating: a secret cut in
-    half by the truncation would no longer be recognized.
-    """
-    if not text or not rpc_url:
-        return text
-    secrets: dict[str, str] = {}
-
-    def scrub(secret: str | None, placeholder: str, minimum: int = 1) -> None:
-        if secret and len(secret) >= minimum:
-            secrets.setdefault(secret.lower(), placeholder)
-
-    scrub(rpc_url, "<redacted-url>")
-    scrub(rpc_url.rstrip("/"), "<redacted-url>")
-    try:
-        parts = urllib.parse.urlsplit(rpc_url)
-        hostname = parts.hostname
-    except ValueError:
-        parts = hostname = None
-    if parts is not None:
-        scrub(parts.netloc, "<redacted-host>")
-        scrub(hostname, "<redacted-host>")
-        scrub(parts.query, "<redacted-query>")
-        for credential in (parts.username, parts.password):
-            scrub(credential, "<redacted>")
-            scrub(urllib.parse.unquote(credential or ""), "<redacted>")
-        for pair in parts.query.split("&"):
-            value = pair.partition("=")[2]
-            scrub(value, "<redacted>", _MIN_QUERY_VALUE_LENGTH)
-            scrub(urllib.parse.unquote_plus(value), "<redacted>", _MIN_QUERY_VALUE_LENGTH)
-        for segment in parts.path.split("/"):
-            scrub(segment, "<redacted>", _MIN_PATH_KEY_LENGTH)
-            scrub(urllib.parse.unquote(segment), "<redacted>", _MIN_PATH_KEY_LENGTH)
-    # One pass, so that a replacement is never scanned again; the placeholders come first and map to
-    # themselves, which keeps a second redaction of the same text from rewriting them.
-    ordered = (*_REDACTION_PLACEHOLDERS, *sorted(secrets, key=len, reverse=True))
-    pattern = re.compile("|".join(re.escape(item) for item in ordered), re.IGNORECASE)
-
-    def replace(match: re.Match[str]) -> str:
-        found = match.group(0).lower()
-        return found if found in _REDACTION_PLACEHOLDERS else secrets.get(found, "<redacted>")
-
-    return pattern.sub(replace, text)
 
 
 def build_user_operation(profile: str, phase: str) -> dict[str, str]:
@@ -310,12 +264,21 @@ def _rejects_p256_precompile(text: str, rule_violation: bool) -> bool:
 def classify_bundler_error(error_obj: Any, *, rpc_url: str = "") -> Outcome:
     """Map a JSON-RPC error object (None for no error) to exactly one category.
 
-    The precedence is fixed: the 0x100 precompile, then the verification gas,
-    then any other AAxx code, then everything else. An opcode-validation
-    rejection counts as a precompile rejection only if it names the precompile.
-    A bare "out of gas" counts as verification gas unless the error code says
-    that the execution phase reverted. With `rpc_url` given, the message is
-    scrubbed of that URL before it is truncated.
+    The precedence is fixed:
+
+    1. the 0x100 precompile;
+    2. a gas code of the EntryPoint (`AA26`, `AA40`, `AA41`);
+    3. a signature code of the EntryPoint (`AA24`, `AA34`): the account or the paymaster returned normally with a
+       signature failure, so the operation did not run out of gas, whatever else the bundler appends to the error;
+       an out-of-gas validation surfaces as `AA23` or `AA26` instead;
+    4. a message about the verification gas limit, "out of gas" or "OOG" (but not the EntryPoint hints "failed or
+       OOG" and "reverted (or OOG)"), unless the error code says that the execution phase reverted;
+    5. any other AAxx code;
+    6. everything else.
+
+    An opcode-validation rejection counts as a precompile rejection only if it names the precompile. The category is
+    derived from the raw text; the message is then scrubbed of any URL and of the echoes of `rpc_url`, and only then
+    truncated.
     """
     if error_obj is None:
         return Outcome(ACCEPTED)
@@ -328,19 +291,25 @@ def classify_bundler_error(error_obj: Any, *, rpc_url: str = "") -> Outcome:
         for part in parts
         if part is not None
     )
-    match = _AA_CODE.search(text)
-    aa_code = match.group(0) if match else None
+    aa_codes = _AA_CODE.findall(text)
+    aa_code = aa_codes[0] if aa_codes else None
     rule_violation = code == OPCODE_VALIDATION_CODE or _RULE_VIOLATION.search(text) is not None
     out_of_gas = code != EXECUTION_REVERTED_CODE and _OUT_OF_GAS.search(text) is not None
     if _rejects_p256_precompile(text, rule_violation):
         category = PRECOMPILE_REJECTED
-    elif _GAS_AA_CODE.search(text) or _VERIFICATION_GAS.search(text) or out_of_gas:
+    elif gas_code := next((item for item in aa_codes if item in _GAS_AA_CODES), None):
+        category = GAS_EXCEEDED
+        aa_code = gas_code
+    elif sig_code := next((item for item in aa_codes if item in _SIGNATURE_AA_CODES), None):
+        category = SIGNATURE_ERROR
+        aa_code = sig_code
+    elif _VERIFICATION_GAS.search(text) or out_of_gas:
         category = GAS_EXCEEDED
     elif aa_code:
         category = AA_VALIDATION
     else:
         category = RPC_OR_TRANSPORT
-    message = _truncate(_redact_rpc_url(text, rpc_url), MESSAGE_LIMIT)
+    message = redact_and_truncate(text, MESSAGE_LIMIT, rpc_url)
     return Outcome(category, aa_code=aa_code, error_code=code, message=message)
 
 
@@ -376,21 +345,6 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
         raise urllib.error.HTTPError(req.full_url, code, "redirect rejected", headers, fp)
 
 
-def _validate_rpc_url(rpc_url: str) -> None:
-    """Raise ValueError unless `rpc_url` is a well-formed http(s) URL; the message never echoes the URL."""
-    if not isinstance(rpc_url, str) or any(c.isspace() or ord(c) < 32 for c in rpc_url):
-        raise ValueError("the RPC URL must not contain whitespace or control characters")
-    try:
-        parts = urllib.parse.urlsplit(rpc_url)
-        hostname, _port = parts.hostname, parts.port  # reading the port validates it
-    except ValueError:
-        raise ValueError("the RPC URL has an invalid host or port") from None
-    if parts.scheme.lower() not in {"http", "https"}:
-        raise ValueError("the RPC URL must start with http:// or https://")
-    if not hostname:
-        raise ValueError("the RPC URL must name a host")
-
-
 def _parse_body(raw: bytes) -> Any:
     """Return the JSON value of a response body; raise TransportError if it is oversized or not JSON."""
     if len(raw) > MAX_RESPONSE_BYTES:
@@ -401,13 +355,16 @@ def _parse_body(raw: bytes) -> Any:
         raise TransportError("the response body is not JSON") from exc
 
 
-def http_transport(rpc_url: str, *, timeout: float = HTTP_TIMEOUT_SECONDS) -> Transport:
-    """Return a transport that posts JSON-RPC calls to an http(s) URL.
+def http_transport(
+    rpc_url: str, *, timeout: float = HTTP_TIMEOUT_SECONDS, allow_insecure_rpc: bool = False
+) -> Transport:
+    """Return a transport that posts JSON-RPC calls to an `https://` URL.
 
-    Redirects are refused, at most MAX_RESPONSE_BYTES of a body are read, and
-    every failure is raised as a TransportError whose text is free of the URL.
+    A plain `http://` URL is accepted only with `allow_insecure_rpc`; any other URL raises ValueError, whose text
+    never echoes the URL. Redirects are refused, at most MAX_RESPONSE_BYTES of a body are read, and every failure is
+    raised as a TransportError whose text is free of any URL.
     """
-    _validate_rpc_url(rpc_url)
+    validate_rpc_url(rpc_url, allow_insecure_http=allow_insecure_rpc)
     opener = urllib.request.build_opener(_NoRedirectHandler)
 
     def call(method: str, params: list[Any]) -> dict[str, Any]:
@@ -428,7 +385,7 @@ def http_transport(rpc_url: str, *, timeout: float = HTTP_TIMEOUT_SECONDS) -> Tr
         except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError) as exc:
             reason = getattr(exc, "reason", None)
             detail = type(exc).__name__ if reason is None else str(reason) or type(reason).__name__
-            raise TransportError(_truncate(_redact_rpc_url(detail, rpc_url), MESSAGE_LIMIT)) from exc
+            raise TransportError(redact_and_truncate(detail, MESSAGE_LIMIT, rpc_url)) from exc
         if status is not None:
             if 300 <= status < 400:
                 raise TransportError(f"HTTP {status}: redirect rejected")
@@ -452,8 +409,8 @@ def _safe_call(transport: Transport, method: str, params: list[Any], rpc_url: st
     try:
         return transport(method, params)
     except (TransportError, http.client.HTTPException, OSError, ValueError) as exc:
-        message = _redact_rpc_url(f"transport failure: {exc}", rpc_url)
-        return Outcome(RPC_OR_TRANSPORT, message=_truncate(message, MESSAGE_LIMIT))
+        message = redact_and_truncate(f"transport failure: {exc}", MESSAGE_LIMIT, rpc_url)
+        return Outcome(RPC_OR_TRANSPORT, message=message)
 
 
 def _supported_entrypoints(transport: Transport, rpc_url: str = "") -> tuple[list[str], str]:
@@ -479,20 +436,22 @@ def probe_bundler(
     *,
     transport: Transport | None = None,
     custom_operations: Sequence[tuple[str, str, dict[str, Any]]] | None = None,
+    allow_insecure_rpc: bool = False,
 ) -> ProbeReport:
     """Probe one bundler; with `transport` given, no socket is opened and `rpc_url` only drives the redaction.
 
-    Without `custom_operations` the unsigned placeholder operation of every profile and phase is estimated: that
-    probes the EntryPoint v0.7 wire and the classification of the bundler's errors. With `custom_operations`, a
-    non-empty sequence of `(profile, phase, operation)`, those operations are estimated instead and `profiles` is
-    not read: real signed UserOperations of a deployed or counterfactual account reach its signature validation.
+    Without `transport`, `rpc_url` must be `https://`, or plain `http://` with `allow_insecure_rpc`. Without
+    `custom_operations` the unsigned placeholder operation of every profile and phase is estimated: that probes the
+    EntryPoint v0.7 wire and the classification of the bundler's errors. With `custom_operations`, a non-empty
+    sequence of `(profile, phase, operation)`, those operations are estimated instead and `profiles` is not read:
+    real signed UserOperations of a deployed or counterfactual account reach its signature validation.
     """
     # Built first: an unknown profile or a malformed custom operation is rejected before anything is sent.
     operations = _planned_operations(profiles, custom_operations)
-    call = transport if transport is not None else http_transport(rpc_url)
+    call = transport if transport is not None else http_transport(rpc_url, allow_insecure_rpc=allow_insecure_rpc)
     entrypoints, error = _supported_entrypoints(call, rpc_url)
     if ENTRYPOINT_V07.lower() not in {entry.lower() for entry in entrypoints}:
-        entrypoint_error = _truncate(_redact_rpc_url(error, rpc_url), MESSAGE_LIMIT)
+        entrypoint_error = redact_and_truncate(error, MESSAGE_LIMIT, rpc_url)
         return ProbeReport(False, entrypoints, entrypoint_error or "EntryPoint v0.7 is not served by this bundler")
     results = []
     for name, phase, operation in operations:
@@ -500,6 +459,23 @@ def probe_bundler(
         outcome = response if isinstance(response, Outcome) else classify_estimate_response(response, rpc_url=rpc_url)
         results.append(ProfileResult(name, phase, outcome))
     return ProbeReport(True, entrypoints, results=results)
+
+
+def probe_failures(report: ProbeReport) -> list[str]:
+    """Return one line per failure of `report`, empty only if EntryPoint v0.7 is served and every estimate accepted.
+
+    A report without any estimation result fails as well: a probe that estimated nothing qualified nothing.
+    """
+    if not report.entrypoint_supported:
+        return [f"entrypoint: {report.entrypoint_error or 'EntryPoint v0.7 is not served by this bundler'}"]
+    if not report.results:
+        return ["no estimation was requested"]
+    return [
+        f"{result.profile}/{result.phase}: {result.outcome.category}"
+        + (f" ({result.outcome.aa_code})" if result.outcome.aa_code else "")
+        for result in report.results
+        if result.outcome.category != ACCEPTED
+    ]
 
 
 def dry_run_payloads(
@@ -515,7 +491,10 @@ def dry_run_payloads(
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Run the probe; return 0 if the bundler serves EntryPoint v0.7, else 1."""
+    """Run the probe; return 0 if the bundler serves EntryPoint v0.7 and accepts every estimation, else 1.
+
+    A dry run returns 0; a usage error, an invalid `--ops-json` and a refused `--rpc-url` exit with status 2.
+    """
     parser = argparse.ArgumentParser(
         prog="probe_bundler",
         description=(
@@ -525,7 +504,12 @@ def main(argv: list[str] | None = None) -> int:
             "deployed or counterfactual account, which test the runtime 0x100 P-256 validation."
         ),
     )
-    parser.add_argument("--rpc-url", help="bundler JSON-RPC endpoint (http or https)")
+    parser.add_argument("--rpc-url", help="bundler JSON-RPC endpoint; must be https:// unless --allow-insecure-rpc")
+    parser.add_argument(
+        "--allow-insecure-rpc",
+        action="store_true",
+        help="accept a plain http:// --rpc-url (a local bundler, say): the URL and every request travel unencrypted",
+    )
     parser.add_argument("--json-out", help="also write the JSON document to this file")
     parser.add_argument("--dry-run", action="store_true", help="print the payloads that would be sent; send nothing")
     parser.add_argument(
@@ -551,11 +535,25 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--rpc-url is required unless --dry-run is given")
     else:
         try:
-            report = probe_bundler(args.rpc_url, PROFILES, custom_operations=custom_operations)
+            # Checked here as well as by the transport: the URL is refused before anything is sent. The message
+            # never echoes the URL.
+            validate_rpc_url(args.rpc_url, allow_insecure_http=args.allow_insecure_rpc)
         except ValueError as exc:
-            parser.error(str(exc))
+            parser.error(f"--rpc-url: {exc}")
+        try:
+            report = probe_bundler(
+                args.rpc_url,
+                PROFILES,
+                custom_operations=custom_operations,
+                allow_insecure_rpc=args.allow_insecure_rpc,
+            )
+        except ValueError as exc:
+            parser.error(redact(str(exc), args.rpc_url))
         document = asdict(report)
-        status = 0 if report.entrypoint_supported else 1
+        failures = probe_failures(report)
+        for failure in failures:
+            print(f"probe_bundler: FAILED {redact(failure, args.rpc_url)}", file=sys.stderr)
+        status = 1 if failures else 0
     text = json.dumps(document, indent=2, sort_keys=True)
     print(text)
     if args.json_out:

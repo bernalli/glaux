@@ -24,8 +24,8 @@ contract GlauxEntryTest is BirthKit {
     uint256 private constant ENTRY_HEAD_LEN = 34;
     uint256 private constant VALUE = 0.25 ether;
 
-    /// @dev A 5-byte calldata with no known selector: with value > 0 the account accepts it and returns empty
-    /// (spec 5.9, line 1382); with value 0 and no module it reverts with NoModule().
+    /// @dev A 5-byte calldata with no known selector: without a module the account reverts with NoModule() whatever
+    /// the value (spec §5.9).
     bytes private constant TAIL_UNKNOWN = hex"deadbeef01";
 
     function setUp() public override {
@@ -431,22 +431,29 @@ contract GlauxEntryTest is BirthKit {
     // =========================================================================================================
 
     /// entry forwarding (spec 11.1, lines 2840-2844), ANCHORED account, value > 0: one CALL with the whole value and the data
-    /// unchanged; the account accepts calldata without a known selector and returns empty (spec 5.9, line 1382);
-    /// the balance grows by exactly msg.value.
-    function test_F22_anchored_valuePositive_oneForwardCall_emptyReturn() public {
+    /// unchanged; a payable hook accepts the value and its answer comes back, and the balance grows by exactly
+    /// msg.value. Calldata without a known selector reverts with NoModule() at value > 0 too (spec §5.9): the revert
+    /// is propagated and the value stays with the sender.
+    function test_F22_anchored_valuePositive_oneForwardCall_unknownNoModule() public {
         BBirth memory b = _birth4(701);
         bornAccount(b);
         assertFalse(_isPackedKnown(bytes4(TAIL_UNKNOWN)), "precondition: unknown selector");
         uint256 bal = b.acct.balance;
+        bytes memory hook = abi.encodeWithSelector(SEL_ON_ERC721_RECEIVED, CALLER, CALLER, uint256(1), bytes(""));
 
         startDiff();
-        bytes memory ret = callOkValue(ENTRY_ADDR, VALUE, entryCalldata(b.c, "", TAIL_UNKNOWN));
+        bytes memory ret = callOkValue(ENTRY_ADDR, VALUE, entryCalldata(b.c, "", hook));
         Vm.AccountAccess[] memory a = stopDiff();
 
-        assertEq(ret.length, 0, "returndata not empty");
+        assertEq(ret, abi.encode(ERC721_MAGIC), "hook returndata");
         assertEq(_callsFromEntry(a, b.acct), 1, "forwarding CALLs");
-        assertEq(_countForward(a, b.acct, TAIL_UNKNOWN, VALUE), 1, "forwarding CALL data or value");
+        assertEq(_countForward(a, b.acct, hook, VALUE), 1, "forwarding CALL data or value");
         assertEq(b.acct.balance, bal + VALUE, "balance delta");
+
+        uint256[4] memory before = snapshotSlots(b.acct);
+        expectRevertExactKeepsBalances(ENTRY_ADDR, VALUE, entryCalldata(b.c, "", TAIL_UNKNOWN), errNoModule());
+        assertSlotsUnchanged(b.acct, before);
+        assertEq(b.acct.balance, bal + VALUE, "unknown selector credited the value");
     }
 
     /// entry forwarding, ANCHORED account, value 0: the returndata of state() and module() (32 and 96 bytes) comes back equal
@@ -638,37 +645,50 @@ contract GlauxEntryTest is BirthKit {
         }
     }
 
-    /// birth segment on an ANCHORED account from every caller, value > 0: the tail is forwarded with the value and credited.
+    /// birth segment on an ANCHORED account from every caller, value > 0: the tail is forwarded with the value; a
+    /// payable hook credits it, and calldata without a known selector reverts with NoModule() for every caller
+    /// (spec §5.9), leaving the balances unchanged.
     function test_F24_anyCaller_anchored_tailForwardedWithValue() public {
         BBirth memory b = _birth4(906);
         bornAccount(b);
+        bytes memory hook = abi.encodeWithSelector(SEL_ON_ERC721_RECEIVED, CALLER, CALLER, uint256(1), bytes(""));
         address[5] memory callers = [address(this), SENDER_CREATOR, ENTRYPOINT, ORIGIN, CALLER];
         for (uint256 k = 0; k < callers.length; k++) {
             uint256 bal = b.acct.balance;
-            vm.deal(callers[k], VALUE);
+            vm.deal(callers[k], 2 * VALUE);
             vm.prank(callers[k]);
-            (bool ok, bytes memory ret) = ENTRY_ADDR.call{value: VALUE}(entryCalldata(b.c, "", TAIL_UNKNOWN));
+            (bool ok, bytes memory ret) = ENTRY_ADDR.call{value: VALUE}(entryCalldata(b.c, "", hook));
             assertTrue(ok, "forward failed for a caller");
-            assertEq(ret.length, 0, "returndata not empty");
+            assertEq(ret, abi.encode(ERC721_MAGIC), "hook returndata");
             assertEq(b.acct.balance, bal + VALUE, "value not credited");
+
+            vm.prank(callers[k]);
+            (ok, ret) = ENTRY_ADDR.call{value: VALUE}(entryCalldata(b.c, "", TAIL_UNKNOWN));
+            assertFalse(ok, "unknown selector with value accepted for a caller");
+            assertEq(ret, errNoModule(), "unknown selector revert data");
+            assertEq(b.acct.balance, bal + VALUE, "unknown selector credited the value");
+            assertEq(callers[k].balance, VALUE, "caller lost the value of the refused call");
         }
     }
 
     /// birth segment (spec 11.1, line 2862): a tail that looks like more birth data (a further curve proof, a whole second
-    /// HashOpening) is accountCallData: forwarded verbatim, never parsed as part of the prefix.
+    /// HashOpening) is accountCallData: forwarded verbatim, never parsed as part of the prefix. Without a known
+    /// selector and without a module the account answers NoModule() at value > 0 (spec §5.9), which reverts the birth
+    /// with it.
     function test_F24_tailLookingLikeSegment_isAccountCallData() public {
         BBirth memory other = _birth3(908);
         bytes[2] memory tails = [other.proofs[0], encodeHashOpening(other.h)];
         for (uint256 k = 0; k < tails.length; k++) {
             BBirth memory fresh = _birth4(909 + k);
-            // With value > 0 calldata without a known selector is accepted and returns empty (spec 5.9, line 1382).
             assertFalse(_isPackedKnown(bytes4(tails[k])), "precondition: tail starts with a known selector");
             startDiff();
-            bytes memory ret = callOkValue(ENTRY_ADDR, VALUE, entryCalldata(fresh.c, fresh.segment, tails[k]));
+            (bool ok, bytes memory ret) = ENTRY_ADDR.call{value: VALUE}(entryCalldata(fresh.c, fresh.segment, tails[k]));
             Vm.AccountAccess[] memory a = stopDiff();
-            assertEq(ret.length, 0, "returndata not empty");
-            _assertBorn(fresh);
-            assertEq(_countForward(a, fresh.acct, tails[k], VALUE), 1, "tail not forwarded verbatim");
+            assertFalse(ok, "unknown tail with value accepted");
+            assertEq(ret, errNoModule(), "tail revert data");
+            _assertAbsent(fresh.acct);
+            (bool found,) = _findCall(a, ENTRY_ADDR, fresh.acct, tails[k], VALUE);
+            assertTrue(found, "tail not forwarded verbatim");
         }
     }
 

@@ -19,8 +19,14 @@ from eth_utils import to_checksum_address
 from web3 import Web3
 from web3.exceptions import Web3Exception
 
+from scripts.recovery import signers
+
 CHAIN_A_ID = 31337
 CHAIN_B_ID = 31338
+
+# Execution forks the sub-scenarios compare: Prague has no P-256 precompile (software P256Verifier), Osaka activates
+# P256VERIFY at 0x100 (EIP-7951).
+SUPPORTED_HARDFORKS = ("prague", "osaka")
 
 FUND_CHAIN_A_WEI = 10**18  # 1.0 ETH
 SPEND_CHAIN_A_WEI = 25 * 10**16  # 0.25 ETH
@@ -40,9 +46,26 @@ KEY_BYTES: dict[str, bytes] = {
 KEY_ADDRESSES: dict[str, str] = {
     label: to_checksum_address(Account.from_key(sk).address) for label, sk in KEY_BYTES.items()
 }
+KEY_LABELS: tuple[str, ...] = tuple(KEY_BYTES)
 
 RECIPIENT_A = to_checksum_address(bytes.fromhex("a0" * 20))
 RECIPIENT_B = to_checksum_address(bytes.fromhex("b0" * 20))
+
+# Single-chain sub-scenarios (outside the two two-chain recovery scenarios).
+SUB_SCENARIO_WEBAUTHN = "webauthn_p256_backends"
+SUB_SCENARIO_ERC4337_EMPTY_RECIPIENT = "erc4337_empty_recipient"
+
+P256_PRECOMPILE = "0x0000000000000000000000000000000000000100"
+# Known-valid P-256 vector (hash, r, s, x, y) that src/lib/GlauxVerify.sol also uses to detect 0x100.
+P256_PROBE_INPUT = bytes.fromhex(
+    "547c05d9093cf1004d4426a5d03202cf500c22777a87f05c18ac247e38fc572e"
+    "56464d0bb7014173461871178e264acd5e981572bc495d8978bb5b16ca4895bb"
+    "1018fa59ce5f3bdd39e7df090dd93309be390b068a7cd3123a492cccd3524e5d"
+    "c9b91be23306ebbd29f0f1718a1db88a151200eb10c6aad04aa24f8006704de6"
+    "0accddfa8e09bddc03677b1f83a1d4aced4155d44ca7c1fd5226b8d312b7de6f"
+)
+P256_BACKEND_PRECOMPILE = "0x100 precompile (EIP-7951)"
+P256_BACKEND_SOFTWARE = "software verifier (no 0x100)"
 
 # Standard Error(string) selector = keccak256("Error(string)")[:4]
 _ERROR_STRING_SELECTOR = bytes.fromhex("08c379a0")
@@ -115,6 +138,24 @@ class StackScenarioResult:
         return asdict(self)
 
 
+@dataclass(frozen=True)
+class SubScenarioResult:
+    """Single-chain measurement outside the two-chain recovery scenarios (WebAuthn backends, ERC-4337 transfers)."""
+
+    stack: str
+    stack_name: str
+    sub_scenario: str
+    hardfork: str
+    p256_backend: str
+    authority_model: str
+    steps: list[StepMeasurement] = field(default_factory=list)
+    metrics: dict[str, int] = field(default_factory=dict)
+    notes: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
 def decode_revert_reason(revert_data: bytes | None) -> str | None:
     """Decode ABI ``Error(string)`` revert data or return hex selector."""
     if revert_data is None:
@@ -129,6 +170,33 @@ def decode_revert_reason(revert_data: bytes | None) -> str | None:
             # eth_abi.DecodingError (e.g. InsufficientDataBytes) is NOT a ValueError subclass.
             return "0x" + revert_data.hex()
     return "0x" + revert_data[:4].hex()
+
+
+def webauthn_signer(label: str) -> signers.LocalWebAuthnP256Signer:
+    """Return the WebAuthn P-256 passkey of ``label``: the deterministic scalar of ``KEY_BYTES[label]`` with UP|UV.
+
+    Every stack signs with the same passkey bytes (authenticatorData, clientDataJSON fields, P-256 scalar).
+    """
+    return signers.LocalWebAuthnP256Signer(int.from_bytes(KEY_BYTES[label], "big"))
+
+
+def has_p256_precompile(chain: AnvilChain) -> bool:
+    """Return True when ``chain`` answers the known P-256 vector at 0x100 with the 32-byte word 1."""
+    out = bytes(chain.web3.eth.call({"to": P256_PRECOMPILE, "data": "0x" + P256_PROBE_INPUT.hex()}))
+    return out == (1).to_bytes(32, "big")
+
+
+def p256_backend_for(hardfork: str, chain: AnvilChain) -> str:
+    """Check that ``hardfork`` exposes the expected P-256 backend and return its label.
+
+    Prague must have no 0x100 (P-256 falls back to the software verifier); Osaka must answer at 0x100.
+    """
+    active = has_p256_precompile(chain)
+    if hardfork == "osaka" and not active:
+        raise RuntimeError("anvil --hardfork osaka did not activate the P-256 precompile at 0x100")
+    if hardfork == "prague" and active:
+        raise RuntimeError("anvil --hardfork prague unexpectedly answers the P-256 vector at 0x100")
+    return P256_BACKEND_PRECOMPILE if active else P256_BACKEND_SOFTWARE
 
 
 def require_assertions_enabled() -> None:
@@ -175,8 +243,31 @@ def _wait_for_rpc(url: str, proc: subprocess.Popen[bytes], *, timeout_sec: float
     raise RuntimeError(f"anvil at {url} did not become ready within {timeout_sec}s")
 
 
+def anvil_command(resolved_bin: str, *, port: int, chain_id: int, hardfork: str | None = None) -> list[str]:
+    """Return the Anvil command line; ``hardfork`` (one of ``SUPPORTED_HARDFORKS``) pins the execution fork."""
+    cmd = [
+        resolved_bin,
+        "--host",
+        "127.0.0.1",
+        "--port",
+        str(port),
+        "--chain-id",
+        str(chain_id),
+        "--timestamp",
+        "1700000000",
+        "--silent",
+    ]
+    if hardfork is not None:
+        if hardfork not in SUPPORTED_HARDFORKS:
+            raise ValueError(f"Unsupported hardfork {hardfork!r} (valid: {list(SUPPORTED_HARDFORKS)})")
+        cmd.extend(["--hardfork", hardfork])
+    return cmd
+
+
 @contextmanager
-def launch_anvil(*, name: str, chain_id: int, anvil_bin: str | None = None) -> Iterator[AnvilChain]:
+def launch_anvil(
+    *, name: str, chain_id: int, anvil_bin: str | None = None, hardfork: str | None = None
+) -> Iterator[AnvilChain]:
     """Start a clean local Anvil chain and terminate it deterministically on exit."""
     resolved_bin = anvil_bin or shutil.which("anvil")
     if not resolved_bin:
@@ -184,18 +275,7 @@ def launch_anvil(*, name: str, chain_id: int, anvil_bin: str | None = None) -> I
     port = _free_port()
     url = f"http://127.0.0.1:{port}"
     proc = subprocess.Popen(
-        [
-            resolved_bin,
-            "--host",
-            "127.0.0.1",
-            "--port",
-            str(port),
-            "--chain-id",
-            str(chain_id),
-            "--timestamp",
-            "1700000000",
-            "--silent",
-        ],
+        anvil_command(resolved_bin, port=port, chain_id=chain_id, hardfork=hardfork),
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
     )
@@ -222,14 +302,24 @@ def launch_anvil(*, name: str, chain_id: int, anvil_bin: str | None = None) -> I
 
 
 @contextmanager
-def two_chain_world(anvil_bin: str | None = None) -> Iterator[tuple[AnvilChain, AnvilChain]]:
+def two_chain_world(
+    anvil_bin: str | None = None, hardfork: str | None = None
+) -> Iterator[tuple[AnvilChain, AnvilChain]]:
     """Launch two isolated Anvil chains: Chain A (31337) and Chain B (31338)."""
     require_assertions_enabled()
     with (
-        launch_anvil(name="chain_a", chain_id=CHAIN_A_ID, anvil_bin=anvil_bin) as chain_a,
-        launch_anvil(name="chain_b", chain_id=CHAIN_B_ID, anvil_bin=anvil_bin) as chain_b,
+        launch_anvil(name="chain_a", chain_id=CHAIN_A_ID, anvil_bin=anvil_bin, hardfork=hardfork) as chain_a,
+        launch_anvil(name="chain_b", chain_id=CHAIN_B_ID, anvil_bin=anvil_bin, hardfork=hardfork) as chain_b,
     ):
         yield chain_a, chain_b
+
+
+@contextmanager
+def single_chain_world(anvil_bin: str | None = None, hardfork: str | None = None) -> Iterator[AnvilChain]:
+    """Launch one isolated Anvil chain (31337) on ``hardfork`` for single-chain sub-scenarios."""
+    require_assertions_enabled()
+    with launch_anvil(name="chain_a", chain_id=CHAIN_A_ID, anvil_bin=anvil_bin, hardfork=hardfork) as chain:
+        yield chain
 
 
 def send_tx(
@@ -268,10 +358,15 @@ def eth_call_revert_data(
     *,
     to: str | bytes,
     data: bytes,
-    sender: str | None = None,
+    sender: str | bytes | None = None,
     value: int = 0,
+    gas: int | None = None,
 ) -> bytes | None:
-    """Execute ``eth_call`` and return raw revert bytes (or ``None`` if it succeeds)."""
+    """Execute ``eth_call`` and return raw revert bytes (or ``None`` if it succeeds).
+
+    ``gas`` is the transaction gas limit of the simulated call (intrinsic cost included); an RPC error without revert
+    data, such as an intrinsic-gas failure, is reported as ``b""``.
+    """
     call_obj: dict[str, Any] = {
         "to": to_checksum_address(to),
         "data": "0x" + data.hex(),
@@ -280,6 +375,8 @@ def eth_call_revert_data(
         call_obj["from"] = to_checksum_address(sender)
     if value:
         call_obj["value"] = hex(value)
+    if gas is not None:
+        call_obj["gas"] = hex(gas)
     response = chain.web3.provider.make_request("eth_call", [call_obj, "latest"])
     error = response.get("error")
     if error is None:
@@ -291,17 +388,11 @@ def eth_call_revert_data(
 
 
 def etch_code(chain: AnvilChain, target: str | bytes, runtime_bytes: bytes) -> None:
-    """Set runtime bytecode at ``target`` via ``anvil_setCode``."""
+    """Set runtime bytecode at ``target`` via ``anvil_setCode``.
+
+    Used only for code that already exists on public chains at a fixed address (Nick's factory, EntryPoint
+    v0.6/v0.7 and its SenderCreator). Glaux contracts are never etched: they are deployed through Nick CREATE2.
+    """
     resp = chain.web3.provider.make_request("anvil_setCode", [to_checksum_address(target), "0x" + runtime_bytes.hex()])
     if "error" in resp:
         raise RuntimeError(f"anvil_setCode failed at {target!r}: {resp['error']}")
-
-
-def etch_constructed_at(chain: AnvilChain, target: str | bytes, initcode: bytes) -> None:
-    """Execute ``initcode`` at ``target`` so ``address(this)`` immutables bind to ``target``."""
-    checksum = to_checksum_address(target)
-    etch_code(chain, checksum, initcode)
-    runtime = bytes(chain.web3.eth.call({"to": checksum}))
-    if not runtime:
-        raise RuntimeError(f"Constructor at {checksum} returned empty runtime bytecode")
-    etch_code(chain, checksum, runtime)

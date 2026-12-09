@@ -8,7 +8,9 @@ Usage::
                                  test/sequences
 
 The pure-layer op ids are built here; the state-transition vectors (`machine.tx`) and the
-`glaux.sequence/1` files come from `gen_machine`.
+`glaux.sequence/1` files come from `gen_machine`, generated under `CORPUS_PROFILE`
+(`machine.Profile.V04`: the corpus replays against the v0.4.0 runtime, and the reader
+recomputes it under the same profile). The file formats carry no profile field.
 
 Every file records the seed of its op: the first 8 bytes of
 `sha256("glaux.vectors/1 seed " + op id)`. Nothing else enters the output (no clock,
@@ -63,7 +65,7 @@ from eth_keys import keys as eth_keys
 if __package__:
     from . import gen_machine
     from .fixed_sig_inputs import FIXED_SIG_INPUTS
-    from .glaux_oracle import commitment, consts, digest, encoding, external, k1, p256, vectors, webauthn
+    from .glaux_oracle import commitment, consts, digest, encoding, external, k1, machine, p256, vectors, webauthn
     from .glaux_oracle.encoding import (
         BirthCurveProof,
         BirthSegment,
@@ -81,7 +83,18 @@ else:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import gen_machine  # noqa: E402
     from fixed_sig_inputs import FIXED_SIG_INPUTS  # noqa: E402
-    from glaux_oracle import commitment, consts, digest, encoding, external, k1, p256, vectors, webauthn  # noqa: E402
+    from glaux_oracle import (  # noqa: E402
+        commitment,
+        consts,
+        digest,
+        encoding,
+        external,
+        k1,
+        machine,
+        p256,
+        vectors,
+        webauthn,
+    )
     from glaux_oracle.encoding import (  # noqa: E402
         BirthCurveProof,
         BirthSegment,
@@ -113,6 +126,8 @@ F19_CASES = 10_000
 PART_BUDGET = 1_900_000
 SEED_DOMAIN = b"glaux.vectors/1 seed "
 EXIT_OK, EXIT_DIFF, EXIT_ERROR = 0, 1, 2
+#: The account semantics of the committed `machine.tx` vectors and sequences, passed explicitly to `gen_machine`.
+CORPUS_PROFILE = machine.Profile.V04
 
 Json = dict[str, Any]
 #: A base vector followed by its one-field mutations; a group is never split across files.
@@ -137,8 +152,9 @@ CALL_VALUES = tuple(value for _, value in CALL_VALUE_CASES)
 ORIGIN_FIELDS = b'"origin":"https://example.invalid"'
 #: The id segment of every vector whose input carries bytes of a PQ proof list (schema v3 §2).
 PQPROOF = "pqproof"
-#: The size budget of the vector root in KiB as `du -sk` counts it: the measured corpus, with the a-upgrade rows
-#: and signed gas budget of each call (56,412 KiB), plus a 124 KiB margin.
+#: The size budget of the vector root in KiB as `du -sk` counts it: the measured corpus, with the signed upgrade
+#: rows since replaced by smaller fail-closed ones and the signed gas budget of each call (56,412 KiB), plus a 124 KiB
+#: margin.
 SIZE_BUDGET_KIB = 56_536
 #: The allocation unit `du` counts a file in.
 DU_BLOCK = 4096
@@ -2201,7 +2217,7 @@ def all_groups() -> dict[str, list[Group]]:
         "digest.userOpHash": gen_digest_user_op_hash(),
         "digest.birth": gen_digest_birth(),
         "sig.verify": gen_sig_verify(),
-        "machine.tx": gen_machine.machine_groups(),
+        "machine.tx": gen_machine.machine_groups(profile=CORPUS_PROFILE),
     }
     if list(produced) != list(vectors.OP_IDS):
         raise RuntimeError("the generator must cover every op id, in op id order")
@@ -2898,7 +2914,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         tree = generate_tree()
-        sequences = gen_machine.sequence_tree()
+        sequences = gen_machine.sequence_tree(profile=CORPUS_PROFILE)
     except (GlauxError, VectorFormatError, RuntimeError, ValueError) as exc:
         print(f"{TOOL}: generation failed: {exc}", file=sys.stderr)
         return EXIT_ERROR

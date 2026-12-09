@@ -8,7 +8,7 @@ import pytest
 from eth_abi import encode
 from eth_utils import keccak
 
-from scripts.oracle.glaux_oracle import errors, vectors, world
+from scripts.oracle.glaux_oracle import errors, machine, vectors, world
 from scripts.oracle.tests import birth_support as b
 from scripts.oracle.tests import world_support as ws
 from scripts.oracle.tests.world_support import pq_signer as pq_signer
@@ -858,7 +858,7 @@ def test_EP_innerHandleOp_unmodelled_input_words_and_json_round_trip() -> None:
     action = world.Action(ws.ORIGIN, ws.EP, 0, ws.handle_ops([op]), 10_000_000)
     # Inspect frames before the common grouped-result assertions, so missing frame
     # metadata is diagnosed independently of a stale userOps representation.
-    result = world.apply_action(before, ws.context(), action)
+    result = world.apply_action(before, ws.context(), action, profile=machine.Profile.V04)
     assert result.status == "success"
     inner_input = ws.inner_handle_op(op)
     inner = [f for f in result.frames if f.sender == ws.EP and f.to == ws.EP and f.input[:4] == inner_input[:4]]
@@ -1020,7 +1020,8 @@ def test_EP_account_LOCK_native_spend_nested_handleOps_AA24(mode: str) -> None:
     op = ws.user_op(cfg, call_data=ws.exec4337(cfg, calls=((ws.RECIPIENT, 5, b""),)))
     data = ws.handle_ops([op])
     _route(before, data, mode)
-    control = world.apply_action(before, ws.context(), world.Action(ws.ORIGIN, ws.EP, 0, data, 10_000_000))
+    action = world.Action(ws.ORIGIN, ws.EP, 0, data, 10_000_000)
+    control = world.apply_action(before, ws.context(), action, profile=machine.Profile.V04)
     _success(control, before, cfg, 1)
     assert control.world.accounts[ws.RECIPIENT].balance == before.accounts[ws.RECIPIENT].balance + 5
     native = ws.spend(cfg, calls=((ws.CALLER, 0, b"locked"),))

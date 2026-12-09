@@ -2,7 +2,7 @@
 
 No encoding, digest or commitment helper from the system under test is used here;
 SLH key generation and signing use the permitted oracle signer, checked by an independent
-randomizer recomputation. The chosen transition entry is world.apply_action(world, ctx, action).
+randomizer recomputation. The chosen transition entry is world.apply_action(world, ctx, action, profile=...).
 Fixture dictionaries use snake case in Python and camel case in JSON; storage
 keys and values are uint256 integers, serialized as minimal hexadecimal strings.
 """
@@ -714,16 +714,31 @@ def context(chain_id: int = 1, timestamp: int = 1000) -> Any:
     return world.WorldContext(chain_id, 100, timestamp, 0, BENEFICIARY, word(17), 0)
 
 
-def run(pre: Any, data: bytes, to: bytes | None = None, sender: bytes = ORIGIN, value: int = 0, ctx: Any = None) -> Any:
-    """Call the one chosen transition API, never adapt to a failing implementation."""
+def run(
+    pre: Any,
+    data: bytes,
+    to: bytes | None = None,
+    sender: bytes = ORIGIN,
+    value: int = 0,
+    ctx: Any = None,
+    *,
+    profile: Any = None,
+) -> Any:
+    """Call the one chosen transition API, never adapt to a failing implementation.
+
+    The row tests built on this helper pin the rows of the specification: `profile` is `Profile.SPEC` unless the
+    test names another one. A test of the v0.4.0 runtime passes `profile=Profile.V04`; the oracle API itself
+    (`world.apply_action`) always receives the profile explicitly.
+    """
     from scripts.oracle.glaux_oracle import world
+    from scripts.oracle.glaux_oracle.machine import Profile
 
     if to is None:
         to = next(a for a, entry in pre.accounts.items() if entry.kind == "glaux_account")
     ctx = context() if ctx is None else ctx
     action = world.Action(sender, to, value, data, 10_000_000)
     saved = deepcopy(pre)
-    result = world.apply_action(pre, ctx, action)
+    result = world.apply_action(pre, ctx, action, profile=Profile.SPEC if profile is None else profile)
     assert pre == saved, "Transition mutated its input world"
     assert result.world is not pre
     assert result.world.accounts[sender].nonce == pre.accounts[sender].nonce + 1

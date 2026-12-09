@@ -22,7 +22,7 @@ import {ReplayCorpus, RpShard, RpList, RpGate, RpOutcome} from "./ReplayCorpus.s
 /// The part and lane counts bound the work of each test.
 contract CorpusReplayTest is ReplayCorpus {
     uint256 internal constant SHARDS = 11;
-    uint256 internal constant MACHINE_VECTORS = 354;
+    uint256 internal constant MACHINE_VECTORS = 375;
     uint256 internal constant SEQUENCE_FILES = 24;
     uint256 internal constant SEQUENCE_STEPS = 277;
     /// @dev Filename order places the 84-step and 97-step histories in lanes 4 and 5.
@@ -31,7 +31,7 @@ contract CorpusReplayTest is ReplayCorpus {
 
     /// @dev The vector count of shard `index` (machine/machine-tx-<index>.json).
     function _pinnedCount(uint256 index) internal pure returns (uint256) {
-        uint16[11] memory c = [uint16(96), 62, 87, 8, 20, 2, 18, 16, 15, 29, 1];
+        uint16[11] memory c = [uint16(98), 67, 94, 12, 20, 4, 19, 16, 15, 29, 1];
         return c[index - 1];
     }
 

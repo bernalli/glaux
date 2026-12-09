@@ -6,10 +6,13 @@ import {StateWordPlan} from "../base/fixtures/StateWordModule.sol";
 import {UpgradedKit, Photo} from "./UpgradedKit.sol";
 
 /// @notice The comparison of the state word at the return from a delegation, on the updated branches (spec §5.10:
-/// M = 0xfe00000000000000 and MODE_PQ monotone; §8.1 points 4 and 5; §10.4 return-guard limitations; §11.1 return guard; §11.3 S-30).
-/// On every port that delegates to the module with UPGRADED on, a module changes one bit of M at the return, in
-/// either direction: BadState() of the account, pre-state of the frame intact. MODE_PQ may rise and stay, never
-/// fall. Fields outside the comparison, and changes undone before the return, are propagated.
+/// M = 0xfe00000000000000, MODE_PQ monotone and the core-slot transitions in PQ mode; §8.1 points 4 and 5; §11.1
+/// return guard; §11.3 S-30).
+/// On every port that delegates to the module, a module changes one bit of M at the return, in either direction:
+/// BadState() of the account, pre-state of the frame intact. MODE_PQ may rise and stay, never fall. In PQ mode with
+/// UPGRADED off, the nonce may advance by at most STEP_MAX, every other field of the word stays and the PQ root
+/// stays nonzero. Changes undone before the return are propagated. SEL_EXEC4337 never delegates: in PQ mode it is
+/// BadState() before the module pair is read.
 /// @dev LOCK, the first bit of M, is in UpgradedLockReturnTest. Every updated account is forced in fixture (see
 /// UpgradedKit.upgradedAccount). Entry values that no path of the account produces are also written from the test
 /// and named below: ROTATED off or ANCHORED off with UPGRADED on, and a reserved bit on. Known ports exercise
@@ -152,6 +155,10 @@ contract UpgradedStateGuardTest is UpgradedKit {
         address fall = deployModule(flipPlan(MODE_PQ, OUT));
         installModule(acct, fall, 2);
         for (uint8 port = PORT_VALIDATE; port < PORT_COUNT; port++) {
+            if (port == PORT_EXEC4337) {
+                expectExec4337Closed(acct, fall, portName(port));
+                continue;
+            }
             expectGuardBadState(acct, fall, port, portName(port));
         }
     }
@@ -175,14 +182,15 @@ contract UpgradedStateGuardTest is UpgradedKit {
 
     // ====================================================================================== what is propagated
 
-    /// @notice Spec §5.10, §11.1 return guard: with M equal and MODE_PQ admitted, a change of nonce, updateNonce or
-    /// commitmentHigh, alone or together, is not BadState(): the account propagates the module's data and the
-    /// written word stays. This is the limit of the comparison, not the conformity of the module.
-    function test_WORDRET_freeFields_everyPort_propagate_modePqOff() public {
+    /// @notice Spec §5.10, §11.1 return guard: with M equal, an account in PQ mode admits one change of the fields
+    /// outside M, a nonce advanced by at most STEP_MAX; the account propagates the module's data and the written
+    /// word stays. A change of updateNonce or commitmentHigh, alone or together, and a nonce moved far from its
+    /// value are BadState() (rules S1 and S2; every bound is in ModuleFrameTransitionsTest).
+    function test_WORDRET_freeFields_everyPort_modePqOff() public {
         _freeFields(false);
     }
 
-    function test_WORDRET_freeFields_everyPort_propagate_modePqOn() public {
+    function test_WORDRET_freeFields_everyPort_nonceStepPropagates_otherChangesBadState_modePqOn() public {
         _freeFields(true);
     }
 
@@ -210,25 +218,25 @@ contract UpgradedStateGuardTest is UpgradedKit {
         _zeroed(true);
     }
 
-    // ============================================================================== declared residuals (§10.4 return-guard limitations)
+    // ================================================================= core slots in PQ mode (§5.10 transitions)
 
-    /// @notice Spec §10.4 return-guard limitations: a module can leave PQ_ROOT_SLOT at zero; the comparison does not cover that slot.
-    /// The test records the declared outcome: the call is propagated and the root is zero. It is not a refusal.
-    function test_WORDRET_residual_rootLeftAtZero_everyPort_propagated_modePqOff() public {
+    /// @notice Spec §5.10, rule R1: on an account in PQ mode, a module that leaves PQ_ROOT_SLOT at zero is
+    /// BadState(), pre-state intact.
+    function test_WORDRET_rootLeftAtZero_everyPort_modePqOff() public {
         _rootZero(false);
     }
 
-    function test_WORDRET_residual_rootLeftAtZero_everyPort_propagated_modePqOn() public {
+    function test_WORDRET_rootLeftAtZero_everyPort_BadState_modePqOn() public {
         _rootZero(true);
     }
 
-    /// @notice Spec §10.4 return-guard limitations: a module can leave the nonce at 2^40 - 1; the comparison does not cover the nonce.
-    /// The test records the declared outcome: the call is propagated and the nonce is at its maximum.
-    function test_WORDRET_residual_nonceLeftAtMaximum_everyPort_propagated_modePqOff() public {
+    /// @notice Spec §5.10, rule S2: on an account in PQ mode, a module that moves the nonce to 2^40 - 1 in one
+    /// frame is BadState(), pre-state intact.
+    function test_WORDRET_nonceJumpToMaximum_everyPort_modePqOff() public {
         _nonceMax(false);
     }
 
-    function test_WORDRET_residual_nonceLeftAtMaximum_everyPort_propagated_modePqOn() public {
+    function test_WORDRET_nonceJumpToMaximum_everyPort_BadState_modePqOn() public {
         _nonceMax(true);
     }
 
@@ -281,7 +289,8 @@ contract UpgradedStateGuardTest is UpgradedKit {
         for (uint8 port = PORT_VALIDATE; port < PORT_COUNT; port++) {
             string memory tag = string.concat("bit ", vm.toString(bit), dir, portName(port));
             installModule(acct, flip, 2);
-            if ((word & ANCHORED) == 0) {
+            // An unanchored word refuses every port before the module slots; SEL_EXEC4337 is closed in PQ mode.
+            if ((word & ANCHORED) == 0 || port == PORT_EXEC4337) {
                 Photo memory before = photo(acct);
                 startDiff();
                 (bool ok, bytes memory ret) = send(acct, portCall(acct, port), 0);
@@ -316,17 +325,35 @@ contract UpgradedStateGuardTest is UpgradedKit {
             _assertUpgradedNeverForwards(false);
             return;
         }
+        address acct = migratedAccount();
+
+        // Admitted: the nonce advances by one on every delegating port, each time from the word left before.
+        address bump = deployModule(bumpPlan(OUT));
+        installModule(acct, bump, 2);
+        for (uint8 port = PORT_VALIDATE; port < PORT_COUNT; port++) {
+            string memory tag = string.concat("nonce + 1, ", portName(port));
+            if (port == PORT_EXEC4337) {
+                expectExec4337Closed(acct, bump, tag);
+                continue;
+            }
+            uint256 word = stateOf(acct);
+            expectPropagated(acct, bump, port, OUT, tag);
+            assertEq(stateOf(acct), word + 1, string.concat(tag, ": the written word did not stay"));
+        }
+
+        // Refused: the nonce toggled to its complement (S2), updateNonce and commitmentHigh (S1), all together.
         uint256[4] memory fields =
             [NONCE_FIELD, UPDATE_NONCE_FIELD, COMMITMENT_FIELD, NONCE_FIELD | UPDATE_NONCE_FIELD | COMMITMENT_FIELD];
-        address acct = migratedAccount();
         for (uint256 i = 0; i < fields.length; i++) {
             address module = deployModule(flipPlan(fields[i], OUT));
             installModule(acct, module, 2);
             for (uint8 port = PORT_VALIDATE; port < PORT_COUNT; port++) {
-                uint256 word = stateOf(acct);
                 string memory tag = string.concat("field ", vm.toString(i), ", ", portName(port));
-                expectPropagated(acct, module, port, OUT, tag);
-                assertEq(stateOf(acct), word ^ fields[i], string.concat(tag, ": the written word did not stay"));
+                if (port == PORT_EXEC4337) {
+                    expectExec4337Closed(acct, module, tag);
+                    continue;
+                }
+                expectGuardBadState(acct, module, port, tag);
             }
         }
     }
@@ -345,6 +372,10 @@ contract UpgradedStateGuardTest is UpgradedKit {
             installModule(acct, module, 2);
             for (uint8 port = PORT_VALIDATE; port < PORT_COUNT; port++) {
                 string memory tag = string.concat("bit ", vm.toString(bit), ", ", portName(port));
+                if (port == PORT_EXEC4337) {
+                    expectExec4337Closed(acct, module, tag);
+                    continue;
+                }
                 Vm.AccountAccess[] memory a = expectPropagated(acct, module, port, OUT, tag);
                 assertEq(writesByCode(a, module, acct, STATE_SLOT), 2, string.concat(tag, ": change and undo in trace"));
                 assertEq(stateOf(acct), word, string.concat(tag, ": the change was not undone"));
@@ -361,6 +392,10 @@ contract UpgradedStateGuardTest is UpgradedKit {
         address module = deployModule(rewritePlan(0, 0, OUT));
         installModule(acct, module, 2);
         for (uint8 port = PORT_VALIDATE; port < PORT_COUNT; port++) {
+            if (port == PORT_EXEC4337) {
+                expectExec4337Closed(acct, module, portName(port));
+                continue;
+            }
             expectGuardBadState(acct, module, port, portName(port));
         }
     }
@@ -380,11 +415,13 @@ contract UpgradedStateGuardTest is UpgradedKit {
         address module = deployModule(p);
         installModule(acct, module, 2);
         for (uint8 port = PORT_VALIDATE; port < PORT_COUNT; port++) {
-            vm.store(acct, bytes32(PQ_ROOT_SLOT), root);
-            uint256 word = stateOf(acct);
-            expectPropagated(acct, module, port, OUT, portName(port));
-            assertEq(pqRootOf(acct), bytes32(0), string.concat(portName(port), ": declared residual not observed"));
-            assertEq(stateOf(acct), word, string.concat(portName(port), ": state word changed"));
+            string memory tag = string.concat("root left at zero, ", portName(port));
+            if (port == PORT_EXEC4337) {
+                expectExec4337Closed(acct, module, tag);
+                continue;
+            }
+            expectGuardBadState(acct, module, portCall(acct, port), PQ_ROOT_SLOT, tag);
+            assertEq(pqRootOf(acct), root, string.concat(tag, ": the root changed"));
         }
     }
 
@@ -398,11 +435,13 @@ contract UpgradedStateGuardTest is UpgradedKit {
         installModule(acct, module, 2);
         uint256 word = stateOf(acct);
         for (uint8 port = PORT_VALIDATE; port < PORT_COUNT; port++) {
-            setWord(acct, word);
-            expectPropagated(acct, module, port, OUT, portName(port));
-            assertEq(
-                stateOf(acct), (word & ~NONCE_FIELD) | NONCE_FIELD, string.concat(portName(port), ": nonce not at max")
-            );
+            string memory tag = string.concat("nonce to 2^40 - 1, ", portName(port));
+            if (port == PORT_EXEC4337) {
+                expectExec4337Closed(acct, module, tag);
+                continue;
+            }
+            expectGuardBadState(acct, module, port, tag);
+            assertEq(stateOf(acct), word, string.concat(tag, ": the word changed"));
         }
     }
 }

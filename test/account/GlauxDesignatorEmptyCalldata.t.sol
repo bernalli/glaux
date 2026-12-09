@@ -145,6 +145,8 @@ contract GlauxDesignatorEmptyCalldataTest is Test {
 
     function _seedForwardingStorage(address target) private {
         vm.store(target, bytes32(G.STATE_SLOT), bytes32(G.ANCHORED | G.MODE_PQ));
+        // A state in PQ mode holds a nonzero root, which the return check of a forward requires (spec §5.10).
+        vm.store(target, bytes32(G.PQ_ROOT_SLOT), keccak256("glaux.test.designator.root"));
         vm.store(target, bytes32(G.MODULE_SLOT), bytes32(GlauxState.packModule(MODULE_ADDR, 1)));
         vm.store(target, bytes32(G.MODULE_HASH_SLOT), MODULE_ADDR.codehash);
     }

@@ -11,9 +11,20 @@ contract GlauxEntry {
     bytes32 private immutable INIT_HASH;
 
     /// @notice Bind deterministic clone creation to the supplied implementation.
+    /// @dev The implementation must already run at `impl` and report the creation hash of the clones of `impl`. An
+    /// address without code, other code, or an implementation deployed at another address fails (spec §5.2).
     constructor(address impl) {
+        bytes32 hash = GlauxCommit.initHash(impl);
+        bool ok;
+        assembly ("memory-safe") {
+            // initHash() returns exactly one ABI word.
+            mstore(0, shl(224, 0xbce633c5))
+            ok := staticcall(gas(), impl, 0, 4, 0, 32)
+            ok := and(ok, and(eq(returndatasize(), 32), eq(mload(0), hash)))
+        }
+        if (!ok) revert BadState();
         IMPL = impl;
-        INIT_HASH = GlauxCommit.initHash(impl);
+        INIT_HASH = hash;
     }
 
     /// @notice Deliver a packed commitment, length-delimited birth segment and optional account call.
