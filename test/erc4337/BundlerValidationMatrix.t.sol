@@ -28,7 +28,9 @@ contract BundlerValidationMatrixTest is EconomicPortsKit {
     uint256 private constant M_MISSING = 0.01 ether;
     uint256 private constant M_SENT = 7 wei;
     uint256 private constant M_FEE = 1 gwei;
-    uint256 private constant M_CALL_GAS = 300_000;
+    /// @dev The fee operation pays RECIPIENT, which has no balance and no code on the first run: the account then
+    /// requires its new-account overhead (250_000) plus 25_396 for the 25_000 transfer budget before the CALL.
+    uint256 private constant M_CALL_GAS = 400_000;
     uint256 private constant M_PRE_VERIFICATION_GAS = 50_000;
 
     /// @dev The known P-256 vector that the account asks 0x100 when a signature is not accepted at the first call.

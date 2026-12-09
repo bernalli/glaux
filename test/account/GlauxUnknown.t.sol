@@ -5,14 +5,16 @@ import {Vm, VmSafe} from "forge-std/Vm.sol";
 import {ECall, GlauxEncoder, GlauxGen, Rng} from "../lib/GlauxEncoder.sol";
 import {GlauxTestBase} from "../base/GlauxTestBase.sol";
 
-/// @notice Row UNKNOWN before MIGRA (spec §5.9, lines 1382-1383; unknown selector and short calldata, §11.1, lines 2823-2827):
-/// non-empty calldata without a known selector, and calldata of 1-3 bytes. With callvalue > 0 the value is credited
-/// and the call returns empty, with no write, no log and no call beyond the clone's DELEGATECALL to the
-/// implementation (step 1). With callvalue 0 and no module the call reverts with exactly NoModule() (step 3).
+/// @notice Row UNKNOWN before MIGRA (spec §5.9; §5.10; unknown selector and short calldata, §11.1): non-empty
+/// calldata without a known selector, and calldata of 1-3 bytes. Only empty calldata is a plain value transfer, which
+/// the clone runtime accepts without entering the implementation. Every other unknown input, with or without value,
+/// reads STATE_SLOT and, unless ANCHORED and MODE_PQ are set with LOCK and UPGRADED clear, reverts with exactly
+/// NoModule() before either module slot is read: the value is not credited, and nothing is written or logged.
 /// @dev Every case runs on three states: an uninitialized clone (state 0), a forged anchored clone, and the same
-/// with LOCK on. Step 2 (forwarding to a valid module, which needs MODE_PQ after MIGRA, spec §6.5, lines
-/// 1608-1610) is covered with the module tests, not here. Compact selectors that the account does not dispatch yet
-/// are excluded from the unknown domain through isKnown(): their final behaviour belongs to their own rows.
+/// with LOCK on; none of them passes the state guard. Forwarding to an admissible module, with or without value,
+/// needs MODE_PQ after MIGRA (spec §6.5) and is covered with the module tests, not here. Compact selectors that the
+/// account does not dispatch yet are excluded from the unknown domain through isKnown(): their final behaviour
+/// belongs to their own rows.
 contract GlauxUnknownTest is GlauxTestBase {
     uint8 private constant ST_ZERO = 0;
     uint8 private constant ST_ANCHORED = 1;
@@ -27,18 +29,19 @@ contract GlauxUnknownTest is GlauxTestBase {
 
     // ======================================================================================= fixed 4-byte selectors
 
-    // Spec §5.9, line 1382: callvalue > 0 accepts and returns empty; §11.1, lines 2823-2824 (unknown selector).
-    function test_F17_UNKNOWN_1_fixedUnknownSelectors_valuePositive_acceptedEmpty_uninitialized() public {
-        _fixedSelectorsAccepted(ST_ZERO);
+    // Spec §5.9: callvalue > 0 does not bypass the state guard; outside active PQ mode the call reverts with
+    // NoModule and the value stays with the sender (§11.1, unknown selector).
+    function test_UNKNOWN_1_fixedUnknownSelectors_valuePositive_NoModule_uninitialized() public {
+        _fixedSelectorsRefusedWithValue(ST_ZERO);
     }
 
-    function test_F17_UNKNOWN_1_fixedUnknownSelectors_valuePositive_acceptedEmpty_anchored() public {
-        _fixedSelectorsAccepted(ST_ANCHORED);
+    function test_UNKNOWN_1_fixedUnknownSelectors_valuePositive_NoModule_anchored() public {
+        _fixedSelectorsRefusedWithValue(ST_ANCHORED);
     }
 
-    // LOCK is not read on this path: the value is still accepted (spec §5.9, line 1382).
-    function test_F17_UNKNOWN_1_fixedUnknownSelectors_valuePositive_acceptedEmpty_anchoredLocked() public {
-        _fixedSelectorsAccepted(ST_LOCKED);
+    // LOCK fails the state guard: the error is still NoModule, not BadState.
+    function test_UNKNOWN_1_fixedUnknownSelectors_valuePositive_NoModule_anchoredLocked() public {
+        _fixedSelectorsRefusedWithValue(ST_LOCKED);
     }
 
     // Spec §5.9, line 1383: callvalue 0 and no module after MIGRA gives NoModule (§7.10, line 2189).
@@ -55,42 +58,49 @@ contract GlauxUnknownTest is GlauxTestBase {
         _fixedSelectorsNoModule(ST_LOCKED);
     }
 
-    // The sender does not matter: an EOA credits the account the same way (spec §5.9, line 1382; §5.10, line
-    // 1399).
-    function test_F17_UNKNOWN_1_valuePositive_fromEoa_acceptedEmpty() public {
+    // The sender does not matter: from an EOA the call is refused the same way and the EOA keeps its value (spec
+    // §5.9; §5.10).
+    function test_UNKNOWN_1_valuePositive_fromEoa_NoModule() public {
         vm.deal(ORIGIN, 10 ether);
         for (uint8 k = 0; k < 3; k++) {
             address acct = _account(k);
-            _expectAcceptedSilently(ORIGIN, acct, 1 ether, abi.encodePacked(bytes4(0xdeadbeef), nextWord()));
-            _expectAcceptedSilently(ORIGIN, acct, 1, hex"e8");
+            _expectNoModuleWithValue(ORIGIN, acct, 1 ether, abi.encodePacked(bytes4(0xdeadbeef), nextWord()));
+            _expectNoModuleWithValue(ORIGIN, acct, 1, hex"e8");
+        }
+    }
+
+    // Control: empty calldata is a plain value transfer. The clone runtime accepts it without entering the
+    // implementation, so it is credited on every state of this file (spec §5.9).
+    function test_UNKNOWN_emptyCalldata_valuePositive_creditedWithoutDelegate() public {
+        vm.deal(ORIGIN, 10 ether);
+        for (uint8 k = 0; k < 3; k++) {
+            address acct = _account(k);
+            _expectPlainTransferCredited(address(this), acct, 1 ether);
+            _expectPlainTransferCredited(ORIGIN, acct, 1);
         }
     }
 
     // ===================================================================== historic execute4337 selector
 
-    // The historic 4337 selector is unknown, so it follows the unknown row (spec §5.9, lines 1554-1555; unknown selector,
-    // §11.1, lines 3043-3044) even from the EntryPoint and even when the bytes after it are a well-formed body of
-    // the current selector for that account. A dispatcher that still matched it would run the batch (a CALL) or
-    // revert with BadState, and both fail here.
+    // The historic 4337 selector is unknown, so it follows the unknown row (spec §5.9; unknown selector, §11.1) even
+    // from the EntryPoint and even when the bytes after it are a well-formed body of the current selector for that
+    // account. A dispatcher that still matched it would run the batch (a CALL) or revert with BadState, and both
+    // fail here: the expected revert is exactly NoModule, with or without value.
     function test_F17_historicExec4337Selector_isOutsideTheKnownSet() public pure {
         assertTrue(HISTORIC_EXEC4337 != SEL_EXEC4337, "historic selector equals the current one");
         assertFalse(isKnown(HISTORIC_EXEC4337), "historic selector is in the known set");
     }
 
-    function test_F17_UNKNOWN_1_historicExec4337Selector_wellFormedBody_valuePositive_acceptedEmpty_uninitialized()
-        public
-    {
-        _historicAccepted(ST_ZERO);
+    function test_UNKNOWN_1_historicExec4337Selector_wellFormedBody_valuePositive_NoModule_uninitialized() public {
+        _historicRefusedWithValue(ST_ZERO);
     }
 
-    function test_F17_UNKNOWN_1_historicExec4337Selector_wellFormedBody_valuePositive_acceptedEmpty_anchored() public {
-        _historicAccepted(ST_ANCHORED);
+    function test_UNKNOWN_1_historicExec4337Selector_wellFormedBody_valuePositive_NoModule_anchored() public {
+        _historicRefusedWithValue(ST_ANCHORED);
     }
 
-    function test_F17_UNKNOWN_1_historicExec4337Selector_wellFormedBody_valuePositive_acceptedEmpty_anchoredLocked()
-        public
-    {
-        _historicAccepted(ST_LOCKED);
+    function test_UNKNOWN_1_historicExec4337Selector_wellFormedBody_valuePositive_NoModule_anchoredLocked() public {
+        _historicRefusedWithValue(ST_LOCKED);
     }
 
     function test_F17_UNKNOWN_3_historicExec4337Selector_wellFormedBody_valueZero_NoModule_uninitialized() public {
@@ -107,20 +117,20 @@ contract GlauxUnknownTest is GlauxTestBase {
 
     // =============================================================================== fuzzed 4-byte selectors
 
-    // Spec §5.9, line 1382; unknown selector (§11.1, lines 2823-2824). Any selector outside the known set, any tail.
-    function testFuzz_F17_UNKNOWN_1_unknownSelector_valuePositive_acceptedEmpty(
+    // Spec §5.9; unknown selector (§11.1). Any selector outside the known set, any tail, any positive value.
+    function testFuzz_UNKNOWN_1_unknownSelector_valuePositive_NoModule(
         bytes4 sel,
         bytes memory tail,
         uint256 value,
         uint8 kind,
         bytes32 seed
     ) public {
-        // knownSelectors() includes decodeValidation (spec §5.10, line 1398), so the domain excludes it.
+        // knownSelectors() includes decodeValidation (spec §5.10), so the domain excludes it.
         vm.assume(!isKnown(sel));
         reseed(seed);
         value = bound(value, 1, 100 ether);
         address acct = _account(kind % 3);
-        _expectAcceptedSilently(address(this), acct, value, abi.encodePacked(sel, tail));
+        _expectNoModuleWithValue(address(this), acct, value, abi.encodePacked(sel, tail));
     }
 
     // Spec §5.9, line 1383; unknown selector (§11.1, line 2824).
@@ -140,16 +150,16 @@ contract GlauxUnknownTest is GlauxTestBase {
 
     // short calldata (spec §11.1, line 2827; §5.9, line 1383): 1-3 bytes follow unknown selector, including every prefix of a known
     // selector, so a dispatcher that matched a selector on fewer than 4 bytes fails here.
-    function test_F18_UNKNOWN_1_shortCalldata_valuePositive_acceptedEmpty_uninitialized() public {
-        _shortCalldataAccepted(ST_ZERO);
+    function test_UNKNOWN_1_shortCalldata_valuePositive_NoModule_uninitialized() public {
+        _shortCalldataRefusedWithValue(ST_ZERO);
     }
 
-    function test_F18_UNKNOWN_1_shortCalldata_valuePositive_acceptedEmpty_anchored() public {
-        _shortCalldataAccepted(ST_ANCHORED);
+    function test_UNKNOWN_1_shortCalldata_valuePositive_NoModule_anchored() public {
+        _shortCalldataRefusedWithValue(ST_ANCHORED);
     }
 
-    function test_F18_UNKNOWN_1_shortCalldata_valuePositive_acceptedEmpty_anchoredLocked() public {
-        _shortCalldataAccepted(ST_LOCKED);
+    function test_UNKNOWN_1_shortCalldata_valuePositive_NoModule_anchoredLocked() public {
+        _shortCalldataRefusedWithValue(ST_LOCKED);
     }
 
     function test_F18_UNKNOWN_3_shortCalldata_valueZero_NoModule_uninitialized() public {
@@ -164,8 +174,8 @@ contract GlauxUnknownTest is GlauxTestBase {
         _shortCalldataNoModule(ST_LOCKED);
     }
 
-    // short calldata (spec §11.1, line 2827), fuzzed bytes and length.
-    function testFuzz_F18_UNKNOWN_1_shortCalldata_valuePositive_acceptedEmpty(
+    // short calldata (spec §11.1), fuzzed bytes, length and positive value.
+    function testFuzz_UNKNOWN_1_shortCalldata_valuePositive_NoModule(
         bytes3 raw,
         uint256 len,
         uint256 value,
@@ -176,7 +186,7 @@ contract GlauxUnknownTest is GlauxTestBase {
         len = bound(len, 1, 3);
         value = bound(value, 1, 100 ether);
         address acct = _account(kind % 3);
-        _expectAcceptedSilently(address(this), acct, value, _prefix(abi.encodePacked(raw), len));
+        _expectNoModuleWithValue(address(this), acct, value, _prefix(abi.encodePacked(raw), len));
     }
 
     function testFuzz_F18_UNKNOWN_3_shortCalldata_valueZero_NoModule(bytes3 raw, uint256 len, uint8 kind, bytes32 seed)
@@ -238,12 +248,12 @@ contract GlauxUnknownTest is GlauxTestBase {
 
     // ============================================================================================== runners
 
-    function _fixedSelectorsAccepted(uint8 kind) private {
+    function _fixedSelectorsRefusedWithValue(uint8 kind) private {
         address acct = _account(kind);
         bytes4[] memory sels = _fixedUnknownSelectors();
         uint256[3] memory values = [uint256(1), 1 gwei, 1 ether];
         for (uint256 i = 0; i < sels.length; i++) {
-            _expectAcceptedSilently(
+            _expectNoModuleWithValue(
                 address(this), acct, values[i % 3], abi.encodePacked(sels[i], _tail(i % _TAIL_SHAPES))
             );
         }
@@ -257,12 +267,12 @@ contract GlauxUnknownTest is GlauxTestBase {
         }
     }
 
-    function _shortCalldataAccepted(uint8 kind) private {
+    function _shortCalldataRefusedWithValue(uint8 kind) private {
         address acct = _account(kind);
         bytes[] memory cds = _shortCalldatas();
         uint256[3] memory values = [uint256(1), 1 gwei, 1 ether];
         for (uint256 i = 0; i < cds.length; i++) {
-            _expectAcceptedSilently(address(this), acct, values[i % 3], cds[i]);
+            _expectNoModuleWithValue(address(this), acct, values[i % 3], cds[i]);
         }
     }
 
@@ -275,7 +285,7 @@ contract GlauxUnknownTest is GlauxTestBase {
     }
 
     /// @dev From the EntryPoint, an EOA and this contract, with a one-transfer batch and an empty batch.
-    function _historicAccepted(uint8 kind) private {
+    function _historicRefusedWithValue(uint8 kind) private {
         address[3] memory senders = [ENTRYPOINT, CALLER, address(this)];
         uint256[3] memory values = [uint256(1), 1 gwei, 1 ether];
         vm.deal(ENTRYPOINT, 10 ether);
@@ -283,7 +293,7 @@ contract GlauxUnknownTest is GlauxTestBase {
         for (uint256 s = 0; s < senders.length; s++) {
             for (uint256 b = 0; b < 2; b++) {
                 (address acct, bytes memory body) = _historicCase(kind, b == 0);
-                _expectAcceptedSilently(
+                _expectNoModuleWithValue(
                     senders[s], acct, values[(s + b) % 3], abi.encodePacked(HISTORIC_EXEC4337, body)
                 );
                 _controlCurrentSelector(kind, acct, body, b == 0);
@@ -328,11 +338,12 @@ contract GlauxUnknownTest is GlauxTestBase {
 
     // ============================================================================================ assertions
 
-    /// @dev Step 1 of the row: success, empty returndata, the value credited, the four slots unchanged, no storage
-    /// write (not even a reverted or same-value one), no log, and no call, creation or selfdestruct beyond the one
-    /// DELEGATECALL of the clone to the implementation (spec §5.9, line 1382; unknown selector, §11.1, lines 2823-2824). No
-    /// ERC-1820 access on any path (spec §5.9, line 1384).
-    function _expectAcceptedSilently(address from, address acct, uint256 value, bytes memory data) private {
+    /// @dev Step 1 of the row with callvalue > 0: the value does not bypass the state guard. The call reverts with
+    /// exactly NoModule(); the value is not credited and the sender keeps it; the four slots are unchanged; STATE_SLOT
+    /// is read and neither module slot is (the guard precedes the module lookup); no storage write (not even a
+    /// reverted or same-value one), no log, and no call, creation or selfdestruct beyond the one DELEGATECALL of the
+    /// clone to the implementation (spec §5.9; §5.10; unknown selector, §11.1). No ERC-1820 access on any path.
+    function _expectNoModuleWithValue(address from, address acct, uint256 value, bytes memory data) private {
         uint256[4] memory slots = snapshotSlots(acct);
         uint256 acctBefore = acct.balance;
         uint256 fromBefore = from.balance;
@@ -344,14 +355,16 @@ contract GlauxUnknownTest is GlauxTestBase {
         Vm.AccountAccess[] memory a = stopDiff();
         Vm.Log[] memory logs = vm.getRecordedLogs();
 
-        if (!ok) {
-            assertEq(ret, bytes(""), "UNKNOWN with value reverted");
-            assertTrue(false, "UNKNOWN with value reverted with empty data");
-        }
-        assertEq(ret.length, 0, "UNKNOWN with value: returndata not empty");
-        assertEq(acct.balance, acctBefore + value, "value not credited to the account");
-        assertEq(from.balance, fromBefore - value, "sender balance not debited by the value");
+        assertFalse(ok, "UNKNOWN with value: call succeeded, NoModule was expected");
+        assertEq(ret, errNoModule(), "UNKNOWN with value: revert data is not NoModule()");
+        assertEq(acct.balance, acctBefore, "UNKNOWN with value: value credited by a reverted call");
+        assertEq(from.balance, fromBefore, "UNKNOWN with value: sender balance changed by a reverted call");
         assertSlotsUnchanged(acct, slots);
+        assertGt(_slotReads(a, acct, STATE_SLOT), 0, "UNKNOWN with value: STATE_SLOT not read before the refusal");
+        assertEq(_slotReads(a, acct, MODULE_SLOT), 0, "UNKNOWN with value: MODULE_SLOT read before the refusal");
+        assertEq(
+            _slotReads(a, acct, MODULE_HASH_SLOT), 0, "UNKNOWN with value: MODULE_HASH_SLOT read before the refusal"
+        );
         assertEq(countWrites(a, acct, true), 0, "storage write on the account");
         assertEq(countWrites(a, IMPL_ADDR, true), 0, "storage write on the implementation");
         assertNoLogs(logs);
@@ -367,8 +380,46 @@ contract GlauxUnknownTest is GlauxTestBase {
         assertNoAccess(a, MODULE);
     }
 
-    /// @dev Step 3 of the row: exactly NoModule() (spec §5.9, line 1383; §7.10, line 2189). Value 0, so no
-    /// balance can move; the helper still checks both balances.
+    /// @dev Empty calldata with value: success, empty returndata, the value credited, the four slots unchanged, and no
+    /// DELEGATECALL to the implementation (the clone runtime stops on calldatasize() == 0).
+    function _expectPlainTransferCredited(address from, address acct, uint256 value) private {
+        uint256[4] memory slots = snapshotSlots(acct);
+        uint256 acctBefore = acct.balance;
+        uint256 fromBefore = from.balance;
+
+        vm.recordLogs();
+        startDiff();
+        if (from != address(this)) vm.prank(from);
+        (bool ok, bytes memory ret) = callRaw(acct, value, "");
+        Vm.AccountAccess[] memory a = stopDiff();
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+
+        assertTrue(ok, "plain transfer reverted");
+        assertEq(ret.length, 0, "plain transfer: returndata not empty");
+        assertEq(acct.balance, acctBefore + value, "plain transfer: value not credited");
+        assertEq(from.balance, fromBefore - value, "plain transfer: sender not debited");
+        assertSlotsUnchanged(acct, slots);
+        assertEq(countWrites(a, acct, true), 0, "plain transfer: storage write on the account");
+        assertNoLogs(logs);
+        assertEq(
+            countCalls(a, acct, IMPL_ADDR, VmSafe.AccountAccessKind.DelegateCall),
+            0,
+            "plain transfer: the clone delegated to the implementation"
+        );
+    }
+
+    /// @dev Reads (not writes) of `slot` in `acct`'s storage, reverted or not.
+    function _slotReads(Vm.AccountAccess[] memory a, address acct, uint256 slot) private pure returns (uint256 n) {
+        for (uint256 i = 0; i < a.length; i++) {
+            Vm.StorageAccess[] memory s = a[i].storageAccesses;
+            for (uint256 j = 0; j < s.length; j++) {
+                if (s[j].account == acct && s[j].slot == bytes32(slot) && !s[j].isWrite) n++;
+            }
+        }
+    }
+
+    /// @dev Step 3 of the row: exactly NoModule() (spec §5.9; §7.10). Value 0, so no balance can move; the helper
+    /// still checks both balances.
     function _expectNoModule(address acct, bytes memory data) private {
         uint256[4] memory slots = snapshotSlots(acct);
         expectRevertExactKeepsBalances(acct, 0, data, errNoModule());

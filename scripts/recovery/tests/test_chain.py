@@ -6,13 +6,14 @@ import dataclasses
 import functools
 import json
 from collections.abc import Sequence
+from pathlib import Path
 
 import eth_abi
 import pytest
 from web3.exceptions import TransactionNotFound
 
 from scripts.oracle.glaux_oracle import slh as oracle_slh
-from scripts.recovery import chain, codec, crypto, descriptor, signers
+from scripts.recovery import chain, cli, codec, crypto, descriptor, signers
 from scripts.recovery.tests.test_descriptor import _slh_keypairs
 
 DEPLOYER = crypto.NICK
@@ -1447,16 +1448,18 @@ def test_views_carry_the_number_and_hash_of_the_pinned_block() -> None:
     reconciled = chain.reconstruct_with_descriptor(rpc, desc, to_block=40)
     assert reconciled.needs_birth is False
     assert (reconciled.block_number, reconciled.block_hash) == (40, _fake_block_hash(40))
-    assert rpc.recorded_block_reads == [40, 40]
+    # Each view reads block 40 twice: once to pin it, once after every other read to check it was not reorganized.
+    assert rpc.recorded_block_reads == [40, 40, 40, 40]
 
-    # No bound, or the head itself: the head block and its hash, without a second block read.
+    # No bound, or the head itself: the head block and its hash, pinned from the head read itself; the only block
+    # read is the final reorganization check of the pinned head.
     rpc.recorded_block_reads.clear()
     for to_block in (None, 49):
         view = chain.reconstruct_chain_state(rpc, account, dep, to_block=to_block)
         assert (view.block_number, view.block_hash) == (49, BLOCK_HASH_HEAD)
         reconciled = chain.reconstruct_with_descriptor(rpc, desc, to_block=to_block)
         assert (reconciled.block_number, reconciled.block_hash) == (49, BLOCK_HASH_HEAD)
-    assert rpc.recorded_block_reads == []
+    assert rpc.recorded_block_reads == [49, 49, 49, 49]
 
     # The early return paths carry the pinned block too: an address without code, then a clone that was never born.
     absent = chain.reconstruct_chain_state(rpc, bytes.fromhex("95" * 20), dep, to_block=12)
@@ -1491,44 +1494,136 @@ def test_views_carry_the_number_and_hash_of_the_pinned_block() -> None:
     assert rpc.recorded_log_ranges == []
 
 
-def test_verify_live_mode_pq_and_pq_changed_events() -> None:
+REORGED_HASH = bytes.fromhex("ee" * 32)
+
+
+class _ReorgMidReadRpc(FakeRpcClient):
+    """`FakeRpcClient` whose blocks all take another hash once the first read of `trigger` has been answered.
+
+    The pin of a read happens before any state or log read, so the reorganization lands between the pin and the
+    final check, while the view is being assembled.
+    """
+
+    def __init__(self, *, trigger: str, head_block: int = 49) -> None:
+        super().__init__(head_block=head_block)
+        self.trigger = trigger
+        self.reorged = False
+
+    def get_block(self, block_number: int) -> tuple[int, bytes]:
+        number, block_hash = super().get_block(block_number)
+        return (number, REORGED_HASH) if self.reorged else (number, block_hash)
+
+    def latest_block(self) -> tuple[int, bytes]:
+        number, block_hash = super().latest_block()
+        return (number, REORGED_HASH) if self.reorged else (number, block_hash)
+
+    def eth_call(self, to: bytes, data: bytes, *, block_number: int | None = None) -> bytes:
+        out = super().eth_call(to, data, block_number=block_number)
+        self.reorged = self.reorged or self.trigger == "eth_call"
+        return out
+
+    def get_logs(
+        self,
+        *,
+        address: bytes | None,
+        topics: Sequence[bytes | None],
+        from_block: int,
+        to_block: int,
+    ) -> list[chain.RpcLog]:
+        out = super().get_logs(address=address, topics=topics, from_block=from_block, to_block=to_block)
+        self.reorged = self.reorged or self.trigger == "get_logs"
+        return out
+
+
+def _reorg_rpc(fx: dict[str, object], trigger: str) -> _ReorgMidReadRpc:
+    rpc = _ReorgMidReadRpc(trigger=trigger)
+    txs = _seed_three_step_rpc(rpc, fx)
+    _seed_three_step_discover_logs(rpc, fx, txs)
+    return rpc
+
+
+@pytest.mark.parametrize("to_block", [40, None])
+@pytest.mark.parametrize("trigger", ["eth_call", "get_logs"])
+def test_reconstruct_chain_state_raises_when_pinned_block_reorgs_mid_read(to_block: int | None, trigger: str) -> None:
     fx = _build_three_step_account()
+    dep: descriptor.DeploymentRef = fx["deployment"]  # type: ignore[assignment]
+    account: bytes = fx["account"]  # type: ignore[assignment]
+
+    # Control: the same double without a reorganization returns the view, pinned and checked at one hash.
+    steady = _reorg_rpc(fx, trigger="never")
+    view = chain.reconstruct_chain_state(steady, account, dep, to_block=to_block)
+    assert view.needs_birth is False and view.state is not None and view.state.update_nonce == 3
+    pinned = 40 if to_block == 40 else 49
+    assert view.block_number == pinned
+    assert steady.recorded_block_reads[-1] == pinned
+
+    rpc = _reorg_rpc(fx, trigger=trigger)
+    with pytest.raises(chain.ReorgError, match=f"block {pinned} was pinned at hash") as excinfo:
+        chain.reconstruct_chain_state(rpc, account, dep, to_block=to_block)
+    assert rpc.reorged is True
+    assert "0x" + REORGED_HASH.hex() in str(excinfo.value)
+    assert isinstance(excinfo.value, chain.ChainError)
+    # The check is the last read: every log of the view was read before it.
+    assert rpc.recorded_block_reads[-1] == pinned
+    assert rpc.recorded_log_ranges
+
+
+@pytest.mark.parametrize("to_block", [40, None])
+def test_reconstruct_with_descriptor_raises_when_pinned_block_reorgs_mid_read(to_block: int | None) -> None:
+    fx = _build_three_step_account()
+    desc = _three_step_descriptor(fx)
+
+    steady = _reorg_rpc(fx, trigger="never")
+    view = chain.reconstruct_with_descriptor(steady, desc, to_block=to_block)
+    assert view.needs_birth is False and view.pending_updates == ()
+
+    rpc = _reorg_rpc(fx, trigger="eth_call")
+    with pytest.raises(chain.ReorgError, match="reorganized while the view was read"):
+        chain.reconstruct_with_descriptor(rpc, desc, to_block=to_block)
+    # `accept_reorg` concerns the snapshot block only: it does not lift the check of the pinned block.
+    rpc = _reorg_rpc(fx, trigger="eth_call")
+    with pytest.raises(chain.ReorgError):
+        chain.reconstruct_with_descriptor(rpc, desc, to_block=to_block, accept_reorg=True)
+
+
+def test_cli_inspect_reports_mid_read_reorg_as_an_error(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    fx = _build_three_step_account()
+    account: bytes = fx["account"]  # type: ignore[assignment]
+    dep: descriptor.DeploymentRef = fx["deployment"]  # type: ignore[assignment]
+    rpc = _reorg_rpc(fx, trigger="get_logs")
+    dep_path = tmp_path / "deployment.json"
+    dep_path.write_text(
+        json.dumps({name: "0x" + getattr(dep, name).hex() for name in cli._DEPLOYMENT_FIELDS}), encoding="utf-8"
+    )
+    rc = cli.main(
+        ["inspect", "--rpc", "http://x", "--account", "0x" + account.hex(), "--deployment", str(dep_path)],
+        rpc_factory=lambda _url: rpc,
+    )
+    captured = capsys.readouterr()
+    assert rc == 2
+    assert "reorganized while the view was read" in captured.err
+    assert captured.out == ""
+
+
+def test_verify_live_mode_pq_and_pq_changed_events() -> None:
+    # An account born with a reserve of two keys: its certificate is signed by both, so the PqChanged it emits is
+    # a real reserve change, bound to the calldata that carries the signed certificate.
+    account, _, change, _, (_, _, state1) = _signed_certified_history()
     rpc = FakeRpcClient(head_block=45)
-    _seed_three_step_rpc(rpc, fx)
+    # MODE_PQ set: the state word no longer tracks the curve commitment, while the root is still verified.
+    _seed_certified_rpc(rpc, mode_pq=True)
 
-    new_ids = (
-        crypto.key_id(bytes.fromhex("aa" * 32)),
-        crypto.key_id(bytes.fromhex("bb" * 32)),
-        crypto.ZERO_WORD,
-        crypto.ZERO_WORD,
-    )
-    pq_root_1 = crypto.pq_root(1, new_ids)
-    # MODE_PQ=True allows classical commitment word to stop tracking later updates while tracking pqRoot
-    pq_state_word = _pack_state_word(
-        bytes.fromhex("77" * 32), update_nonce=3, mode_pq=True, rotated=True, anchored=True
-    )
-    rpc.calls[(fx["account"], crypto.ABI_STATE)] = pq_state_word.to_bytes(32, "big")
-    rpc.calls[(fx["account"], crypto.ABI_PQ_ROOT)] = pq_root_1
-    rpc.logs.append(
-        chain.RpcLog(
-            address=fx["account"],
-            topics=(crypto.TOPIC_PQ_CHANGED,),
-            data=eth_abi.encode(["uint32", "bytes32[4]"], [1, list(new_ids)]),
-            block_number=40,
-            tx_hash=bytes.fromhex("ee" * 32),
-            log_index=0,
-        )
-    )
-
-    view = chain.reconstruct_chain_state(rpc, fx["account"], fx["deployment"])
+    view = chain.reconstruct_chain_state(rpc, account, _deployment())
     assert view.state is not None
     assert view.state.mode_pq is True
-    assert view.state.pq_root == pq_root_1
+    assert view.state.pq_root == state1.pq_root
+    assert (view.pq_epoch, view.pq_changes) == (2, (change,))
+    assert view.curve_view_authenticated is False
 
     # Tampered pqRoot without matching PqChanged must still fail closed even in MODE_PQ!
-    rpc.calls[(fx["account"], crypto.ABI_PQ_ROOT)] = bytes.fromhex("12" * 32)
+    rpc.calls[(account, crypto.ABI_PQ_ROOT)] = bytes.fromhex("12" * 32)
     with pytest.raises(chain.StateMismatchError, match="pqRoot"):
-        chain.reconstruct_chain_state(rpc, fx["account"], fx["deployment"])
+        chain.reconstruct_chain_state(rpc, account, _deployment())
 
 
 def _configured_log(
@@ -1703,45 +1798,26 @@ def test_reconstruct_binds_identical_looking_blocks_of_one_tx_by_position() -> N
 
 
 def test_verify_live_classical_certificate_recommits_curve_configuration() -> None:
-    fx = _build_three_step_account()
-    account = fx["account"]
+    # The certified account stops after its certificate: a standalone `glaux.pqCert` from the reserve of two keys
+    # it was born with.
+    account, _, change, _, (state0, certified, _) = _signed_certified_history()
     rpc = FakeRpcClient(head_block=45)
-    _seed_three_step_rpc(rpc, fx)
-    n3, hashes3, _, salt3, c3 = fx["states"][3]
-
-    new_ids = (
-        crypto.key_id(bytes.fromhex("aa" * 32)),
-        crypto.key_id(bytes.fromhex("bb" * 32)),
-        crypto.ZERO_WORD,
-        crypto.ZERO_WORD,
-    )
-    root1 = crypto.pq_root(1, new_ids)
-    rpc.logs.append(
-        chain.RpcLog(
-            address=account,
-            topics=(crypto.TOPIC_PQ_CHANGED,),
-            data=eth_abi.encode(["uint32", "bytes32[4]"], [1, list(new_ids)]),
-            block_number=40,
-            tx_hash=bytes.fromhex("ef" * 32),
-            log_index=0,
-        )
-    )
-    rpc.calls[(account, crypto.ABI_PQ_ROOT)] = root1
+    _seed_certified_rpc(rpc, with_replace=False)
 
     # With MODE_PQ clear a standalone certificate rewrites the commitment over the same slots and salt.
-    recommitted = crypto.config_commitment(n3, hashes3, crypto.x_hash(root1, salt3))
-    word = _pack_state_word(recommitted, spend_nonce=1, update_nonce=3, rotated=True, anchored=True)
-    rpc.calls[(account, crypto.ABI_STATE)] = word.to_bytes(32, "big")
-    view = chain.reconstruct_chain_state(rpc, account, fx["deployment"])
+    recommitted_x = crypto.x_hash(certified.pq_root, state0.salt)
+    assert crypto.config_commitment(state0.n, state0.slot_hashes, recommitted_x) == certified.commitment
+    view = chain.reconstruct_chain_state(rpc, account, _deployment())
     assert view.state is not None
     assert view.state.mode_pq is False
-    assert view.state.pq_root == root1
+    assert view.state.pq_root == certified.pq_root
+    assert (view.updates, view.pq_epoch, view.pq_changes) == ((), 2, (change,))
 
     # The pre-certificate commitment no longer opens once the root moved.
-    stale = _pack_state_word(c3, spend_nonce=1, update_nonce=3, rotated=True, anchored=True)
+    stale = _pack_state_word(state0.commitment, rotated=True, anchored=True)
     rpc.calls[(account, crypto.ABI_STATE)] = stale.to_bytes(32, "big")
     with pytest.raises(chain.StateMismatchError, match="commitment"):
-        chain.reconstruct_chain_state(rpc, account, fx["deployment"])
+        chain.reconstruct_chain_state(rpc, account, _deployment())
 
 
 def test_reconstruct_and_discovery_reject_invalid_deployment_before_rpc_reads() -> None:
@@ -1777,10 +1853,14 @@ def test_web3_get_tx_separates_missing_transaction_from_transport_failure() -> N
     missing = chain.Web3RpcClient(_StubWeb3(TransactionNotFound("not found")))  # type: ignore[arg-type]
     assert missing.get_tx(tx_hash) is None
 
-    transport = chain.Web3RpcClient(_StubWeb3(OSError("connection reset by peer")))  # type: ignore[arg-type]
+    # A transport failure is retried before it is reported: the test passes its own wait function.
+    waits: list[float] = []
+    reset_web3 = _StubWeb3(OSError("connection reset by peer"))
+    transport = chain.Web3RpcClient(reset_web3, sleep=waits.append)  # type: ignore[arg-type]
     with pytest.raises(chain.ChainError, match="connection reset") as excinfo:
         transport.get_tx(tx_hash)
     assert not isinstance(excinfo.value, chain.PrunedHistoryError)
+    assert waits == [0.5, 1.0]
 
     pruned = chain.Web3RpcClient(_StubWeb3(ValueError("missing trie node")))  # type: ignore[arg-type]
     with pytest.raises(chain.PrunedHistoryError, match="missing trie node"):
@@ -1867,11 +1947,13 @@ def test_web3_get_block_returns_the_requested_block_and_rejects_bad_requests_and
     with pytest.raises(chain.ChainError, match="returned block 9 for requested block 8"):
         client.get_block(8)
 
-    failing_web3 = _BlockWeb3(_BlockEth({}, OSError("connection reset by peer")))
-    transport = chain.Web3RpcClient(failing_web3)  # type: ignore[arg-type]
+    failing_eth = _BlockEth({}, OSError("connection reset by peer"))
+    transport = chain.Web3RpcClient(_BlockWeb3(failing_eth), sleep=lambda seconds: None)  # type: ignore[arg-type]
     with pytest.raises(chain.ChainError, match="connection reset") as excinfo:
         transport.get_block(3)
     assert not isinstance(excinfo.value, chain.PrunedHistoryError)
+    # The transport failure was tried three times before it was reported.
+    assert failing_eth.block_reads == [3, 3, 3]
 
     pruned_web3 = _BlockWeb3(_BlockEth({}, ValueError("header not found")))
     pruned = chain.Web3RpcClient(pruned_web3)  # type: ignore[arg-type]
@@ -1896,9 +1978,11 @@ def _signed_certified_history() -> tuple[
     """Sign once the history of an account born with a reserve of two keys: birth, certificate, then one REPLACE.
 
     The birth opens `pq_epoch` 1 and root R1. The certificate moves the reserve to `pq_epoch` 2 and root R2 by
-    swapping its two fingerprints, and leaves `update_nonce` at 0. The REPLACE of slot 0 (A -> E) is signed on top
-    of it: its block carries R2 and opens the commitment the certificate wrote. The states returned are the birth,
-    the one after the certificate and the one after the REPLACE. SLH-DSA signing is slow in pure Python.
+    swapping its two fingerprints, and leaves `update_nonce` at 0: both reserve keys sign `GlauxPqCert(R1, R2)`, and
+    it adds no key, so it carries no possession proof. The record holds it in its chain-neutral `PqOpening` form.
+    The REPLACE of slot 0 (A -> E) is signed on top of it: its block carries R2 and opens the commitment the
+    certificate wrote. The states returned are the birth, the one after the certificate and the one after the
+    REPLACE. SLH-DSA signing is slow in pure Python.
     """
     dep = _deployment()
     seats = (SIGNER_A, SIGNER_B, SIGNER_C, SIGNER_D)
@@ -1918,8 +2002,21 @@ def _signed_certified_history() -> tuple[
     state0 = _birth_state(account, birth_seg)
 
     ids2 = (ids1[1], ids1[0], crypto.ZERO_WORD, crypto.ZERO_WORD)
-    change = descriptor.PqChangeRecord(after_update_nonce=0, pq_epoch=2, key_ids=ids2)
+    root1 = crypto.pq_root(1, ids1)
     root2 = crypto.pq_root(2, ids2)
+    cert_digest = crypto.pq_cert_digest(account, root1, root2)
+    legs = tuple(
+        codec.PqSig(index=idx, pk=pk, sig=oracle_slh.sign(sk, cert_digest)) for idx, (sk, pk) in enumerate(reserve)
+    )
+    certificate = codec.PqCertificate(
+        opening=codec.PqOpening(pq_epoch=1, key_ids=ids1, pq_root=root1),
+        new_key_ids=ids2,
+        pair=codec.PqPair(a=legs[0], b=legs[1]),
+        proofs=(),
+    )
+    change = descriptor.PqChangeRecord(
+        after_update_nonce=0, pq_epoch=2, key_ids=ids2, certificate=codec.encode_pq_certificate(certificate)
+    )
     certified = dataclasses.replace(
         state0,
         pq_epoch=2,
@@ -1960,14 +2057,33 @@ def _certified_descriptor() -> descriptor.RecoveryDescriptor:
     )
 
 
-def _seed_certified_rpc(rpc: FakeRpcClient) -> None:
-    """Seed the certified account as its chain shows it: birth at block 10, certificate at 20, REPLACE at 30."""
+def _certified_pq_cert_calldata() -> bytes:
+    """Return the `glaux.pqCert` calldata of the certificate as the account reads it at birth.
+
+    MODE_PQ is clear, so the certificate travels under the `HashOpening` of the birth configuration.
+    """
+    _, birth_seg, change, _, _ = _signed_certified_history()
+    cert = codec.rebuild_certificate_opening(descriptor.parse_change_certificate(change), birth_seg.opening)
+    return codec.encode_pq_cert_calldata(codec.PqCertPayload(certificates=(cert,)))
+
+
+def _seed_certified_rpc(rpc: FakeRpcClient, *, with_replace: bool = True, mode_pq: bool = False) -> None:
+    """Seed the certified account as its chain shows it: birth at block 10, certificate at 20, REPLACE at 30.
+
+    Without `with_replace` the account stops after the certificate: update nonce 0 at root R2, with the commitment
+    the certificate wrote over the birth slots and salt. `mode_pq` sets MODE_PQ in the live state word, whose
+    commitment bits then hold garbage: the curve commitment is no longer maintained there.
+    """
     dep = _deployment()
-    account, birth_seg, change, block, (_, _, state1) = _signed_certified_history()
+    account, birth_seg, change, block, (_, certified, state1) = _signed_certified_history()
     opening = birth_seg.opening
-    state_word = _pack_state_word(state1.commitment, update_nonce=1, rotated=True, anchored=True)
+    final = state1 if with_replace else certified
+    commitment = bytes.fromhex("77" * 32) if mode_pq else final.commitment
+    state_word = _pack_state_word(
+        commitment, update_nonce=final.update_nonce, mode_pq=mode_pq, rotated=True, anchored=True
+    )
     _seed_bare_clone(rpc, account, dep, state_word)
-    rpc.calls[(account, crypto.ABI_PQ_ROOT)] = state1.pq_root
+    rpc.calls[(account, crypto.ABI_PQ_ROOT)] = final.pq_root
 
     # Birth: `glaux.initialize` emits Configured at pq_epoch 1, then one Discover per seat.
     rpc.txs[CERT_BIRTH_TX] = chain.RpcTx(
@@ -1980,8 +2096,11 @@ def _seed_certified_rpc(rpc: FakeRpcClient) -> None:
     for log_index, seat in enumerate(opening.slot_hashes, start=1):
         rpc.logs.append(_discover_log(account, 10, log_index, (crypto.TOPIC_DISCOVER, seat), tx_hash=CERT_BIRTH_TX))
 
-    # Certificate: `glaux.pqCert` emits PqChanged alone. No reader parses its calldata: the log carries the change.
-    rpc.txs[CERT_TX] = chain.RpcTx(tx_hash=CERT_TX, to=account, input_data=crypto.SEL_PQ_CERT, block_number=20)
+    # Certificate: `glaux.pqCert` emits PqChanged alone. The reader binds the log to the signed certificate of the
+    # calldata, and the replay verifies both legs of its pair.
+    rpc.txs[CERT_TX] = chain.RpcTx(
+        tx_hash=CERT_TX, to=account, input_data=_certified_pq_cert_calldata(), block_number=20
+    )
     rpc.logs.append(
         chain.RpcLog(
             address=account,
@@ -1993,6 +2112,8 @@ def _seed_certified_rpc(rpc: FakeRpcClient) -> None:
         )
     )
 
+    if not with_replace:
+        return
     # REPLACE at updateNonce 1: KeyChanged, then Discover of the incoming key.
     rpc.txs[CERT_REPLACE_TX] = chain.RpcTx(
         tx_hash=CERT_REPLACE_TX, to=account, input_data=codec.encode_config_calldata(block), block_number=30
@@ -2035,10 +2156,15 @@ def test_descriptor_replays_certificate_between_birth_and_replace_and_round_trip
     assert derived == state1
     assert (derived.update_nonce, derived.pq_epoch, derived.pq_root) == (1, 2, certified.pq_root)
 
-    # JSON carries `pq_changes` when the descriptor holds a certificate, and round-trips it.
+    # JSON carries `pq_changes` with the signed certificate when the descriptor holds one, and round-trips it.
     raw_json = descriptor.dump_descriptor_json(desc)
     assert json.loads(raw_json)["pq_changes"] == [
-        {"after_update_nonce": 0, "pq_epoch": 2, "key_ids": ["0x" + word.hex() for word in change.key_ids]}
+        {
+            "after_update_nonce": 0,
+            "pq_epoch": 2,
+            "key_ids": ["0x" + word.hex() for word in change.key_ids],
+            "certificate": "0x" + change.certificate.hex(),
+        }
     ]
     assert descriptor.load_descriptor_json(raw_json) == desc
 
@@ -2082,28 +2208,26 @@ def test_descriptor_replays_certificate_between_birth_and_replace_and_round_trip
         descriptor.load_descriptor_json(json.dumps(payload))
 
 
-def test_descriptor_pq_change_from_an_empty_reserve_starts_at_epoch_one() -> None:
+def test_descriptor_pq_change_requires_a_reserve_of_two_keys() -> None:
     fx = _build_three_step_account()
     base = _three_step_descriptor(fx)
-    n3, hashes3, _, salt3, _ = fx["states"][3]  # type: ignore[index]
     ids = (
         crypto.key_id(bytes.fromhex("aa" * 32)),
         crypto.key_id(bytes.fromhex("bb" * 32)),
         crypto.ZERO_WORD,
         crypto.ZERO_WORD,
     )
-    root1 = crypto.pq_root(1, ids)
 
-    # An account born without a reserve sits at epoch 0: the PqChanged it receives after update 3 carries epoch 1
-    # and re-commits the same slots and salt under the new root.
+    # An account born without a reserve sits at epoch 0 with no key to sign a certificate: no PqChanged can take it
+    # to epoch 1 as a certificate, in either mode. Only INIT_RESERVE, an update its curve voters sign, adds keys.
     first = descriptor.PqChangeRecord(after_update_nonce=3, pq_epoch=1, key_ids=ids)
     with_first = dataclasses.replace(base, pq_changes=(first,))
-    derived = descriptor.validate_descriptor(with_first)
-    assert (derived.update_nonce, derived.pq_epoch, derived.key_ids, derived.pq_root) == (3, 1, ids, root1)
-    assert derived.commitment == crypto.config_commitment(n3, hashes3, crypto.x_hash(root1, salt3))
-    assert descriptor.load_descriptor_json(descriptor.dump_descriptor_json(with_first)) == with_first
+    for verify in (False, True):
+        with pytest.raises(descriptor.DescriptorError, match="needs a reserve of at least two keys"):
+            descriptor.validate_descriptor(with_first, verify_signatures=verify)
+    assert descriptor.validate_descriptor(base).pq_epoch == 0
 
-    # Epoch 0 and a jump over epoch 1 are still rejected.
+    # Epoch 0 and a jump over epoch 1 are rejected before the reserve is even looked at.
     bad_epochs = (
         (0, r"pq_epoch must be an integer in \[1, "),
         (2, "non-contiguous pq_epoch: expected 1, got 2"),
@@ -2113,12 +2237,13 @@ def test_descriptor_pq_change_from_an_empty_reserve_starts_at_epoch_one() -> Non
         with pytest.raises(descriptor.DescriptorError, match=message):
             descriptor.validate_descriptor(jumped, verify_signatures=False)
 
-    # From the reserve of two keys now in place a certificate reaches epoch 2; the same epoch twice is rejected.
-    second = descriptor.PqChangeRecord(after_update_nonce=3, pq_epoch=2, key_ids=(ids[1], ids[0], *ids[2:]))
-    both = dataclasses.replace(base, pq_changes=(first, second))
-    assert descriptor.validate_descriptor(both, verify_signatures=False).pq_epoch == 2
-    repeated = dataclasses.replace(base, pq_changes=(first, first))
-    with pytest.raises(descriptor.DescriptorError, match="non-contiguous pq_epoch: expected 2, got 1"):
+    # From a reserve of two keys (the certified account, born with two) a certificate reaches the next epoch; the
+    # same epoch twice is rejected.
+    certified_desc = _certified_descriptor()
+    (cert_change,) = certified_desc.pq_changes
+    assert descriptor.validate_descriptor(certified_desc).pq_epoch == 2
+    repeated = dataclasses.replace(certified_desc, pq_changes=(cert_change, cert_change))
+    with pytest.raises(descriptor.DescriptorError, match="non-contiguous pq_epoch: expected 3, got 2"):
         descriptor.validate_descriptor(repeated, verify_signatures=False)
 
     # A reserve of exactly one key cannot sign a certificate. The birth proof of that key is a placeholder, so the

@@ -13,7 +13,8 @@ import {IGlauxAccount} from "../base/IGlauxAccount.sol";
 /// of the test fixtures, and the runtime hash at F, V, C and R equals the pin that src/ embeds.
 /// @dev Derives from Test, not from GlauxTestBase: the base places F, V, C and R with deployCodeTo, which would occupy
 /// the CREATE2 targets. The pins are imported from src/ by name and never restated as literals. The constructors of
-/// C, R and I check the same pins on chain, so a node deployed out of order, or against a drifted pin, cannot exist.
+/// C, R and I check the same pins on chain, and the constructor of E checks that I reports the creation hash of its
+/// own clones, so a node deployed out of order, or against a drifted pin, cannot exist.
 contract NickDagTest is Test {
     address internal constant SENDER_CREATOR = 0xEFC2c1444eBCC4Db75e7613d20C6a62fF67A167C;
     address internal constant ERC1820_REGISTRY = 0x1820a4B7618BdE71Dce8cdc73aAB6C95905faD24;
@@ -30,12 +31,12 @@ contract NickDagTest is Test {
     address internal constant ADDR_V = 0x8E54Ce06A80620061bf0c54251F5F888b800CAf9;
     address internal constant ADDR_C = 0xe57C6AD3eAac7bf64b8D423aE6B80accD467D8C4;
     address internal constant ADDR_R = 0xa334c6ca01C9747e2c831fc7eB2fEEB47dF23997;
-    address internal constant ADDR_I = 0x1A999bA7D65EB904F8ff6769dBaB16c02Bcb27b7;
-    address internal constant ADDR_E = 0x8075ec877039BA54ae3931C98c6f2014E0E18edE;
+    address internal constant ADDR_I = 0x196FEA1AB1653a28e51f38Ce4cC0d2EAbC3b9689;
+    address internal constant ADDR_E = 0x54FF4E4c6AB4556A9dC7525948299c2E2BaD40f6;
 
     /// @dev The candidate runtime codehashes of I and E, matching `deploy/glaux-k1-testnet-candidate.json`.
-    bytes32 internal constant IMPL_CODEHASH = 0x239375e61a29e08e8493ad5d1e9cfb33fa64d399bfe8dbbe4013889e81d2a39e;
-    bytes32 internal constant ENTRY_CODEHASH = 0x30eae6c684f89d8d5f3b0e8d49f0fd4311943062ee41f392c417478ed9e71fac;
+    bytes32 internal constant IMPL_CODEHASH = 0x534d293fc04b256a692faf920e6fb879c579bb7722c71e0a130f573a9178e0f0;
+    bytes32 internal constant ENTRY_CODEHASH = 0x85dcf4343ea3fdf4f9be53ac79e0daba4475cd4ea722da25423a7b7a2dd3ea79;
 
     string internal constant P256_SOFT_ARTIFACT = "P256Verifier.sol:P256Verifier";
     string internal constant SLH_VERIFIER_ARTIFACT = "GlauxSlhVerifier.sol:GlauxSlhVerifier";
@@ -123,9 +124,9 @@ contract NickDagTest is Test {
 
     // --------------------------------------------------------------------------------------------------- order
 
-    /// @notice The constructors enforce the edges of the DAG: C before V, R before C and I before R fail through Nick
-    /// and leave their address empty, and the same initcode succeeds there once the parent exists. A second CREATE2
-    /// of a node fails.
+    /// @notice The constructors enforce the edges of the DAG: C before V, R before C, I before R and E before I fail
+    /// through Nick and leave their address empty, and the same initcode succeeds there once the parent exists. E on
+    /// a node other than I, here R, fails too. A second CREATE2 of a node fails.
     function test_dag_constructorsEnforceTheOrder() public {
         address f = _nick(SALT_F, vm.getCode(P256_SOFT_ARTIFACT), ADDR_F, "F");
         _expectNickFails(SALT_C, _checksInit(f, ADDR_V), "C before V");
@@ -134,6 +135,8 @@ contract NickDagTest is Test {
         address c = _nick(SALT_C, _checksInit(f, v), ADDR_C, "C");
         _expectNickFails(SALT_I, _accountInit(f, ADDR_R, c), "I before R");
         address r = _nick(SALT_R, _coldInit(f, c), ADDR_R, "R");
+        _expectNickFails(SALT_E, _entryInit(ADDR_I), "E before I");
+        _expectNickFails(SALT_E, _entryInit(r), "E on R");
         address i = _nick(SALT_I, _accountInit(f, r, c), ADDR_I, "I");
         _nick(SALT_E, _entryInit(i), ADDR_E, "E");
 

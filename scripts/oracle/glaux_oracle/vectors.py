@@ -1225,9 +1225,14 @@ def _strict_compare(declared: object, actual: object, path: _JsonPath) -> None:
 
 
 def _machine_checker(calldata: bytes, pre: object, ctx: object, expected: object, path: _JsonPath) -> None:
-    """`machine.tx` (interface §5.3): read the world, context and action, then re-run `apply_action` and compare."""
+    """`machine.tx` (interface §5.3): read the world, context and action, then re-run `apply_action` and compare.
+
+    The corpus is generated for the v0.4.0 runtime (`gen_vectors` passes `Profile.V04` to `gen_machine`), so the
+    reader recomputes each vector under `Profile.V04`.
+    """
     from . import world
     from .errors import OracleModelError
+    from .machine import Profile
 
     pre_node = _object(pre, (*path, "pre"), ("world",))
     state = world.read_world(pre_node["world"], (*path, "pre", "world"))
@@ -1245,7 +1250,8 @@ def _machine_checker(calldata: bytes, pre: object, ctx: object, expected: object
     world.check_declared(state, to, (*action_path, "to"))
     world.read_expected(expected, (*path, "expected"))
     try:
-        result = world.apply_action(state, context, world.Action(sender, to, value, calldata, gas))
+        action = world.Action(sender, to, value, calldata, gas)
+        result = world.apply_action(state, context, action, profile=Profile.V04)
     except OracleModelError as exc:
         _fail("INCONSISTENT", (*path, "expected"), f"the action is outside the model: {exc}")
     try:

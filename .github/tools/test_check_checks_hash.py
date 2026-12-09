@@ -489,9 +489,14 @@ class ManifestTests(GateTestCase):
         self.assertEqual(self.cli("--pre-canonical", "--emit")[1], emitted)
         section = json.loads(emitted)["checks_hash"]
         self.assertEqual(section["mode"], "pre-canonical")
+        # The emitted section matches the build, but a document holding only that section is not a DAG manifest:
+        # without `steps` nothing of the deployment would be verified, so it is refused.
         manifest = self.root / "manifest.json"
         manifest.write_text(json.dumps({"release": "next", **json.loads(emitted)}), encoding="utf-8")
-        self.assertEqual(self.cli("--pre-canonical", "--manifest", str(manifest)), (0, "check_checks_hash: OK\n", ""))
+        status, out, err = self.cli("--pre-canonical", "--manifest", str(manifest))
+        self.assertEqual((status, out), (1, ""))
+        self.assertIn("manifest.json: missing steps", err)
+        self.assertNotIn("checks_hash drift", err)
 
     def test_manifest_requires_canonical_without_pre_canonical(self):
         manifest = self.root / "manifest.json"
@@ -710,6 +715,44 @@ class FullDagManifestTests(GateTestCase):
         manifest = self.root / "full_manifest.json"
         manifest.write_text(json.dumps(doc), encoding="utf-8")
         self.assertEqual(self.cli("--pre-canonical", "--manifest", str(manifest)), (0, "check_checks_hash: OK\n", ""))
+
+    def test_manifest_without_canonical_fails_closed(self):
+        doc = self._build_full_manifest()
+        del doc["canonical"]
+        status, out, err = self._run_manifest(doc)
+        self.assertEqual((status, out), (1, ""))
+        self.assertIn("manifest: missing canonical", err)
+
+    def test_manifest_with_non_boolean_canonical_fails(self):
+        for value in (None, 0, "false"):
+            with self.subTest(canonical=value):
+                doc = self._build_full_manifest()
+                doc["canonical"] = value
+                status, out, err = self._run_manifest(doc)
+                self.assertEqual((status, out), (1, ""))
+                self.assertIn("canonical must be False", err)
+
+    def test_manifest_without_steps_fails_closed(self):
+        doc = self._build_full_manifest()
+        del doc["steps"]
+        status, out, err = self._run_manifest(doc)
+        self.assertEqual((status, out), (1, ""))
+        self.assertIn("full_manifest.json: missing steps", err)
+
+    def test_manifest_root_that_is_not_an_object_fails(self):
+        manifest = self.root / "full_manifest.json"
+        manifest.write_text(json.dumps([self._build_full_manifest()]), encoding="utf-8")
+        status, out, err = self.cli("--pre-canonical", "--manifest", str(manifest))
+        self.assertEqual((status, out), (1, ""))
+        self.assertIn("missing checks_hash section", err)
+
+    def test_manifest_with_steps_but_without_canonical_never_reaches_ok(self):
+        # Both fail-closed rules at once: a bare section plus `steps` still needs `canonical`.
+        doc = self._build_full_manifest()
+        bare = {"checks_hash": doc["checks_hash"], "steps": doc["steps"]}
+        status, out, err = self._run_manifest(bare)
+        self.assertEqual((status, out), (1, ""))
+        self.assertIn("manifest: missing canonical", err)
 
     def test_full_dag_manifest_rejects_1byte_mutations(self):
         base = self._build_full_manifest()

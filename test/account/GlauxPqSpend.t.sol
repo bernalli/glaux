@@ -121,7 +121,12 @@ contract GlauxPqSpendTest is CurveFixture {
         assertEq(writes.length, 2);
         assertEq(writes[0], bytes32(G.STATE_SLOT));
         assertEq(writes[1], bytes32(G.STATE_SLOT));
-        assertEq(_visits(diff, TARGET), 1);
+        // One signed Call. Its value goes to an account with no balance and no code, so the call guard first reads
+        // the balance and the code size of TARGET to select the new-account overhead: two probes, no other access.
+        assertEq(_kindVisits(diff, TARGET, VmSafe.AccountAccessKind.Call), 1);
+        assertEq(_kindVisits(diff, TARGET, VmSafe.AccountAccessKind.Balance), 1);
+        assertEq(_kindVisits(diff, TARGET, VmSafe.AccountAccessKind.Extcodesize), 1);
+        assertEq(_visits(diff, TARGET), 3);
         _assertOrder(s, diff, 4);
         assertEq(_state(s.account), s.state + 1);
         assertEq(TARGET.balance, 1);
@@ -131,8 +136,9 @@ contract GlauxPqSpendTest is CurveFixture {
         _assertExecutedLog(logs[0], s.digest);
     }
 
-    /// @dev In the implementation frame, the only external operations are the bridge and the signed Call.
-    /// The frame resumes after each and writes the corresponding state word in that order.
+    /// @dev In the implementation frame, the only external operations are the bridge and the signed Call, the latter
+    /// preceded by the balance and code-size probes of its target, after the LOCK write. The frame resumes after
+    /// each call and writes the corresponding state word in that order.
     function _assertOrder(Spend memory s, VmSafe.AccountAccess[] memory diff, uint256 expectedStage) private pure {
         uint256 stage;
         bool readState;
@@ -150,9 +156,14 @@ contract GlauxPqSpendTest is CurveFixture {
                     stage = 1;
                 } else {
                     assertEq(f.account, TARGET);
-                    assertEq(uint8(f.kind), uint8(VmSafe.AccountAccessKind.Call));
                     assertEq(stage, 2);
-                    stage = 3;
+                    if (f.kind == VmSafe.AccountAccessKind.Call) {
+                        stage = 3;
+                    } else {
+                        assertTrue(
+                            f.kind == VmSafe.AccountAccessKind.Balance || f.kind == VmSafe.AccountAccessKind.Extcodesize
+                        );
+                    }
                 }
             }
             for (uint256 j; j < f.storageAccesses.length; ++j) {
@@ -172,9 +183,22 @@ contract GlauxPqSpendTest is CurveFixture {
         assertEq(stage, expectedStage);
     }
 
+    /// @dev Every access to `target` of any kind but Resume: calls, and balance or code probes. Zero means that
+    /// `target` was not touched at all.
     function _visits(VmSafe.AccountAccess[] memory diff, address target) private pure returns (uint256 count) {
         for (uint256 i; i < diff.length; ++i) {
             if (diff[i].account == target && diff[i].kind != VmSafe.AccountAccessKind.Resume) ++count;
+        }
+    }
+
+    /// @dev Accesses to `target` of exactly `kind`.
+    function _kindVisits(VmSafe.AccountAccess[] memory diff, address target, VmSafe.AccountAccessKind kind)
+        private
+        pure
+        returns (uint256 count)
+    {
+        for (uint256 i; i < diff.length; ++i) {
+            if (diff[i].account == target && diff[i].kind == kind) ++count;
         }
     }
 

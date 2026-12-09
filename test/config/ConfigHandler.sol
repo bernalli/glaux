@@ -568,13 +568,13 @@ contract ConfigHandler is CurveFixture {
             );
             e.ok = value == 0;
         } else if (path == OTHER_UNKNOWN_SELECTOR || path == OTHER_SHORT_CALLDATA) {
-            // Spec 5.9: with value the account accepts and returns empty; without value and without a module (before
-            // MIGRA) it reverts NoModule. Calldata of 1-3 bytes follows the same rule.
+            // Under v0.4.0 fallback refuses non-empty unknown calldata and 1-3 byte calldata with NoModule without a
+            // module, regardless of value.
             data = path == OTHER_UNKNOWN_SELECTOR
                 ? abi.encodePacked(UNKNOWN_SELECTOR, bytes32(pathSeed))
                 : GlauxEncoder.prefix(abi.encodePacked(keccak256(abi.encode(pathSeed))), 1 + (pathSeed >> 8) % 3);
-            e.ok = value > 0;
-            if (!e.ok) e.err = errNoModule();
+            e.ok = false;
+            e.err = errNoModule();
         }
         e.balance = e.ok ? expectedBalance + value : expectedBalance;
         _execute(data, value, e);

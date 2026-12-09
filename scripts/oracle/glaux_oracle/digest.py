@@ -443,24 +443,6 @@ def pqspend_digest(
     return wrap(account, pqspend_struct_hash(pq_root, chain_id, nonce, valid_until, calls_hash_value))
 
 
-def upgrade_digest(account: bytes, target: bytes, code_hash: bytes, n: int, root: bytes, curve_config: bytes) -> bytes:
-    """The account-bound authorization for replacing A (spec §5.7)."""
-    type_hash = keccak(
-        text="GlauxUpgrade(address destination,bytes32 codeHash,uint32 n,bytes32 pqRoot,bytes32 curveConfig)"
-    )
-    return wrap(
-        account,
-        keccak(
-            type_hash
-            + _address_word("target", target)
-            + _word("code_hash", code_hash)
-            + _uint_word("n", n, 32)
-            + _word("root", root)
-            + _word("curve_config", curve_config)
-        ),
-    )
-
-
 def pqmodule_struct_hash(pq_root: bytes, module_epoch: int, module: bytes, module_code_hash: bytes) -> bytes:
     """Struct hash of a module change: `(PQMODULE_TYPEHASH, pqRoot, uint32 moduleEpoch, module, moduleCodeHash)`."""
     return keccak(

@@ -66,7 +66,7 @@ contract ReplayInitReserveSlhNegativesTest is ReplayCorpus {
     uint256 internal constant SHARD = 2;
     /// @dev sha256 of test/vectors MANIFEST.json the negatives were built against. Update it whenever MANIFEST.json changes, for any shard: a regenerated corpus must fail here instead of silently replaying different vectors.
     bytes32 internal constant RESERVE_MANIFEST_SHA256 =
-        0x9e7c245e388dac0aef05dc20dedcc6256be9b076aa8357983812b832b9945c91;
+        0xd8dbc761fe521b1ce7ed30fb9cf07ba9983622f12ccf6e42ac0785af9da17664;
     string internal constant ONE_PROOF = "machine-tx/a-config/pqproof/pos-init-reserve";
     string internal constant TWO_PROOFS = "machine-tx/a-config/pqproof/pos-init-reserve-zero-to-two";
 

@@ -8,6 +8,7 @@ chainless ``executeWithoutChainIdValidation`` UserOperations (nonce key 8453).
 
 from __future__ import annotations
 
+import base64
 from collections.abc import Sequence
 from typing import Any
 
@@ -20,22 +21,33 @@ from scripts.e8.anvil_world import (
     FUND_CHAIN_A_WEI,
     KEY_ADDRESSES,
     KEY_BYTES,
+    KEY_LABELS,
     PREFUND_CHAIN_B_WEI,
     RECIPIENT_A,
     RECIPIENT_B,
     SPEND_CHAIN_A_WEI,
     SPEND_CHAIN_B_WEI,
+    SUB_SCENARIO_WEBAUTHN,
     AnvilChain,
     StackScenarioResult,
     StepMeasurement,
+    SubScenarioResult,
     decode_revert_reason,
     etch_code,
     eth_call_revert_data,
+    p256_backend_for,
     send_tx,
+    single_chain_world,
     two_chain_world,
+    webauthn_signer,
 )
+from scripts.recovery import codec, signers
 
 REPLAYABLE_NONCE_KEY = 8453
+# webauthn-sol `WebAuthnAuth(bytes authenticatorData, string clientDataJSON, uint256 challengeIndex,
+# uint256 typeIndex, uint256 r, uint256 s)`.
+WEBAUTHN_AUTH_TYPE = "(bytes,string,uint256,uint256,uint256,uint256)"
+PASSKEY_VERIFICATION_GAS = 2_000_000
 USER_OP_TUPLE_TYPE = "(address,uint256,bytes,bytes,uint256,uint256,uint256,uint256,uint256,bytes,bytes)"
 
 SEL_CREATE_ACCOUNT = keccak(text="createAccount(bytes[],uint256)")[:4]
@@ -195,6 +207,61 @@ def _build_signed_user_op(
     sig = Account._sign_hash(op_hash, KEY_BYTES[signer_label])  # noqa: SLF001
     sig_bytes = sig.r.to_bytes(32, "big") + sig.s.to_bytes(32, "big") + bytes([sig.v])
     wrapped_sig = eth_abi.encode(["(uint256,bytes)"], [(owner_index, sig_bytes)])
+    return (*unsigned_op[:-1], wrapped_sig)
+
+
+def encode_webauthn_auth(challenge: bytes, sig: codec.CurveSig) -> bytes:
+    """ABI-encode a webauthn-sol ``WebAuthnAuth`` for ``challenge`` from a WebAuthn ``CurveSig``.
+
+    The clientDataJSON is rebuilt exactly as the passkey signed it: ``{"type":"webauthn.get","challenge":"<b64url>",``
+    followed by the signer's extra fields and ``}``, where the challenge is ``challenge`` in unpadded base64url.
+    """
+    if len(challenge) != 32:
+        raise ValueError(f"challenge must be 32 bytes, got {len(challenge)}")
+    encoded = base64.urlsafe_b64encode(challenge).rstrip(b"=")
+    client_data_json = b'{"type":"webauthn.get","challenge":"' + encoded + b'",' + sig.client_data_fields + b"}"
+    auth = (
+        sig.authenticator_data,
+        client_data_json.decode("utf-8"),
+        client_data_json.index(b'"challenge":"'),
+        client_data_json.index(b'"type":"webauthn.get"'),
+        int.from_bytes(sig.word0, "big"),
+        int.from_bytes(sig.word1, "big"),
+    )
+    return eth_abi.encode([WEBAUTHN_AUTH_TYPE], [auth])
+
+
+def _build_passkey_user_op(
+    chain: AnvilChain,
+    *,
+    entry_point: str,
+    wallet: str,
+    nonce: int,
+    call_data: bytes,
+    passkey: signers.LocalWebAuthnP256Signer,
+    owner_index: int,
+) -> tuple[Any, ...]:
+    """Build a v0.6 UserOperation signed by a passkey owner: the challenge is the raw ``userOpHash``."""
+    unsigned_op = (
+        wallet,
+        nonce,
+        b"",
+        call_data,
+        500_000,  # callGasLimit
+        PASSKEY_VERIFICATION_GAS,  # verificationGasLimit: covers the software P-256 fallback
+        0,  # preVerificationGas
+        0,  # maxFeePerGas
+        0,  # maxPriorityFeePerGas
+        b"",
+        b"",
+    )
+    hash_cd = SEL_EP_GET_USEROP_HASH + eth_abi.encode([USER_OP_TUPLE_TYPE], [unsigned_op])
+    op_hash = bytes(chain.web3.eth.call({"to": entry_point, "data": "0x" + hash_cd.hex()}))
+    assert len(op_hash) == 32
+    # The passkey signs sha256(authenticatorData || sha256(clientDataJSON)) over the challenge base64url(op_hash).
+    # `abi.encode(bytes32)` is the 32 hash bytes, so the webauthn-sol challenge is the same string.
+    sig = passkey.sign_digest(bytes.fromhex(wallet[2:]), op_hash)
+    wrapped_sig = eth_abi.encode(["(uint256,bytes)"], [(owner_index, encode_webauthn_auth(op_hash, sig))])
     return (*unsigned_op[:-1], wrapped_sig)
 
 
@@ -505,5 +572,92 @@ def run_coinbase_scenario(
                 "Replaying both chainless rotations removes A and B on Chain B; retired A is rejected with "
                 f"FailedOp {failed_a[1]!r} at its removed slot and {failed_a_live[1]!r} at a live slot, while the "
                 "same op signed by the live owner is accepted.",
+            ],
+        )
+
+
+def run_coinbase_webauthn(
+    n: int,
+    *,
+    coinbase_verified: dict[str, Any],
+    hardfork: str,
+    anvil_bin: str | None = None,
+) -> SubScenarioResult:
+    """Measure a Coinbase Smart Wallet with ``n`` passkey owners (1-of-``n``) on ``hardfork``.
+
+    webauthn-sol tries the P-256 verifier at 0x100 and falls back to FreshCryptoLib when it does not answer, so
+    Prague runs the software path and Osaka the EIP-7951 precompile.
+    """
+    if n not in (3, 4):
+        raise ValueError(f"WebAuthn sub-scenario supports n=3 or n=4, got {n}")
+    artifacts = coinbase_verified["artifacts"]
+    extra_blobs = coinbase_verified["extra_blobs"]
+    with single_chain_world(anvil_bin=anvil_bin, hardfork=hardfork) as chain:
+        backend = p256_backend_for(hardfork, chain)
+        ep, _, factory = _deploy_coinbase_infra(chain, artifacts, extra_blobs)
+        passkeys = [webauthn_signer(label) for label in KEY_LABELS[:n]]
+        # A passkey owner is abi.encode(uint256 x, uint256 y): the 64-byte uncompressed point.
+        owners = [passkey.public_key for passkey in passkeys]
+        wallet, rc_deploy = _create_account(chain, factory, owners)
+        assert send_tx(chain, to=wallet, data=b"", value=FUND_CHAIN_A_WEI).status == 1
+        steps = [
+            StepMeasurement(
+                label="deploy",
+                chain="chain_a",
+                tx_count=1,
+                gas_used=rc_deploy.gas_used,
+                calldata_bytes=rc_deploy.calldata_bytes,
+                succeeded=True,
+                detail=f"CoinbaseSmartWalletFactory.createAccount ({n} passkey owners)",
+            )
+        ]
+        spend_gas: list[int] = []
+        for nonce in (0, 1):
+            call_data = SEL_EXEC + eth_abi.encode(
+                ["address", "uint256", "bytes"], [RECIPIENT_A, SPEND_CHAIN_A_WEI, b""]
+            )
+            op = _build_passkey_user_op(
+                chain,
+                entry_point=ep,
+                wallet=wallet,
+                nonce=nonce,
+                call_data=call_data,
+                passkey=passkeys[nonce],
+                owner_index=nonce,
+            )
+            rc = send_tx(chain, to=ep, data=_encode_handle_ops([op], chain.funder))
+            assert rc.status == 1
+            assert chain.web3.eth.get_balance(RECIPIENT_A) == (nonce + 1) * SPEND_CHAIN_A_WEI
+            spend_gas.append(rc.gas_used)
+            steps.append(
+                StepMeasurement(
+                    label="first_spend" if nonce == 0 else "spend",
+                    chain="chain_a",
+                    tx_count=1,
+                    gas_used=rc.gas_used,
+                    calldata_bytes=rc.calldata_bytes,
+                    succeeded=True,
+                    detail=f"EntryPoint v0.6 handleOps -> execute 0.25 ETH (passkey owner {nonce}, 1-of-n)",
+                )
+            )
+        return SubScenarioResult(
+            stack="coinbase",
+            stack_name="Coinbase Smart Wallet (v1.1.0)",
+            sub_scenario=SUB_SCENARIO_WEBAUTHN,
+            hardfork=hardfork,
+            p256_backend=backend,
+            authority_model=f"1-of-{n} (WebAuthn P-256 passkeys; MultiOwnable threshold 1)",
+            steps=steps,
+            metrics={
+                "deploy_gas": rc_deploy.gas_used,
+                "first_spend_gas": spend_gas[0],
+                "spend_gas": spend_gas[1],
+            },
+            notes=[
+                f"P-256 backend checked against the 0x100 probe vector: {backend}.",
+                "One passkey signature authorizes each spend (threshold 1); Glaux needs two votes for the same "
+                "spend, so per-operation gas is not a like-for-like security comparison.",
+                "The passkeys, authenticatorData and clientDataJSON fields are byte-identical to the Glaux "
+                "sub-scenario.",
             ],
         )

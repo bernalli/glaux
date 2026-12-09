@@ -149,6 +149,53 @@ class UpdateBlock:
 
 
 @dataclass(frozen=True, slots=True)
+class PqPair:
+    """Two SLH-DSA legs over one digest (`PqSig || PqSig`). Their order and keys are authentication rules."""
+
+    a: PqSig
+    b: PqSig
+
+
+@dataclass(frozen=True, slots=True)
+class PqCertificate:
+    """One reserve certificate: `CertOpening || newKeyId[4] || PqPair || NewKeyProofs` (Specification §7.7).
+
+    `opening` is a `HashOpening` inside a `glaux.pqCert` sent with MODE_PQ clear, and a `PqOpening` otherwise,
+    `glaux.migra` included. `proofs` holds one possession proof per fingerprint the certificate adds
+    (`crypto.new_key_mask`), in increasing position. The pair signs `GlauxPqCert(oldPqRoot, newPqRoot)` and each
+    proof `GlauxPqCertKey(oldPqRoot, newPqRoot, index, keyId)`: nothing signs the opening, which is transport.
+    """
+
+    opening: HashOpening | PqOpening
+    new_key_ids: tuple[bytes, ...]
+    pair: PqPair
+    proofs: tuple[PqSig, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class PqCertPayload:
+    """Decoded `glaux.pqCert` body (`k(1) || PqCertificate × k`, `k` in [1, 4]); one opening type throughout."""
+
+    certificates: tuple[PqCertificate, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class MigraPayload:
+    """Decoded `glaux.migra` body (Specification §7.8).
+
+    `k(1) || PqCertificate × k || PqOpening || module(20) || moduleCodeHash(32) || PqPair`, `k` in [0, 4]. Every
+    certificate opens a `PqOpening`. The tail opening opens the root the certificates leave, and its pair signs
+    `GlauxMigra(pqRoot, module, moduleCodeHash)`.
+    """
+
+    certificates: tuple[PqCertificate, ...]
+    opening: PqOpening
+    module: bytes
+    module_code_hash: bytes
+    pair: PqPair
+
+
+@dataclass(frozen=True, slots=True)
 class EntryPayload:
     """Full `GlauxEntry` payload (`c(32) || birthLen(2) || BirthSegment? || accountCalldata`)."""
 
@@ -525,6 +572,95 @@ def encode_pq_opening(opening: PqOpening) -> bytes:
     return _encode_uint(opening.pq_epoch, 4, "pq_epoch") + b"".join(opening.key_ids)
 
 
+def _read_pq_pair(cur: _Cursor) -> PqPair:
+    a = parse_pq_sig_cursor(cur)
+    b = parse_pq_sig_cursor(cur)
+    return PqPair(a=a, b=b)
+
+
+def parse_pq_pair(data: bytes, offset: int = 0) -> tuple[PqPair, int]:
+    """Parse a 15,778-byte `PqPair` starting at `offset`."""
+    cur = _Cursor(data, offset)
+    return _read_pq_pair(cur), cur.pos
+
+
+def encode_pq_pair(pair: PqPair) -> bytes:
+    """Encode a `PqPair`."""
+    if type(pair) is not PqPair:
+        raise TypeError(f"expected PqPair, got {type(pair).__name__}")
+    return encode_pq_sig(pair.a) + encode_pq_sig(pair.b)
+
+
+def _read_pq_certificate(cur: _Cursor, *, hash_opening: bool) -> PqCertificate:
+    opening: HashOpening | PqOpening = _read_hash_opening(cur) if hash_opening else _read_pq_opening(cur)
+    new_key_ids = tuple(cur.take(crypto.WORD_LEN, f"newKeyId{idx}") for idx in range(crypto.PQ_SLOTS))
+    pair = _read_pq_pair(cur)
+    proofs = _read_pq_proofs(cur, crypto.new_key_mask(opening.key_ids, new_key_ids))
+    return PqCertificate(opening=opening, new_key_ids=new_key_ids, pair=pair, proofs=proofs)
+
+
+def parse_pq_certificate(data: bytes, offset: int = 0, *, hash_opening: bool) -> tuple[PqCertificate, int]:
+    """Parse one `PqCertificate` at `offset`; `hash_opening` selects a `HashOpening` or a `PqOpening` in front."""
+    if type(hash_opening) is not bool:
+        raise TypeError(f"hash_opening must be bool, not {type(hash_opening).__name__}")
+    cur = _Cursor(data, offset)
+    return _read_pq_certificate(cur, hash_opening=hash_opening), cur.pos
+
+
+def encode_pq_certificate(cert: PqCertificate) -> bytes:
+    """Encode a `PqCertificate` with the opening its own type selects."""
+    if type(cert) is not PqCertificate:
+        raise TypeError(f"expected PqCertificate, got {type(cert).__name__}")
+    if type(cert.opening) is HashOpening:
+        head = encode_hash_opening(cert.opening)
+    elif type(cert.opening) is PqOpening:
+        head = encode_pq_opening(cert.opening)
+    else:
+        raise TypeError(f"certificate opening must be HashOpening or PqOpening, got {type(cert.opening).__name__}")
+    if type(cert.new_key_ids) is not tuple or len(cert.new_key_ids) != crypto.PQ_SLOTS:
+        raise ValueError(f"certificate must carry a tuple of {crypto.PQ_SLOTS} new_key_ids")
+    for idx, word in enumerate(cert.new_key_ids):
+        crypto.require_bytes(f"new_key_ids[{idx}]", word, crypto.WORD_LEN)
+    mask = crypto.new_key_mask(cert.opening.key_ids, cert.new_key_ids)
+    expected_positions = [pos for pos in range(crypto.PQ_SLOTS) if mask & (1 << pos)]
+    if type(cert.proofs) is not tuple or [getattr(p, "index", None) for p in cert.proofs] != expected_positions:
+        raise ValueError("certificate proofs disagree with the fingerprints it adds")
+    return (
+        head
+        + b"".join(cert.new_key_ids)
+        + encode_pq_pair(cert.pair)
+        + b"".join(encode_pq_sig(proof) for proof in cert.proofs)
+    )
+
+
+def certificate_pq_form(cert: PqCertificate) -> PqCertificate:
+    """Return `cert` under the `PqOpening` of its old reserve: the chain-neutral form a descriptor stores.
+
+    The signatures bind the account and the two roots alone, so dropping the slots and the salt of a `HashOpening`
+    loses nothing a replay needs: they are those of the state the certificate is applied to.
+    """
+    if type(cert) is not PqCertificate:
+        raise TypeError(f"expected PqCertificate, got {type(cert).__name__}")
+    opening = cert.opening
+    pq_opening = PqOpening(pq_epoch=opening.pq_epoch, key_ids=opening.key_ids, pq_root=opening.pq_root)
+    return PqCertificate(opening=pq_opening, new_key_ids=cert.new_key_ids, pair=cert.pair, proofs=cert.proofs)
+
+
+def rebuild_certificate_opening(cert: PqCertificate, opening: HashOpening | PqOpening) -> PqCertificate:
+    """Replace the transport opening of `cert` with `opening`, which must open the same old reserve."""
+    if type(cert) is not PqCertificate:
+        raise TypeError(f"expected PqCertificate, got {type(cert).__name__}")
+    if type(opening) not in (HashOpening, PqOpening):
+        raise TypeError(f"opening must be HashOpening or PqOpening, got {type(opening).__name__}")
+    if (opening.pq_epoch, opening.key_ids, opening.pq_root) != (
+        cert.opening.pq_epoch,
+        cert.opening.key_ids,
+        cert.opening.pq_root,
+    ):
+        raise CodecError("a rebuilt certificate opening must open the same reserve")
+    return PqCertificate(opening=opening, new_key_ids=cert.new_key_ids, pair=cert.pair, proofs=cert.proofs)
+
+
 def _read_birth_segment(cur: _Cursor) -> BirthSegment:
     opening = _read_hash_opening(cur)
     curve_proofs: list[BirthCurveProof] = []
@@ -876,4 +1012,95 @@ def encode_execute4337_calldata(payload: Execute4337Payload) -> bytes:
         + payload.expected_config
         + _encode_uint(payload.expected_update_nonce, 2, "expected_update_nonce")
         + encode_calls(payload.calls)
+    )
+
+
+def _read_certificate_batch(cur: _Cursor, *, minimum: int, hash_opening: bool) -> tuple[PqCertificate, ...]:
+    count = cur.uint(1, "k")
+    if not minimum <= count <= crypto.MAX_CERTIFICATES:
+        raise CodecError(f"certificate count k={count} out of [{minimum}, {crypto.MAX_CERTIFICATES}]")
+    return tuple(_read_pq_certificate(cur, hash_opening=hash_opening) for _ in range(count))
+
+
+def _parse_pq_cert_form(calldata: bytes, *, hash_opening: bool) -> PqCertPayload:
+    cur = _require_selector(calldata, crypto.SEL_PQ_CERT)
+    certificates = _read_certificate_batch(cur, minimum=1, hash_opening=hash_opening)
+    _require_eof(cur)
+    return PqCertPayload(certificates=certificates)
+
+
+def parse_pq_cert_calldata(calldata: bytes, *, mode_pq: bool | None = None) -> PqCertPayload:
+    """Parse `glaux.pqCert` calldata and require exact EOF.
+
+    The state of the account selects the opening of every certificate: a `HashOpening` with MODE_PQ clear, a
+    `PqOpening` with it set (`GlauxCold._pqCert`). `mode_pq` names that state. With `None` the calldata alone
+    decides: exactly one of the two readings must hold, and calldata that both accept raises `CodecError`.
+    """
+    if mode_pq is not None:
+        if type(mode_pq) is not bool:
+            raise TypeError(f"mode_pq must be bool or None, not {type(mode_pq).__name__}")
+        return _parse_pq_cert_form(calldata, hash_opening=not mode_pq)
+    readings: list[PqCertPayload] = []
+    errors: list[str] = []
+    for hash_opening in (True, False):
+        try:
+            readings.append(_parse_pq_cert_form(calldata, hash_opening=hash_opening))
+        except CodecError as exc:
+            errors.append(str(exc))
+    if len(readings) == 2:
+        raise CodecError("pqCert calldata is ambiguous: it parses with a HashOpening and with a PqOpening")
+    if not readings:
+        raise CodecError(f"pqCert calldata parses with neither opening: {errors[0]}; {errors[1]}")
+    return readings[0]
+
+
+def encode_pq_cert_calldata(payload: PqCertPayload) -> bytes:
+    """Encode `glaux.pqCert` calldata; every certificate must carry the same opening type."""
+    if type(payload) is not PqCertPayload:
+        raise TypeError(f"expected PqCertPayload, got {type(payload).__name__}")
+    certificates = payload.certificates
+    if type(certificates) is not tuple or not 1 <= len(certificates) <= crypto.MAX_CERTIFICATES:
+        raise ValueError(f"pqCert carries a tuple of 1 to {crypto.MAX_CERTIFICATES} certificates")
+    if len({type(getattr(cert, "opening", None)) for cert in certificates}) != 1:
+        raise ValueError("every certificate of one pqCert call carries the same opening type")
+    return (
+        crypto.SEL_PQ_CERT
+        + bytes([len(certificates)])
+        + b"".join(encode_pq_certificate(cert) for cert in certificates)
+    )
+
+
+def parse_migra_calldata(calldata: bytes) -> MigraPayload:
+    """Parse `glaux.migra` calldata and require exact EOF; every certificate opens a `PqOpening`."""
+    cur = _require_selector(calldata, crypto.SEL_MIGRA)
+    certificates = _read_certificate_batch(cur, minimum=0, hash_opening=False)
+    opening = _read_pq_opening(cur)
+    module = cur.take(crypto.ADDRESS_LEN, "module")
+    module_code_hash = cur.take(crypto.WORD_LEN, "moduleCodeHash")
+    pair = _read_pq_pair(cur)
+    _require_eof(cur)
+    return MigraPayload(
+        certificates=certificates, opening=opening, module=module, module_code_hash=module_code_hash, pair=pair
+    )
+
+
+def encode_migra_calldata(payload: MigraPayload) -> bytes:
+    """Encode `glaux.migra` calldata."""
+    if type(payload) is not MigraPayload:
+        raise TypeError(f"expected MigraPayload, got {type(payload).__name__}")
+    certificates = payload.certificates
+    if type(certificates) is not tuple or len(certificates) > crypto.MAX_CERTIFICATES:
+        raise ValueError(f"migra carries a tuple of 0 to {crypto.MAX_CERTIFICATES} certificates")
+    if any(type(getattr(cert, "opening", None)) is not PqOpening for cert in certificates):
+        raise ValueError("every certificate of migra carries a PqOpening")
+    crypto.require_bytes("module", payload.module, crypto.ADDRESS_LEN)
+    crypto.require_bytes("module_code_hash", payload.module_code_hash, crypto.WORD_LEN)
+    return (
+        crypto.SEL_MIGRA
+        + bytes([len(certificates)])
+        + b"".join(encode_pq_certificate(cert) for cert in certificates)
+        + encode_pq_opening(payload.opening)
+        + payload.module
+        + payload.module_code_hash
+        + encode_pq_pair(payload.pair)
     )

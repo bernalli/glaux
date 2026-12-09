@@ -17,11 +17,13 @@ import {VoteOp} from "../lib/Vote.sol";
 /// The signed handleOps path also checks execution effects and the EntryPoint success event.
 contract GlauxEntryFactoryTest is BirthKit {
     uint128 private constant VERIFICATION_GAS = 3_000_000;
-    uint128 private constant CALL_GAS = 100_000;
+    uint128 private constant CALL_GAS = 400_000;
     /// @dev Signed budget of every CALL in these operations. The account refuses a CALL with BadState unless the gas
-    /// left before it covers its fixed overhead B (39_456) plus m + floor((m - 1) / 63) = 25_396 for m = 25_000, about
-    /// 65k in all; CALL_GAS = 100_000 leaves the 4337 execution frame room for parsing and the commitment check.
-    /// A plain value transfer to an EOA needs no gas beyond the stipend, so any positive m proves the same execution.
+    /// left before it covers its overhead B plus m + floor((m - 1) / 63) = 25_396 for m = 25_000. The 4337 operation
+    /// sends value to RECIPIENT, which has no balance and no code, so B is the new-account overhead 250_000 (not
+    /// 39_456): about 275k in all, and CALL_GAS = 400_000 leaves the 4337 execution frame room for parsing and the
+    /// commitment check. A plain value transfer to an EOA needs no gas beyond the stipend, so any positive m proves
+    /// the same execution.
     uint32 private constant MIN_CALL_GAS = 25_000;
     string private constant AA10 = "AA10 sender already constructed";
     uint256 private constant FACTORY_FUNDS = 1 ether;

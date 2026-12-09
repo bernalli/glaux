@@ -8,19 +8,39 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final
 
+from eth_utils import to_checksum_address
+
 from . import codec, crypto, signatures
 
 DESCRIPTOR_SCHEMA: Final = "glaux.recovery-descriptor.v1"
 # Protocol version written into a descriptor that is built without an explicit one.
 DEFAULT_PROTOCOL_VERSION: Final = "0.3.0"
+# Schema of the deployment manifest a release publishes: the CREATE2 addresses and runtime code hashes of its
+# components.
+RELEASE_MANIFEST_SCHEMA: Final = "create2-dag-manifest/1"
 _LOWER_HEX_RE: Final = re.compile(r"0x[0-9a-f]*")
+_ANY_HEX_RE: Final = re.compile(r"0x[0-9a-fA-F]*")
+# Role of a manifest node -> field of `DeploymentRef`. `GlauxEntry` is named `E` in the node list and `Entry` in the
+# address table of the manifests published so far: both names are read in both places.
+_RELEASE_ROLE_FIELDS: Final[dict[str, str]] = {
+    "F": "p256_soft",
+    "V": "slh_verifier",
+    "C": "checks",
+    "R": "cold",
+    "I": "implementation",
+    "E": "entry",
+    "Entry": "entry",
+}
+_RELEASE_COMPONENT_FIELDS: Final = ("implementation", "entry", "p256_soft", "slh_verifier", "checks", "cold")
 
 _TOP_KEYS: Final = frozenset(
     {"schema", "protocol_version", "account", "deployment", "birth", "updates", "pq_changes", "snapshots"}
 )
 # A descriptor without certificates omits `pq_changes`: v1 documents written before the field existed stay valid.
 _OPTIONAL_TOP_KEYS: Final = frozenset({"pq_changes"})
-_PQ_CHANGE_KEYS: Final = frozenset({"after_update_nonce", "pq_epoch", "key_ids"})
+_PQ_CHANGE_KEYS: Final = frozenset({"after_update_nonce", "pq_epoch", "key_ids", "certificate"})
+# A change written before certificates were recorded omits `certificate`: it replays without signature checks only.
+_OPTIONAL_PQ_CHANGE_KEYS: Final = frozenset({"certificate"})
 _DEPLOYMENT_KEYS: Final = frozenset(
     {"deployer", "implementation", "entry", "p256_soft", "slh_verifier", "checks", "cold", "init_hash"}
 )
@@ -52,6 +72,19 @@ class DeploymentRef:
     checks: bytes
     cold: bytes
     init_hash: bytes
+
+
+@dataclass(frozen=True, slots=True)
+class ReleaseManifest:
+    """Deployment pinned by a release manifest: its addresses, its runtime code hashes and its canonical flag.
+
+    `runtime_codehashes` pairs each component field of `DeploymentRef` with `keccak256` of the runtime code the
+    manifest publishes for it. `canonical` is False for a candidate deployment that no release has made canonical.
+    """
+
+    deployment: DeploymentRef
+    canonical: bool
+    runtime_codehashes: tuple[tuple[str, bytes], ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,13 +124,16 @@ class PqChangeRecord:
     follows opens that root, so the replay must apply the certificate first. `after_update_nonce` is the
     `update_nonce` of the last update applied before the certificate, 0 when it follows the birth directly.
 
-    The record carries no signature: the certificate is authenticated by the account, and a reader binds the record
-    to the chain through the root and the commitment the account stores.
+    `certificate` is the signed certificate behind the change: an encoded `PqCertificate` under the `PqOpening` of
+    the reserve it is applied to (`codec.certificate_pq_form`), the chain-neutral form, since the opening is transport.
+    Its pair signs `GlauxPqCert(oldPqRoot, newPqRoot)` and every key it adds signs `GlauxPqCertKey`, so the record is
+    verified offline like an update. A record without one (`b""`) replays only with `verify_signatures=False`.
     """
 
     after_update_nonce: int
     pq_epoch: int
     key_ids: tuple[bytes, ...]
+    certificate: bytes = b""
 
 
 @dataclass(frozen=True, slots=True)
@@ -294,10 +330,13 @@ def load_descriptor_json(raw_json: str) -> RecoveryDescriptor:
     if type(raw_changes) is not list:
         raise DescriptorError("pq_changes must be a list")
     for idx, item in enumerate(raw_changes):
-        c_map = _as_dict(item, _PQ_CHANGE_KEYS, f"pq_changes[{idx}]")
+        c_map = _as_dict(item, _PQ_CHANGE_KEYS, f"pq_changes[{idx}]", optional_keys=_OPTIONAL_PQ_CHANGE_KEYS)
         raw_ids = c_map["key_ids"]
         if type(raw_ids) is not list or len(raw_ids) != crypto.PQ_SLOTS:
             raise DescriptorError(f"pq_changes[{idx}].key_ids must be a list of {crypto.PQ_SLOTS} words")
+        certificate = b""
+        if "certificate" in c_map:
+            certificate = _as_hex(c_map["certificate"], f"pq_changes[{idx}].certificate", min_len=1)
         pq_changes.append(
             PqChangeRecord(
                 after_update_nonce=_as_int(
@@ -308,6 +347,7 @@ def load_descriptor_json(raw_json: str) -> RecoveryDescriptor:
                     _as_hex(word, f"pq_changes[{idx}].key_ids[{pos}]", exact_len=crypto.WORD_LEN)
                     for pos, word in enumerate(raw_ids)
                 ),
+                certificate=certificate,
             )
         )
 
@@ -340,6 +380,18 @@ def load_descriptor_json(raw_json: str) -> RecoveryDescriptor:
         snapshots=tuple(snapshots),
         pq_changes=tuple(pq_changes),
     )
+
+
+def _format_pq_change(change: PqChangeRecord) -> dict[str, object]:
+    """Serialize one change; `certificate` is written only when the record carries one."""
+    out: dict[str, object] = {
+        "after_update_nonce": change.after_update_nonce,
+        "pq_epoch": change.pq_epoch,
+        "key_ids": [_hex(word) for word in change.key_ids],
+    }
+    if change.certificate:
+        out["certificate"] = _hex(change.certificate)
+    return out
 
 
 def dump_descriptor_json(descriptor: RecoveryDescriptor) -> str:
@@ -380,14 +432,7 @@ def dump_descriptor_json(descriptor: RecoveryDescriptor) -> str:
         ],
     }
     if descriptor.pq_changes:
-        payload["pq_changes"] = [
-            {
-                "after_update_nonce": change.after_update_nonce,
-                "pq_epoch": change.pq_epoch,
-                "key_ids": [_hex(word) for word in change.key_ids],
-            }
-            for change in descriptor.pq_changes
-        ]
+        payload["pq_changes"] = [_format_pq_change(change) for change in descriptor.pq_changes]
     payload["snapshots"] = [
         {
             "chain_id": snap.chain_id,
@@ -404,15 +449,191 @@ def dump_descriptor_json(descriptor: RecoveryDescriptor) -> str:
     return json.dumps(payload, indent=2) + "\n"
 
 
+def update_identity(block_bytes: bytes) -> tuple[int | bytes | tuple[bytes, ...], ...]:
+    """Return the signed identity of an update block: the fields its voters sign, never its transport bytes.
+
+    Every block yields `(op, index, subject, new_salt)`, the members of `GlauxConfig` next to the update nonce.
+    `INIT_RESERVE` adds `(old_pq_root, new_pq_epoch, new_key_ids)`, the members of `GlauxReserveConfigVote`. The
+    opening a block travels with (commitment, revealed voters, `pqRoot`, old salt) and the encoding of its
+    signatures are transport: one signed update can be delivered under several of them, and a randomized signature
+    scheme never signs the same bytes twice. Bytes that are not exactly one update block raise `DescriptorError`.
+    """
+    try:
+        block, consumed = codec.parse_update_block(block_bytes, 0)
+    except (codec.CodecError, ValueError, TypeError) as exc:
+        raise DescriptorError(f"invalid UpdateBlock: {exc}") from exc
+    if consumed != len(block_bytes):
+        raise DescriptorError("UpdateBlock has trailing bytes")
+    if block.op == crypto.OP_REMOVE:
+        return block.op, block.index, crypto.ZERO_WORD, block.new_salt
+    if block.op in (crypto.OP_REPLACE, crypto.OP_ADD):
+        return block.op, block.index, crypto.slot_hash(block.new_kind, block.new_key), block.new_salt
+    if block.old_pq_opening is None:
+        raise DescriptorError("INIT_RESERVE missing old_pq_opening")
+    if block.old_pq_opening.pq_epoch >= crypto.MAX_PQ_EPOCH:
+        raise DescriptorError("pq_epoch overflow")
+    new_pq_epoch = block.old_pq_opening.pq_epoch + 1
+    return (
+        block.op,
+        block.index,
+        crypto.pq_root(new_pq_epoch, block.new_key_ids),
+        block.new_salt,
+        block.old_pq_opening.pq_root,
+        new_pq_epoch,
+        block.new_key_ids,
+    )
+
+
 def check_no_equivocation(existing: Sequence[UpdateRecord], candidate: UpdateRecord) -> None:
-    """Reject a conflicting update sharing `candidate.update_nonce`."""
+    """Reject a conflicting update sharing `candidate.update_nonce`.
+
+    Two records conflict when their op labels differ or their signed identities differ (`update_identity`). Records
+    of one signed update that differ only in transport bytes, an opening rebuilt for another copy or another encoding
+    of the same votes, are the same update and do not conflict. The same bytes under two op labels do conflict: one
+    of the two records misnames the block.
+    """
     for item in existing:
-        if item.update_nonce == candidate.update_nonce:
-            if item.op != candidate.op or item.block_bytes != candidate.block_bytes:
-                raise EquivocationError(
-                    f"conflicting update at update_nonce={candidate.update_nonce}: "
-                    f"existing op={item.op}, candidate op={candidate.op}"
-                )
+        if item.update_nonce != candidate.update_nonce:
+            continue
+        if item.op == candidate.op and item.block_bytes == candidate.block_bytes:
+            continue
+        if item.op != candidate.op or update_identity(item.block_bytes) != update_identity(candidate.block_bytes):
+            raise EquivocationError(
+                f"conflicting update at update_nonce={candidate.update_nonce}: "
+                f"existing op={item.op}, candidate op={candidate.op}"
+            )
+
+
+def check_snapshot_monotonic(older: NetworkSnapshot, newer: NetworkSnapshot) -> None:
+    """Reject two states of one network copy when the later one, `newer`, is behind `older`.
+
+    Neither counter ever decreases on a copy and MODE_PQ never clears (Specification §5.4). The caller orders the
+    two by block number.
+    """
+    if (
+        newer.update_nonce < older.update_nonce
+        or newer.pq_epoch < older.pq_epoch
+        or (older.mode_pq and not newer.mode_pq)
+    ):
+        raise DescriptorError(
+            f"snapshot regression at chain_id={newer.chain_id}: block {newer.block_number} is behind "
+            f"block {older.block_number}"
+        )
+
+
+def _manifest_hex(value: object, label: str, length: int) -> bytes:
+    if type(value) is not str or _ANY_HEX_RE.fullmatch(value) is None or len(value) != 2 + 2 * length:
+        raise DescriptorError(f"release manifest {label} must be 0x-prefixed hex of {length} bytes")
+    return bytes.fromhex(value[2:])
+
+
+def _manifest_address(value: object, label: str) -> bytes:
+    """Read an address of the manifest; one written in mixed case must carry its EIP-55 checksum."""
+    raw = _manifest_hex(value, label, crypto.ADDRESS_LEN)
+    text = str(value)[2:]
+    if text not in (text.lower(), text.upper()) and to_checksum_address(raw) != value:
+        raise DescriptorError(f"release manifest {label} fails its EIP-55 checksum")
+    return raw
+
+
+def load_release_manifest(manifest: object) -> ReleaseManifest:
+    """Read the deployment a release manifest pins: addresses, runtime code hashes and the canonical flag.
+
+    `manifest` is the parsed JSON document. Each node of `nick_dag.nodes` gives the address and the runtime code
+    hash of one component. The `addresses` table, the top-level `deployer` and the `init_hash` and `nick` of every
+    entry of `chains` must agree with the nodes when they are present. `GlauxEntry` is read under the role `E` or
+    `Entry` in both places. `canonical` defaults to False: a manifest that does not say it is canonical is not.
+    Every violation raises `DescriptorError`.
+    """
+    if type(manifest) is not dict:
+        raise DescriptorError("release manifest must be an object")
+    schema = manifest.get("schema")
+    if schema != RELEASE_MANIFEST_SCHEMA:
+        raise DescriptorError(f"unsupported release manifest schema {schema!r}")
+    canonical = manifest.get("canonical", False)
+    if type(canonical) is not bool:
+        raise DescriptorError("release manifest canonical must be a boolean")
+    dag = manifest.get("nick_dag")
+    if type(dag) is not dict:
+        raise DescriptorError("release manifest nick_dag must be an object")
+    deployer = _manifest_address(dag.get("deployer"), "nick_dag.deployer")
+    if "deployer" in manifest and _manifest_address(manifest["deployer"], "deployer") != deployer:
+        raise DescriptorError("release manifest deployer disagrees with nick_dag.deployer")
+    nodes = dag.get("nodes")
+    if type(nodes) is not list or not nodes:
+        raise DescriptorError("release manifest nick_dag.nodes must be a non-empty list")
+
+    by_field: dict[str, bytes] = {}
+    codehashes: dict[str, bytes] = {}
+    for idx, node in enumerate(nodes):
+        label = f"nick_dag.nodes[{idx}]"
+        if type(node) is not dict:
+            raise DescriptorError(f"release manifest {label} must be an object")
+        role = node.get("role")
+        if type(role) is not str or role not in _RELEASE_ROLE_FIELDS:
+            raise DescriptorError(f"release manifest {label}.role is not a known component role: {role!r}")
+        field = _RELEASE_ROLE_FIELDS[role]
+        if field in by_field:
+            raise DescriptorError(f"release manifest lists the component {field} twice in nick_dag.nodes")
+        by_field[field] = _manifest_address(node.get("address"), f"{label}.address")
+        codehashes[field] = _manifest_hex(node.get("runtime_codehash"), f"{label}.runtime_codehash", crypto.WORD_LEN)
+    missing = [field for field in _RELEASE_COMPONENT_FIELDS if field not in by_field]
+    if missing:
+        raise DescriptorError(f"release manifest nick_dag.nodes lacks components: {missing}")
+
+    if "addresses" in manifest:
+        table = manifest["addresses"]
+        if type(table) is not dict:
+            raise DescriptorError("release manifest addresses must be an object")
+        listed: set[str] = set()
+        for role, value in table.items():
+            if role not in _RELEASE_ROLE_FIELDS:
+                raise DescriptorError(f"release manifest addresses names an unknown component role: {role!r}")
+            field = _RELEASE_ROLE_FIELDS[role]
+            if field in listed:
+                raise DescriptorError(f"release manifest lists the component {field} twice in addresses")
+            listed.add(field)
+            if _manifest_address(value, f"addresses.{role}") != by_field[field]:
+                raise DescriptorError(f"release manifest addresses.{role} disagrees with its nick_dag node")
+        unlisted = [field for field in _RELEASE_COMPONENT_FIELDS if field not in listed]
+        if unlisted:
+            raise DescriptorError(f"release manifest addresses lacks components: {unlisted}")
+
+    init_hash = crypto.init_hash(by_field["implementation"])
+    chains = manifest.get("chains", {})
+    if type(chains) is not dict:
+        raise DescriptorError("release manifest chains must be an object")
+    for name, entry in chains.items():
+        if type(entry) is not dict:
+            raise DescriptorError(f"release manifest chains.{name} must be an object")
+        if "init_hash" in entry and (
+            _manifest_hex(entry["init_hash"], f"chains.{name}.init_hash", crypto.WORD_LEN) != init_hash
+        ):
+            raise DescriptorError(f"release manifest chains.{name}.init_hash disagrees with the implementation")
+        if "nick" in entry and _manifest_address(entry["nick"], f"chains.{name}.nick") != deployer:
+            raise DescriptorError(f"release manifest chains.{name}.nick disagrees with nick_dag.deployer")
+
+    deployment = DeploymentRef(
+        deployer=deployer,
+        implementation=by_field["implementation"],
+        entry=by_field["entry"],
+        p256_soft=by_field["p256_soft"],
+        slh_verifier=by_field["slh_verifier"],
+        checks=by_field["checks"],
+        cold=by_field["cold"],
+        init_hash=init_hash,
+    )
+    validate_deployment(deployment)
+    return ReleaseManifest(
+        deployment=deployment,
+        canonical=canonical,
+        runtime_codehashes=tuple((field, codehashes[field]) for field in _RELEASE_COMPONENT_FIELDS),
+    )
+
+
+def deployment_from_manifest(manifest: object) -> DeploymentRef:
+    """Return the `DeploymentRef` a release manifest pins (see `load_release_manifest`)."""
+    return load_release_manifest(manifest).deployment
 
 
 def _validate_deployment(deployment: DeploymentRef) -> None:
@@ -434,13 +655,24 @@ def _validate_deployment(deployment: DeploymentRef) -> None:
         raise DescriptorError("deployment component addresses must be pairwise distinct")
 
 
-def validate_deployment(deployment: DeploymentRef) -> None:
-    """Validate the deployment factory, the component addresses, and the clone `initHash` (Specification §5.1)."""
+def validate_deployment(deployment: DeploymentRef, *, release: DeploymentRef | None = None) -> None:
+    """Validate the deployment factory, the component addresses, and the clone `initHash` (Specification §5.1).
+
+    With `release`, the deployment a release manifest pins, every field of `deployment` must also equal the
+    pinned one: any difference raises `DescriptorError`. Without it the deployment is only self-consistent, and
+    nothing ties its addresses to a published release.
+    """
     if type(deployment) is not DeploymentRef:
         raise TypeError(f"expected DeploymentRef, got {type(deployment).__name__}")
+    if release is not None and type(release) is not DeploymentRef:
+        raise TypeError(f"release must be a DeploymentRef, got {type(release).__name__}")
     _validate_deployment(deployment)
     if crypto.init_hash(deployment.implementation) != deployment.init_hash:
         raise DescriptorError("deployment.init_hash disagrees with deployment.implementation")
+    if release is not None:
+        for name in ("deployer", *_RELEASE_COMPONENT_FIELDS, "init_hash"):
+            if getattr(deployment, name) != getattr(release, name):
+                raise DescriptorError(f"deployment.{name} disagrees with the release manifest")
 
 
 def _require_curve_sig(
@@ -700,25 +932,89 @@ def _apply_update_record(
     )
 
 
-def _apply_pq_change(state: DerivedAccountState, change: PqChangeRecord) -> DerivedAccountState:
+def parse_change_certificate(change: PqChangeRecord) -> codec.PqCertificate:
+    """Parse the signed certificate `change` carries: one `PqCertificate` under a `PqOpening`, to exact length.
+
+    A record without certificate bytes, or with bytes that are not exactly one certificate, raises `DescriptorError`.
+    """
+    if type(change) is not PqChangeRecord:
+        raise TypeError(f"expected PqChangeRecord, got {type(change).__name__}")
+    label = f"pq_change at pq_epoch={change.pq_epoch}"
+    raw = change.certificate
+    if type(raw) is not bytes or not raw:
+        raise DescriptorError(f"{label} carries no signed certificate")
+    try:
+        cert, consumed = codec.parse_pq_certificate(raw, 0, hash_opening=False)
+    except (codec.CodecError, ValueError, TypeError) as exc:
+        raise DescriptorError(f"{label} carries an invalid certificate: {exc}") from exc
+    if consumed != len(raw):
+        raise DescriptorError(f"{label} certificate has trailing bytes")
+    return cert
+
+
+def _check_certificate_binding(
+    state: DerivedAccountState, cert: codec.PqCertificate, key_ids: tuple[bytes, ...], label: str
+) -> None:
+    """Check that `cert` moves the reserve of `state` to `key_ids` and names keys that can sign it (§7.7).
+
+    The opening must open the current reserve and the certificate must install exactly `key_ids`. The pair lists two
+    distinct keys of the current reserve in increasing position, and every key the certificate adds proves
+    possession with the public key its fingerprint names.
+    """
+    opening = cert.opening
+    if (opening.pq_epoch, opening.key_ids, opening.pq_root) != (state.pq_epoch, state.key_ids, state.pq_root):
+        raise DescriptorError(f"{label} certificate opens another reserve than the state it is applied to")
+    if cert.new_key_ids != key_ids:
+        raise DescriptorError(f"{label} certificate installs other key_ids than the record")
+    pair = cert.pair
+    if pair.a.index >= pair.b.index:
+        raise DescriptorError(f"{label} certificate pair must name two reserve keys in increasing position")
+    for leg in (pair.a, pair.b):
+        held = state.key_ids[leg.index]
+        if held == crypto.ZERO_WORD or crypto.key_id(leg.pk) != held:
+            raise DescriptorError(f"{label} certificate pair key {leg.index} is not a key of the current reserve")
+    for proof in cert.proofs:
+        if crypto.key_id(proof.pk) != key_ids[proof.index]:
+            raise DescriptorError(f"{label} certificate possession proof {proof.index} key_id mismatch")
+
+
+def _verify_certificate_signatures(
+    account: bytes, old_pq_root: bytes, new_pq_root: bytes, cert: codec.PqCertificate, label: str
+) -> None:
+    """Check every possession proof (`GlauxPqCertKey`), then both legs of the pair (`GlauxPqCert`), with SLH-DSA."""
+    for proof in cert.proofs:
+        key_digest = crypto.pq_cert_key_digest(
+            account, old_pq_root, new_pq_root, proof.index, cert.new_key_ids[proof.index]
+        )
+        _require_slh_sig(proof.pk, key_digest, proof.sig, f"{label} possession proof of PQ key {proof.index}")
+    pair_digest = crypto.pq_cert_digest(account, old_pq_root, new_pq_root)
+    for leg in (cert.pair.a, cert.pair.b):
+        _require_slh_sig(leg.pk, pair_digest, leg.sig, f"{label} certificate signature of PQ key {leg.index}")
+
+
+def _apply_pq_change(
+    state: DerivedAccountState, change: PqChangeRecord, *, verify_signatures: bool
+) -> DerivedAccountState:
     """Apply one certificate to `state`: the next epoch, the new fingerprints, the new root and the re-commitment.
 
     The rules are those of the account (Specification §7.7): two keys of the current reserve sign a certificate, so
     that reserve holds at least two fingerprints; the epoch moves by exactly one; the new reserve holds at least two
-    fingerprints, pairwise distinct. Slots, salt and `update_nonce` are untouched.
+    fingerprints, pairwise distinct. Slots, salt and `update_nonce` are untouched. No step is replayed outside that
+    rule: an empty reserve (epoch 0) or a reserve of one key gains keys through `INIT_RESERVE` only.
 
-    One step is replayed outside that rule: a `PqChanged` that takes an empty reserve from epoch 0 to epoch 1. No
-    key signs it, the account never runs it as a certificate, and the record carries no signature either way: it
-    is accepted as the event reports it, and a reader binds it to the chain through the root the account stores.
-    A reserve of exactly one key still cannot move.
+    With `verify_signatures` the record must carry its signed certificate, and both legs of its pair and every
+    possession proof of a key it adds are verified with SLH-DSA against the old and the new root. Without it a
+    certificate that is present is still bound to the state and to the record, its signatures left unchecked.
     """
+    if type(verify_signatures) is not bool:
+        raise TypeError(f"verify_signatures must be bool, not {type(verify_signatures).__name__}")
     label = f"pq_change after update_nonce={state.update_nonce}"
     epoch = change.pq_epoch
     if type(epoch) is not int or not 1 <= epoch <= crypto.MAX_PQ_EPOCH:
         raise DescriptorError(f"{label} pq_epoch must be an integer in [1, {crypto.MAX_PQ_EPOCH}], got {epoch!r}")
     if epoch != state.pq_epoch + 1:
         raise DescriptorError(f"{label} non-contiguous pq_epoch: expected {state.pq_epoch + 1}, got {epoch}")
-    if sum(1 for word in state.key_ids if word != crypto.ZERO_WORD) == 1:
+    if sum(1 for word in state.key_ids if word != crypto.ZERO_WORD) < 2:
         raise DescriptorError(f"{label} needs a reserve of at least two keys to sign the certificate")
     key_ids = change.key_ids
     if type(key_ids) is not tuple or len(key_ids) != crypto.PQ_SLOTS:
@@ -733,6 +1029,11 @@ def _apply_pq_change(state: DerivedAccountState, change: PqChangeRecord) -> Deri
         raise DescriptorError(f"{label} must leave at least two PQ fingerprints")
 
     new_pq_root = crypto.pq_root(epoch, key_ids)
+    if verify_signatures or change.certificate:
+        cert = parse_change_certificate(change)
+        _check_certificate_binding(state, cert, key_ids, label)
+        if verify_signatures:
+            _verify_certificate_signatures(state.account, state.pq_root, new_pq_root, cert, label)
     new_commitment = crypto.config_commitment(state.n, state.slot_hashes, crypto.x_hash(new_pq_root, state.salt))
     return DerivedAccountState(
         account=state.account,
@@ -786,21 +1087,13 @@ def _validate_candidate_slot(
             raise DescriptorError(f"update_nonce={update_nonce} duplicate key material against slot {pos}")
 
 
-def validate_descriptor(descriptor: RecoveryDescriptor, *, verify_signatures: bool = True) -> DerivedAccountState:
-    """Validate deployment, birth, update chain, equivocation freedom, and snapshots by recomputing commitments.
+def _replay(
+    descriptor: RecoveryDescriptor, *, verify_signatures: bool
+) -> tuple[DerivedAccountState, dict[int, dict[int, DerivedAccountState]]]:
+    """Replay the birth, the updates and the certificates of `descriptor`; its snapshots are not read.
 
-    With `verify_signatures` (the default) every signature the descriptor carries is also verified offline under
-    the rules of the account: the birth proof of each classical seat and of each reserve key, both votes of each
-    update block, the possession proof of each incoming classical key, and the possession proof of each reserve
-    key an `INIT_RESERVE` adds. An invalid signature raises `DescriptorError`.
-
-    `verify_signatures=False` checks structure and commitments only. A descriptor that passes it may still carry
-    signatures that the account rejects on delivery: it is meant for records whose signatures were verified
-    already, and for commitment-only test material.
-
-    The certificates of `pq_changes` are replayed at their place in the history: those with `after_update_nonce` 0
-    right after the birth, the others right after the update they name. They carry no signature, so neither mode
-    verifies one: a certificate is bound to the account by the update that opens its root and by the chain state.
+    Returns the final state and `history_by_nonce`: every state the account went through at one `update_nonce`,
+    keyed by `pq_epoch`. A certificate moves the epoch alone, so one `update_nonce` can hold several states.
     """
     if type(descriptor) is not RecoveryDescriptor:
         raise TypeError(f"expected RecoveryDescriptor, got {type(descriptor).__name__}")
@@ -812,10 +1105,9 @@ def validate_descriptor(descriptor: RecoveryDescriptor, *, verify_signatures: bo
     next_change = 0
 
     state = _validate_birth(descriptor, verify_signatures=verify_signatures)
-    # Every state the account went through at one update_nonce, by pq_epoch: a certificate moves the epoch alone.
     history_by_nonce: dict[int, dict[int, DerivedAccountState]] = {0: {state.pq_epoch: state}}
     while next_change < len(pq_changes) and pq_changes[next_change].after_update_nonce == 0:
-        state = _apply_pq_change(state, pq_changes[next_change])
+        state = _apply_pq_change(state, pq_changes[next_change], verify_signatures=verify_signatures)
         history_by_nonce[0][state.pq_epoch] = state
         next_change += 1
     seen_updates: list[UpdateRecord] = []
@@ -831,9 +1123,85 @@ def validate_descriptor(descriptor: RecoveryDescriptor, *, verify_signatures: bo
         state = _apply_update_record(state, record, verify_signatures=verify_signatures)
         history_by_nonce[expected_nonce] = {state.pq_epoch: state}
         while next_change < len(pq_changes) and pq_changes[next_change].after_update_nonce == expected_nonce:
-            state = _apply_pq_change(state, pq_changes[next_change])
+            state = _apply_pq_change(state, pq_changes[next_change], verify_signatures=verify_signatures)
             history_by_nonce[expected_nonce][state.pq_epoch] = state
             next_change += 1
+    return state, history_by_nonce
+
+
+def birth_state(descriptor: RecoveryDescriptor, *, verify_signatures: bool = True) -> DerivedAccountState:
+    """Validate the deployment and the birth of `descriptor` and return the state the account is born in.
+
+    Its updates, certificates and snapshots are not read.
+    """
+    if type(descriptor) is not RecoveryDescriptor:
+        raise TypeError(f"expected RecoveryDescriptor, got {type(descriptor).__name__}")
+    if type(verify_signatures) is not bool:
+        raise TypeError(f"verify_signatures must be bool, not {type(verify_signatures).__name__}")
+    return _validate_birth(descriptor, verify_signatures=verify_signatures)
+
+
+def apply_update(
+    state: DerivedAccountState, record: UpdateRecord, *, verify_signatures: bool = True
+) -> DerivedAccountState:
+    """Apply the update `record` to `state` under the rules of the replay and return the state it leaves.
+
+    `record.update_nonce` must be the next one of `state`. Its block must open `state` exactly.
+    """
+    if type(state) is not DerivedAccountState:
+        raise TypeError(f"expected DerivedAccountState, got {type(state).__name__}")
+    if type(record) is not UpdateRecord:
+        raise TypeError(f"expected UpdateRecord, got {type(record).__name__}")
+    if type(verify_signatures) is not bool:
+        raise TypeError(f"verify_signatures must be bool, not {type(verify_signatures).__name__}")
+    if record.update_nonce != state.update_nonce + 1:
+        raise DescriptorError(
+            f"non-contiguous update_nonce: expected {state.update_nonce + 1}, got {record.update_nonce}"
+        )
+    return _apply_update_record(state, record, verify_signatures=verify_signatures)
+
+
+def apply_pq_change(
+    state: DerivedAccountState, change: PqChangeRecord, *, verify_signatures: bool = True
+) -> DerivedAccountState:
+    """Apply the certificate `change` to `state` under the rules of the replay (`_apply_pq_change`)."""
+    if type(state) is not DerivedAccountState:
+        raise TypeError(f"expected DerivedAccountState, got {type(state).__name__}")
+    if type(change) is not PqChangeRecord:
+        raise TypeError(f"expected PqChangeRecord, got {type(change).__name__}")
+    return _apply_pq_change(state, change, verify_signatures=verify_signatures)
+
+
+def replay_history(
+    descriptor: RecoveryDescriptor, *, verify_signatures: bool = True
+) -> tuple[DerivedAccountState, dict[int, dict[int, DerivedAccountState]]]:
+    """Replay the history of `descriptor` and return its final state with every state it went through.
+
+    The second value maps each `update_nonce` to the states the account held there, keyed by `pq_epoch`: the
+    state right after the update (the birth for `update_nonce` 0), then one per certificate applied before the
+    next update. The checks and the meaning of `verify_signatures` are those of `validate_descriptor`, except
+    that the snapshots are not read.
+    """
+    return _replay(descriptor, verify_signatures=verify_signatures)
+
+
+def validate_descriptor(descriptor: RecoveryDescriptor, *, verify_signatures: bool = True) -> DerivedAccountState:
+    """Validate deployment, birth, update chain, equivocation freedom, and snapshots by recomputing commitments.
+
+    With `verify_signatures` (the default) every signature the descriptor carries is also verified offline under
+    the rules of the account: the birth proof of each classical seat and of each reserve key, both votes of each
+    update block, the possession proof of each incoming classical key, the possession proof of each reserve
+    key an `INIT_RESERVE` adds, and for every certificate of `pq_changes` both legs of its pair and the possession
+    proof of each key it adds. A missing certificate or an invalid signature raises `DescriptorError`.
+
+    `verify_signatures=False` checks structure and commitments only. A descriptor that passes it may still carry
+    signatures that the account rejects on delivery: it is meant for records whose signatures were verified
+    already, and for commitment-only test material.
+
+    The certificates of `pq_changes` are replayed at their place in the history: those with `after_update_nonce` 0
+    right after the birth, the others right after the update they name (`_apply_pq_change`).
+    """
+    state, history_by_nonce = _replay(descriptor, verify_signatures=verify_signatures)
 
     seen_chains: set[int] = set()
     for snap in descriptor.snapshots:
@@ -854,12 +1222,18 @@ def validate_descriptor(descriptor: RecoveryDescriptor, *, verify_signatures: bo
             )
         # A copy may have been pinned before a certificate recorded here: it is compared with the state of its epoch.
         ref = states_by_epoch.get(snap.pq_epoch)
-        if ref is not None:
-            # Same epoch at the same update_nonce means no certificate since: the root is fixed.
-            if snap.pq_root != ref.pq_root:
-                raise DescriptorError(f"snapshot chain_id={snap.chain_id} pq_root disagrees with derived state")
-            # The curve commitment is not maintained under MODE_PQ (Specification §5.4).
-            if not snap.mode_pq and snap.commitment != ref.commitment:
-                raise DescriptorError(f"snapshot chain_id={snap.chain_id} disagrees with derived state")
+        if ref is None:
+            # The epochs of one update_nonce are contiguous, so the copy ran a certificate this history lacks:
+            # like a copy ahead in update_nonce, the derived state is not current and nothing binds the snapshot.
+            raise DescriptorError(
+                f"snapshot pq_epoch ahead of descriptor history: chain_id={snap.chain_id} pq_epoch={snap.pq_epoch} "
+                f"> {max(states_by_epoch)} at update_nonce={snap.update_nonce}"
+            )
+        # Same epoch at the same update_nonce means no certificate since: the root is fixed.
+        if snap.pq_root != ref.pq_root:
+            raise DescriptorError(f"snapshot chain_id={snap.chain_id} pq_root disagrees with derived state")
+        # The curve commitment is not maintained under MODE_PQ (Specification §5.4).
+        if not snap.mode_pq and snap.commitment != ref.commitment:
+            raise DescriptorError(f"snapshot chain_id={snap.chain_id} disagrees with derived state")
 
     return state

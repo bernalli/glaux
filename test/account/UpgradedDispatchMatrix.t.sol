@@ -17,7 +17,6 @@ contract UpgradedDispatchMatrixTest is UpgradedKit {
     }
 
     enum Route {
-        Receive,
         RejectState,
         RejectAddress,
         RejectHash,
@@ -33,9 +32,9 @@ contract UpgradedDispatchMatrixTest is UpgradedKit {
         Module condition;
     }
 
-    function _unknown(uint256, uint256 value, Module) private pure returns (Route) {
-        if (value > 0) return Route.Receive; // §5.9 / §5.10, before any SLOAD
-        // With UPGRADED set, unknown-selector forwarding is always refused fail-closed before module lookup.
+    /// @dev With UPGRADED set, an unknown selector is refused fail-closed with NoModule before any module slot
+    /// read, at every value (§5.9 / §5.10). Attached value is never credited.
+    function _unknown(uint256, uint256, Module) private pure returns (Route) {
         return Route.RejectState;
     }
 
@@ -121,8 +120,8 @@ contract UpgradedDispatchMatrixTest is UpgradedKit {
         if (route == Route.Forward) {
             assertTrue(ok, "forward failed");
             assertEq(ret, _answer(c.port), "forwarded bytes");
-        } else if (route == Route.Receive || route == Route.RejectValue) {
-            assertEq(ok, route == Route.Receive);
+        } else if (route == Route.RejectValue) {
+            assertFalse(ok, "value accepted by a nonpayable port");
             assertEq(ret.length, 0);
         } else if (c.port == PORT_VALIDATE || c.port == PORT_1271) {
             assertTrue(ok, "closed ABI response reverted");
@@ -141,7 +140,6 @@ contract UpgradedDispatchMatrixTest is UpgradedKit {
         uint256 targetReads;
         uint256 hashReads;
         for (uint256 i; i < a.length; ++i) {
-            if (route == Route.Receive) assertEq(a[i].storageAccesses.length, 0, "receive reached storage");
             for (uint256 j; j < a[i].storageAccesses.length; ++j) {
                 Vm.StorageAccess memory s = a[i].storageAccesses[j];
                 assertFalse(s.isWrite, "unexpected storage write");
@@ -157,7 +155,7 @@ contract UpgradedDispatchMatrixTest is UpgradedKit {
                 }
             }
         }
-        if (route == Route.Receive || route == Route.RejectValue) return;
+        if (route == Route.RejectValue) return;
         assertGt(stateReads, 0);
         if (route == Route.RejectState) {
             assertEq(targetReads + hashReads, 0, "module slots before state guard");
@@ -169,10 +167,28 @@ contract UpgradedDispatchMatrixTest is UpgradedKit {
     }
 
     /// @notice Requires opcode traces (-vvv or higher). Missing trace evidence fails the test.
+    /// @dev Only the ports that delegate on an account in PQ mode carry a return guard. SEL_EXEC4337 is closed
+    /// after MIGRA and never reaches the module: see test_exec4337_migratedAccount_BadStateBeforeModuleLookup.
     function test_returnGuard_precedesCopyInCore() public {
         for (uint8 port = PORT_VALIDATE; port < PORT_COUNT; ++port) {
+            if (!forwardsInPqMode(port)) continue;
             this.checkReturnOrder(port, ROTATED);
             this.checkReturnOrder(port, MODE_PQ);
+        }
+    }
+
+    /// @notice SEL_EXEC4337 on a migrated account reverts with BadState() from the core before the module pair is
+    /// read (spec §5.10, §7.2). The same admissible module is reached through the unknown port, where the return
+    /// guard refuses its write: the closure of SEL_EXEC4337 does not depend on the module.
+    function test_exec4337_migratedAccount_BadStateBeforeModuleLookup() public {
+        uint256[2] memory flips = [uint256(ROTATED), MODE_PQ];
+        for (uint256 i; i < flips.length; ++i) {
+            address acct = migratedAccount();
+            address child = deployModule(flipPlan(flips[i], _answer(PORT_EXEC4337)));
+            installModule(acct, child, 2);
+            string memory tag = string.concat("flip ", vm.toString(flips[i]));
+            expectExec4337Closed(acct, child, string.concat("execute4337, ", tag));
+            expectGuardBadState(acct, child, PORT_UNKNOWN, string.concat("unknown selector, ", tag));
         }
     }
 

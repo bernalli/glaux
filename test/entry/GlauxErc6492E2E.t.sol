@@ -302,8 +302,11 @@ contract GlauxErc6492E2ETest is BirthKit {
         return bytes.concat(head, body, tail);
     }
 
-    /// @dev The shape a MIGRA leaves: MODE_PQ on, module pair at epoch 1 (or null), pinned code hash.
+    /// @dev The shape a MIGRA leaves: MODE_PQ on, nonzero pqRoot, module pair at epoch 1 (or null), pinned code hash.
     function _forceMigra(address acct, address module, bytes32 codeHash) private {
+        if (vm.load(acct, bytes32(PQ_ROOT_SLOT)) == bytes32(0)) {
+            vm.store(acct, bytes32(PQ_ROOT_SLOT), bytes32(uint256(1)));
+        }
         vm.store(acct, bytes32(STATE_SLOT), bytes32(stateOf(acct) | MODE_PQ));
         uint256 word = module == address(0) ? 0 : uint256(uint160(module)) | (uint256(1) << 160);
         vm.store(acct, bytes32(MODULE_SLOT), bytes32(word));

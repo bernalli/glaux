@@ -445,18 +445,20 @@ contract GlauxViewsTest is GlauxTestBase {
 
     // =============================================================== UNKNOWN with value 0 and value > 0
 
-    /// @notice An unknown selector with value > 0 is accepted: empty returndata, value credited, no write, no log and
-    /// no call beyond the clone's DELEGATECALL to the implementation (spec §5.9, lines 1382-1383; unknown selector, lines
-    /// 2823-2826).
-    function test_F21_UNKNOWN_1_fixedSelectors_valuePositive_creditedEmpty() public {
+    /// @notice An unknown selector with value > 0 passes the state guard first: outside active PQ mode it reverts with
+    /// exactly NoModule(), the value is not credited, no write, no log and no call beyond the clone's DELEGATECALL to
+    /// the implementation (spec §5.9; §5.10; unknown selector). Empty calldata, the plain value transfer, is still
+    /// credited by the clone runtime without entering the implementation.
+    function test_UNKNOWN_1_fixedSelectors_valuePositive_NoModule() public {
         bytes4[3] memory sels = [bytes4(0), bytes4(0xffffffff), bytes4(0xdeadbeef)];
         for (uint256 k = 0; k < K_UNKNOWN_COUNT; k++) {
             address acct = _account(k);
             for (uint256 s = 0; s < 3; s++) {
                 assertFalse(isKnown(sels[s]), "setup: selector is known");
-                _assertUnknownCredited(acct, 1, abi.encodePacked(sels[s]));
-                _assertUnknownCredited(acct, 1 ether, abi.encodePacked(sels[s], nextWord()));
+                _assertUnknownNoModuleWithValue(acct, 1, abi.encodePacked(sels[s]));
+                _assertUnknownNoModuleWithValue(acct, 1 ether, abi.encodePacked(sels[s], nextWord()));
             }
+            _assertPlainTransferCredited(acct, 1 ether);
         }
     }
 
@@ -474,14 +476,14 @@ contract GlauxViewsTest is GlauxTestBase {
         }
     }
 
-    /// @notice Calldata of 1-3 bytes, including prefixes of known selectors, with value > 0 is accepted and credited
-    /// (spec §5.9, line 1383; short calldata, line 2827).
-    function test_F21_UNKNOWN_1_shortCalldata_valuePositive_creditedEmpty() public {
+    /// @notice Calldata of 1-3 bytes, including prefixes of known selectors, with value > 0 reverts with exactly
+    /// NoModule() and is not credited (spec §5.9; short calldata).
+    function test_UNKNOWN_1_shortCalldata_valuePositive_NoModule() public {
         bytes[] memory shorts = _shortCalldata();
         for (uint256 k = 0; k < K_UNKNOWN_COUNT; k++) {
             address acct = _account(k);
             for (uint256 i = 0; i < shorts.length; i++) {
-                _assertUnknownCredited(acct, 1 + i, shorts[i]);
+                _assertUnknownNoModuleWithValue(acct, 1 + i, shorts[i]);
             }
         }
     }
@@ -498,9 +500,9 @@ contract GlauxViewsTest is GlauxTestBase {
         }
     }
 
-    /// @notice Any unknown selector with any tail and any positive value is accepted and credited (spec §5.9,
-    /// lines 1382-1383; §5.10, line 1408; unknown selector, lines 2823-2826).
-    function testFuzz_F21_UNKNOWN_1_valuePositive_creditedEmpty(
+    /// @notice Any unknown selector with any tail and any positive value reverts with exactly NoModule(), whatever the
+    /// prior balance, and the value is not credited (spec §5.9; §5.10; unknown selector).
+    function testFuzz_UNKNOWN_1_valuePositive_NoModule(
         bytes32 seed,
         bytes4 sel,
         bytes memory tail,
@@ -512,7 +514,7 @@ contract GlauxViewsTest is GlauxTestBase {
         value = bound(value, 1, 100 ether);
         address acct = _account(bound(kind, 0, K_UNKNOWN_COUNT - 1));
         vm.deal(acct, uint256(nextWord()) % 10 ether);
-        _assertUnknownCredited(acct, value, abi.encodePacked(sel, tail));
+        _assertUnknownNoModuleWithValue(acct, value, abi.encodePacked(sel, tail));
     }
 
     /// @notice Any unknown selector with any tail and value 0 reverts with exactly NoModule() (spec §5.9, lines
@@ -524,8 +526,9 @@ contract GlauxViewsTest is GlauxTestBase {
         _assertUnknownNoModule(acct, abi.encodePacked(sel, tail));
     }
 
-    /// @notice Random calldata of 1-3 bytes follows the same two rules (spec §5.9, line 1383; short calldata, line 2827).
-    function testFuzz_UNKNOWN_3_shortCalldata_valueZeroAndPositive(
+    /// @notice Random calldata of 1-3 bytes reverts with exactly NoModule() with value 0 and with value > 0 (spec
+    /// §5.9; short calldata).
+    function testFuzz_UNKNOWN_3_shortCalldata_valueZeroAndPositive_NoModule(
         bytes32 seed,
         bytes3 raw,
         uint256 len,
@@ -541,7 +544,7 @@ contract GlauxViewsTest is GlauxTestBase {
             data[i] = raw[i];
         }
         _assertUnknownNoModule(acct, data);
-        _assertUnknownCredited(acct, value, data);
+        _assertUnknownNoModuleWithValue(acct, value, data);
     }
 
     // ================================================================================================ helpers
@@ -789,23 +792,37 @@ contract GlauxViewsTest is GlauxTestBase {
         assertEq(_callsFrom(a, acct) + _callsFrom(a, IMPL_ADDR), 0, "call issued by the account");
     }
 
-    /// @dev UNKNOWN step 1: success, empty returndata, exact credit, no write, no log, no forwarding.
-    function _assertUnknownCredited(address acct, uint256 value, bytes memory data) private {
+    /// @dev UNKNOWN with value > 0 outside active PQ mode: exactly NoModule(), both balances unchanged (no credit),
+    /// no write attempted, no log, slots unchanged, and no forwarding beyond the clone's DELEGATECALL.
+    function _assertUnknownNoModuleWithValue(address acct, uint256 value, bytes memory data) private {
+        uint256[4] memory before = snapshotSlots(acct);
+        vm.recordLogs();
+        startDiff();
+        expectRevertExactKeepsBalances(acct, value, data, errNoModule());
+        Vm.AccountAccess[] memory a = stopDiff();
+        assertNoLogs(vm.getRecordedLogs());
+        assertEq(countWrites(a, acct, true), 0, "UNKNOWN with value: write attempted on the account");
+        assertSlotsUnchanged(acct, before);
+        assertEq(countCalls(a, acct, IMPL_ADDR, VmSafe.AccountAccessKind.DelegateCall), 1, "no DELEGATECALL to impl");
+        assertEq(_callsFrom(a, acct) + _callsFrom(a, IMPL_ADDR), 0, "UNKNOWN with value forwarded a call");
+    }
+
+    /// @dev Empty calldata with value: the clone runtime accepts it without a DELEGATECALL; the value is credited.
+    function _assertPlainTransferCredited(address acct, uint256 value) private {
         uint256 acctBefore = acct.balance;
         uint256 selfBefore = address(this).balance;
         uint256[4] memory before = snapshotSlots(acct);
         vm.recordLogs();
         startDiff();
-        bytes memory ret = callOkValue(acct, value, data);
+        bytes memory ret = callOkValue(acct, value, "");
         Vm.AccountAccess[] memory a = stopDiff();
-        assertEq(ret.length, 0, "UNKNOWN with value: returndata not empty");
-        assertEq(acct.balance, acctBefore + value, "value not credited");
-        assertEq(address(this).balance, selfBefore - value, "caller not debited");
+        assertEq(ret.length, 0, "plain transfer: returndata not empty");
+        assertEq(acct.balance, acctBefore + value, "plain transfer: value not credited");
+        assertEq(address(this).balance, selfBefore - value, "plain transfer: caller not debited");
         assertNoLogs(vm.getRecordedLogs());
         assertNoWrites(a, acct);
         assertSlotsUnchanged(acct, before);
-        assertEq(countCalls(a, acct, IMPL_ADDR, VmSafe.AccountAccessKind.DelegateCall), 1, "no DELEGATECALL to impl");
-        assertEq(_callsFrom(a, acct) + _callsFrom(a, IMPL_ADDR), 0, "UNKNOWN with value forwarded a call");
+        assertEq(countCalls(a, acct, IMPL_ADDR, VmSafe.AccountAccessKind.DelegateCall), 0, "delegated on transfer");
     }
 
     /// @dev UNKNOWN step 3: exactly NoModule(), balances, slots and logs unchanged.

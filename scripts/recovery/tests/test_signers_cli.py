@@ -27,8 +27,9 @@ from scripts.recovery.tests.test_chain import (
     _key_changed_log_data,
     _pack_state_word,
     _seed_bare_clone,
-    _seed_three_step_rpc,
+    _seed_certified_rpc,
     _seeded_three_step_rpc,
+    _signed_certified_history,
 )
 
 P256_SK_A = int.from_bytes(bytes.fromhex("11" * 32), "big")
@@ -769,20 +770,15 @@ def _state_bytes(commitment: bytes, *, update_nonce: int, mode_pq: bool = False)
 
 
 def test_export_descriptor_after_certificate_snapshots_the_live_pq_epoch() -> None:
-    fx = _build_three_step_account()
-    account: bytes = fx["account"]  # type: ignore[assignment]
-    dep: descriptor.DeploymentRef = fx["deployment"]  # type: ignore[assignment]
-    n3, hashes3, _, salt3, _ = fx["states"][3]  # type: ignore[index]
+    # The certified account, born with a reserve of two keys, ran one standalone certificate signed by both.
+    account, _, change, _, (_, certified, _) = _signed_certified_history()
+    dep = _deployment()
 
     # MODE_PQ clear: a standalone certificate moves root and epoch and re-commits the same slots and salt.
     rpc = FakeRpcClient(head_block=45)
-    _seed_three_step_rpc(rpc, fx)
-    rpc.logs.append(_pq_changed_log(account, 40))
-    recommitted = crypto.config_commitment(n3, hashes3, crypto.x_hash(CERT_ROOT, salt3))
-    rpc.calls[(account, crypto.ABI_STATE)] = _state_bytes(recommitted, update_nonce=3)
-    rpc.calls[(account, crypto.ABI_PQ_ROOT)] = CERT_ROOT
+    _seed_certified_rpc(rpc, with_replace=False)
     view = chain.reconstruct_chain_state(rpc, account, dep)
-    assert view.pq_epoch == 1
+    assert view.pq_epoch == 2
 
     exported = signers.export_descriptor_from_view(view, deployment=dep)
     # The default protocol version is the current one; an explicit version is kept as given.
@@ -790,21 +786,23 @@ def test_export_descriptor_after_certificate_snapshots_the_live_pq_epoch() -> No
     explicit = signers.export_descriptor_from_view(view, deployment=dep, protocol_version="0.1.1")
     assert explicit.protocol_version == "0.1.1"
     (snap,) = exported.snapshots
-    assert (snap.update_nonce, snap.pq_epoch, snap.pq_root, snap.mode_pq) == (3, 1, CERT_ROOT, False)
-    assert snap.commitment == recommitted
+    assert (snap.update_nonce, snap.pq_epoch, snap.pq_root, snap.mode_pq) == (0, 2, certified.pq_root, False)
+    assert snap.commitment == certified.commitment
     assert (snap.block_number, snap.block_hash) == (45, BLOCK_HASH_HEAD)
     reloaded = descriptor.load_descriptor_json(descriptor.dump_descriptor_json(exported))
-    assert descriptor.validate_descriptor(reloaded).update_nonce == 3
+    assert descriptor.validate_descriptor(reloaded) == certified
 
     # A view pinned below the head exports a snapshot of that block, never of the head.
     pinned_view = chain.reconstruct_chain_state(rpc, account, dep, to_block=42)
     (pinned_snap,) = signers.export_descriptor_from_view(pinned_view, deployment=dep).snapshots
     assert (pinned_snap.block_number, pinned_snap.block_hash) == (42, _fake_block_hash(42))
-    assert (pinned_snap.update_nonce, pinned_snap.pq_epoch) == (3, 1)
+    assert (pinned_snap.update_nonce, pinned_snap.pq_epoch) == (0, 2)
 
-    # The view lists the PqChanged as a reserve change: the export carries it and the replay reaches the live root.
+    # The view lists the PqChanged as a reserve change with its signed certificate: the export carries it and the
+    # replay, signatures verified, reaches the live root.
     (cert_change,) = view.pq_changes
-    assert cert_change == descriptor.PqChangeRecord(after_update_nonce=3, pq_epoch=1, key_ids=CERT_KEY_IDS)
+    assert cert_change == change
+    assert cert_change.certificate
     assert exported.pq_changes == reloaded.pq_changes == (cert_change,)
 
     # A moved root that neither a recorded change nor a verified live epoch explains must fail closed instead of
@@ -814,15 +812,15 @@ def test_export_descriptor_after_certificate_snapshots_the_live_pq_epoch() -> No
     with pytest.raises(signers.SignerError, match="uninitialized"):
         signers.export_descriptor_from_view(dataclasses.replace(view, needs_birth=True), deployment=dep)
 
-    # MODE_PQ set: the curve commitment is no longer maintained; the snapshot still carries the live epoch.
+    # MODE_PQ set: the curve commitment is no longer maintained. The export is refused by default, since module
+    # code governs the account; on request the snapshot still carries the live epoch.
     rpc_pq = FakeRpcClient(head_block=45)
-    _seed_three_step_rpc(rpc_pq, fx)
-    rpc_pq.logs.append(_pq_changed_log(account, 40))
-    rpc_pq.calls[(account, crypto.ABI_STATE)] = _state_bytes(bytes.fromhex("77" * 32), update_nonce=3, mode_pq=True)
-    rpc_pq.calls[(account, crypto.ABI_PQ_ROOT)] = CERT_ROOT
+    _seed_certified_rpc(rpc_pq, with_replace=False, mode_pq=True)
     view_pq = chain.reconstruct_chain_state(rpc_pq, account, dep)
-    exported_pq = signers.export_descriptor_from_view(view_pq, deployment=dep)
-    assert (exported_pq.snapshots[0].pq_epoch, exported_pq.snapshots[0].mode_pq) == (1, True)
+    with pytest.raises(signers.SignerError, match="MODE_PQ"):
+        signers.export_descriptor_from_view(view_pq, deployment=dep)
+    exported_pq = signers.export_descriptor_from_view(view_pq, deployment=dep, allow_mode_pq=True)
+    assert (exported_pq.snapshots[0].pq_epoch, exported_pq.snapshots[0].mode_pq) == (2, True)
 
 
 def test_catchup_plan_fails_closed_when_first_operation_cannot_open_target_state() -> None:

@@ -20,6 +20,7 @@ from scripts.oracle.tests import world_support as w
 FAMILIES = ("reserve", "certificate")
 MUTATIONS = ("pk", "context", "prehash", "nodes")
 ZERO = bytes(32)
+V04 = machine.Profile.V04  # The birth paths are identical under both profiles; plan for the v0.4.0 runtime.
 
 
 @dataclass(frozen=True)
@@ -310,9 +311,9 @@ def test_birthpq_r1c_bad_config(signer, old, new, step):
         wires.append(tx.prefix + b"".join(q.wire() for q in all_proofs))
     for candidate in wires:
         with pytest.raises(GlauxError) as err:
-            machine.plan_call(pre, w.context(), tx.before.address, candidate, 0, w.ORIGIN)
+            machine.plan_call(pre, w.context(), tx.before.address, candidate, 0, w.ORIGIN, profile=V04)
         assert err.value.code is ErrorCode.BAD_CONFIG and err.value.detail == "CONFIG " + step
-        w.assert_revert(w.run(pre, candidate), pre, "BadConfig")
+        w.assert_revert(w.run(pre, candidate, profile=V04), pre, "BadConfig")
 
 
 @pytest.mark.parametrize("count", (0, 1))
@@ -323,6 +324,6 @@ def test_birthpq_certificate_needs_quorum(signer, count):
     wire = tx.wire()
     spec.decode(wire)
     with pytest.raises(GlauxError) as err:
-        machine.plan_call(pre, w.context(), tx.before.address, wire, 0, w.ORIGIN)
+        machine.plan_call(pre, w.context(), tx.before.address, wire, 0, w.ORIGIN, profile=V04)
     assert err.value.code is ErrorCode.BAD_CONFIG and err.value.detail == "3c: key ids"
-    w.assert_revert(w.run(pre, wire), pre, "BadConfig")
+    w.assert_revert(w.run(pre, wire, profile=V04), pre, "BadConfig")

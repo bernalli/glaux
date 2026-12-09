@@ -187,7 +187,7 @@ contract MigraConformanceTest is MigraKit {
         vm.expectCall(P256_SOFT_ADDR, "", 0);
         vm.expectCall(SLH_VERIFIER_ADDR, "", 0);
         expectRefused(acct, o.spend, errBadState(), "spend after MIGRA");
-        expectRefused(acct, ENTRYPOINT, o.exec, errNoModule(), "4337 execution after MIGRA");
+        expectRefused(acct, ENTRYPOINT, o.exec, errBadState(), "4337 execution after MIGRA");
         expectRefused(acct, config, errBadState(), "SEL_CONFIG after MIGRA");
         expectRefused(acct, updateSpend, errBadState(), "SEL_UPDATE_SPEND after MIGRA");
         expectRefused(acct, migra, errBadState(), "the same MIGRA again");

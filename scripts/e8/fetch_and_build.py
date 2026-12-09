@@ -162,11 +162,14 @@ def prepare_upstreams(
     if glaux_out is not None:
         glaux_verified = verify_glaux_artifacts(glaux_out, loaded.glaux)
         report["glaux"] = {
-            ak: {
-                "creation_sha256": av["creation_sha256"],
-                "deployed_sha256": av["deployed_sha256"],
+            node.key: {
+                "role": node.role,
+                "contract": node.contract,
+                "address": node.address,
+                "initcode_keccak": glaux_verified[node.key]["initcode_keccak"],
+                "runtime_keccak": glaux_verified[node.key]["runtime_keccak"],
             }
-            for ak, av in glaux_verified.items()
+            for node in loaded.glaux.dag
         }
 
     return report
@@ -202,7 +205,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--glaux-out",
         type=Path,
         default=None,
-        help="Optional path to compiled Glaux Foundry out/ directory to verify alongside upstreams.",
+        help="Optional compiled Glaux Foundry out/ directory whose six DAG artifacts are verified by keccak256.",
     )
     return parser
 

@@ -29,6 +29,8 @@ contract GlauxEmptyCalldataTest is BirthKit {
         vm.etch(MODULE, type(EmptyCalldataModule).runtimeCode);
         _assertModuleContainsStore(MODULE.code);
         vm.store(account, bytes32(STATE_SLOT), bytes32(ANCHORED | MODE_PQ));
+        // A state in PQ mode holds a nonzero root, which the return check of a forward requires (spec §5.10).
+        vm.store(account, bytes32(PQ_ROOT_SLOT), keccak256("glaux.test.emptyCalldata.root"));
         vm.store(account, bytes32(MODULE_SLOT), bytes32((uint256(1) << 160) | uint160(MODULE)));
         vm.store(account, bytes32(MODULE_HASH_SLOT), MODULE.codehash);
     }
@@ -93,9 +95,8 @@ contract GlauxEmptyCalldataTest is BirthKit {
                 Vm.StorageAccess memory op = f.storageAccesses[j];
                 if (op.account != acct) continue;
                 assertTrue(control, "empty calldata accessed account storage");
-                if (f.account == IMPL_ADDR && !op.isWrite && !op.reverted && op.slot == bytes32(MODULE_SLOT)) {
-                    ++moduleReads;
-                }
+                // The module never reads MODULE_SLOT: every read is the implementation's.
+                if (!op.isWrite && !op.reverted && op.slot == bytes32(MODULE_SLOT)) ++moduleReads;
                 if (f.account == MODULE && op.isWrite && !op.reverted && op.slot == MARKER_SLOT) ++markerWrites;
             }
         }
@@ -103,12 +104,13 @@ contract GlauxEmptyCalldataTest is BirthKit {
         assertEq(controlCalls, 1);
         assertEq(countCalls(frames, acct, IMPL_ADDR, VmSafe.AccountAccessKind.DelegateCall), 1);
         assertEq(countCalls(frames, acct, MODULE, VmSafe.AccountAccessKind.DelegateCall), 1);
-        assertEq(moduleReads, 1);
+        // One read for admissibility before the DELEGATECALL, one for the core-slot transition check after it.
+        assertEq(moduleReads, 2);
         assertEq(markerWrites, 1);
     }
 
     function test_implementationRejectsZeroValueEmptyCalldataAndCloneOpening() public {
-        _assertVirginFallback(IMPL_ADDR);
+        _assertVirginFallback(IMPL_ADDR, 0);
         BBirth memory birth = makeBirth(3, [uint8(3), 3, 3, 0], 0x501);
         bytes memory request = initCalldata(birth.segment);
         assertEq(createClone(birth.c), birth.acct);
@@ -122,15 +124,33 @@ contract GlauxEmptyCalldataTest is BirthKit {
     function test_designatorRejectsZeroValueEmptyCalldataInVirginStorage() public {
         address delegated = address(0x7702);
         vm.etch(delegated, abi.encodePacked(hex"ef0100", IMPL_ADDR));
-        _assertVirginFallback(delegated);
+        _assertVirginFallback(delegated, 0);
     }
 
-    function _assertVirginFallback(address target) private {
+    /// Spec §5.9 and §5.10: outside the clone runtime, empty calldata enters the implementation's fallback at every
+    /// callvalue. Without PQ mode and a module it is NoModule(), and the value stays with the sender.
+    function test_implementationRejectsPositiveValueEmptyCalldata() public {
+        _assertVirginFallback(IMPL_ADDR, 1);
+        _assertVirginFallback(IMPL_ADDR, 1 ether);
+    }
+
+    function test_designatorRejectsPositiveValueEmptyCalldataInVirginStorage() public {
+        address delegated = address(0x7702);
+        vm.etch(delegated, abi.encodePacked(hex"ef0100", IMPL_ADDR));
+        _assertVirginFallback(delegated, 1);
+        _assertVirginFallback(delegated, 1 ether);
+    }
+
+    function _assertVirginFallback(address target, uint256 value) private {
+        uint256 targetBalance = target.balance;
+        uint256 senderBalance = address(this).balance;
         startDiff();
-        (bool ok, bytes memory reason) = target.call{value: 0}("");
+        (bool ok, bytes memory reason) = target.call{value: value}("");
         Vm.AccountAccess[] memory frames = stopDiff();
         assertFalse(ok);
         assertEq(reason, errNoModule());
+        assertEq(target.balance, targetBalance, "value credited without a module");
+        assertEq(address(this).balance, senderBalance, "value left the sender");
         // The rejected CALL has no child. Its only storage access is the state guard.
         assertEq(frames.length, 1);
         Vm.AccountAccess memory f = frames[0];

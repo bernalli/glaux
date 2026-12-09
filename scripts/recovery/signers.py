@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Final, Protocol, runtime_checkable
 
@@ -24,6 +24,27 @@ verify_curve_sig = signatures.verify_curve_sig
 
 class SignerError(ValueError):
     """Raised when signer configuration, key material, or signing inputs are invalid."""
+
+
+@dataclass(frozen=True, slots=True)
+class UpdateIntent:
+    """The classical update a pair of voters is about to sign, fixed before any signature is produced.
+
+    `config_digest` is the `GlauxConfig` operation digest every vote and the possession proof commit to. It binds
+    `(account, update_nonce, op, index, subject, new_salt)` and no chain id: a signed update is valid on every chain
+    the account lives on. `base_commitment`, `pq_root` and `old_salt` describe the state the update opens.
+    """
+
+    account: bytes
+    update_nonce: int
+    op: int
+    index: int
+    subject: bytes
+    new_salt: bytes
+    base_commitment: bytes
+    pq_root: bytes
+    old_salt: bytes
+    config_digest: bytes
 
 
 @dataclass(frozen=True, slots=True)
@@ -355,8 +376,13 @@ def build_update_block(
     index: int,
     new_salt: bytes,
     new_signer: CurveSigner | None = None,
+    before_sign: Callable[[UpdateIntent], None] | None = None,
 ) -> tuple[codec.UpdateBlock, descriptor.DerivedAccountState]:
-    """Build and sign a classical `REPLACE`, `ADD`, or `REMOVE` `UpdateBlock`."""
+    """Build and sign a classical `REPLACE`, `ADD`, or `REMOVE` `UpdateBlock`.
+
+    `before_sign`, when given, receives the `UpdateIntent` after every input check and before the first signature.
+    An exception it raises aborts the update with nothing signed.
+    """
     if op not in (crypto.OP_REPLACE, crypto.OP_ADD, crypto.OP_REMOVE):
         raise SignerError(f"unsupported classical update op {op}")
     crypto.require_bytes("new_salt", new_salt, crypto.WORD_LEN)
@@ -402,6 +428,21 @@ def build_update_block(
             new_hashes.append(subject)
 
     op_digest = crypto.config_digest(state.account, next_nonce, op, index, subject, new_salt)
+    if before_sign is not None:
+        before_sign(
+            UpdateIntent(
+                account=state.account,
+                update_nonce=next_nonce,
+                op=op,
+                index=index,
+                subject=subject,
+                new_salt=new_salt,
+                base_commitment=state.commitment,
+                pq_root=state.pq_root,
+                old_salt=state.salt,
+                config_digest=op_digest,
+            )
+        )
 
     def _vote(voter_index: int, voter: CurveSigner) -> codec.CurveSig:
         # Kinds 1–3 sign the slot-bound vote over the operation digest; kind 4 signs the readable `GlauxConfigVote`.
@@ -500,34 +541,248 @@ def build_spend_payload(
     )
 
 
-def _require_first_operation_opens(
+@dataclass(frozen=True, slots=True)
+class _Step:
+    """One planned account operation before the optional spend: an update block or a pending certificate."""
+
+    label: str
+    block: codec.UpdateBlock | None = None
+    change: descriptor.PqChangeRecord | None = None
+
+
+def _update_opens(state: descriptor.DerivedAccountState, block: codec.UpdateBlock) -> bool:
+    """Tell whether the transport opening of `block` opens `state` exactly: commitment, slots, root and old salt."""
+    return (
+        block.opening.c == state.commitment
+        and block.opening.n == state.n
+        and block.opening.slot_hashes == state.slot_hashes
+        and block.pq_root == state.pq_root
+        and block.old_salt == state.salt
+    )
+
+
+def _spend_opens(state: descriptor.DerivedAccountState, spend: codec.SpendPayload) -> bool:
+    return (
+        spend.opening.c == state.commitment
+        and spend.opening.n == state.n
+        and spend.opening.slot_hashes == state.slot_hashes
+    )
+
+
+def _birth_derived_state(account: bytes, birth_seg: codec.BirthSegment) -> descriptor.DerivedAccountState:
+    opening = birth_seg.opening
+    return descriptor.DerivedAccountState(
+        account=account,
+        n=opening.n,
+        slot_hashes=opening.slot_hashes,
+        pq_epoch=opening.pq_epoch,
+        key_ids=opening.key_ids,
+        pq_root=opening.pq_root,
+        salt=opening.salt,
+        commitment=opening.c,
+        update_nonce=0,
+    )
+
+
+def _start_state(
     view: chain.ChainAccountView,
     deployment: descriptor.DeploymentRef,
     birth_seg: codec.BirthSegment | None,
-    updates: Sequence[codec.UpdateBlock],
-    spend: codec.SpendPayload | None,
-) -> None:
-    """Fail closed when the first planned operation cannot open the state it meets on this chain (§7.4)."""
-    if updates:
-        opening_c = updates[0].opening.c
-    elif spend is not None:
-        opening_c = spend.opening.c
-    else:
-        return
-    first_root = updates[0].pq_root if updates else None
+    *,
+    classical: bool,
+) -> descriptor.DerivedAccountState:
+    """Return the full state the first planned operation meets on the chain of `view` (Specification §7.4).
+
+    For a pending birth it is the birth configuration. Otherwise it is the applied history of the view (birth,
+    applied updates and applied certificates) replayed, and it must be the live state: same update nonce, same
+    root, and, with MODE_PQ clear, the live commitment. A live root the history does not reach means a certificate
+    ran on this copy that the history lacks: every stored opening is then stale.
+    """
     if birth_seg is not None:
-        if opening_c != birth_seg.opening.c or first_root not in (None, birth_seg.opening.pq_root):
-            raise SignerError("first operation does not open the birth configuration")
-        return
+        return _birth_derived_state(view.account, birth_seg)
     live = view.state
     if live is None or not view.deployed or not live.anchored:
         raise SignerError("view without a pending birth must carry live anchored state")
-    if live.mode_pq or live.lock or live.upgraded:
+    if live.lock or live.upgraded or (live.mode_pq and classical):
         raise SignerError("live state forbids classical updates and spends (MODE_PQ, LOCK or UPGRADED set)")
-    if first_root is not None and first_root != live.pq_root:
-        raise SignerError("first update block opens a stale pqRoot; rebuild its opening (Specification §6.3)")
-    if not crypto.check_commitment(live.raw_word, opening_c, view.account, deployment.init_hash):
+    if view.birth is None:
+        raise SignerError("view carries no birth record: the state its operations open cannot be derived")
+    history = descriptor.RecoveryDescriptor(
+        schema=descriptor.DESCRIPTOR_SCHEMA,
+        protocol_version=descriptor.DEFAULT_PROTOCOL_VERSION,
+        account=view.account,
+        deployment=deployment,
+        birth=view.birth,
+        updates=view.updates,
+        snapshots=(),
+        pq_changes=view.pq_changes,
+    )
+    try:
+        # The view was built from validated records: here the history is replayed for its state alone.
+        state = descriptor.validate_descriptor(history, verify_signatures=False)
+    except descriptor.DescriptorError as exc:
+        raise SignerError(f"the applied history of the view does not replay: {exc}") from exc
+    if state.update_nonce != live.update_nonce:
+        raise SignerError(
+            f"live updateNonce={live.update_nonce} disagrees with the applied history ({state.update_nonce})"
+        )
+    if state.pq_root != live.pq_root:
+        raise SignerError(
+            "live pqRoot moved through a certificate the history does not hold: the pending operations open a stale "
+            "pqRoot; add that certificate or rebuild their openings (Specification §6.3)"
+        )
+    if not live.mode_pq and not crypto.check_commitment(
+        live.raw_word, state.commitment, view.account, deployment.init_hash
+    ):
         raise SignerError("first operation opening does not open the live commitment")
+    return state
+
+
+def _interleave_steps(
+    start_nonce: int,
+    updates: Sequence[codec.UpdateBlock],
+    pq_changes: Sequence[descriptor.PqChangeRecord],
+) -> list[_Step]:
+    """Order the pending updates and certificates: each certificate right after the update it is recorded after."""
+    changes = list(pq_changes)
+    for idx, change in enumerate(changes):
+        if type(change) is not descriptor.PqChangeRecord:
+            raise SignerError(f"pq_changes[{idx}] must be a PqChangeRecord, got {type(change).__name__}")
+    steps: list[_Step] = []
+    next_change = 0
+
+    def take_changes(after: int) -> None:
+        nonlocal next_change
+        while next_change < len(changes) and changes[next_change].after_update_nonce == after:
+            change = changes[next_change]
+            steps.append(_Step(label=f"pqCert[pq_epoch={change.pq_epoch}]", change=change))
+            next_change += 1
+
+    nonce = start_nonce
+    take_changes(nonce)
+    for idx, block in enumerate(updates):
+        if type(block) is not codec.UpdateBlock:
+            raise SignerError(f"updates[{idx}] must be an UpdateBlock, got {type(block).__name__}")
+        nonce += 1
+        steps.append(_Step(label=f"config[{idx}]", block=block))
+        take_changes(nonce)
+    if next_change != len(changes):
+        stray = changes[next_change]
+        raise SignerError(
+            f"pending certificate pq_epoch={stray.pq_epoch} is recorded after update_nonce={stray.after_update_nonce}"
+            f", which is not one of the update nonces {start_nonce}..{nonce} this plan reaches, in order"
+        )
+    return steps
+
+
+def _step_update_state(
+    state: descriptor.DerivedAccountState, step: _Step
+) -> descriptor.DerivedAccountState:
+    """Return the state `step` leaves when it runs on `state`; a step that cannot run raises `SignerError`.
+
+    A certificate is verified with its signatures: it is about to be sent, and one the account rejects reverts.
+    """
+    try:
+        if step.block is not None:
+            record = descriptor.UpdateRecord(
+                update_nonce=state.update_nonce + 1,
+                op=crypto.OP_NAMES[step.block.op],
+                block_bytes=codec.encode_update_block(step.block),
+            )
+            return descriptor.apply_update(state, record, verify_signatures=False)
+        if step.change is None:
+            raise SignerError(f"{step.label} carries neither an update nor a certificate")
+        return descriptor.apply_pq_change(state, step.change, verify_signatures=True)
+    except (descriptor.DescriptorError, codec.CodecError, ValueError, TypeError) as exc:
+        if isinstance(exc, SignerError):
+            raise
+        raise SignerError(f"{step.label} cannot run on the state it meets: {exc}") from exc
+
+
+def _require_operations_chain(
+    view: chain.ChainAccountView,
+    deployment: descriptor.DeploymentRef,
+    birth_seg: codec.BirthSegment | None,
+    steps: Sequence[_Step],
+    spend: codec.SpendPayload | None,
+) -> list[descriptor.DerivedAccountState]:
+    """Fail closed unless every planned operation opens the state the previous one leaves (§7.4).
+
+    The first step opens the state of `_start_state`, every later step the post-state of the step before it, and
+    the spend the state the last step leaves. An operation that opens any other state reverts with `BadConfig()`
+    on delivery, so the plan is refused instead. Returns the state each step meets, in order.
+    """
+    classical = spend is not None or any(step.block is not None for step in steps)
+    state = _start_state(view, deployment, birth_seg, classical=classical)
+    met: list[descriptor.DerivedAccountState] = []
+    previous = "the birth" if birth_seg is not None else "the live state"
+    for idx, step in enumerate(steps):
+        if step.block is not None and not _update_opens(state, step.block):
+            if idx == 0 and birth_seg is not None:
+                raise SignerError("first operation does not open the birth configuration")
+            if idx == 0:
+                raise SignerError("first operation opening does not open the live commitment")
+            raise SignerError(f"{step.label} does not open the state left by {previous}: it would revert (BadConfig)")
+        if step.change is not None and step.change.after_update_nonce != state.update_nonce:
+            raise SignerError(
+                f"{step.label} is recorded after update_nonce={step.change.after_update_nonce}, but it meets "
+                f"update_nonce={state.update_nonce}"
+            )
+        met.append(state)
+        state = _step_update_state(state, step)
+        previous = step.label
+    if spend is not None and not _spend_opens(state, spend):
+        if not steps and birth_seg is not None:
+            raise SignerError("first operation does not open the birth configuration")
+        if not steps:
+            raise SignerError("first operation opening does not open the live commitment")
+        raise SignerError(f"spend does not open the state left by {previous}: it would revert (BadConfig)")
+    return met
+
+
+def _pq_cert_calldata(
+    state: descriptor.DerivedAccountState, change: descriptor.PqChangeRecord, *, mode_pq: bool
+) -> bytes:
+    """Encode one `glaux.pqCert` call delivering `change` on a copy that holds `state`.
+
+    The stored certificate carries the chain-neutral `PqOpening`. With MODE_PQ clear the account reads a
+    `HashOpening` of its current configuration instead, rebuilt here from `state`: the opening is transport, and
+    nothing signs it (Specification §7.7).
+    """
+    try:
+        cert = descriptor.parse_change_certificate(change)
+        opening: codec.HashOpening | codec.PqOpening
+        if mode_pq:
+            opening = codec.PqOpening(pq_epoch=state.pq_epoch, key_ids=state.key_ids, pq_root=state.pq_root)
+        else:
+            opening = codec.HashOpening(
+                n=state.n,
+                slot_hashes=state.slot_hashes,
+                pq_epoch=state.pq_epoch,
+                key_ids=state.key_ids,
+                salt=state.salt,
+                pq_root=state.pq_root,
+                x=crypto.x_hash(state.pq_root, state.salt),
+                c=state.commitment,
+            )
+        rebuilt = codec.rebuild_certificate_opening(cert, opening)
+        return codec.encode_pq_cert_calldata(codec.PqCertPayload(certificates=(rebuilt,)))
+    except (descriptor.DescriptorError, codec.CodecError, ValueError, TypeError) as exc:
+        raise SignerError(f"cannot encode pqCert for pq_epoch={change.pq_epoch}: {exc}") from exc
+
+
+def pending_pq_changes(
+    view: chain.ChainAccountView, desc: descriptor.RecoveryDescriptor
+) -> tuple[descriptor.PqChangeRecord, ...]:
+    """Return the certificates of `desc` that the copy behind `view` has not run yet, in order.
+
+    The certificates a view reconciled with `desc` lists are a prefix of those of `desc`
+    (`chain.reconstruct_with_descriptor`); any other view raises `SignerError`.
+    """
+    applied = view.pq_changes
+    if desc.pq_changes[: len(applied)] != applied:
+        raise SignerError("the certificates the view applied are not a prefix of those of the descriptor")
+    return desc.pq_changes[len(applied) :]
 
 
 def build_catchup_transactions(
@@ -537,8 +792,20 @@ def build_catchup_transactions(
     updates: Sequence[codec.UpdateBlock] = (),
     spend: codec.SpendPayload | None = None,
     chunk_size: int = 14,
+    pq_changes: Sequence[descriptor.PqChangeRecord] = (),
 ) -> tuple[PreparedTx, ...]:
-    """Assemble minimal `(to, calldata)` transactions to initialize, catch up, and optionally spend."""
+    """Assemble minimal `(to, calldata)` transactions to initialize, catch up, and optionally spend.
+
+    `updates` are the pending update blocks in order, the first one at the next update nonce of the copy.
+    `pq_changes` are the pending certificates (`pending_pq_changes`): each is sent as its own `glaux.pqCert` right
+    after the update it is recorded after, with the opening the copy reads at that point (`_pq_cert_calldata`).
+    Every operation must open the state the one before it leaves (`_require_operations_chain`), so no planned
+    transaction reverts with `BadConfig()`; a certificate without its signed bytes raises `SignerError`. A descriptor
+    records no `glaux.migra` tail, so no plan moves another copy to a module: its certificates alone are replayed.
+
+    With a spend, the updates after the last certificate travel in one `updateAndSpend` (the excess beyond
+    `chunk_size` first, through `glaux.config`); everything before goes out one transaction per operation.
+    """
     descriptor.validate_deployment(deployment)
     if type(chunk_size) is not int or not (1 <= chunk_size <= 255):
         raise SignerError(f"chunk_size must be an integer in [1, 255], got {chunk_size}")
@@ -553,8 +820,10 @@ def build_catchup_transactions(
             raise SignerError("view.birth.segment_bytes contains trailing bytes")
         birth_c = view.birth.commitment
 
-    remaining = list(updates)
-    _require_first_operation_opens(view, deployment, birth_seg, remaining, spend)
+    start_nonce = 0 if birth_seg is not None or view.state is None else view.state.update_nonce
+    steps = _interleave_steps(start_nonce, tuple(updates), tuple(pq_changes))
+    met = _require_operations_chain(view, deployment, birth_seg, steps, spend)
+    mode_pq = birth_seg is None and view.state is not None and view.state.mode_pq
     txs: list[PreparedTx] = []
     needs_birth = view.needs_birth
 
@@ -569,27 +838,42 @@ def build_catchup_transactions(
         else:
             txs.append(PreparedTx(to=view.account, calldata=account_calldata, description=desc))
 
+    def _emit_step(position: int) -> None:
+        step = steps[position]
+        if step.block is not None:
+            _emit_entry_or_direct(codec.encode_config_calldata(step.block), step.label)
+        elif step.change is not None:
+            _emit_entry_or_direct(_pq_cert_calldata(met[position], step.change, mode_pq=mode_pq), step.label)
+
     if spend is not None:
-        if not remaining:
+        # `updateAndSpend` carries update blocks only: everything up to the last certificate goes out first.
+        last_cert = max((pos for pos, step in enumerate(steps) if step.change is not None), default=-1)
+        for position in range(last_cert + 1):
+            _emit_step(position)
+        tail = list(range(last_cert + 1, len(steps)))
+        if not tail:
             _emit_entry_or_direct(codec.encode_spend_calldata(spend), "spend")
         else:
             # Deliver excess updates beyond one `updateAndSpend` chunk first via `SEL_CONFIG`.
-            prefix_count = max(0, len(remaining) - chunk_size)
-            for idx in range(prefix_count):
-                _emit_entry_or_direct(codec.encode_config_calldata(remaining[idx]), f"config[{idx}]")
-            tail_blocks = tuple(remaining[prefix_count:])
+            prefix_count = max(0, len(tail) - chunk_size)
+            for position in tail[:prefix_count]:
+                _emit_step(position)
+            # Every step after the last certificate is an update block.
+            tail_blocks = tuple(
+                block for position in tail[prefix_count:] if (block := steps[position].block) is not None
+            )
             uas = codec.UpdateAndSpendPayload(updates=tail_blocks, spend=spend)
             _emit_entry_or_direct(
                 codec.encode_update_and_spend_calldata(uas),
                 f"updateAndSpend({len(tail_blocks)})",
             )
     else:
-        if not remaining:
+        if not steps:
             if needs_birth:
                 _emit_entry_or_direct(b"", "birth-only")
         else:
-            for idx, blk in enumerate(remaining):
-                _emit_entry_or_direct(codec.encode_config_calldata(blk), f"config[{idx}]")
+            for position in range(len(steps)):
+                _emit_step(position)
 
     return tuple(txs)
 
@@ -599,14 +883,27 @@ def export_descriptor_from_view(
     *,
     deployment: descriptor.DeploymentRef,
     protocol_version: str = descriptor.DEFAULT_PROTOCOL_VERSION,
+    allow_mode_pq: bool = False,
 ) -> descriptor.RecoveryDescriptor:
     """Build and validate a non-secret `RecoveryDescriptor` from a reconstructed `ChainAccountView`.
 
     The certificates the view lists are exported as `pq_changes`, each at its place between the updates.
+
+    A view under MODE_PQ is refused unless `allow_mode_pq` is True: module code governs such an account, so the
+    snapshot would pin a state word and a root that nothing authenticates against the active module. A view whose
+    verified live `pq_epoch` is ahead of the certificates it lists is refused as well: its snapshot would be
+    ahead of the history written next to it.
     """
     descriptor.validate_deployment(deployment)
+    if type(allow_mode_pq) is not bool:
+        raise TypeError(f"allow_mode_pq must be bool, not {type(allow_mode_pq).__name__}")
     if view.birth is None or view.state is None or view.needs_birth or not view.deployed or not view.state.anchored:
         raise SignerError("cannot export descriptor from an uninitialized ChainAccountView")
+    if view.state.mode_pq and not allow_mode_pq:
+        raise SignerError(
+            "cannot export a descriptor from an account under MODE_PQ: its curve view and its pqRoot are not "
+            "authenticated against the active module (allow_mode_pq overrides)"
+        )
 
     base_desc = descriptor.RecoveryDescriptor(
         schema=descriptor.DESCRIPTOR_SCHEMA,
@@ -628,18 +925,21 @@ def export_descriptor_from_view(
     snap_pq_epoch = derived.pq_epoch if view.pq_epoch is None else view.pq_epoch
     if view.state.pq_root != derived.pq_root and snap_pq_epoch <= derived.pq_epoch:
         raise SignerError("live pqRoot moved but the view carries no verified live pq_epoch")
-    snap_commitment = derived.commitment
-    if not view.state.mode_pq and view.state.pq_root != derived.pq_root:
-        snap_commitment = crypto.config_commitment(
-            derived.n, derived.slot_hashes, crypto.x_hash(view.state.pq_root, derived.salt)
+    if snap_pq_epoch > derived.pq_epoch:
+        # The copy ran a certificate the view does not list (a view reconciled with a descriptor that lacks it):
+        # the snapshot would name an epoch no state of the exported history reaches.
+        raise SignerError(
+            f"view live pq_epoch={snap_pq_epoch} is ahead of the certificates it lists (pq_epoch={derived.pq_epoch}): "
+            "the snapshot would be ahead of the exported history"
         )
+    # Past the two checks above the live root is the derived one: the derived commitment is the live commitment.
     snap = descriptor.NetworkSnapshot(
         chain_id=view.chain_id,
         block_number=view.block_number,
         block_hash=view.block_hash,
         update_nonce=view.state.update_nonce,
         pq_epoch=snap_pq_epoch,
-        commitment=snap_commitment,
+        commitment=derived.commitment,
         pq_root=view.state.pq_root,
         mode_pq=view.state.mode_pq,
     )
@@ -657,11 +957,146 @@ def export_descriptor_from_view(
     return full_desc
 
 
+def _merge_pq_changes(
+    base_changes: Sequence[descriptor.PqChangeRecord],
+    incoming_changes: Sequence[descriptor.PqChangeRecord],
+) -> tuple[descriptor.PqChangeRecord, ...]:
+    """Join the certificates of two histories by epoch, the same way whatever the order of the two sides.
+
+    One epoch names one reserve change: two records of it must install the same fingerprints. Two copies may have
+    run it at different places between the updates (a certificate signs roots, not an update nonce, and an update
+    signs no root), so the earliest place is kept. A record carrying the signed certificate wins over one without;
+    of two certificates, the smaller encoding is kept.
+    """
+    by_epoch: dict[int, descriptor.PqChangeRecord] = {}
+    for change in (*base_changes, *incoming_changes):
+        prev = by_epoch.get(change.pq_epoch)
+        if prev is None:
+            by_epoch[change.pq_epoch] = change
+            continue
+        if prev.key_ids != change.key_ids:
+            raise descriptor.DescriptorError(f"conflicting pq_changes at pq_epoch={change.pq_epoch}")
+        certificates = [raw for raw in (prev.certificate, change.certificate) if raw]
+        by_epoch[change.pq_epoch] = descriptor.PqChangeRecord(
+            after_update_nonce=min(prev.after_update_nonce, change.after_update_nonce),
+            pq_epoch=change.pq_epoch,
+            key_ids=change.key_ids,
+            certificate=min(certificates) if certificates else b"",
+        )
+    return tuple(by_epoch[epoch] for epoch in sorted(by_epoch))
+
+
+def _merged_anchors(
+    update_nonce: int, variants: Sequence[descriptor.UpdateRecord]
+) -> tuple[descriptor.TxAnchor, ...]:
+    """Join the `published_on` anchors of every variant of one update, one per chain, ordered by chain id."""
+    anchors_by_chain: dict[int, descriptor.TxAnchor] = {}
+    for variant in variants:
+        for anchor in variant.published_on:
+            if anchors_by_chain.setdefault(anchor.chain_id, anchor) != anchor:
+                raise descriptor.DescriptorError(
+                    f"conflicting published_on anchor at update_nonce={update_nonce} chain_id={anchor.chain_id}"
+                )
+    return tuple(anchors_by_chain[cid] for cid in sorted(anchors_by_chain))
+
+
+def _reconciled_block_bytes(
+    state: descriptor.DerivedAccountState, update_nonce: int, variants: Sequence[descriptor.UpdateRecord]
+) -> bytes:
+    """Pick the transport bytes of one update that open `state`, rebuilding a classical opening when none does."""
+    parsed: list[tuple[bytes, codec.UpdateBlock]] = []
+    for raw in sorted({variant.block_bytes for variant in variants}):
+        try:
+            block, consumed = codec.parse_update_block(raw, 0)
+        except (codec.CodecError, ValueError, TypeError) as exc:
+            raise descriptor.DescriptorError(f"invalid UpdateBlock at update_nonce={update_nonce}: {exc}") from exc
+        if consumed != len(raw):
+            raise descriptor.DescriptorError(f"UpdateBlock at update_nonce={update_nonce} has trailing bytes")
+        parsed.append((raw, block))
+    for raw, block in parsed:
+        if _update_opens(state, block):
+            return raw
+    raw, block = parsed[0]
+    if block.op == crypto.OP_INIT_RESERVE:
+        raise descriptor.DescriptorError(
+            f"update_nonce={update_nonce} INIT_RESERVE opens no state of the merged history: it signs the root it "
+            "opens, so its opening cannot be rebuilt"
+        )
+    opening = block.opening
+    try:
+        new_opening = codec.CurveOpening(
+            n=state.n,
+            i0=opening.i0,
+            i1=opening.i1,
+            kind0=opening.kind0,
+            key0=opening.key0,
+            kind1=opening.kind1,
+            key1=opening.key1,
+            slot_hashes=state.slot_hashes,
+            x=crypto.x_hash(state.pq_root, state.salt),
+            c=state.commitment,
+        )
+        rebuilt = codec.rebuild_update_block_opening(
+            block, new_opening=new_opening, new_pq_root=state.pq_root, new_old_salt=state.salt
+        )
+        return codec.encode_update_block(rebuilt)
+    except (codec.CodecError, ValueError, TypeError) as exc:
+        raise descriptor.DescriptorError(
+            f"update_nonce={update_nonce} cannot be reconciled with the merged history: {exc}"
+        ) from exc
+
+
+def _reconcile_updates(
+    birth_desc: descriptor.RecoveryDescriptor,
+    variants_by_nonce: dict[int, list[descriptor.UpdateRecord]],
+    merged_changes: tuple[descriptor.PqChangeRecord, ...],
+) -> tuple[descriptor.UpdateRecord, ...]:
+    """Replay the merged order and return one record per update nonce whose opening opens the state it meets.
+
+    The running state `(n, slot_hashes, pq_root, salt, commitment)` starts at the birth, moves with every chosen
+    update and with every certificate of `merged_changes` at its place. Signatures were verified on both inputs
+    and are verified again on the merged descriptor: here the replay runs for the states alone.
+    """
+    state = descriptor.birth_state(birth_desc, verify_signatures=False)
+    next_change = 0
+
+    def apply_changes(after: int) -> None:
+        nonlocal state, next_change
+        while next_change < len(merged_changes) and merged_changes[next_change].after_update_nonce == after:
+            state = descriptor.apply_pq_change(state, merged_changes[next_change], verify_signatures=False)
+            next_change += 1
+
+    apply_changes(0)
+    merged: list[descriptor.UpdateRecord] = []
+    for update_nonce in sorted(variants_by_nonce):
+        variants = variants_by_nonce[update_nonce]
+        record = descriptor.UpdateRecord(
+            update_nonce=update_nonce,
+            op=variants[0].op,
+            block_bytes=_reconciled_block_bytes(state, update_nonce, variants),
+            published_on=_merged_anchors(update_nonce, variants),
+        )
+        state = descriptor.apply_update(state, record, verify_signatures=False)
+        merged.append(record)
+        apply_changes(update_nonce)
+    return tuple(merged)
+
+
 def merge_descriptors(
     base: descriptor.RecoveryDescriptor,
     incoming: descriptor.RecoveryDescriptor,
 ) -> descriptor.RecoveryDescriptor:
-    """Merge two validated descriptors for the same account while rejecting equivocation."""
+    """Merge two validated descriptors for the same account while rejecting equivocation.
+
+    The updates, certificates and snapshots of the result do not depend on the order of the two sides; the birth
+    anchor and the protocol version of `base` win. Every update nonce collects the records of both sides
+    (`variants_by_nonce`): they
+    must share one signed identity and op label, and their `published_on` anchors are joined by chain. The
+    certificates are joined by epoch (`_merge_pq_changes`). The history is then replayed in the merged order, and
+    each update keeps the variant whose transport opening opens the state reached there, certificates included;
+    when none does, the opening of a classical block is rebuilt for that state (its votes do not sign it). An
+    `INIT_RESERVE` signs the root it opens, so one that opens no variant of that state raises `DescriptorError`.
+    """
     descriptor.validate_descriptor(base)
     descriptor.validate_descriptor(incoming)
     if base.account != incoming.account or base.deployment != incoming.deployment:
@@ -685,36 +1120,26 @@ def merge_descriptors(
         anchor=merged_anchor,
     )
 
-    by_nonce: dict[int, descriptor.UpdateRecord] = {u.update_nonce: u for u in base.updates}
-    for inc in incoming.updates:
-        descriptor.check_no_equivocation(list(by_nonce.values()), inc)
-        if inc.update_nonce not in by_nonce:
-            by_nonce[inc.update_nonce] = inc
-        else:
-            existing = by_nonce[inc.update_nonce]
-            anchors_by_chain: dict[int, descriptor.TxAnchor] = {a.chain_id: a for a in existing.published_on}
-            for anchor in inc.published_on:
-                if anchor.chain_id in anchors_by_chain and anchors_by_chain[anchor.chain_id] != anchor:
-                    raise descriptor.DescriptorError(
-                        f"conflicting published_on anchor at update_nonce={inc.update_nonce} chain_id={anchor.chain_id}"
-                    )
-                anchors_by_chain[anchor.chain_id] = anchor
-            ordered_anchors = tuple(anchors_by_chain[cid] for cid in sorted(anchors_by_chain))
-            by_nonce[inc.update_nonce] = descriptor.UpdateRecord(
-                update_nonce=existing.update_nonce,
-                op=existing.op,
-                block_bytes=existing.block_bytes,
-                published_on=ordered_anchors,
-            )
+    variants_by_nonce: dict[int, list[descriptor.UpdateRecord]] = {}
+    for record in (*base.updates, *incoming.updates):
+        variants = variants_by_nonce.setdefault(record.update_nonce, [])
+        descriptor.check_no_equivocation(variants, record)
+        variants.append(record)
 
-    merged_updates = tuple(by_nonce[n] for n in sorted(by_nonce))
-
-    # One certificate per epoch: both histories must place the same reserve change at the same position.
-    changes_by_epoch: dict[int, descriptor.PqChangeRecord] = {c.pq_epoch: c for c in base.pq_changes}
-    for change in incoming.pq_changes:
-        if changes_by_epoch.setdefault(change.pq_epoch, change) != change:
-            raise descriptor.DescriptorError(f"conflicting pq_changes at pq_epoch={change.pq_epoch}")
-    merged_changes = tuple(changes_by_epoch[epoch] for epoch in sorted(changes_by_epoch))
+    merged_changes = _merge_pq_changes(base.pq_changes, incoming.pq_changes)
+    merged_updates = _reconcile_updates(
+        descriptor.RecoveryDescriptor(
+            schema=base.schema,
+            protocol_version=base.protocol_version,
+            account=base.account,
+            deployment=base.deployment,
+            birth=merged_birth,
+            updates=(),
+            snapshots=(),
+        ),
+        variants_by_nonce,
+        merged_changes,
+    )
 
     snaps_by_chain: dict[int, descriptor.NetworkSnapshot] = {s.chain_id: s for s in base.snapshots}
     for snap in incoming.snapshots:
@@ -728,15 +1153,7 @@ def merge_descriptors(
             )
         older, newer = (prev, snap) if prev.block_number < snap.block_number else (snap, prev)
         # Neither counter ever decreases on a copy and MODE_PQ never clears (Specification §5.4).
-        if (
-            newer.update_nonce < older.update_nonce
-            or newer.pq_epoch < older.pq_epoch
-            or (older.mode_pq and not newer.mode_pq)
-        ):
-            raise descriptor.DescriptorError(
-                f"snapshot regression at chain_id={snap.chain_id}: block {newer.block_number} is behind "
-                f"block {older.block_number}"
-            )
+        descriptor.check_snapshot_monotonic(older, newer)
         snaps_by_chain[snap.chain_id] = newer
 
     merged = descriptor.RecoveryDescriptor(

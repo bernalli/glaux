@@ -265,6 +265,8 @@ def test_generator_callvalue_matrix_has_twenty_four_entries() -> None:
         "ABI_DECODE_VALIDATION",
     ):
         assert entry in tokens
+    # The reserved upgrade selector has no entry of its own: it is classified as A_UNKNOWN.
+    assert "SEL_UPGRADE" not in tokens
 
 
 def _rows(generated: dict[str, bytes], op: str, status: str) -> list[dict[str, Any]]:

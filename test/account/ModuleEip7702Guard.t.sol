@@ -89,9 +89,9 @@ contract DirtyScratchCaller {
 /// @notice A module whose code is an EIP-7702 delegation designator (0xef0100 || address) is never admissible, even
 /// when MODULE_HASH_SLOT holds its code hash: that hash pins the 23 bytes of the designator, and a DELEGATECALL to it
 /// runs the code of another address. The account answers as it does without a module: NoModule() on the unknown
-/// branch at value zero and on the 4337 execution selector, 1 with no prefund on validateUserOp, 0xffffffff on
-/// isValidSignature. A positive value on the unknown branch is still credited without any module read. Every other
-/// module keeps being reached through the forwarding step of spec §5.10.
+/// branch at every callvalue, with nothing credited, 1 with no prefund on validateUserOp, 0xffffffff on
+/// isValidSignature. The 4337 execution selector is never forwarded: in PQ mode it is BadState() before any read of
+/// the module pair. Every other module keeps being reached through the forwarding step of spec §5.10.
 /// @dev Forged states. Each account is "forced in fixture": the state word and the module pair are written with
 /// vm.store, in the shape that a MIGRA with a non-zero module leaves (MODE_PQ) or that an update leaves (UPGRADED).
 /// ModuleEip7702GuardMigraTest below lets the cold runtime write the pair. The designators are placed with vm.etch.
@@ -136,14 +136,18 @@ contract ModuleEip7702GuardTest is UpgradedKit {
         assertEq(vm.load(delegateImpl, DELEGATE_MARKER_SLOT), bytes32(0), "the delegate wrote its own storage");
     }
 
-    /// @notice A regular module is reached on every MODE_PQ forwarded port after one prefix read; UPGRADED fails
-    /// closed without reading or delegating to the module.
+    /// @notice A regular module is reached on every MODE_PQ forwarded port after one prefix read; SEL_EXEC4337 and
+    /// every port under UPGRADED fail closed without reading or delegating to the module.
     function test_control_regularModule_delegatesOnEveryPort() public {
         address acct = _account(ST_MODE_PQ);
         address module = deployModule(conformantPlan(OUT));
         _install(acct, module);
         for (uint8 port = PORT_VALIDATE; port < PORT_COUNT; port++) {
             string memory tag = _tag(ST_MODE_PQ, portName(port));
+            if (port == PORT_EXEC4337) {
+                _assertUpgradedBlocked(acct, module, ST_MODE_PQ, port, tag);
+                continue;
+            }
             Vm.AccountAccess[] memory a = expectPropagated(acct, module, portCall(acct, port), 0, false, OUT, tag);
             assertEq(_codeCopies(a, module), 1, string.concat(tag, ": prefix reads of the module code"));
             assertEq(delegateCalls(a), 2, string.concat(tag, ": delegations beyond clone and module"));
@@ -164,10 +168,16 @@ contract ModuleEip7702GuardTest is UpgradedKit {
     function test_control_designatorOfTheImplementation_forwardsToRegularModule() public {
         address holder = _designatorOf(IMPL_ADDR);
         vm.store(holder, bytes32(STATE_SLOT), bytes32(ANCHORED | MODE_PQ));
+        // A state in PQ mode always holds a nonzero root (MIGRA verifies against it); rule R1 of spec §5.10.
+        vm.store(holder, bytes32(PQ_ROOT_SLOT), keccak256("glaux.test.eip7702.holder.root"));
         address module = deployModule(conformantPlan(OUT));
         _install(holder, module);
         for (uint8 port = PORT_VALIDATE; port < PORT_COUNT; port++) {
             string memory tag = string.concat("designator of the implementation, ", portName(port));
+            if (port == PORT_EXEC4337) {
+                expectExec4337Closed(holder, module, tag);
+                continue;
+            }
             Vm.AccountAccess[] memory a = expectPropagated(holder, module, portCall(holder, port), 0, false, OUT, tag);
             assertEq(_codeCopies(a, module), 1, string.concat(tag, ": prefix reads of the module code"));
         }
@@ -187,24 +197,29 @@ contract ModuleEip7702GuardTest is UpgradedKit {
         }
     }
 
-    /// @notice An unknown selector with a positive value: the value is credited and the call returns empty. The
-    /// account reads no storage at all, so neither module slot, and never looks at the module code.
-    function test_designator_unknownSelector_withValue_creditedWithoutModuleRead() public {
+    /// @notice An unknown selector with a positive value follows the rule at value zero: in PQ mode NoModule() after
+    /// the prefix read, under UPGRADED NoModule() before any read of the module pair. No value is credited.
+    function test_designator_unknownSelector_withValue_NoModule_noCredit() public {
         uint256 value = 7 wei;
-        for (uint8 st = 0; st < ST_COUNT; st++) {
-            (address acct, address target) = _withDesignator(st);
-            string memory tag = _tag(st, "unknown selector with value");
-            Photo memory before = photo(acct);
-            Observed memory o = _observe(acct, portCall(acct, PORT_UNKNOWN), value);
-            if (!o.ok || o.ret.length != 0) _logObserved(tag, o.ok, o.ret);
-            assertTrue(o.ok, string.concat(tag, ": the value was refused"));
-            assertEq(o.ret, bytes(""), string.concat(tag, ": returndata"));
-            assertEq(storageAccesses(o.accesses, acct), 0, string.concat(tag, ": storage access"));
-            assertEq(_codeCopies(o.accesses, target), 0, string.concat(tag, ": the module code was read"));
+        (address acct, address target) = _withDesignator(ST_MODE_PQ);
+        string memory tag = _tag(ST_MODE_PQ, "unknown selector with value");
+        Photo memory before = photo(acct);
+        _assertRejected(acct, target, _observe(acct, portCall(acct, PORT_UNKNOWN), value), false, errNoModule(), tag);
+        assertPhoto(acct, before, tag);
+
+        for (uint8 st = ST_UPGRADED; st < ST_COUNT; st++) {
+            (address upAcct, address upTarget) = _withDesignator(st);
+            tag = _tag(st, "unknown selector with value");
+            before = photo(upAcct);
+            Observed memory o = _observe(upAcct, portCall(upAcct, PORT_UNKNOWN), value);
+            if (o.ok || keccak256(o.ret) != keccak256(errNoModule())) _logObserved(tag, o.ok, o.ret);
+            assertFalse(o.ok, string.concat(tag, ": the value was accepted"));
+            assertEq(o.ret, errNoModule(), string.concat(tag, ": returndata"));
+            assertEq(moduleSlotAccesses(o.accesses, upAcct), 0, string.concat(tag, ": module slot reads"));
+            assertEq(_codeCopies(o.accesses, upTarget), 0, string.concat(tag, ": the module code was read"));
             assertEq(delegateCalls(o.accesses), 1, string.concat(tag, ": a DELEGATECALL beyond the clone's"));
-            assertEq(vm.load(acct, DELEGATE_MARKER_SLOT), bytes32(0), string.concat(tag, ": the delegate ran"));
-            before.balance += value;
-            assertPhoto(acct, before, tag);
+            assertEq(vm.load(upAcct, DELEGATE_MARKER_SLOT), bytes32(0), string.concat(tag, ": the delegate ran"));
+            assertPhoto(upAcct, before, tag);
         }
     }
 
@@ -219,10 +234,11 @@ contract ModuleEip7702GuardTest is UpgradedKit {
         }
     }
 
-    /// @notice The 4337 execution selector from the EntryPoint: NoModule() under MODE_PQ, BadState() under UPGRADED.
-    function test_designator_execute4337_NoModule() public {
+    /// @notice The 4337 execution selector from the EntryPoint: BadState() under MODE_PQ and under UPGRADED, before
+    /// any read of the module pair or of the module code (spec §7.2).
+    function test_designator_execute4337_BadState_noModuleRead() public {
         (address acct, address target) = _withDesignator(ST_MODE_PQ);
-        _rejected(acct, target, portCall(acct, PORT_EXEC4337), false, errNoModule(), _tag(ST_MODE_PQ, "execute4337"));
+        _assertUpgradedBlocked(acct, target, ST_MODE_PQ, PORT_EXEC4337, _tag(ST_MODE_PQ, "execute4337"));
         for (uint8 st = ST_UPGRADED; st < ST_COUNT; st++) {
             (address upAcct, address upTarget) = _withDesignator(st);
             _assertUpgradedBlocked(upAcct, upTarget, st, PORT_EXEC4337, _tag(st, "execute4337"));
@@ -352,6 +368,10 @@ contract ModuleEip7702GuardTest is UpgradedKit {
             _install(acct, module);
             for (uint8 port = PORT_VALIDATE; port < PORT_COUNT; port++) {
                 string memory tag = string.concat("code ", vm.toString(codes[i]), ", ", portName(port));
+                if (port == PORT_EXEC4337) {
+                    expectExec4337Closed(acct, module, tag);
+                    continue;
+                }
                 Photo memory before = photo(acct);
                 Vm.AccountAccess[] memory a = expectPropagated(acct, module, portCall(acct, port), 0, false, "", tag);
                 assertEq(_codeCopies(a, module), 1, string.concat(tag, ": prefix reads of the module code"));
@@ -525,6 +545,8 @@ contract ModuleEip7702GuardTest is UpgradedKit {
         assertEq(vm.load(acct, DELEGATE_MARKER_SLOT), bytes32(0), string.concat(tag, ": the delegate ran"));
     }
 
+    /// @dev The account answered by itself before any read of the module pair: under UPGRADED on every port, and in
+    /// PQ mode on SEL_EXEC4337, which is never forwarded.
     function _assertUpgradedBlocked(address acct, address target, uint8 st, uint8 port, string memory tag) private {
         Photo memory before = photo(acct);
         PortCall memory pc = port == PORT_VALIDATE ? validateCall(acct, PREFUND) : portCall(acct, port);
@@ -675,9 +697,9 @@ contract ModuleEip7702GuardMigraTest is MigraKit {
         guardChecks = installScriptedChecks();
     }
 
-    /// @notice After a MIGRA to a designator, the four ports at value zero answer as without a module:
-    /// NoModule() on the unknown branch and on the 4337 execution selector, 1 on validateUserOp, 0xffffffff on
-    /// isValidSignature by STATICCALL and by CALL, with LOCK off and with LOCK on.
+    /// @notice After a MIGRA to a designator, the ports at value zero answer as without a module: NoModule() on the
+    /// unknown branch, 1 on validateUserOp, 0xffffffff on isValidSignature by STATICCALL and by CALL, with LOCK off
+    /// and with LOCK on. The 4337 execution selector is BadState() before any read of the module pair.
     /// @dev LOCK is written by the test: with no admissible module nothing on this account can take it.
     function test_migra_designator_zeroValuePorts_answerAsWithoutModule() public {
         _guardMigrate(guardTarget);
@@ -688,7 +710,7 @@ contract ModuleEip7702GuardMigraTest is MigraKit {
 
         _guardClosed(address(this), unknown, false, errNoModule(), "unknown selector");
         _guardClosed(ENTRYPOINT, _guardValidateData(), true, abi.encode(uint256(1)), "validateUserOp");
-        _guardClosed(ENTRYPOINT, execute, false, errNoModule(), "execute4337");
+        _guardExecuteClosed(execute);
         for (uint256 i = 0; i < 2; i++) {
             if (i == 1) vm.store(guardAccount, bytes32(STATE_SLOT), bytes32(stateOf(guardAccount) | LOCK));
             string memory tag = i == 0 ? "isValidSignature, LOCK off" : "isValidSignature, LOCK on";
@@ -697,24 +719,13 @@ contract ModuleEip7702GuardMigraTest is MigraKit {
         }
     }
 
-    /// @notice After the same MIGRA, an unknown selector with a positive value is credited and returns empty,
-    /// with no read of a module slot and no read of the module code.
-    function test_migra_designator_unknownSelectorWithValue_credited() public {
+    /// @notice After the same MIGRA, an unknown selector with a positive value follows the rule at value zero:
+    /// NoModule() after the prefix read of the designator, and the value is not credited.
+    function test_migra_designator_unknownSelectorWithValue_NoModule_noCredit() public {
         _guardMigrate(guardTarget);
-        uint256 value = 7 wei;
-        uint256[4] memory slots = snapshotSlots(guardAccount);
-        uint256 balance = guardAccount.balance;
-        startDiff();
-        (bool ok, bytes memory ret) = guardAccount.call{value: value}(abi.encodePacked(GUARD_UNKNOWN_SEL, bytes32(0)));
-        Vm.AccountAccess[] memory a = stopDiff();
-        assertTrue(ok, "the value was refused");
-        assertEq(ret, bytes(""), "returndata");
-        assertEq(_guardModuleSlotReads(a), 0, "a module slot was read");
-        assertEq(_guardCodeCopies(a, guardTarget), 0, "the module code was read");
-        assertEq(_guardDelegations(a), 1, "a DELEGATECALL beyond the clone's");
-        assertEq(guardAccount.balance, balance + value, "the value was not credited");
-        assertSlotsUnchanged(guardAccount, slots);
-        assertEq(vm.load(guardAccount, DELEGATE_MARKER_SLOT), bytes32(0), "the delegate ran");
+        _guardClosed(
+            address(this), abi.encodePacked(GUARD_UNKNOWN_SEL, bytes32(0)), 7 wei, false, errNoModule(), "with value"
+        );
     }
 
     /// @notice Control. The code of the delegate named directly, with its own code hash, is an admissible module:
@@ -804,16 +815,47 @@ contract ModuleEip7702GuardMigraTest is MigraKit {
     /// @dev A call at value zero from `from` that the account answers by itself, with the four slots and the
     /// balance as they were.
     function _guardClosed(address from, bytes memory data, bool succeeds, bytes memory out, string memory tag) private {
+        _guardClosed(from, data, 0, succeeds, out, tag);
+    }
+
+    /// @dev The same with `value` sent by `from`; a refusal leaves the value with the caller.
+    function _guardClosed(
+        address from,
+        bytes memory data,
+        uint256 value,
+        bool succeeds,
+        bytes memory out,
+        string memory tag
+    ) private {
         uint256[4] memory slots = snapshotSlots(guardAccount);
         uint256 balance = guardAccount.balance;
         Observed memory o;
         startDiff();
         if (from != address(this)) vm.prank(from);
-        (o.ok, o.ret) = guardAccount.call(data);
+        (o.ok, o.ret) = guardAccount.call{value: value}(data);
         o.accesses = stopDiff();
         _guardAssertClosed(o, succeeds, out, tag);
         assertSlotsUnchanged(guardAccount, slots);
         assertEq(guardAccount.balance, balance, string.concat(tag, ": balance changed"));
+    }
+
+    /// @dev SEL_EXEC4337 from the EntryPoint after MIGRA: BadState() with no read of the module pair or of the
+    /// module code, nothing written (spec §7.2).
+    function _guardExecuteClosed(bytes memory data) private {
+        uint256[4] memory slots = snapshotSlots(guardAccount);
+        uint256 balance = guardAccount.balance;
+        startDiff();
+        vm.prank(ENTRYPOINT);
+        (bool ok, bytes memory ret) = guardAccount.call(data);
+        Vm.AccountAccess[] memory a = stopDiff();
+        assertFalse(ok, "execute4337: outcome");
+        assertEq(ret, errBadState(), "execute4337: returndata");
+        assertEq(_guardModuleSlotReads(a), 0, "execute4337: a module slot was read");
+        assertEq(_guardCodeCopies(a, guardTarget), 0, "execute4337: the module code was read");
+        assertEq(_guardDelegations(a), 1, "execute4337: a DELEGATECALL beyond the clone's");
+        assertEq(countWrites(a, guardAccount, true), 0, "execute4337: storage write");
+        assertSlotsUnchanged(guardAccount, slots);
+        assertEq(guardAccount.balance, balance, "execute4337: balance changed");
     }
 
     /// @dev The same by STATICCALL, which always succeeds here.

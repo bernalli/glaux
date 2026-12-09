@@ -37,9 +37,17 @@ export GLAUX_KIT_PARITY_CASES=test/vectors/cases
 ## Expected failures
 
 The global gas-margin gate (`test/tools/glaux_gas_margin.py --expected-reds`)
-reads the closed list in `test/tools/glaux_expected_reds.txt` (74 keys,
-including 7 `# over the limit` marks). Of those, 61 keys belong to
+reads the closed list in `test/tools/glaux_expected_reds.txt` (65 keys,
+including 2 `# over the limit` marks). Of those, 52 keys belong to
 `test/parity/`, `test/pqa/`, and `test/replay/`.
+
+The gate is a local bench check, not a CI step. Its input is the log of an
+unfiltered default-profile `forge test` run without `-v`, taken after the
+corpus and the reader parity cases above are prepared. The gate requires the
+failing tests of that log to equal the 65 listed keys, so the log must cover
+every listed red. The CI runs exclude listed reds with `--no-match-*` filters,
+so their logs are not valid input. See the
+[build instructions](../../BUILDING.md#run-the-tests) for the command.
 
 The remaining 13 keys are trace tests: 11 tests in
 `test/pqb-modlock/ModLockOrderTrace.t.sol` and 2 tests in
@@ -53,12 +61,46 @@ by the default non-`-vvv` run.
 
 Run the trace tests with `-vvv` as a required verification step. All 11
 `ModLockOrderTrace` tests and both `test_returnGuard_*` tests pass with these
-commands.
+commands. CI runs the two `test_returnGuard_*` commands, under the default
+(Prague) profile and the Osaka profile. The `ModLockOrderTrace` command needs
+the untracked corpus, so it runs only on a local bench.
 
 ```sh
-forge test --match-path test/pqb-modlock/ModLockOrderTrace.t.sol -vvv
-forge test --match-path test/account/UpgradedDispatchMatrix.t.sol --match-test '^test_returnGuard_' -vvv
+forge test --offline -vvv --match-path test/pqb-modlock/ModLockOrderTrace.t.sol
+forge test --offline -vvv \
+  --match-path 'test/account/UpgradedDispatchMatrix.t.sol' \
+  --match-contract '^UpgradedDispatchMatrixTest$' \
+  --match-test '^test_returnGuard_(precedesCopyInCore|traceWitnessOnModel)\('
+FOUNDRY_CONFIG=foundry.osaka.toml forge test --offline -vvv \
+  --out out-osaka --cache-path cache/osaka --code-size-limit 300000 \
+  --match-path 'test/account/UpgradedDispatchMatrix.t.sol' \
+  --match-contract '^UpgradedDispatchMatrixTest$' \
+  --match-test '^test_returnGuard_(precedesCopyInCore|traceWitnessOnModel)\('
 ```
+
+## Local PQB directory sweeps
+
+The full sweeps of `test/pqb-modlock/`, `test/pqb-migra/`, and
+`test/pqb-pqspend/` read the generated corpus. The repository does not track
+it, so the CI runs exclude these directories with a `--no-match-path` filter,
+and the sweeps run only on a local bench
+after the corpus is prepared as described above. Each directory records its
+known reds on the current tree:
+
+- `test/pqb-migra/EXPECTED_RED.txt`: 1 test
+  (`MigraOrderTest.test_MIGRA_1_NoModule_synthetic_upgradedOn`).
+- `test/pqb-pqspend/EXPECTED_RED.txt`: 2 of 95 tests
+  (`test_PQSPEND_1_NoModule_upgradedOn_synthetic` and
+  `test_PQSPEND_1_upgradedForwardsToAdmissibleA_synthetic`).
+- `test/pqb-modlock/EXPECTED_RED.txt`: none, with the 11
+  `ModLockOrderTrace` tests run at `-vvv` as above.
+
+The `pqb-migra` and `pqb-pqspend` reds have the same cause. With `UPGRADED`
+set, the account does not route toward the upgraded copy and returns
+`BadState()` (`0x8523b62a`). These files cover the local directory sweeps
+only. The global list holds the 11 `ModLockOrderTrace` keys but none of these 3
+reds. While they stay red, an unfiltered bench run reports them as unlisted
+reds and the gas-margin gate fails.
 
 ## PqbProps mutation cases
 

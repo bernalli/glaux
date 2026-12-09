@@ -369,7 +369,7 @@ contract ReplayPropertiesTest is ReplayCorpus {
 
     function test_list_parsesTheClosedList() public view {
         RpList memory l = _list();
-        assertGt(l.hash.length, 0, "closed list");
+        assertEq(l.hash.length, 0, "closed list");
         for (uint256 i; i < l.hash.length; ++i) {
             assertEq(l.hash[i], keccak256(bytes(l.id[i])), "hash of the id");
         }
@@ -395,25 +395,28 @@ contract ReplayPropertiesTest is ReplayCorpus {
     }
 
     function test_list_requiresAnExactKnownPair() public {
-        bytes32[4] memory implementations = [
+        bytes32[5] memory implementations = [
             bytes32(0xbdf5dd786f9285fe956b25aed961e8524ded10130dafffbfa56ecd5aefe2fe0f),
             0xdc978dbd1bef24ee771070e3a2c631621875ebeb6e90dcca5d106953dbba8166,
             0x96abc312eed6099c2c2f4aca9e0e6048e24edc6bbb986ae40986d7d09f0c92de,
-            0xab36a3c4bc14f7aa2cac2f0a3a619b129db724e2c6cfd1d534ea7945b0b94503
+            0xab36a3c4bc14f7aa2cac2f0a3a619b129db724e2c6cfd1d534ea7945b0b94503,
+            0x1e307d65e7fa0bc05ab34dbecd1697609d39d00ebd858631a27a438c4d1b7604
         ];
-        bytes32[3] memory corpora = [
+        bytes32[4] memory corpora = [
             bytes32(0xab830eadde4b409518edc918f433a6c14e48d26fb4dc6b6a0e1922c9ef1e829c),
             0x6e0202e4149da88d2157961ba600d2275fac977fb148cd9ef18d3afb8059920f,
-            0x2926feb1fee79502381b9ad453983cc99ea3a303f0101d5097550f6942f722c2
+            0x2926feb1fee79502381b9ad453983cc99ea3a303f0101d5097550f6942f722c2,
+            0xa1cffda4819aec5097ebc41b0db0c6b5764eb2c058fb59432d72050c5c146aa5
         ];
-        uint256[4] memory corpusIndex = [uint256(0), 1, 2, 2];
-        uint256[4] memory expectedCounts = [uint256(229), 116, 116, 108];
+        uint256[5] memory corpusIndex = [uint256(0), 1, 2, 2, 3];
+        uint256[5] memory expectedCounts = [uint256(229), 116, 116, 108, 0];
         // Keccak-256 of the list text each pair selects. The candidate and budget bases share one list.
-        bytes32[4] memory listHashes = [
+        bytes32[5] memory listHashes = [
             bytes32(0x7dfb352d7f542f588d13db4159e6c16b7dbb2bfe4785972192a8103c4cbd2b28),
             0x0fb69caaceeb9c0a1f578e3b0240a40fbaf24c7c253a0c8612f81a02a118a81c,
             0x0fb69caaceeb9c0a1f578e3b0240a40fbaf24c7c253a0c8612f81a02a118a81c,
-            0x5a508a39623a5962989a232e8f20c2e6b9e52a94ee7a3e89c2b7a3b81fa49a01
+            0x5a508a39623a5962989a232e8f20c2e6b9e52a94ee7a3e89c2b7a3b81fa49a01,
+            0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470
         ];
         for (uint256 i; i < implementations.length; ++i) {
             _expectKnownBase(implementations[i], corpora[corpusIndex[i]], expectedCounts[i], listHashes[i]);

@@ -2,26 +2,58 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import math
+import re
+import time
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Final, Protocol, runtime_checkable
 
 import eth_abi
+import requests
 from eth_abi.exceptions import DecodingError
-from eth_utils import to_checksum_address
+from eth_utils import keccak, to_checksum_address
 from web3 import Web3
 from web3.exceptions import TransactionNotFound, Web3Exception
 
 from . import codec, crypto, descriptor
 
-_PRUNED_MARKERS = (
-    "pruned",
-    "missing trie node",
-    "header not found",
-    "history",
-    "state not available",
-    "ancient",
-    "distance to target block exceeds",
+_UNAVAILABLE: Final = r"(?:is |are )?(?:not available|unavailable)"
+# Phrases a node answers with when the block, the state, the logs or the transaction a request needs was pruned or
+# was never kept. Each pattern is a whole phrase between word boundaries, matched on the lowercased message: a bare
+# word such as "history" or "ancient" also occurs in errors that have nothing to do with pruning.
+_PRUNED_MARKERS: Final = tuple(
+    re.compile(pattern)
+    for pattern in (
+        # "pruned history unavailable", "state at block ... is pruned", "history has been pruned".
+        r"\bpruned\b",
+        # "old data not available due to pruning".
+        r"\bdue to pruning\b",
+        # Hash-scheme state readers: "missing trie node <hash> (path ...)".
+        r"\bmissing trie node\b",
+        r"\bheader not found\b",
+        r"\bstate (?:is )?not available\b",
+        r"\bno state available for block\b",
+        r"\bworld state (?:is )?unavailable\b",
+        # "required historical state unavailable (reexec=...)".
+        r"\b(?:historical|archive|archived) (?:state|data|blocks?|logs|receipts) " + _UNAVAILABLE + r"\b",
+        r"\bhistory (?:is |has been )?(?:not available|unavailable|expired)\b",
+        r"\bancient (?:data|blocks?|headers?|bodies|receipts?) (?:is |are )?(?:not available|unavailable|missing)\b",
+        # "distance to target block exceeds maximum proof window".
+        r"\bdistance to target block exceeds\b",
+    )
+)
+
+# One RPC request is tried at most this many times; the wait doubles after each failed attempt.
+_RETRY_ATTEMPTS: Final = 3
+_RETRY_BACKOFF_SECONDS: Final = 0.5
+# Local failures that the same request meets again: they are never retried.
+_DETERMINISTIC_OS_ERRORS: Final = (
+    FileNotFoundError,
+    PermissionError,
+    FileExistsError,
+    IsADirectoryError,
+    NotADirectoryError,
 )
 
 
@@ -33,12 +65,34 @@ class PrunedHistoryError(ChainError):
     """Raised when required birth or update history is missing or pruned from the RPC."""
 
 
+class IndirectDeliveryError(PrunedHistoryError):
+    """Raised when a birth or an update reached the account through a call path this reader does not parse.
+
+    The node served the transaction: nothing was pruned. Its calldata is that of another contract, or of a batch
+    whose inner call may fail without reverting the batch, so the `BirthSegment` or the `UpdateBlock` behind the
+    log cannot be bound to it. The signed artifact has to come from a descriptor. It subclasses
+    `PrunedHistoryError` because the effect on a reader is the same: the chain alone does not yield the history.
+    """
+
+
 class StateMismatchError(ChainError):
     """Raised when reconstructed history disagrees with live account state."""
 
 
 class InvalidCloneError(ChainError):
     """Raised when a deployed address does not match the deterministic glaux clone."""
+
+
+class ReorgError(ChainError):
+    """Raised when the block a read was pinned to has another hash once the read is complete.
+
+    The view was assembled from state, logs and calldata the RPC served while the chain reorganized under it, so
+    its parts may come from two different histories.
+    """
+
+
+class ReleaseCodeError(ChainError):
+    """Raised when the runtime code of a deployment component disagrees with the release manifest."""
 
 
 class MalformedLogError(ChainError):
@@ -156,6 +210,18 @@ class ChainAccountView:
     # Certificates this copy applied, each placed after the update that precedes it (Specification §7.7). A view
     # reconciled with a descriptor lists those of the descriptor; a later one, known from logs only, moves `pq_epoch`.
     pq_changes: tuple[descriptor.PqChangeRecord, ...] = ()
+    # Publications of `published_configs` whose `publishConfig` call the reader did not find in calldata: the log
+    # was authenticated by its content alone, against the state the replayed history held at its position.
+    indirect_publications: int = 0
+    # `Configured` logs of an account under MODE_PQ that match no state of its history. They are left out of
+    # `published_configs`: module code can emit any log from the account address.
+    unauthenticated_configured_logs: int = 0
+    # False under MODE_PQ: the curve commitment is no longer maintained there and module code can rewrite the
+    # state word and the root slot, so neither the curve seats nor `pqRoot()` of the view are authenticated
+    # against the active module.
+    curve_view_authenticated: bool = True
+    # Findings that do not fail the read and that a caller must show to the user.
+    warnings: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -287,19 +353,62 @@ def _to_bytes(value: object, name: str, expected_len: int | None = None) -> byte
     return raw
 
 
+def _is_pruned_message(message: str) -> bool:
+    lowered = message.lower()
+    return any(marker.search(lowered) is not None for marker in _PRUNED_MARKERS)
+
+
 def _translate_rpc_error(exc: Exception, action: str) -> ChainError:
     msg = str(exc)
-    lowered = msg.lower()
-    if any(marker in lowered for marker in _PRUNED_MARKERS):
+    if _is_pruned_message(msg):
         return PrunedHistoryError(f"{action} failed due to pruned/missing history: {msg}")
     return ChainError(f"{action} failed: {msg}")
 
 
-class Web3RpcClient:
-    """`RpcClient` implementation backed by `web3.Web3`."""
+def _is_transient_rpc_error(exc: Exception) -> bool:
+    """Tell whether repeating the same request can succeed: a transport failure, never an answer of the node.
 
-    def __init__(self, web3: Web3) -> None:
+    Transient: a timeout, a connection failure, HTTP 429, HTTP 5xx, and any other operating-system error of the
+    transport. Deterministic: every other HTTP status (`requests.HTTPError` is an `OSError`, so it is ruled out
+    before the generic case), a malformed URL or body, a local file-system error, and every answer the node gave,
+    a pruned-history answer included. A JSON-RPC error is a `Web3Exception` or a `ValueError`, never an `OSError`.
+    """
+    if _is_pruned_message(str(exc)):
+        return False
+    if isinstance(exc, requests.exceptions.HTTPError):
+        status = getattr(exc.response, "status_code", None)
+        return type(status) is int and (status == 429 or 500 <= status <= 599)
+    if isinstance(exc, (TimeoutError, ConnectionError)):
+        return True
+    if isinstance(exc, (Web3Exception, ValueError, *_DETERMINISTIC_OS_ERRORS)):
+        return False
+    return isinstance(exc, OSError)
+
+
+class Web3RpcClient:
+    """`RpcClient` implementation backed by `web3.Web3`.
+
+    Every request is tried up to `max_attempts` times when it fails on a transient transport error
+    (`_is_transient_rpc_error`), waiting `backoff_seconds`, then twice as long, between attempts. `sleep` is the
+    wait function: a test passes its own.
+    """
+
+    def __init__(
+        self,
+        web3: Web3,
+        *,
+        sleep: Callable[[float], None] = time.sleep,
+        max_attempts: int = _RETRY_ATTEMPTS,
+        backoff_seconds: float = _RETRY_BACKOFF_SECONDS,
+    ) -> None:
+        if type(max_attempts) is not int or max_attempts < 1:
+            raise ValueError(f"max_attempts must be an integer >= 1, got {max_attempts!r}")
+        if type(backoff_seconds) not in (int, float) or not math.isfinite(backoff_seconds) or backoff_seconds < 0:
+            raise ValueError(f"backoff_seconds must be a finite number >= 0, got {backoff_seconds!r}")
         self._w3 = web3
+        self._sleep = sleep
+        self._max_attempts = max_attempts
+        self._backoff_seconds = backoff_seconds
 
     @classmethod
     def from_rpc_url(cls, rpc_url: str, *, timeout: float = 30.0) -> Web3RpcClient:
@@ -307,15 +416,31 @@ class Web3RpcClient:
         provider = Web3.HTTPProvider(rpc_url, request_kwargs={"timeout": timeout})
         return cls(Web3(provider))
 
+    def _with_retry[T](self, call: Callable[[], T]) -> T:
+        """Run `call`, repeating it after a transient transport error until the attempts are used up.
+
+        The last error, and every error that is not transient, propagates unchanged to the caller, which
+        translates it.
+        """
+        attempt = 1
+        while True:
+            try:
+                return call()
+            except OSError as exc:
+                if attempt >= self._max_attempts or not _is_transient_rpc_error(exc):
+                    raise
+            self._sleep(self._backoff_seconds * 2 ** (attempt - 1))
+            attempt += 1
+
     def chain_id(self) -> int:
         try:
-            return int(self._w3.eth.chain_id)
+            return int(self._with_retry(lambda: self._w3.eth.chain_id))
         except (Web3Exception, OSError, ValueError, TypeError) as exc:
             raise _translate_rpc_error(exc, "eth_chainId") from exc
 
     def latest_block(self) -> tuple[int, bytes]:
         try:
-            block = self._w3.eth.get_block("latest")
+            block = self._with_retry(lambda: self._w3.eth.get_block("latest"))
         except (Web3Exception, OSError, ValueError, TypeError) as exc:
             raise _translate_rpc_error(exc, "eth_getBlockByNumber") from exc
         return int(block["number"]), _to_bytes(block["hash"], "block.hash", crypto.WORD_LEN)
@@ -324,7 +449,7 @@ class Web3RpcClient:
         if block_number < 0:
             raise ValueError(f"block_number must be >= 0, got {block_number}")
         try:
-            block = self._w3.eth.get_block(block_number)
+            block = self._with_retry(lambda: self._w3.eth.get_block(block_number))
         except (Web3Exception, OSError, ValueError, TypeError) as exc:
             raise _translate_rpc_error(exc, "eth_getBlockByNumber") from exc
         number = int(block["number"])
@@ -335,9 +460,11 @@ class Web3RpcClient:
     def get_code(self, address: bytes, *, block_number: int | None = None) -> bytes:
         crypto.require_bytes("address", address, crypto.ADDRESS_LEN)
         try:
-            code = self._w3.eth.get_code(
-                to_checksum_address(address),
-                block_identifier=("latest" if block_number is None else block_number),
+            code = self._with_retry(
+                lambda: self._w3.eth.get_code(
+                    to_checksum_address(address),
+                    block_identifier=("latest" if block_number is None else block_number),
+                )
             )
         except (Web3Exception, OSError, ValueError, TypeError) as exc:
             raise _translate_rpc_error(exc, "eth_getCode") from exc
@@ -347,9 +474,11 @@ class Web3RpcClient:
         crypto.require_bytes("to", to, crypto.ADDRESS_LEN)
         crypto.require_bytes("data", data)
         try:
-            out = self._w3.eth.call(
-                {"to": to_checksum_address(to), "data": "0x" + data.hex()},
-                block_identifier=("latest" if block_number is None else block_number),
+            out = self._with_retry(
+                lambda: self._w3.eth.call(
+                    {"to": to_checksum_address(to), "data": "0x" + data.hex()},
+                    block_identifier=("latest" if block_number is None else block_number),
+                )
             )
         except (Web3Exception, OSError, ValueError, TypeError) as exc:
             raise _translate_rpc_error(exc, "eth_call") from exc
@@ -374,7 +503,7 @@ class Web3RpcClient:
             crypto.require_bytes("address", address, crypto.ADDRESS_LEN)
             filter_params["address"] = to_checksum_address(address)
         try:
-            raw_logs = self._w3.eth.get_logs(filter_params)  # type: ignore[arg-type]
+            raw_logs = self._with_retry(lambda: self._w3.eth.get_logs(filter_params))  # type: ignore[arg-type]
         except (Web3Exception, OSError, ValueError, TypeError) as exc:
             raise _translate_rpc_error(exc, "eth_getLogs") from exc
         logs = [
@@ -394,7 +523,7 @@ class Web3RpcClient:
     def get_tx(self, tx_hash: bytes) -> RpcTx | None:
         crypto.require_bytes("tx_hash", tx_hash, crypto.WORD_LEN)
         try:
-            tx = self._w3.eth.get_transaction("0x" + tx_hash.hex())
+            tx = self._with_retry(lambda: self._w3.eth.get_transaction("0x" + tx_hash.hex()))
         except TransactionNotFound:
             # The node answered `null`: unknown or unindexed transaction. Callers report it as missing history.
             return None
@@ -440,19 +569,44 @@ def clone_runtime_bytecode(implementation: bytes) -> bytes:
     return crypto.clone_runtime(implementation)
 
 
+def _resolve_target_and_head(rpc: RpcClient, to_block: int | None) -> tuple[int, bytes, int]:
+    """Return the number and the hash of the fixed block of a read, then the number of the head block.
+
+    The fixed block is `to_block`, or the head block when it is `None`. A `to_block` beyond the head is rejected:
+    no state exists there to pin the read to.
+    """
+    head_num, head_hash = rpc.latest_block()
+    if to_block is None:
+        return head_num, head_hash, head_num
+    if to_block < 0 or to_block > head_num:
+        raise ValueError(f"to_block ({to_block}) must be within [0, {head_num}], the head block")
+    if to_block == head_num:
+        return head_num, head_hash, head_num
+    target_num, target_hash = rpc.get_block(to_block)
+    return target_num, target_hash, head_num
+
+
+def _verify_pinned_block(rpc: RpcClient, block_number: int, block_hash: bytes) -> None:
+    """Read block `block_number` again and require the hash the read was pinned to.
+
+    Called once every state, log and calldata read of a view is done: a reorganization of the pinned block while
+    the view was assembled raises `ReorgError` instead of returning a view mixed from two histories.
+    """
+    current_number, current_hash = rpc.get_block(block_number)
+    if current_number != block_number or current_hash != block_hash:
+        raise ReorgError(
+            f"block {block_number} was pinned at hash 0x{block_hash.hex()} but now reads as block {current_number} "
+            f"with hash 0x{current_hash.hex()}: the chain reorganized while the view was read, retry the read"
+        )
+
+
 def _resolve_target_block(rpc: RpcClient, to_block: int | None) -> tuple[int, bytes]:
     """Return the number and the hash of the fixed block of a read: `to_block`, or the head block when it is `None`.
 
     A `to_block` beyond the head is rejected: no state exists there to pin the read to.
     """
-    head_num, head_hash = rpc.latest_block()
-    if to_block is None:
-        return head_num, head_hash
-    if to_block < 0 or to_block > head_num:
-        raise ValueError(f"to_block ({to_block}) must be within [0, {head_num}], the head block")
-    if to_block == head_num:
-        return head_num, head_hash
-    return rpc.get_block(to_block)
+    target_num, target_hash, _ = _resolve_target_and_head(rpc, to_block)
+    return target_num, target_hash
 
 
 def _iter_block_chunks(from_block: int, to_block: int, chunk_size: int) -> list[tuple[int, int]]:
@@ -581,13 +735,31 @@ def decode_user_op_event_success(log: RpcLog, expected_sender: bytes) -> bool:
     return success == 1
 
 
-# Birth segment (encoded, decoded), update blocks (encoded, decoded) in execution order, publishConfig call count.
+@dataclass(frozen=True, slots=True)
+class PqCallArtifact:
+    """One `glaux.pqCert` or `glaux.migra` call that a transaction ran on the account.
+
+    `certificates` lists the certificates of the call in execution order: each emits one `PqChanged`. `migra` is the
+    whole decoded `glaux.migra` body (certificates, tail opening, module, module code hash and pair), `None` for a
+    `glaux.pqCert` call.
+    """
+
+    selector: bytes
+    certificates: tuple[codec.PqCertificate, ...]
+    migra: codec.MigraPayload | None = None
+
+
+# Birth segment (encoded, decoded), update blocks (encoded, decoded) in execution order, publishConfig call count,
+# `glaux.pqCert` and `glaux.migra` calls in execution order.
 _TxArtifacts = tuple[
     tuple[bytes, codec.BirthSegment] | None,
     tuple[tuple[bytes, codec.UpdateBlock], ...],
     int,
+    tuple[PqCallArtifact, ...],
 ]
-_NO_ARTIFACTS: Final[_TxArtifacts] = (None, (), 0)
+_NO_ARTIFACTS: Final[_TxArtifacts] = (None, (), 0, ())
+# Multicall3 batches with more subcalls than this are not decoded: the reader treats them as unparsed.
+_MAX_MULTICALL3_CALLS: Final = 1024
 
 
 @dataclass(frozen=True, slots=True)
@@ -617,6 +789,12 @@ def _parse_account_calldata(
     *,
     allow_init: bool,
 ) -> _TxArtifacts:
+    """Parse one call to the account: a birth, update blocks, a publication, or a `pqCert` / `migra` batch.
+
+    `glaux.pqCert` is read under whichever opening its calldata parses with (`codec.parse_pq_cert_calldata`): the
+    state of the account at that point, which selects the form, is not known here. Calldata that carries one of
+    these selectors and does not parse raises `MalformedCalldataError`.
+    """
     if len(data) < crypto.SELECTOR_LEN:
         return _NO_ARTIFACTS
     sel = data[: crypto.SELECTOR_LEN]
@@ -627,25 +805,32 @@ def _parse_account_calldata(
                 raise MalformedCalldataError("SEL_INIT calldata has trailing bytes")
             if crypto.create2_address(seg.opening.c, deployment.init_hash, deployment.deployer) != account:
                 return _NO_ARTIFACTS
-            return (codec.encode_birth_segment(seg), seg), (), 0
+            return (codec.encode_birth_segment(seg), seg), (), 0, ()
         if sel == crypto.SEL_CONFIG:
             block = codec.parse_config_calldata(data)
-            return None, ((codec.encode_update_block(block), block),), 0
+            return None, ((codec.encode_update_block(block), block),), 0, ()
         if sel == crypto.SEL_UPDATE_SPEND:
             uas = codec.parse_update_and_spend_calldata(data)
-            return None, tuple((codec.encode_update_block(blk), blk) for blk in uas.updates), 0
+            return None, tuple((codec.encode_update_block(blk), blk) for blk in uas.updates), 0, ()
         if sel == crypto.SEL_PUBLISH:
-            return None, (), 1
+            return None, (), 1, ()
+        if sel == crypto.SEL_PQ_CERT:
+            cert_payload = codec.parse_pq_cert_calldata(data)
+            return None, (), 0, (PqCallArtifact(selector=sel, certificates=cert_payload.certificates),)
+        if sel == crypto.SEL_MIGRA:
+            migra = codec.parse_migra_calldata(data)
+            return None, (), 0, (PqCallArtifact(selector=sel, certificates=migra.certificates, migra=migra),)
     except (codec.CodecError, ValueError, TypeError) as exc:
         raise MalformedCalldataError(f"failed parsing account calldata: {exc}") from exc
     return _NO_ARTIFACTS
 
 
 def _merge_artifacts(parts: Sequence[_TxArtifacts]) -> _TxArtifacts:
-    """Join artifacts listed in execution order: the first birth, every update block, the count of publications."""
+    """Join artifacts listed in execution order: the first birth, every update, publication and PQ call."""
     birth = next((part[0] for part in parts if part[0] is not None), None)
     updates = tuple(update for part in parts for update in part[1])
-    return birth, updates, sum(part[2] for part in parts)
+    pq_calls = tuple(call for part in parts for call in part[3])
+    return birth, updates, sum(part[2] for part in parts), pq_calls
 
 
 def _entry_payload_artifacts(
@@ -669,10 +854,10 @@ def _entry_payload_artifacts(
         if crypto.create2_address(birth.opening.c, deployment.init_hash, deployment.deployer) != account:
             return _NO_ARTIFACTS
         birth_out = (codec.encode_birth_segment(birth), birth)
-    _, updates, publish_count = _parse_account_calldata(
+    _, updates, publish_count, pq_calls = _parse_account_calldata(
         entry_payload.account_calldata, account, deployment, allow_init=False
     )
-    return birth_out, updates, publish_count
+    return birth_out, updates, publish_count, pq_calls
 
 
 def _decode_entrypoint_user_ops(tx: RpcTx) -> tuple[_UserOp, ...] | None:
@@ -792,11 +977,136 @@ def _entrypoint_artifacts(
     for op in own_ops:
         if op.init_code[: crypto.ADDRESS_LEN] == deployment.entry:
             parts.append(_entry_payload_artifacts(op.init_code[crypto.ADDRESS_LEN :], account, deployment, tx))
-        parts.append((_userop_signature_birth(op.signature, account, deployment), (), 0))
+        parts.append((_userop_signature_birth(op.signature, account, deployment), (), 0, ()))
     for position, op in enumerate(own_ops):
         if op_success is None or op_success[position] is True:
             parts.append(_execute4337_artifacts(op.call_data, account, deployment, tx))
     return _merge_artifacts(parts)
+
+
+def _decode_multicall3_calls(tx: RpcTx) -> tuple[tuple[bytes, bool, bytes], ...] | None:
+    """Decode the subcalls of a Multicall3 batch as `(target, atomic, calldata)`, in execution order.
+
+    The six batch forms are read: `aggregate`, `aggregate3`, `aggregate3Value`, `tryAggregate`, `blockAndAggregate`
+    and `tryBlockAndAggregate`. `atomic` tells that the batch reverts when that subcall fails, so a batch that
+    left a log ran the subcall to its end: every subcall of `aggregate` and `blockAndAggregate`, every subcall of
+    `tryAggregate` and `tryBlockAndAggregate` called with `requireSuccess` true, and a subcall of `aggregate3` or
+    `aggregate3Value` whose `allowFailure` is false.
+
+    Calldata with another selector, or with a body that does not decode, returns `None`: the transaction is then
+    read as a call to a contract the reader does not parse. So does a batch of more than `_MAX_MULTICALL3_CALLS`
+    subcalls: its array length is read before the body is decoded, so a log such a batch carries raises
+    `IndirectDeliveryError` instead of making the reader decode an unbounded array.
+    """
+    selector = tx.input_data[: crypto.SELECTOR_LEN]
+    body = tx.input_data[crypto.SELECTOR_LEN :]
+    plain_calls = f"{crypto.MULTICALL3_CALL_ABI}[]"
+    try_forms = (crypto.SEL_MULTICALL3_TRY_AGGREGATE, crypto.SEL_MULTICALL3_TRY_BLOCK_AND_AGGREGATE)
+    if selector not in _MULTICALL3_SELECTORS:
+        return None
+    declared = _abi_array_length(body, 1 if selector in try_forms else 0)
+    if declared is not None and declared > _MAX_MULTICALL3_CALLS:
+        return None
+    decoded: list[tuple[object, bool, bytes]]
+    try:
+        if selector in (crypto.SEL_MULTICALL3_AGGREGATE, crypto.SEL_MULTICALL3_BLOCK_AND_AGGREGATE):
+            (calls,) = eth_abi.decode([plain_calls], body)
+            decoded = [(target, True, data) for target, data in calls]
+        elif selector in try_forms:
+            require_success, calls = eth_abi.decode(["bool", plain_calls], body)
+            decoded = [(target, require_success is True, data) for target, data in calls]
+        elif selector == crypto.SEL_MULTICALL3_AGGREGATE3:
+            (calls,) = eth_abi.decode([f"{crypto.MULTICALL3_CALL3_ABI}[]"], body)
+            decoded = [(target, allow_failure is False, data) for target, allow_failure, data in calls]
+        elif selector == crypto.SEL_MULTICALL3_AGGREGATE3_VALUE:
+            (calls,) = eth_abi.decode([f"{crypto.MULTICALL3_CALL3_VALUE_ABI}[]"], body)
+            decoded = [(target, allow_failure is False, data) for target, allow_failure, _, data in calls]
+        else:
+            return None
+        if len(decoded) > _MAX_MULTICALL3_CALLS:
+            return None
+        return tuple(
+            (_to_bytes(target, "multicall3.target", crypto.ADDRESS_LEN), atomic, bytes(data))
+            for target, atomic, data in decoded
+        )
+    except (DecodingError, ChainError, ValueError, TypeError, OverflowError):
+        return None
+
+
+_MULTICALL3_SELECTORS: Final = frozenset(
+    (
+        crypto.SEL_MULTICALL3_AGGREGATE,
+        crypto.SEL_MULTICALL3_AGGREGATE3,
+        crypto.SEL_MULTICALL3_AGGREGATE3_VALUE,
+        crypto.SEL_MULTICALL3_TRY_AGGREGATE,
+        crypto.SEL_MULTICALL3_BLOCK_AND_AGGREGATE,
+        crypto.SEL_MULTICALL3_TRY_BLOCK_AND_AGGREGATE,
+    )
+)
+
+
+def _abi_array_length(body: bytes, head_word: int) -> int | None:
+    """Return the length word of the dynamic array whose offset is head word `head_word` of `body`, if readable."""
+    start = head_word * crypto.WORD_LEN
+    if len(body) < start + crypto.WORD_LEN:
+        return None
+    offset = int.from_bytes(body[start : start + crypto.WORD_LEN], "big")
+    if offset > len(body) - crypto.WORD_LEN:
+        return None
+    return int.from_bytes(body[offset : offset + crypto.WORD_LEN], "big")
+
+
+def _multicall3_artifacts(
+    tx: RpcTx,
+    account: bytes,
+    deployment: descriptor.DeploymentRef,
+) -> _TxArtifacts:
+    """Extract the artifacts of `account` from a Multicall3 batch, one level deep.
+
+    Only an atomic subcall toward `GlauxEntry` or toward the account is read (`_decode_multicall3_calls`). A
+    subcall that may fail without reverting the batch is skipped whole: its calldata does not tell whether it ran,
+    so anyone could place a block or a segment there that the account never accepted. A log such a subcall did
+    emit meets no artifact: a `Configured` is then authenticated by its content, a birth or a `KeyChanged` raises
+    `IndirectDeliveryError`. A subcall toward any other contract, a nested batch included, is not followed.
+    """
+    calls = _decode_multicall3_calls(tx)
+    if calls is None:
+        return _NO_ARTIFACTS
+    parts: list[_TxArtifacts] = []
+    for target, atomic, data in calls:
+        if not atomic:
+            continue
+        if target == deployment.entry:
+            parts.append(_entry_payload_artifacts(data, account, deployment, tx))
+        elif target == account:
+            parts.append(_parse_account_calldata(data, account, deployment, allow_init=True))
+    return _merge_artifacts(parts)
+
+
+def _multicall3_non_atomic_delivery(tx: RpcTx, account: bytes, deployment: descriptor.DeploymentRef) -> bool:
+    """Tell whether `tx` is a Multicall3 batch with a non-atomic subcall toward the account or `GlauxEntry`."""
+    if tx.to != crypto.MULTICALL3:
+        return False
+    calls = _decode_multicall3_calls(tx)
+    if calls is None:
+        return False
+    return any(not atomic and target in (account, deployment.entry) for target, atomic, _ in calls)
+
+
+def _unparsed_delivery(tx: RpcTx, account: bytes, deployment: descriptor.DeploymentRef) -> str:
+    """Name, for an error message, the call path of `tx` that the reader could not bind a log of the account to."""
+    if tx.to is None:
+        return "a contract creation"
+    if tx.to == crypto.MULTICALL3:
+        if _multicall3_non_atomic_delivery(tx, account, deployment):
+            return (
+                "a Multicall3 subcall that may fail without reverting its batch "
+                "(allowFailure, or requireSuccess false)"
+            )
+        return "a Multicall3 call that this reader does not parse"
+    if tx.to in (account, deployment.entry, crypto.ENTRYPOINT):
+        return f"an inner call of the transaction to 0x{tx.to.hex()} that this reader does not parse"
+    return f"contract 0x{tx.to.hex()}, which this reader does not parse"
 
 
 def _extract_tx_artifacts(
@@ -816,6 +1126,8 @@ def _extract_tx_artifacts(
         return _parse_account_calldata(tx.input_data, account, deployment, allow_init=True)
     if tx.to == crypto.ENTRYPOINT:
         return _entrypoint_artifacts(tx, account, deployment, op_success=op_success)
+    if tx.to == crypto.MULTICALL3:
+        return _multicall3_artifacts(tx, account, deployment)
     return _NO_ARTIFACTS
 
 
@@ -826,16 +1138,31 @@ def extract_tx_artifacts(
 ) -> tuple[tuple[bytes, codec.BirthSegment] | None, tuple[tuple[bytes, codec.UpdateBlock], ...], bool]:
     """Extract birth segment, update blocks, and publishConfig flag for `account` from `tx`.
 
-    Three delivery paths are read: a call to `GlauxEntry`, a direct call to the account, and an ERC-4337
-    EntryPoint v0.7 bundle (`handleOps` or `handleAggregatedOps`) holding user operations of the account. A
-    transaction that reaches the account through any other contract yields no artifact.
+    Four delivery paths are read: a call to `GlauxEntry`, a direct call to the account, an ERC-4337 EntryPoint
+    v0.7 bundle (`handleOps` or `handleAggregatedOps`) holding user operations of the account, and the atomic
+    subcalls of a Multicall3 batch toward `GlauxEntry` or the account. A transaction that reaches the account
+    through any other contract, or through a batch subcall that may fail without reverting, yields no artifact.
 
     The transaction alone does not tell whether the `callData` of a user operation reverted inside a bundle that
     succeeded, so every `callData` is read here. `reconstruct_chain_state` reads the outcome of each operation
     from the logs of the EntryPoint and skips the ones that reverted.
     """
-    birth, updates, publish_count = _extract_tx_artifacts(tx, account, deployment)
+    birth, updates, publish_count, _ = _extract_tx_artifacts(tx, account, deployment)
     return birth, updates, publish_count > 0
+
+
+def extract_tx_pq_calls(
+    tx: RpcTx,
+    account: bytes,
+    deployment: descriptor.DeploymentRef,
+) -> tuple[PqCallArtifact, ...]:
+    """Extract the `glaux.pqCert` and `glaux.migra` calls that `tx` makes on `account`, in execution order.
+
+    The delivery paths are those of `extract_tx_artifacts`: a call to `GlauxEntry`, a direct call, the `callData` of
+    the user operations of an EntryPoint bundle, and the atomic subcalls of a Multicall3 batch. A subcall that may
+    fail without reverting its batch is never read.
+    """
+    return _extract_tx_artifacts(tx, account, deployment)[3]
 
 
 def read_live_state(
@@ -959,6 +1286,25 @@ def _configured_matches_birth(evt: ConfiguredEvent, opening: codec.HashOpening) 
     )
 
 
+def _announces_birth(evt: ConfiguredEvent, account: bytes, deployment: descriptor.DeploymentRef) -> bool:
+    """Tell whether `evt` names the birth configuration of `account`: zero salt and the commitment of its address."""
+    if evt.salt != crypto.ZERO_WORD:
+        return False
+    commitment = crypto.config_commitment(
+        evt.n, evt.slot_hashes, crypto.x_hash(crypto.pq_root(evt.pq_epoch, evt.key_ids), evt.salt)
+    )
+    return crypto.create2_address(commitment, deployment.init_hash, deployment.deployer) == account
+
+
+@dataclass(frozen=True, slots=True)
+class _ConfiguredCandidate:
+    """A `Configured` log that is not the birth: a publication, still to be matched against the history."""
+
+    event: ConfiguredEvent
+    # False when no `publishConfig` call of the calldata accounts for the log.
+    direct: bool
+
+
 def _read_user_op_success(rpc: RpcClient, tx: RpcTx, account: bytes) -> tuple[bool, ...]:
     """Return the `success` flag of each user operation of `account` in EntryPoint bundle `tx`, in bundle order.
 
@@ -1003,15 +1349,33 @@ def _extract_birth_and_published(
     chain_id: int,
     account: bytes,
     deployment: descriptor.DeploymentRef,
-) -> tuple[descriptor.BirthRecord, tuple[ConfiguredEvent, ...]]:
-    birth_record: descriptor.BirthRecord | None = None
-    published: list[ConfiguredEvent] = []
-    logs_per_tx: dict[bytes, int] = {}
-    for log in configured_logs:
-        logs_per_tx[log.tx_hash] = logs_per_tx.get(log.tx_hash, 0) + 1
-    seen_per_tx: dict[bytes, int] = {}
+) -> tuple[descriptor.BirthRecord, ConfiguredEvent, tuple[_ConfiguredCandidate, ...]]:
+    """Split the `Configured` logs of the account into its birth and its publications.
 
-    for log in configured_logs:
+    Returns the birth record, the birth event and every other `Configured` log as a candidate publication, in log
+    order. The candidates are not authenticated here: `_match_publications` checks each against the replayed
+    history.
+
+    The birth is the first `Configured` log of the scan, when it is also the first of its transaction, that
+    transaction carries a `BirthSegment` of the account, and the log repeats the opening of that segment:
+    `initialize` runs before any forwarded call and before any publication (Specification §5.8, §7.9). The rule
+    does not count the other `Configured` logs of the transaction, so a birth followed by publications that the
+    calldata does not show (a `publishConfig` among the `Calls` of a spend, for one) is still read.
+
+    Every other log is a publication. It is direct when a `publishConfig` call of the calldata accounts for it
+    and indirect otherwise: any contract can call `publishConfig`, so an indirect log is no sign of missing
+    history. A transaction with fewer publications than the `publishConfig` calls its calldata ran raises
+    `StateMismatchError`: each of those calls emits one log.
+    """
+    birth_record: descriptor.BirthRecord | None = None
+    birth_event: ConfiguredEvent | None = None
+    first_seen: tuple[ConfiguredEvent, RpcTx] | None = None
+    candidates: list[_ConfiguredCandidate] = []
+    seen_per_tx: dict[bytes, int] = {}
+    publications_per_tx: dict[bytes, int] = {}
+    publish_calls_per_tx: dict[bytes, int] = {}
+
+    for scan_index, log in enumerate(configured_logs):
         evt = decode_configured_log(log)
         tx = tx_cache.get(log.tx_hash)
         if tx is None:
@@ -1020,42 +1384,110 @@ def _extract_birth_and_published(
                 raise PrunedHistoryError(f"missing transaction 0x{log.tx_hash.hex()} for Configured log")
             tx = fetched
             tx_cache[log.tx_hash] = tx
-        birth_art, _, publish_count = _extract_log_tx_artifacts(rpc, op_success_cache, tx, account, deployment)
-        if birth_art is None and publish_count == 0:
-            raise PrunedHistoryError(
-                f"Configured log in tx 0x{log.tx_hash.hex()} lacks birth calldata (indirect call or pruned)"
-            )
+        if first_seen is None:
+            first_seen = (evt, tx)
+        birth_art, _, publish_count, _ = _extract_log_tx_artifacts(rpc, op_success_cache, tx, account, deployment)
+        publish_calls_per_tx[log.tx_hash] = publish_count
         position = seen_per_tx.get(log.tx_hash, 0)
         seen_per_tx[log.tx_hash] = position + 1
-        # GlauxEntry runs `initialize` only on an unanchored account, before the forwarded call, so a birth
-        # segment in calldata emitted Configured only when the transaction carries one more Configured log than
-        # its publications alone; that birth log comes first (Specification §5.8, §7.9). A batch or a bundle can
-        # publish more than once, so every publishConfig call is counted.
-        log_count = logs_per_tx[log.tx_hash]
-        emits_birth = birth_art is not None and log_count == 1 + publish_count
-        if log_count != int(emits_birth) + publish_count:
-            raise StateMismatchError(
-                f"tx 0x{log.tx_hash.hex()} carries {log_count} Configured logs, inconsistent with its calldata"
-            )
-        if emits_birth and position == 0 and birth_art is not None:
+        first_configured_in_scan = scan_index == 0
+        emits_birth = (
+            position == 0
+            and birth_art is not None
+            and birth_record is None
+            and first_configured_in_scan
+            and _configured_matches_birth(evt, birth_art[1].opening)
+        )
+        if emits_birth and birth_art is not None:
             seg_bytes, seg = birth_art
-            if not _configured_matches_birth(evt, seg.opening):
-                raise StateMismatchError(f"birth Configured log in tx 0x{log.tx_hash.hex()} disagrees with calldata")
-            if birth_record is not None:
-                raise StateMismatchError("multiple birth Configured events found for account")
+            birth_event = evt
             birth_record = descriptor.BirthRecord(
                 commitment=seg.opening.c,
                 segment_bytes=seg_bytes,
                 anchor=descriptor.TxAnchor(chain_id=chain_id, block_number=log.block_number, tx_hash=log.tx_hash),
             )
-        else:
-            published.append(evt)
+            continue
+        # The k-th publication of a transaction is direct while its calldata still holds an unmatched
+        # `publishConfig` call. A batch or a bundle can publish more than once, so every call is counted.
+        ordinal = publications_per_tx.get(log.tx_hash, 0)
+        publications_per_tx[log.tx_hash] = ordinal + 1
+        candidates.append(_ConfiguredCandidate(event=evt, direct=ordinal < publish_count))
 
-    if birth_record is None:
+    for tx_hash, publish_count in publish_calls_per_tx.items():
+        if publications_per_tx.get(tx_hash, 0) < publish_count:
+            raise StateMismatchError(
+                f"tx 0x{tx_hash.hex()} carries {seen_per_tx[tx_hash]} Configured logs, inconsistent with its calldata"
+            )
+
+    if birth_record is None or birth_event is None:
+        if first_seen is not None and _announces_birth(first_seen[0], account, deployment):
+            evt, tx = first_seen
+            raise IndirectDeliveryError(
+                f"birth Configured log in tx 0x{evt.tx_hash.hex()} lacks birth calldata: the account was initialized "
+                f"through {_unparsed_delivery(tx, account, deployment)}. The node served the transaction, so no "
+                "history is missing: the BirthSegment has to come from a descriptor"
+            )
         raise PrunedHistoryError(
             f"birth Configured event missing for anchored account 0x{account.hex()} (history pruned)"
         )
-    return birth_record, tuple(published)
+    return birth_record, birth_event, tuple(candidates)
+
+
+def _match_publications(
+    candidates: Sequence[_ConfiguredCandidate],
+    history_by_nonce: dict[int, dict[int, descriptor.DerivedAccountState]],
+    key_logs: Sequence[RpcLog],
+    birth_event: ConfiguredEvent,
+    *,
+    mode_pq: bool,
+) -> tuple[tuple[ConfiguredEvent, ...], int, int]:
+    """Authenticate every publication by its content against the replayed history.
+
+    `publishConfig` emits the configuration the account holds when it runs. The `update_nonce` in force at a log
+    is the one of the last `KeyChanged` log before it, by full `(block_number, log_index)` order, so a
+    `KeyChanged` and a `Configured` of one transaction are told apart; before any `KeyChanged` it is 0, and then
+    the log must follow the birth log. The state the log must equal, by `(n, slot_hashes, pq_epoch, key_ids,
+    salt)`, is the one the history holds at that `update_nonce` for the `pq_epoch` the log names: certificates
+    move the epoch alone, and one `(update_nonce, pq_epoch)` names exactly one state.
+
+    Returns the matched events in log order, the count of the indirect ones among them, and the count of
+    unmatched logs. With MODE_PQ clear an unmatched log raises `StateMismatchError`: only the account code emits
+    from its address, and it emits its own state. Under MODE_PQ module code can emit any log from the account
+    address, so an unmatched log is counted and left out.
+    """
+    key_positions = sorted(
+        ((evt.block_number, evt.log_index), evt.update_nonce) for evt in map(decode_key_changed_log, key_logs)
+    )
+    birth_position = (birth_event.block_number, birth_event.log_index)
+    published: list[ConfiguredEvent] = []
+    indirect = 0
+    unauthenticated = 0
+    for candidate in candidates:
+        evt = candidate.event
+        position = (evt.block_number, evt.log_index)
+        update_nonce = 0
+        for key_position, key_nonce in key_positions:
+            if key_position > position:
+                break
+            update_nonce = key_nonce
+        state = history_by_nonce.get(update_nonce, {}).get(evt.pq_epoch) if position > birth_position else None
+        if state is not None and (state.n, state.slot_hashes, state.pq_epoch, state.key_ids, state.salt) == (
+            evt.n,
+            evt.slot_hashes,
+            evt.pq_epoch,
+            evt.key_ids,
+            evt.salt,
+        ):
+            published.append(evt)
+            indirect += 0 if candidate.direct else 1
+        elif mode_pq:
+            unauthenticated += 1
+        else:
+            raise StateMismatchError(
+                f"Configured log {evt.log_index} in tx 0x{evt.tx_hash.hex()} matches no state of the replayed "
+                f"history at update_nonce={update_nonce} pq_epoch={evt.pq_epoch}"
+            )
+    return tuple(published), indirect, unauthenticated
 
 
 def _extract_ordered_updates(
@@ -1082,16 +1514,22 @@ def _extract_ordered_updates(
                     raise PrunedHistoryError(f"missing transaction 0x{log.tx_hash.hex()} for KeyChanged log")
                 tx = fetched
                 tx_cache[log.tx_hash] = tx
-            _, updates_in_tx, _ = _extract_log_tx_artifacts(rpc, op_success_cache, tx, account, deployment)
+            _, updates_in_tx, _, _ = _extract_log_tx_artifacts(rpc, op_success_cache, tx, account, deployment)
             parsed_cache[log.tx_hash] = updates_in_tx
 
         tx_updates = parsed_cache[log.tx_hash]
         # Every applied block emits exactly one KeyChanged, in calldata order: the k-th log of a transaction
         # belongs to its k-th block. Field matching alone would bind two identical-looking blocks to one log.
         position = consumed_per_tx.get(log.tx_hash, 0)
+        log_tx = tx_cache[log.tx_hash]
         if position >= len(tx_updates):
-            raise PrunedHistoryError(
-                f"no matching UpdateBlock found in tx 0x{log.tx_hash.hex()} for update_nonce={evt.update_nonce}"
+            # The node served the transaction and its calldata holds no block for this log: the update came
+            # through a call path the reader does not parse. Nothing was pruned.
+            raise IndirectDeliveryError(
+                f"KeyChanged update_nonce={evt.update_nonce} in tx 0x{log.tx_hash.hex()} has no UpdateBlock in "
+                f"calldata: the update was delivered through {_unparsed_delivery(log_tx, account, deployment)}. "
+                "The node served the transaction, so no history is missing: the signed block has to come from a "
+                "descriptor"
             )
         consumed_per_tx[log.tx_hash] = position + 1
         block_bytes, block = tx_updates[position]
@@ -1101,6 +1539,15 @@ def _extract_ordered_updates(
             or block.new_salt != evt.new_salt
             or _expected_subject(block) != evt.subject
         ):
+            if _multicall3_non_atomic_delivery(log_tx, account, deployment):
+                # A subcall that may fail without reverting the batch is not read, so the blocks of the batch
+                # cannot be bound to its logs by position.
+                raise IndirectDeliveryError(
+                    f"KeyChanged update_nonce={evt.update_nonce} in tx 0x{log.tx_hash.hex()} cannot be bound to an "
+                    f"UpdateBlock: the update was delivered through {_unparsed_delivery(log_tx, account, deployment)}"
+                    ". The node served the transaction, so no history is missing: the signed block has to come "
+                    "from a descriptor"
+                )
             raise StateMismatchError(
                 f"UpdateBlock {position} in tx 0x{log.tx_hash.hex()} disagrees with KeyChanged "
                 f"update_nonce={evt.update_nonce}"
@@ -1135,17 +1582,30 @@ def _extract_ordered_updates(
 
 
 def _extract_pq_changes(
+    rpc: RpcClient,
+    tx_cache: dict[bytes, RpcTx],
+    op_success_cache: dict[bytes, tuple[bool, ...]],
     pq_logs: Sequence[RpcLog],
     key_logs: Sequence[RpcLog],
     birth_pq_epoch: int,
+    account: bytes,
+    deployment: descriptor.DeploymentRef,
 ) -> tuple[descriptor.PqChangeRecord, ...]:
-    """Place every certificate of the account between its updates, from the `PqChanged` and `KeyChanged` logs.
+    """Place every certificate of the account between its updates and bind each to its signed calldata.
 
     A certificate (`glaux.pqCert`, or the ones in front of `glaux.migra`) emits `PqChanged` and leaves `updateNonce`
     alone, so its place in the history is the position of its log: it follows the update of the last `KeyChanged`
     log before it, or the birth when there is none. `INIT_RESERVE` emits `PqChanged` too, right before its own
     `KeyChanged`: that epoch moves with the update record, so that log is not a certificate. A log at or below the
     birth epoch is no certificate either: the birth emits no `PqChanged`.
+
+    Every other `PqChanged` log is bound to a certificate of the calldata of its transaction, read through the
+    delivery paths of `extract_tx_pq_calls`: the k-th such log of a transaction belongs to its k-th certificate,
+    whose new fingerprints and epoch must be those of the log. The record carries that certificate, in its
+    chain-neutral form, so the replay verifies its signatures. A log whose transaction holds no certificate for it
+    raises `IndirectDeliveryError`: the certificate came through a call path the reader does not parse, or the log
+    was not emitted by the account code, and only a descriptor can supply the signed certificate. A transaction
+    holding more certificates than logs raises `StateMismatchError`: each certificate emits one log.
     """
     key_events = sorted(
         (decode_key_changed_log(log) for log in key_logs), key=lambda item: (item.block_number, item.log_index)
@@ -1169,18 +1629,108 @@ def _extract_pq_changes(
         if own:
             reserve_positions.add(own[-1])
 
+    certs_per_tx: dict[bytes, tuple[codec.PqCertificate, ...]] = {}
+    consumed_per_tx: dict[bytes, int] = {}
     changes: list[descriptor.PqChangeRecord] = []
     for evt in pq_events:
         position = (evt.block_number, evt.log_index)
         if evt.pq_epoch <= birth_pq_epoch or position in reserve_positions:
             continue
+        if evt.tx_hash not in certs_per_tx:
+            tx = tx_cache.get(evt.tx_hash)
+            if tx is None:
+                fetched = rpc.get_tx(evt.tx_hash)
+                if fetched is None:
+                    raise PrunedHistoryError(f"missing transaction 0x{evt.tx_hash.hex()} for PqChanged log")
+                tx = fetched
+                tx_cache[evt.tx_hash] = tx
+            _, _, _, pq_calls = _extract_log_tx_artifacts(rpc, op_success_cache, tx, account, deployment)
+            certs_per_tx[evt.tx_hash] = tuple(cert for call in pq_calls for cert in call.certificates)
+        tx_certs = certs_per_tx[evt.tx_hash]
+        log_tx = tx_cache[evt.tx_hash]
+        ordinal = consumed_per_tx.get(evt.tx_hash, 0)
+        if ordinal >= len(tx_certs):
+            raise IndirectDeliveryError(
+                f"PqChanged pq_epoch={evt.pq_epoch} in tx 0x{evt.tx_hash.hex()} has no certificate in calldata: the "
+                f"change was delivered through {_unparsed_delivery(log_tx, account, deployment)}. The node served "
+                "the transaction, so no history is missing: the signed certificate has to come from a descriptor"
+            )
+        consumed_per_tx[evt.tx_hash] = ordinal + 1
+        cert = tx_certs[ordinal]
+        if cert.new_key_ids != evt.key_ids or cert.opening.pq_epoch + 1 != evt.pq_epoch:
+            if _multicall3_non_atomic_delivery(log_tx, account, deployment):
+                raise IndirectDeliveryError(
+                    f"PqChanged pq_epoch={evt.pq_epoch} in tx 0x{evt.tx_hash.hex()} cannot be bound to a certificate: "
+                    f"the change was delivered through {_unparsed_delivery(log_tx, account, deployment)}. The node "
+                    "served the transaction, so no history is missing: the signed certificate has to come from a "
+                    "descriptor"
+                )
+            raise StateMismatchError(
+                f"certificate {ordinal} in tx 0x{evt.tx_hash.hex()} disagrees with PqChanged pq_epoch={evt.pq_epoch}"
+            )
         preceding = [item.update_nonce for item in key_events if (item.block_number, item.log_index) < position]
         changes.append(
             descriptor.PqChangeRecord(
-                after_update_nonce=max(preceding, default=0), pq_epoch=evt.pq_epoch, key_ids=evt.key_ids
+                after_update_nonce=max(preceding, default=0),
+                pq_epoch=evt.pq_epoch,
+                key_ids=evt.key_ids,
+                certificate=codec.encode_pq_certificate(codec.certificate_pq_form(cert)),
             )
         )
+
+    for tx_hash, consumed in consumed_per_tx.items():
+        total = len(certs_per_tx[tx_hash])
+        if consumed != total:
+            raise StateMismatchError(f"tx 0x{tx_hash.hex()} carries {total} certificates, {consumed} PqChanged logs")
     return tuple(changes)
+
+
+_MODE_PQ_WARNING: Final = (
+    "MODE_PQ is set: module code governs this account and can rewrite its state word and its root slot, so neither "
+    "the curve seats nor pqRoot() of this view are authenticated against the active module"
+)
+
+
+def _live_warnings(live: OnChainState, unauthenticated_logs: int = 0) -> tuple[str, ...]:
+    """Return the warnings a view of the anchored state `live` carries."""
+    warnings: list[str] = []
+    if live.mode_pq:
+        warnings.append(_MODE_PQ_WARNING)
+    if unauthenticated_logs:
+        warnings.append(
+            f"{unauthenticated_logs} Configured log(s) match no state of the signed history and were ignored: under "
+            "MODE_PQ module code can emit any log from the account address"
+        )
+    return tuple(warnings)
+
+
+def verify_release_code(
+    rpc: RpcClient,
+    release: descriptor.ReleaseManifest,
+    *,
+    block_number: int | None = None,
+) -> None:
+    """Check the runtime code of every deployment component against the code hashes of a release manifest.
+
+    For each component, `keccak256` of the code read at `block_number` (the latest block when it is `None`) must
+    equal the `runtime_codehash` its `nick_dag` node publishes. An address without code, or with other code,
+    raises `ReleaseCodeError`: the addresses of a deployment say nothing about a network on which other code
+    answers at them.
+    """
+    if type(release) is not descriptor.ReleaseManifest:
+        raise TypeError(f"expected ReleaseManifest, got {type(release).__name__}")
+    where = "the latest block" if block_number is None else f"block {block_number}"
+    for field, expected in release.runtime_codehashes:
+        address: bytes = getattr(release.deployment, field)
+        code = rpc.get_code(address, block_number=block_number)
+        if not code:
+            raise ReleaseCodeError(f"release component {field} at 0x{address.hex()} has no code at {where}")
+        actual = keccak(code)
+        if actual != expected:
+            raise ReleaseCodeError(
+                f"release component {field} at 0x{address.hex()} has runtime code hash 0x{actual.hex()} at {where}, "
+                f"the release manifest pins 0x{expected.hex()}"
+            )
 
 
 def reconstruct_chain_state(
@@ -1202,9 +1752,46 @@ def reconstruct_chain_state(
     The signatures of the reconstructed birth and update blocks are verified offline unless `verify_signatures`
     is False: calldata bound to a log by its position is not trusted to be the calldata the account accepted.
 
-    The certificates of the account are read from its `PqChanged` logs and replayed between its updates, so an
-    update that opens a root a certificate wrote is verified against that root. The view lists them in `pq_changes`.
+    The certificates of the account are read from its `PqChanged` logs, each bound to the signed certificate of its
+    calldata (`_extract_pq_changes`), and replayed between its updates with their signatures verified, so an update
+    that opens a root a certificate wrote is verified against that root. The view lists them in `pq_changes`.
+
+    The birth, every update and every certificate must come with their calldata through a delivery path the reader
+    parses (`extract_tx_artifacts`); one that came another way raises `IndirectDeliveryError`. A publication needs no
+    calldata: every `Configured` log after the birth is authenticated by its content against the replayed history
+    (`_match_publications`), and `indirect_publications` counts those whose `publishConfig` call was not found.
+
+    Under MODE_PQ the view sets `curve_view_authenticated` to False and says why in `warnings`: module code can
+    then rewrite the state word and the root slot and emit any log from the account address. `Configured` logs
+    that match no state of the history are counted in `unauthenticated_configured_logs` and left out.
+
+    Once every read is done, the pinned block is read again: a different hash raises `ReorgError`
+    (`_verify_pinned_block`).
     """
+    view = _reconstruct_chain_state_unchecked(
+        rpc,
+        account,
+        deployment,
+        from_block=from_block,
+        to_block=to_block,
+        chunk_size=chunk_size,
+        verify_signatures=verify_signatures,
+    )
+    _verify_pinned_block(rpc, view.block_number, view.block_hash)
+    return view
+
+
+def _reconstruct_chain_state_unchecked(
+    rpc: RpcClient,
+    account: bytes,
+    deployment: descriptor.DeploymentRef,
+    *,
+    from_block: int,
+    to_block: int | None,
+    chunk_size: int,
+    verify_signatures: bool,
+) -> ChainAccountView:
+    """Body of `reconstruct_chain_state`, without the final check of the pinned block."""
     crypto.require_bytes("account", account, crypto.ADDRESS_LEN)
     descriptor.validate_deployment(deployment)
     chain_id = rpc.chain_id()
@@ -1262,7 +1849,7 @@ def reconstruct_chain_state(
     tx_cache: dict[bytes, RpcTx] = {}
     # `success` flags of the user operations of the account, per EntryPoint bundle, read once per transaction.
     op_success_cache: dict[bytes, tuple[bool, ...]] = {}
-    birth_record, published_configs = _extract_birth_and_published(
+    birth_record, birth_event, publication_candidates = _extract_birth_and_published(
         rpc, tx_cache, op_success_cache, configured_logs, chain_id, account, deployment
     )
     updates = _extract_ordered_updates(
@@ -1285,7 +1872,16 @@ def reconstruct_chain_state(
             to_block=target_to,
             chunk_size=chunk_size,
         )
-        pq_changes = _extract_pq_changes(pq_logs, key_logs, birth_opening.pq_epoch)
+        pq_changes = _extract_pq_changes(
+            rpc,
+            tx_cache,
+            op_success_cache,
+            pq_logs,
+            key_logs,
+            birth_opening.pq_epoch,
+            account,
+            deployment,
+        )
 
     temp_desc = descriptor.RecoveryDescriptor(
         schema=descriptor.DESCRIPTOR_SCHEMA,
@@ -1297,9 +1893,12 @@ def reconstruct_chain_state(
         snapshots=(),
         pq_changes=pq_changes,
     )
-    derived = descriptor.validate_descriptor(temp_desc, verify_signatures=verify_signatures)
+    derived, history_by_nonce = descriptor.replay_history(temp_desc, verify_signatures=verify_signatures)
     live_pq_epoch = _verify_live_against_derived(
         rpc, account, live, derived, deployment, from_block=from_block, to_block=target_to, chunk_size=chunk_size
+    )
+    published_configs, indirect_publications, unauthenticated_logs = _match_publications(
+        publication_candidates, history_by_nonce, key_logs, birth_event, mode_pq=live.mode_pq
     )
 
     return ChainAccountView(
@@ -1317,7 +1916,139 @@ def reconstruct_chain_state(
         published_configs=published_configs,
         pq_epoch=live_pq_epoch,
         pq_changes=pq_changes,
+        indirect_publications=indirect_publications,
+        unauthenticated_configured_logs=unauthenticated_logs,
+        curve_view_authenticated=not live.mode_pq,
+        warnings=_live_warnings(live, unauthenticated_logs),
     )
+
+
+def _check_live_against_snapshot(
+    snap: descriptor.NetworkSnapshot,
+    *,
+    block_number: int,
+    block_hash: bytes,
+    live: OnChainState,
+    pq_epoch: int | None,
+) -> None:
+    """Compare the counters of the anchored state `live`, read at `block_number`, with those of `snap`.
+
+    The two states are ordered by block number, so a read pinned below the snapshot is checked too: the later one
+    must not be behind the earlier one in `update_nonce` or `pq_epoch`, and MODE_PQ never clears
+    (`descriptor.check_snapshot_monotonic`). At the block of the snapshot itself, under the same block hash, the
+    two must be equal, root included. `pq_epoch` is the verified live epoch; while it is still unknown (`None`)
+    the epoch and the root are left out. A contradiction raises `StateMismatchError`.
+    """
+    live_snap = descriptor.NetworkSnapshot(
+        chain_id=snap.chain_id,
+        block_number=block_number,
+        block_hash=block_hash,
+        update_nonce=live.update_nonce,
+        pq_epoch=snap.pq_epoch if pq_epoch is None else pq_epoch,
+        commitment=snap.commitment,
+        pq_root=live.pq_root,
+        mode_pq=live.mode_pq,
+    )
+    same_block = block_number == snap.block_number and block_hash == snap.block_hash
+    if same_block:
+        ordered = ((snap, live_snap), (live_snap, snap))
+    elif block_number >= snap.block_number:
+        ordered = ((snap, live_snap),)
+    else:
+        ordered = ((live_snap, snap),)
+    try:
+        for older, newer in ordered:
+            descriptor.check_snapshot_monotonic(older, newer)
+    except descriptor.DescriptorError as exc:
+        raise StateMismatchError(
+            f"account state at block {block_number} (updateNonce={live.update_nonce}, pqEpoch={live_snap.pq_epoch}, "
+            f"MODE_PQ={live.mode_pq}) contradicts the descriptor snapshot of block {snap.block_number} "
+            f"(updateNonce={snap.update_nonce}, pqEpoch={snap.pq_epoch}, MODE_PQ={snap.mode_pq}): the chain was "
+            "rolled back or the RPC serves another history"
+        ) from exc
+    if same_block and pq_epoch is not None and live.pq_root != snap.pq_root:
+        raise StateMismatchError(
+            f"pqRoot at block {block_number} disagrees with the descriptor snapshot of the same block: the RPC "
+            "serves another history"
+        )
+
+
+def _check_snapshot_anchor(
+    rpc: RpcClient,
+    desc: descriptor.RecoveryDescriptor,
+    *,
+    chain_id: int,
+    target_block: int,
+    target_hash: bytes,
+    head_block: int,
+    explicit_to_block: bool,
+    live: OnChainState | None,
+    accept_reorg: bool,
+) -> tuple[descriptor.NetworkSnapshot | None, tuple[str, ...]]:
+    """Check that the chain behind `rpc` still contains the snapshot the descriptor holds for `chain_id`.
+
+    A snapshot records that, at one block of one network, the account was anchored with given counters. Three
+    facts follow for every later read of that network, and each is checked:
+
+    1. The chain reaches the snapshot. A head behind `snap.block_number` raises unless the caller pinned the read
+       with an explicit `to_block`, which lies below the snapshot by construction. A read at or after the
+       snapshot block that finds no anchored account raises as well: an account never returns to that state. The
+       one exception is an accepted reorganization past the snapshot (fact 2), which may have removed the birth.
+    2. The block of the snapshot is still the same block. Its hash is read from the RPC whenever the head
+       reaches it; a different hash raises, or becomes a warning under `accept_reorg`.
+    3. The counters did not go back (`_check_live_against_snapshot`). Here `update_nonce` and MODE_PQ are
+       compared; the caller compares again once the live `pq_epoch` is verified.
+
+    Returns the snapshot when the caller still has to compare the verified `pq_epoch`, else `None`, and the
+    warnings for the view. No snapshot for `chain_id` returns `(None, ())`. After an accepted reorganization the
+    counters are not compared: the snapshot describes a block the chain no longer holds.
+    """
+    snap = next((item for item in desc.snapshots if item.chain_id == chain_id), None)
+    if snap is None:
+        return None, ()
+    warnings: list[str] = []
+    anchored = live is not None and live.anchored
+
+    if head_block < snap.block_number and not explicit_to_block:
+        raise StateMismatchError(
+            f"chain head {head_block} is behind the descriptor snapshot at block {snap.block_number} on "
+            f"chain_id={chain_id}: the chain was rolled back, or the RPC lags or serves another chain"
+        )
+
+    hash_matches = True
+    if head_block >= snap.block_number:
+        if snap.block_number == target_block:
+            current_hash = target_hash
+        else:
+            _, current_hash = rpc.get_block(snap.block_number)
+        if current_hash != snap.block_hash:
+            hash_matches = False
+            message = (
+                f"block {snap.block_number} has hash 0x{current_hash.hex()} on chain_id={chain_id}, the descriptor "
+                f"snapshot pins 0x{snap.block_hash.hex()}: the chain reorganized past the snapshot, or the RPC "
+                "serves another history"
+            )
+            if not accept_reorg:
+                raise StateMismatchError(f"{message} (accept_reorg downgrades this to a warning)")
+            warnings.append(f"{message}; accepted on request, the counters of the snapshot are not compared")
+    else:
+        warnings.append(
+            f"the descriptor snapshot at block {snap.block_number} is beyond the chain head {head_block}: its block "
+            "hash was not checked"
+        )
+
+    # Only a chain that still holds the block of the snapshot must still hold the anchored account: after an
+    # accepted reorganization past the snapshot, that block, and the birth with it, may be gone.
+    if hash_matches and target_block >= snap.block_number and not anchored:
+        raise StateMismatchError(
+            f"the descriptor snapshot pins an anchored account at block {snap.block_number} on chain_id={chain_id}, "
+            f"but the RPC reports none at block {target_block}: the chain was rolled back or the RPC serves another "
+            "history"
+        )
+    if not hash_matches or live is None or not live.anchored:
+        return None, tuple(warnings)
+    _check_live_against_snapshot(snap, block_number=target_block, block_hash=target_hash, live=live, pq_epoch=None)
+    return snap, tuple(warnings)
 
 
 def reconstruct_with_descriptor(
@@ -1328,6 +2059,7 @@ def reconstruct_with_descriptor(
     to_block: int | None = None,
     chunk_size: int = 2000,
     verify_signatures: bool = True,
+    accept_reorg: bool = False,
 ) -> ChainAccountView:
     """Reconcile a validated `RecoveryDescriptor` against live RPC state, computing pending updates.
 
@@ -1340,12 +2072,58 @@ def reconstruct_with_descriptor(
 
     The view lists in `pq_changes` the certificates of the descriptor this copy applied. A certificate recorded
     right after the live update nonce and not yet run on this copy is left out: the copy is read at its own root.
+
+    When the descriptor holds a snapshot of this network, the chain the RPC serves must still contain it
+    (`_check_snapshot_anchor`): a head behind the snapshot, an account that no longer exists at or after it, a
+    block hash that differs, or counters behind it raise `StateMismatchError`. The check runs before the view of
+    an untouched network is returned, so an RPC that answers with an empty account cannot turn a known copy into a
+    fresh one. `accept_reorg` downgrades the block hash difference alone to a warning of the view.
+
+    Once every read is done, the pinned block is read again: a different hash raises `ReorgError`
+    (`_verify_pinned_block`). `accept_reorg` concerns the snapshot block only and never lifts this check.
     """
+    view = _reconstruct_with_descriptor_unchecked(
+        rpc,
+        desc,
+        from_block=from_block,
+        to_block=to_block,
+        chunk_size=chunk_size,
+        verify_signatures=verify_signatures,
+        accept_reorg=accept_reorg,
+    )
+    _verify_pinned_block(rpc, view.block_number, view.block_hash)
+    return view
+
+
+def _reconstruct_with_descriptor_unchecked(
+    rpc: RpcClient,
+    desc: descriptor.RecoveryDescriptor,
+    *,
+    from_block: int,
+    to_block: int | None,
+    chunk_size: int,
+    verify_signatures: bool,
+    accept_reorg: bool,
+) -> ChainAccountView:
+    """Body of `reconstruct_with_descriptor`, without the final check of the pinned block."""
     descriptor.validate_descriptor(desc, verify_signatures=verify_signatures)
+    if type(accept_reorg) is not bool:
+        raise TypeError(f"accept_reorg must be bool, not {type(accept_reorg).__name__}")
     chain_id = rpc.chain_id()
-    target_to, target_hash = _resolve_target_block(rpc, to_block)
+    target_to, target_hash, head_block = _resolve_target_and_head(rpc, to_block)
 
     deployed, live = read_live_state(rpc, desc.account, desc.deployment, block_number=target_to)
+    anchor_snap, anchor_warnings = _check_snapshot_anchor(
+        rpc,
+        desc,
+        chain_id=chain_id,
+        target_block=target_to,
+        target_hash=target_hash,
+        head_block=head_block,
+        explicit_to_block=to_block is not None,
+        live=live,
+        accept_reorg=accept_reorg,
+    )
     if not deployed or live is None or not live.anchored:
         return ChainAccountView(
             chain_id=chain_id,
@@ -1360,6 +2138,7 @@ def reconstruct_with_descriptor(
             needs_birth=True,
             reconstructed_from_descriptor=True,
             published_configs=(),
+            warnings=anchor_warnings,
         )
 
     if live.update_nonce > len(desc.updates):
@@ -1407,6 +2186,11 @@ def reconstruct_with_descriptor(
         to_block=target_to,
         chunk_size=chunk_size,
     )
+    if anchor_snap is not None:
+        # The live epoch is known only now, verified against the root: the counters are compared again with it.
+        _check_live_against_snapshot(
+            anchor_snap, block_number=target_to, block_hash=target_hash, live=live, pq_epoch=live_pq_epoch
+        )
 
     return ChainAccountView(
         chain_id=chain_id,
@@ -1423,6 +2207,8 @@ def reconstruct_with_descriptor(
         published_configs=(),
         pq_epoch=live_pq_epoch,
         pq_changes=applied_changes,
+        curve_view_authenticated=not live.mode_pq,
+        warnings=anchor_warnings + _live_warnings(live),
     )
 
 

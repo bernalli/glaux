@@ -26,6 +26,17 @@ contract GlauxAccount is GlauxChecksBridge {
     // Each supported fork must qualify this upper bound against the deployed bytecode.
     uint256 private constant CALL_OVERHEAD = 39_456;
 
+    // Overhead of a value transfer to an account with no balance and no code: the call may create the account, and
+    // the bound leaves headroom for a fork that reprices account creation. A zero-value call never pays it.
+    uint256 private constant CALL_OVERHEAD_NEW_ACCOUNT = 250_000;
+
+    // Bit 255 of the calls cursor passed to _runCalls: refuse every call after the first once the account is in PQ
+    // mode. A calldata cursor never reaches this bit.
+    uint256 private constant STOP_ON_PQ = 1 << 255;
+
+    // Largest nonce or module-epoch step that one module frame may make on an account in PQ mode (spec §5.10).
+    uint256 private constant STEP_MAX = 255;
+
     uint256 private constant PQ_CALLS_AT = 4 + 5 + G.PQ_OPENING_LEN + G.PQ_PAIR_LEN;
 
     address private immutable COLD;
@@ -82,25 +93,23 @@ contract GlauxAccount is GlauxChecksBridge {
                 return;
             }
         }
-        // @dev Spec §5.9: unconditional ETH receipt precedes unknown-selector module forwarding (§5.10), so a
-        // reverting module cannot block deposits. ETH spends use zero-value module calls or `execute4337WithCallGas`.
-        if (msg.value != 0) return;
+        // Spec §5.9: plain value transfers reach the clone with empty calldata, which its runtime accepts without
+        // entering this code. Any other unknown selector, with or without value, passes the state guard below and
+        // is forwarded to the admissible module with its value, or refused with NoModule (spec §5.10).
         uint256 beforeState = GlauxState.loadState();
         if (beforeState & (G.ANCHORED | G.LOCK | G.MODE_PQ | G.UPGRADED) != (G.ANCHORED | G.MODE_PQ)) {
             revert G.NoModule();
         }
-        _forwardModule(beforeState);
-    }
-
-    function _forwardModule(uint256 beforeState) private {
         _forwardIfAdmissible(beforeState);
         revert G.NoModule();
     }
 
     /// @dev Returns to Solidity only for an inadmissible module. A delegation exits the account frame
-    /// with the module's raw result after checking the protected state bits (spec §5.10).
+    /// with the module's raw result after checking the protected state bits and, on an account in PQ mode, the
+    /// transitions of the core slots (spec §5.10).
     function _forwardIfAdmissible(uint256 beforeState) private {
-        (address target,) = GlauxState.unpackModule(GlauxState.loadModuleWord());
+        uint256 beforeWord = GlauxState.loadModuleWord();
+        (address target,) = GlauxState.unpackModule(beforeWord);
         if (target == address(0) || target.code.length == 0) return;
         uint256 hashSlot = G.MODULE_HASH_SLOT;
         bytes32 expected;
@@ -126,13 +135,57 @@ contract GlauxAccount is GlauxChecksBridge {
             ok := delegatecall(gas(), target, buf, calldatasize(), 0, 0)
         }
         // Preserve bits 57–63 and prevent an active PQ mode from being cleared.
+        uint256 afterState = GlauxState.loadState();
         uint256 protectedBits = 0xfe00000000000000 | (beforeState & G.MODE_PQ);
-        if ((beforeState ^ GlauxState.loadState()) & protectedBits != 0) revert G.BadState();
+        if ((beforeState ^ afterState) & protectedBits != 0) revert G.BadState();
+        if (_moduleFrameFault(beforeState, afterState, beforeWord, expected) != 0) revert G.BadState();
         assembly ("memory-safe") {
             let buf := mload(0x40)
             returndatacopy(buf, 0, returndatasize())
             if iszero(ok) { revert(buf, returndatasize()) }
             return(buf, returndatasize())
+        }
+    }
+
+    /// @dev Nonzero when a module frame left the core slots of an account in PQ mode in a state that no sequence of
+    /// at most STEP_MAX core operations reaches (spec §5.10). Every rule is evaluated and the failures are combined
+    /// into one word, so a single check follows. `beforeWord` and `expected` are the module word and code hash read
+    /// before the delegation; only the slots written by the frame are read again.
+    /// S1: only the nonce, bits 0-39, of the state word changes. S2: the nonce advances by at most STEP_MAX, modulo
+    /// 2^40. M1: bits 192-255 of the module word stay zero. M2: the epoch advances by at most STEP_MAX, modulo 2^32.
+    /// M3: an unchanged epoch keeps the module word and the code hash. M4: a changed epoch stores a valid module
+    /// pair. R1: the PQ root stays nonzero.
+    function _moduleFrameFault(uint256 beforeState, uint256 afterState, uint256 beforeWord, bytes32 expected)
+        private
+        view
+        returns (uint256 bad)
+    {
+        uint256 afterWord = GlauxState.loadModuleWord();
+        bytes32 root = GlauxState.loadPqRoot();
+        uint256 hashSlot = G.MODULE_HASH_SLOT;
+        uint256 gate = G.MODE_PQ | G.UPGRADED;
+        uint256 pq = G.MODE_PQ;
+        assembly ("memory-safe") {
+            let afterHash := sload(hashSlot)
+            let epochStep := and(sub(shr(160, afterWord), shr(160, beforeWord)), 0xffffffff)
+            // S1
+            bad := and(xor(beforeState, afterState), not(0xffffffffff))
+            // S2
+            bad := or(bad, gt(and(sub(afterState, beforeState), 0xffffffffff), STEP_MAX))
+            // M1
+            bad := or(bad, shr(192, afterWord))
+            // M2
+            bad := or(bad, gt(epochStep, STEP_MAX))
+            // M3
+            bad := or(bad, mul(iszero(epochStep), or(xor(afterWord, beforeWord), xor(afterHash, expected))))
+            // M4: a zero address goes with a zero hash, a nonzero address with a hash other than zero and keccak256("").
+            let noModule := iszero(and(afterWord, 0xffffffffffffffffffffffffffffffffffffffff))
+            let emptyHash := eq(afterHash, 0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470)
+            bad := or(bad, mul(iszero(iszero(epochStep)), or(xor(noModule, iszero(afterHash)), emptyHash)))
+            // R1
+            bad := or(bad, iszero(root))
+            // The rules hold for PQ mode with UPGRADED clear. Another state keeps the protected-bit check only.
+            bad := mul(bad, eq(and(beforeState, gate), pq))
         }
     }
 
@@ -253,11 +306,16 @@ contract GlauxAccount is GlauxChecksBridge {
     /// The signed `minCallGas` is the exact gas budget of its call. The EIP-150 63/64 threshold checked before
     /// the call guarantees that the whole budget is available, so a relayer cannot starve a subcall with a low gas
     /// limit, and `call(m, ...)` forwards that budget and no more, so a target fallback cannot drain unbounded gas.
+    /// With STOP_ON_PQ set in `p`, every call after the first is refused once the account is in PQ mode, so a batch
+    /// authorized by the classical keys ends where an earlier call of the same batch migrated the account.
     function _runCalls(uint256 p) internal {
+        bool stopOnPq = p & STOP_ON_PQ != 0;
+        p &= ~STOP_ON_PQ;
         uint256 limit = msg.data.length;
         uint256 count = GlauxCodec.u8(p, limit);
         ++p;
         for (uint256 i; i < count; ++i) {
+            if (stopOnPq && i != 0 && GlauxState.loadState() & G.MODE_PQ != 0) revert G.BadState();
             GlauxCodec.Call memory item = GlauxCodec.readCall(p, limit);
             p = item.end;
             bytes calldata data = GlauxCodec.bytesAt(item.data, limit);
@@ -267,8 +325,14 @@ contract GlauxAccount is GlauxChecksBridge {
             assembly ("memory-safe") {
                 let buf := mload(0x40)
                 calldatacopy(buf, data.offset, data.length)
+                // A value transfer to an account with no balance and no code may create it. An account with a
+                // nonzero nonce only is counted as new too, which overstates the bound and is safe.
+                let b := CALL_OVERHEAD
+                if value {
+                    if iszero(or(balance(target), extcodesize(target))) { b := CALL_OVERHEAD_NEW_ACCOUNT }
+                }
                 // For m > 0 the least x with x - floor(x/64) >= m is m + floor((m-1)/63).
-                let threshold := add(CALL_OVERHEAD, add(m, div(sub(m, 1), 63)))
+                let threshold := add(b, add(m, div(sub(m, 1), 63)))
                 if lt(gas(), threshold) {
                     // BadState(). Keep the selector off the successful path.
                     mstore(0, 0x8523b62a)
@@ -402,20 +466,21 @@ contract GlauxAccount is GlauxChecksBridge {
         emit Configured(uint8(opening.n), opening.slotHashes, opening.pqEpoch, opening.keyIds, opening.salt);
     }
 
-    /// @dev The port is closed unless the account is anchored with LOCK and UPGRADED clear. After MIGRA it is served
-    /// by the admissible module only, and only for the EntryPoint (spec §6.5).
+    /// @dev The port is open only on an anchored account with LOCK, MODE_PQ and UPGRADED clear, and only for the
+    /// EntryPoint. After MIGRA the selector is refused like any other classical operation: ERC-4337 execution of a
+    /// migrated account calls a module selector, which the fallback forwards to the admissible module (spec §6.5).
     /// `G.LOCK` is intentionally not acquired here, so a UserOperation batch may call the account itself on
     /// `SEL_CONFIG` or `SEL_SPEND`. Stale execution is prevented instead by re-checking the signed `expectedConfig`
-    /// and `expectedUpdateNonce` against the current state before the first call (spec §7.2).
+    /// and `expectedUpdateNonce` against the current state before the first call (spec §7.2), and a call that
+    /// migrates the account ends the batch: every later call reverts it (spec §7.2).
     function _execute4337(uint256 st) private {
         if (msg.sender != G.ENTRYPOINT) revert G.BadState();
-        if (st & (G.ANCHORED | G.LOCK | G.UPGRADED) != G.ANCHORED) revert G.BadState();
-        if (st & G.MODE_PQ != 0) _forwardModule(st);
+        if (st & (G.ANCHORED | G.LOCK | G.MODE_PQ | G.UPGRADED) != G.ANCHORED) revert G.BadState();
         (bytes32 config, uint16 updateNonce, uint256 callsAt) = _executionBody(4, msg.data.length);
         if (updateNonce != GlauxState.updateNonceOf(st)) revert G.BadConfig();
         GlauxCommit.checkCommitment(st, config, INIT_HASH);
 
-        _runCalls(callsAt);
+        _runCalls(callsAt | STOP_ON_PQ);
     }
 
     /// @notice Validate an EntryPoint operation and supply a requested prefund from an anchored account.

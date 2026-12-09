@@ -146,8 +146,8 @@ contract PqaEntryTailTest is PqaKit {
     }
 
     /// @notice One byte after the segment is accountCallData too, not a grammar error: the account is born and the
-    /// byte is forwarded (a call of one byte with no value is the unknown-selector rule, NoModule, which undoes the
-    /// birth; with value it is a plain credit and the birth stays). Spec lines 1441-1442; and.
+    /// byte is forwarded (under v0.4.0 a call of one byte is the unknown-selector rule, NoModule, regardless of
+    /// value, which undoes the birth and returns any sent value). Spec lines 1441-1442.
     function test_F24_oneByteAfterSegment_isAccountCallData() public {
         BBirth memory b = pqBirth(loadCase("n3-mask1000"), true);
         controlBorn(b, "one byte tail");
@@ -156,14 +156,16 @@ contract PqaEntryTailTest is PqaKit {
         assertEq(ret, errNoModule(), "one byte without value: forwarded and refused by the account, not BadEncoding");
         assertEq(b.acct.code.length, 0, "clone kept");
 
+        uint256 balance = address(this).balance;
         vm.recordLogs();
         (ok, ret) = ENTRY_ADDR.call{value: VALUE}(entryCalldata(b.c, b.segment, hex"00"));
-        if (!ok) assertEq(ret, bytes(""), "one byte with value rejected, revert data");
-        assertTrue(ok, "one byte with value rejected");
-        assertEq(ret, bytes(""), "credit returns nothing");
-        assertEq(b.acct.balance, VALUE, "value credited");
-        assertBornState(b, "one byte tail with value");
+        assertFalse(ok, "one byte with value accepted");
+        assertEq(ret, errNoModule(), "one byte with value: forwarded and refused by the account, not BadEncoding");
+        assertEq(b.acct.code.length, 0, "clone kept after value refusal");
+        assertEq(b.acct.balance, 0, "value kept by account after refusal");
         assertConfiguredOnly(vm.getRecordedLogs(), b, "one byte tail with value");
+        assertUnbornState(b.acct, "one byte tail with value");
+        assertEq(address(this).balance, balance, "caller balance after refusal");
     }
 
     /// @dev Entry made exactly two CALLs to the account: initialize with value 0 and SEL_INIT || segment, then the

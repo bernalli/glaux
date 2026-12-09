@@ -2,9 +2,10 @@
 
 A world (interface §4.1) is a finite declared domain: every address an action touches
 is an `AccountEntry` of a closed list of kinds, and every map an action reads or
-writes holds explicit entries. `apply_action(world, ctx, action)` runs one top-level
-transaction and returns an `ActionResult` with a new world; it never mutates its
-inputs, and the result shares no mutable object with them.
+writes holds explicit entries. `apply_action(world, ctx, action, profile=...)` runs one
+top-level transaction under the account semantics `profile` (`machine.Profile`, no
+default) and returns an `ActionResult` with a new world; it never mutates its inputs,
+and the result shares no mutable object with them.
 
 The call engine runs every message call as a frame. A frame that reverts restores
 the accounts (balances, nonces, code, storage and fixture state), removes its logs
@@ -20,7 +21,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from copy import deepcopy
 from dataclasses import dataclass, fields, replace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from eth_utils import keccak
 
@@ -41,6 +42,9 @@ from .vectors import (
     hex_bytes,
     hex_uint,
 )
+
+if TYPE_CHECKING:
+    from .machine import Profile
 
 # ---------------------------------------------------------------------------
 # Kinds and fixed components.
@@ -262,13 +266,13 @@ class Worlds:
         if _mutable_ids(self.a[0]) & _mutable_ids(self.b[0]):
             raise ValueError("the two worlds share a mutable object")
 
-    def apply(self, name: str, action: Action) -> tuple[Worlds, ActionResult]:
-        """Apply `action` to world `name` ("A" or "B"); the other world is carried over unchanged."""
+    def apply(self, name: str, action: Action, *, profile: Profile) -> tuple[Worlds, ActionResult]:
+        """Apply `action` under `profile` to world `name` ("A" or "B"); the other world is carried over unchanged."""
         if name == "A":
-            result = apply_action(self.a[0], self.a[1], action)
+            result = apply_action(self.a[0], self.a[1], action, profile=profile)
             return Worlds((result.world, self.a[1]), self.b), result
         if name == "B":
-            result = apply_action(self.b[0], self.b[1], action)
+            result = apply_action(self.b[0], self.b[1], action, profile=profile)
             return Worlds(self.a, (result.world, self.b[1])), result
         raise ValueError(f"unknown world {name!r}")
 
@@ -939,9 +943,7 @@ Handler = Callable[["Execution", CallContext], bytes]
 
 
 def account_storage_word(entry: AccountEntry, address: bytes, slot: int) -> int:
-    """Return a declared slot, defaulting absent optional PQ scheme slots to zero for legacy snapshot compatibility."""
-    if slot in (consts.PQ_SCHEME_SLOT, consts.PQ_SCHEME_HASH_SLOT):
-        return entry.storage.get(slot, 0)
+    """Return a declared slot; an undeclared one is outside the model."""
     if slot not in entry.storage:
         raise undeclared(f"slot {slot:#x} of 0x{address.hex()}")
     return entry.storage[slot]
@@ -950,11 +952,23 @@ def account_storage_word(entry: AccountEntry, address: bytes, slot: int) -> int:
 class Execution:
     """The mutable state of one transaction: working world, logs, frames, writes and user-op results."""
 
-    def __init__(self, world: WorldState, ctx: WorldContext, origin: bytes) -> None:
-        """Start from a deep copy of `world`; nothing of the input is ever mutated."""
+    def __init__(self, world: WorldState, ctx: WorldContext, origin: bytes, *, profile: Profile) -> None:
+        """Start from a deep copy of `world`; nothing of the input is ever mutated.
+
+        `profile` (`machine.Profile`, mandatory) is the account semantics of every frame of the transaction,
+        nested and recursive frames included.
+        """
+        from .machine import Profile as profile_type
+
+        if type(profile) is not profile_type:
+            raise TypeError(f"profile must be a Profile, not {type(profile).__name__}")
+        self.profile: Profile = profile
         self.state = deepcopy(world)
         self.ctx = ctx
         self.origin = origin
+        #: The gas floor of each signed call, in issue order (`machine.call_gas_threshold` with the overhead of
+        #: `machine.call_overhead`). The world counts no gas: an EVM comparator checks admission against it.
+        self.call_floors: list[int] = []
         self.events: list[Log] = []
         self.frames: list[Frame | None] = []
         self._writes: list[list[Any]] = []
@@ -1166,10 +1180,14 @@ def _handlers() -> dict[str, Handler]:
     """Frame handlers by kind of the called address."""
     from . import external, machine
 
+    def account(ex: Execution, ctx: CallContext) -> bytes:
+        """A clone frame runs under the profile of its execution."""
+        return machine.account_call(ex, ctx, profile=ex.profile)
+
     return {
         "none": external.no_code,
         "eoa": external.no_code,
-        "glaux_account": machine.account_call,
+        "glaux_account": account,
         "glaux_entry": machine.entry_call,
         "nick": external.nick_call,
         "entrypoint": external.entrypoint_call,
@@ -1227,12 +1245,13 @@ def _check_world(world: WorldState) -> None:
             raise OracleModelError(f"0x{address.hex()} has an unknown kind")
 
 
-def apply_action(world: WorldState, ctx: WorldContext, action: Action) -> ActionResult:
-    """Run one top-level transaction and return its result with a new world.
+def apply_action(world: WorldState, ctx: WorldContext, action: Action, *, profile: Profile) -> ActionResult:
+    """Run one top-level transaction under `profile` and return its result with a new world.
 
     The origin's EVM nonce grows by one whatever the outcome; every other effect of a
     reverted top-level frame is undone. Inputs outside the modelled domain (interface
-    §4.6) raise OracleModelError and are never an outcome.
+    §4.6) raise OracleModelError and are never an outcome. `profile` (`machine.Profile`)
+    has no default; any other value is a TypeError.
     """
     _check_world(world)
     if type(ctx) is not WorldContext:
@@ -1246,7 +1265,7 @@ def apply_action(world: WorldState, ctx: WorldContext, action: Action) -> Action
     require_int("action.value", action.value, 256)
     require_bytes("action.data", action.data)
     require_int("action.gas", action.gas, 256)
-    ex = Execution(world, ctx, action.sender)
+    ex = Execution(world, ctx, action.sender, profile=profile)
     origin = ex.account(action.sender)
     ex.account(action.to)
     if origin.balance < action.value:

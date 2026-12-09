@@ -172,21 +172,79 @@ contract GlauxPqModuleTest is CurveFixture {
         assertEq(stores, 1);
     }
 
+    /// @notice In active PQ mode an unknown selector with value is forwarded to the admissible module with its value:
+    /// the module's revert data and return data reach the caller unchanged, and the value stays only when the
+    /// delegation succeeds. Module identity is checked before forwarding, with or without value: a module whose code
+    /// no longer matches the stored hash, or that has no code, gives NoModule.
     function test_valueAndModuleIdentityPrecedeForwarding() public {
         _installModule();
+        uint256 balanceBefore = account.balance;
+
+        // ModuleEcho reverts with its input when the first byte is 0xff: the value is returned to the caller.
         bytes memory input = hex"ff0123";
         (bool ok, bytes memory result) = account.call{value: 1}(input);
+        assertFalse(ok);
+        assertEq(result, input);
+        assertEq(account.balance, balanceBefore);
+
+        // Any other input is echoed by the payable module, and the value is credited to the account.
+        bytes memory echoed = hex"7d0123";
+        (ok, result) = account.call{value: 1}(echoed);
         assertTrue(ok);
-        assertEq(result.length, 0);
+        assertEq(result, echoed);
+        assertEq(account.balance, balanceBefore + 1);
 
         vm.etch(MODULE, hex"00");
-        (ok, result) = account.call(input);
-        assertFalse(ok);
-        assertEq(result, abi.encodePacked(G.NoModule.selector));
+        for (uint256 value; value < 2; ++value) {
+            (ok, result) = account.call{value: value}(echoed);
+            assertFalse(ok);
+            assertEq(result, abi.encodePacked(G.NoModule.selector));
+        }
         vm.etch(MODULE, "");
-        (ok, result) = account.call(input);
+        for (uint256 value; value < 2; ++value) {
+            (ok, result) = account.call{value: value}(echoed);
+            assertFalse(ok);
+            assertEq(result, abi.encodePacked(G.NoModule.selector));
+        }
+        assertEq(account.balance, balanceBefore + 1);
+    }
+
+    /// @notice With an admissible module installed, an unknown selector is refused with NoModule, with or without
+    /// value, whenever the state is not ANCHORED and MODE_PQ with LOCK and UPGRADED clear. The state word is the only
+    /// slot read: neither module slot is read, nothing is written and no value is credited.
+    function test_stateGuardPrecedesModuleSlotsForUnknownSelector() public {
+        _installModule();
+        uint256 installed = _state(account);
+        assertEq(installed & (G.ANCHORED | G.LOCK | G.MODE_PQ | G.UPGRADED), G.ANCHORED | G.MODE_PQ);
+        uint256[5] memory states =
+            [installed | G.LOCK, installed | G.UPGRADED, installed & ~G.MODE_PQ, installed & ~G.ANCHORED, uint256(0)];
+        for (uint256 s; s < states.length; ++s) {
+            vm.store(account, bytes32(G.STATE_SLOT), bytes32(states[s]));
+            for (uint256 value; value < 2; ++value) {
+                _assertRefusedBeforeModuleSlots(hex"7d0123", value);
+                _assertRefusedBeforeModuleSlots(hex"decafbad", value);
+            }
+            assertEq(_state(account), states[s]);
+        }
+
+        // Control: the restored state forwards the same input to the module.
+        vm.store(account, bytes32(G.STATE_SLOT), bytes32(installed));
+        (bool ok, bytes memory result) = account.call{value: 1}(hex"7d0123");
+        assertTrue(ok);
+        assertEq(result, hex"7d0123");
+    }
+
+    function _assertRefusedBeforeModuleSlots(bytes memory input, uint256 value) private {
+        uint256 balanceBefore = account.balance;
+        vm.record();
+        (bool ok, bytes memory result) = account.call{value: value}(input);
+        (bytes32[] memory reads, bytes32[] memory writes) = vm.accesses(account);
         assertFalse(ok);
         assertEq(result, abi.encodePacked(G.NoModule.selector));
+        assertEq(account.balance, balanceBefore);
+        assertEq(writes.length, 0);
+        assertEq(reads.length, 1);
+        assertEq(reads[0], bytes32(G.STATE_SLOT));
     }
 
     function test_lockedCallbackReadsStateBeforeEitherModuleSlot() public {

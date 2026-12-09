@@ -1,0 +1,692 @@
+// SPDX-License-Identifier: MIT
+
+/**
+ * Deployment manifests: the addresses and code hashes of one deployment of the contracts.
+ *
+ * A manifest is a JSON document of schema `create2-dag-manifest/1`. Its `canonical` member says whether it describes
+ * the canonical deployment or a test deployment. `loadDeploymentManifest` refuses every manifest that is not
+ * canonical unless the caller opts in, and the two cases have distinct static types, so a test deployment cannot be
+ * passed where the canonical one is required.
+ *
+ * The loader does not trust the document. It rederives what can be derived and refuses a manifest that disagrees
+ * with itself:
+ *
+ *     node.address    = create2Address(node.salt, node.initcode_keccak, deployer)
+ *     addresses[role] = node.address
+ *     pin.value       = node.runtime_codehash           for the four pinned contracts
+ *     chain.init_hash = initHash(addresses.I)           the creation hash of every account clone
+ *     step.calldata   = node.salt || creation code      with keccak256(creation code) = node.initcode_keccak
+ *
+ * Addresses are accepted in lowercase or with a valid EIP-55 checksum and are returned in lowercase.
+ */
+
+import { keccak_256 } from "@noble/hashes/sha3";
+
+import {
+  type Address,
+  type Hex32,
+  ADDRESS_LENGTH,
+  WORD_LENGTH,
+  assertHex,
+  bytesToHex,
+  hexToBytes,
+  utf8ToBytes,
+} from "./bytes.js";
+import { create2Address, initHash } from "./commitment.js";
+import { NICK } from "./constants.js";
+import { CodecError, NonCanonicalManifestError } from "./errors.js";
+
+/** The only manifest schema this module reads. */
+export const DEPLOYMENT_MANIFEST_SCHEMA = "create2-dag-manifest/1";
+
+/**
+ * Key of a contract in `addresses`: the P-256 verifier `F`, the SLH-DSA verifier `V`, the checks contract `C`, the
+ * cold contract `R`, the account implementation `I` and the entry contract `Entry`.
+ */
+export type DeploymentRole = "F" | "V" | "C" | "R" | "I" | "Entry";
+
+/** Role of a node of the deployment graph. The entry contract is `E` here and `Entry` in `addresses`. */
+export type NickDagRole = "F" | "V" | "C" | "R" | "I" | "E";
+
+/** Name of a runtime code hash that a contract compares in its constructor. */
+export type DeploymentPinName = "CHECKS_HASH" | "COLD_HASH" | "P256_SOFT_HASH" | "SLH_VERIFIER_HASH";
+
+/** One contract of the deployment graph, created with CREATE2 by the deterministic deployment proxy. */
+export interface NickDagNode {
+  readonly role: NickDagRole;
+  /** Name of the contract. */
+  readonly contract: string;
+  readonly address: Address;
+  /** Constructor arguments: the addresses of earlier nodes. */
+  readonly args: readonly Address[];
+  /** CREATE2 salt. */
+  readonly salt: Hex32;
+  /** keccak256 of the creation code followed by the encoded constructor arguments. */
+  readonly initcode_keccak: Hex32;
+  /** keccak256 of the deployed runtime code. */
+  readonly runtime_codehash: Hex32;
+}
+
+/** The deployment graph: six nodes in creation order. */
+export interface NickDag {
+  readonly deployer: Address;
+  /**
+   * Human-readable rule that derives each salt, when the manifest states one. It is informative: the loader checks
+   * addresses, not this text.
+   */
+  readonly salt_scheme?: string;
+  readonly nodes: readonly NickDagNode[];
+}
+
+/** A pinned runtime code hash and the contracts whose code embeds it. */
+export interface DeploymentPin {
+  readonly value: Hex32;
+  readonly embedded_in: Readonly<Record<string, boolean>>;
+}
+
+/** The record of the deployment on one network. */
+export interface ChainDeployment {
+  readonly chain_id: number;
+  /** Date of the deployment, `YYYY-MM-DD`. */
+  readonly date: string;
+  /** Creation hash of every account clone on this network: `initHash(addresses.I)`. */
+  readonly init_hash: Hex32;
+  /** The deterministic deployment proxy on this network. */
+  readonly nick: Address;
+}
+
+interface DeploymentManifestBody {
+  readonly schema: typeof DEPLOYMENT_MANIFEST_SCHEMA;
+  readonly deployable: true;
+  /** The deterministic deployment proxy that creates every node and every account. */
+  readonly deployer: Address;
+  readonly addresses: Readonly<Record<DeploymentRole, Address>>;
+  readonly nick_dag: NickDag;
+  readonly pins: Readonly<Record<DeploymentPinName, DeploymentPin>>;
+  /** Networks on which the graph is deployed, by name. Empty when the manifest records none. */
+  readonly chains: Readonly<Record<string, ChainDeployment>>;
+}
+
+/** A manifest of the canonical deployment. */
+export interface CanonicalDeploymentManifest extends DeploymentManifestBody {
+  readonly canonical: true;
+}
+
+/** A manifest of a test deployment. Its addresses are not the canonical ones and must not be presented as such. */
+export interface NonCanonicalDeploymentManifest extends DeploymentManifestBody {
+  readonly canonical: false;
+}
+
+/** A validated deployment manifest. Check `canonical` before treating its addresses as the canonical ones. */
+export type DeploymentManifest = CanonicalDeploymentManifest | NonCanonicalDeploymentManifest;
+
+/** Options of `loadDeploymentManifest`. */
+export interface LoadDeploymentManifestOptions {
+  /** Accept a manifest whose `canonical` member is `false`. Without it such a manifest is refused. */
+  readonly allowNonCanonical?: boolean;
+}
+
+interface DagStep {
+  readonly role: DeploymentRole;
+  readonly node: NickDagRole;
+  readonly contract: string;
+  readonly args: readonly DeploymentRole[];
+  readonly pin?: DeploymentPinName;
+}
+
+/** The deployment graph in creation order: each node takes the addresses of earlier nodes as arguments. */
+const DAG: readonly DagStep[] = [
+  { role: "F", node: "F", contract: "P256Verifier", args: [], pin: "P256_SOFT_HASH" },
+  { role: "V", node: "V", contract: "GlauxSlhVerifier", args: [], pin: "SLH_VERIFIER_HASH" },
+  { role: "C", node: "C", contract: "GlauxChecks", args: ["F", "V"], pin: "CHECKS_HASH" },
+  { role: "R", node: "R", contract: "GlauxCold", args: ["F", "C"], pin: "COLD_HASH" },
+  { role: "I", node: "I", contract: "GlauxAccount", args: ["F", "R", "C"] },
+  { role: "Entry", node: "E", contract: "GlauxEntry", args: ["I"] },
+];
+
+const PIN_NAMES: readonly DeploymentPinName[] = ["CHECKS_HASH", "COLD_HASH", "P256_SOFT_HASH", "SLH_VERIFIER_HASH"];
+const MODE_CANONICAL = "canonical";
+const MODE_PRE_CANONICAL = "pre-canonical";
+
+const ADDRESS_PATTERN = /^0x[0-9a-fA-F]{40}$/;
+const CHAIN_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const CONTRACT_NAME_PATTERN = /^[A-Za-z][A-Za-z0-9]*$/;
+const DATE_PATTERN = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
+
+type JsonObject = Readonly<Record<string, unknown>>;
+
+function deepFreeze<T>(value: T): T {
+  if (typeof value === "object" && value !== null && !Object.isFrozen(value)) {
+    for (const item of Object.values(value)) {
+      deepFreeze(item);
+    }
+    Object.freeze(value);
+  }
+  return value;
+}
+
+function readObject(value: unknown, name: string): JsonObject {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new CodecError(`${name} must be an object`);
+  }
+  return value as JsonObject;
+}
+
+function readList(value: unknown, name: string, length: number): readonly unknown[] {
+  if (!Array.isArray(value)) {
+    throw new CodecError(`${name} must be an array`);
+  }
+  if (value.length !== length) {
+    throw new CodecError(`${name} must have ${length} entries, got ${value.length}`);
+  }
+  return value;
+}
+
+function readText(value: unknown, name: string): string {
+  if (typeof value !== "string") {
+    throw new CodecError(`${name} must be a string`);
+  }
+  return value;
+}
+
+/** An own member of a JSON object, `undefined` when absent. Inherited members are never read. */
+function member(source: JsonObject, key: string): unknown {
+  return Object.hasOwn(source, key) ? source[key] : undefined;
+}
+
+function readHash(value: unknown, name: string): Hex32 {
+  return assertHex(value, name, WORD_LENGTH);
+}
+
+function readAddress(value: unknown, name: string): Address {
+  if (typeof value !== "string" || !ADDRESS_PATTERN.test(value)) {
+    throw new CodecError(`${name} must be a 20-byte hex address`);
+  }
+  const lower = value.toLowerCase() as Address;
+  if (value !== lower && value !== checksumAddress(lower)) {
+    throw new CodecError(`${name} has an invalid EIP-55 checksum`);
+  }
+  return lower;
+}
+
+function requireEqual(actual: string, expected: string | undefined, name: string, meaning: string): void {
+  if (actual !== expected) {
+    throw new CodecError(`${name} is not ${meaning}`);
+  }
+}
+
+/**
+ * The EIP-55 mixed-case form of an address, for display and for comparison with a checksummed source.
+ *
+ * The SDK itself carries addresses in lowercase: the result is text for a reader, not an `Address`.
+ */
+export function checksumAddress(address: Address): string {
+  const digits = assertHex(address, "address", ADDRESS_LENGTH).slice(2);
+  const hash = keccak_256(utf8ToBytes(digits));
+  let out = "0x";
+  for (let index = 0; index < digits.length; index++) {
+    const nibble = ((hash[index >> 1] as number) >> (index % 2 === 0 ? 4 : 0)) & 0x0f;
+    const digit = digits.charAt(index);
+    out += nibble >= 8 ? digit.toUpperCase() : digit;
+  }
+  return out;
+}
+
+function readNodes(dag: JsonObject, deployer: Address): NickDagNode[] {
+  const rawNodes = readList(member(dag, "nodes"), "manifest.nick_dag.nodes", DAG.length);
+  const byRole = new Map<DeploymentRole, Address>();
+  return DAG.map((step, index) => {
+    const where = `manifest.nick_dag.nodes[${index}]`;
+    const raw = readObject(rawNodes[index], where);
+    requireEqual(readText(member(raw, "role"), `${where}.role`), step.node, `${where}.role`, `"${step.node}"`);
+    requireEqual(
+      readText(member(raw, "contract"), `${where}.contract`),
+      step.contract,
+      `${where}.contract`,
+      `"${step.contract}"`,
+    );
+    const salt = readHash(member(raw, "salt"), `${where}.salt`);
+    const initcodeKeccak = readHash(member(raw, "initcode_keccak"), `${where}.initcode_keccak`);
+    const runtimeCodehash = readHash(member(raw, "runtime_codehash"), `${where}.runtime_codehash`);
+    const address = readAddress(member(raw, "address"), `${where}.address`);
+    requireEqual(
+      address,
+      create2Address(salt, initcodeKeccak, deployer),
+      `${where}.address`,
+      "the CREATE2 address of its salt and creation code hash",
+    );
+    const expectedArgs = step.args.map((role) => byRole.get(role) as Address);
+    const args = readList(member(raw, "args"), `${where}.args`, expectedArgs.length);
+    expectedArgs.forEach((expected, position) => {
+      const name = `${where}.args[${position}]`;
+      requireEqual(readAddress(args[position], name), expected, name, `the address of ${step.args[position]}`);
+    });
+    byRole.set(step.role, address);
+    return {
+      role: step.node,
+      contract: step.contract,
+      address,
+      args: expectedArgs,
+      salt,
+      initcode_keccak: initcodeKeccak,
+      runtime_codehash: runtimeCodehash,
+    };
+  });
+}
+
+function readAddresses(source: JsonObject, nodes: readonly NickDagNode[]): Record<DeploymentRole, Address> {
+  const raw = readObject(member(source, "addresses"), "manifest.addresses");
+  const roles = DAG.map((step) => step.role as string);
+  for (const key of Object.keys(raw)) {
+    if (!roles.includes(key)) {
+      throw new CodecError(`manifest.addresses.${key} is not a role of the deployment`);
+    }
+  }
+  const out = {} as Record<DeploymentRole, Address>;
+  DAG.forEach((step, index) => {
+    const name = `manifest.addresses.${step.role}`;
+    const address = readAddress(member(raw, step.role), name);
+    requireEqual(address, nodes[index]?.address, name, "the address of its node");
+    out[step.role] = address;
+  });
+  return out;
+}
+
+function readPins(source: JsonObject, nodes: readonly NickDagNode[]): Record<DeploymentPinName, DeploymentPin> {
+  const raw = readObject(member(source, "pins"), "manifest.pins");
+  for (const key of Object.keys(raw)) {
+    if (!(PIN_NAMES as readonly string[]).includes(key)) {
+      throw new CodecError(`manifest.pins.${key} is not a pin of the deployment`);
+    }
+  }
+  const out = {} as Record<DeploymentPinName, DeploymentPin>;
+  DAG.forEach((step, index) => {
+    if (step.pin === undefined) {
+      return;
+    }
+    const where = `manifest.pins.${step.pin}`;
+    const pin = readObject(member(raw, step.pin), where);
+    const value = readHash(member(pin, "value"), `${where}.value`);
+    requireEqual(value, nodes[index]?.runtime_codehash, `${where}.value`, `the runtime code hash of ${step.contract}`);
+    const rawEmbedded = readObject(member(pin, "embedded_in"), `${where}.embedded_in`);
+    const embedded: Record<string, boolean> = {};
+    for (const [contract, flag] of Object.entries(rawEmbedded)) {
+      if (!CONTRACT_NAME_PATTERN.test(contract) || typeof flag !== "boolean") {
+        throw new CodecError(`${where}.embedded_in must map contract names to booleans`);
+      }
+      embedded[contract] = flag;
+    }
+    out[step.pin] = { value, embedded_in: embedded };
+  });
+  return out;
+}
+
+/**
+ * The creation transactions, when the manifest carries them: each one must be sent to the deployer and create the
+ * node it names.
+ */
+function checkSteps(source: JsonObject, nodes: readonly NickDagNode[], deployer: Address): void {
+  const rawSteps = member(source, "steps");
+  if (rawSteps === undefined) {
+    return;
+  }
+  const steps = readList(rawSteps, "manifest.steps", nodes.length);
+  nodes.forEach((node, index) => {
+    const where = `manifest.steps[${index}]`;
+    const step = readObject(steps[index], where);
+    requireEqual(
+      readAddress(member(step, "to"), `${where}.to`),
+      deployer,
+      `${where}.to`,
+      "the deployer of the manifest",
+    );
+    requireEqual(
+      readText(member(step, "role"), `${where}.role`),
+      DAG[index]?.role,
+      `${where}.role`,
+      "the role of its node",
+    );
+    requireEqual(
+      readText(member(step, "contract"), `${where}.contract`),
+      node.contract,
+      `${where}.contract`,
+      "the contract of its node",
+    );
+    requireEqual(
+      readAddress(member(step, "address"), `${where}.address`),
+      node.address,
+      `${where}.address`,
+      "the address of its node",
+    );
+    requireEqual(readHash(member(step, "salt"), `${where}.salt`), node.salt, `${where}.salt`, "the salt of its node");
+    requireEqual(
+      readHash(member(step, "initcode_keccak"), `${where}.initcode_keccak`),
+      node.initcode_keccak,
+      `${where}.initcode_keccak`,
+      "the creation code hash of its node",
+    );
+    requireEqual(
+      readHash(member(step, "runtime_codehash"), `${where}.runtime_codehash`),
+      node.runtime_codehash,
+      `${where}.runtime_codehash`,
+      "the runtime code hash of its node",
+    );
+    const rawCalldata = member(step, "calldata");
+    if (rawCalldata !== undefined) {
+      const name = `${where}.calldata`;
+      const calldata = hexToBytes(readText(rawCalldata, name).toLowerCase(), name);
+      if (calldata.length <= WORD_LENGTH) {
+        throw new CodecError(`${name} must be a salt followed by creation code`);
+      }
+      requireEqual(bytesToHex(calldata.subarray(0, WORD_LENGTH)), node.salt, name, "prefixed by the salt of its node");
+      requireEqual(
+        bytesToHex(keccak_256(calldata.subarray(WORD_LENGTH))),
+        node.initcode_keccak,
+        name,
+        "the creation code of its node",
+      );
+    }
+  });
+}
+
+function readChains(
+  source: JsonObject,
+  nodes: readonly NickDagNode[],
+  deployer: Address,
+  init: Hex32,
+): Record<string, ChainDeployment> {
+  const out: Record<string, ChainDeployment> = {};
+  const rawChains = member(source, "chains");
+  if (rawChains === undefined) {
+    return out;
+  }
+  const seen = new Set<number>();
+  for (const [chainName, rawChain] of Object.entries(readObject(rawChains, "manifest.chains"))) {
+    if (!CHAIN_NAME_PATTERN.test(chainName)) {
+      throw new CodecError("manifest.chains has a malformed network name");
+    }
+    const where = `manifest.chains.${chainName}`;
+    const chain = readObject(rawChain, where);
+    const chainId = member(chain, "chain_id");
+    if (typeof chainId !== "number" || !Number.isSafeInteger(chainId) || chainId <= 0) {
+      throw new CodecError(`${where}.chain_id must be a positive integer`);
+    }
+    if (seen.has(chainId)) {
+      throw new CodecError(`${where}.chain_id repeats the chain id of another network`);
+    }
+    seen.add(chainId);
+    const date = readText(member(chain, "date"), `${where}.date`);
+    if (!DATE_PATTERN.test(date)) {
+      throw new CodecError(`${where}.date must be YYYY-MM-DD`);
+    }
+    const initHashValue = readHash(member(chain, "init_hash"), `${where}.init_hash`);
+    requireEqual(initHashValue, init, `${where}.init_hash`, "the clone creation hash of the account implementation");
+    const nick = readAddress(member(chain, "nick"), `${where}.nick`);
+    requireEqual(nick, deployer, `${where}.nick`, "the deployer of the manifest");
+    const rawSteps = member(chain, "steps");
+    if (rawSteps !== undefined) {
+      const steps = readList(rawSteps, `${where}.steps`, nodes.length);
+      nodes.forEach((node, index) => {
+        const at = `${where}.steps[${index}]`;
+        const step = readObject(steps[index], at);
+        const role = readText(member(step, "role"), `${at}.role`);
+        requireEqual(role, DAG[index]?.role, `${at}.role`, "the role of its node");
+        const address = readAddress(member(step, "address"), `${at}.address`);
+        requireEqual(address, node.address, `${at}.address`, "the address of its node");
+        requireEqual(
+          readHash(member(step, "runtime_codehash"), `${at}.runtime_codehash`),
+          node.runtime_codehash,
+          `${at}.runtime_codehash`,
+          "the runtime code hash of its node",
+        );
+      });
+    }
+    out[chainName] = { chain_id: chainId, date, init_hash: initHashValue, nick };
+  }
+  return out;
+}
+
+/**
+ * The build section, when the manifest carries one. It states the mode it was produced in, which must agree with
+ * the `canonical` member. Its `addresses` map roles to addresses and its `pins` map pin names to bare code hashes:
+ * when present, each must repeat the manifest. `addresses` names the four pinned contracts and may name the others.
+ */
+function checkMode(
+  source: JsonObject,
+  canonical: boolean,
+  addresses: Readonly<Record<DeploymentRole, Address>>,
+  pins: Readonly<Record<DeploymentPinName, DeploymentPin>>,
+): void {
+  const rawSection = member(source, "checks_hash");
+  if (rawSection === undefined) {
+    return;
+  }
+  const section = readObject(rawSection, "manifest.checks_hash");
+  const mode = member(section, "mode");
+  if (mode !== MODE_CANONICAL && mode !== MODE_PRE_CANONICAL) {
+    throw new CodecError(`manifest.checks_hash.mode must be "${MODE_CANONICAL}" or "${MODE_PRE_CANONICAL}"`);
+  }
+  if ((mode === MODE_CANONICAL) !== canonical) {
+    throw new CodecError("manifest.canonical disagrees with manifest.checks_hash.mode");
+  }
+
+  const rawAddresses = member(section, "addresses");
+  if (rawAddresses !== undefined) {
+    const where = "manifest.checks_hash.addresses";
+    const sectionAddresses = readObject(rawAddresses, where);
+    for (const key of Object.keys(sectionAddresses)) {
+      if (!DAG.some((step) => step.role === key)) {
+        throw new CodecError(`${where}.${key} is not a role of the deployment`);
+      }
+    }
+    for (const step of DAG) {
+      const rawAddress = member(sectionAddresses, step.role);
+      if (rawAddress === undefined && step.pin === undefined) {
+        continue;
+      }
+      const name = `${where}.${step.role}`;
+      requireEqual(readAddress(rawAddress, name), addresses[step.role], name, "the address of its role");
+    }
+  }
+
+  const rawPins = member(section, "pins");
+  if (rawPins !== undefined) {
+    const where = "manifest.checks_hash.pins";
+    const sectionPins = readObject(rawPins, where);
+    for (const key of Object.keys(sectionPins)) {
+      if (!(PIN_NAMES as readonly string[]).includes(key)) {
+        throw new CodecError(`${where}.${key} is not a pin of the deployment`);
+      }
+    }
+    for (const pinName of PIN_NAMES) {
+      const name = `${where}.${pinName}`;
+      requireEqual(readHash(member(sectionPins, pinName), name), pins[pinName].value, name, "the value of its pin");
+    }
+  }
+}
+
+/**
+ * Validate a deployment manifest and return its typed, frozen form.
+ *
+ * `raw` is the JSON text of a manifest or the value parsed from it. A manifest whose `canonical` member is not
+ * `true` is refused with `NonCanonicalManifestError` unless `{ allowNonCanonical: true }` is passed. A malformed or
+ * self-inconsistent manifest is refused with `CodecError`.
+ */
+export function loadDeploymentManifest(
+  raw: unknown,
+  options?: { readonly allowNonCanonical?: false },
+): CanonicalDeploymentManifest;
+export function loadDeploymentManifest(raw: unknown, options: LoadDeploymentManifestOptions): DeploymentManifest;
+export function loadDeploymentManifest(raw: unknown, options?: LoadDeploymentManifestOptions): DeploymentManifest {
+  let parsed = raw;
+  if (typeof raw === "string") {
+    try {
+      parsed = JSON.parse(raw) as unknown;
+    } catch (cause) {
+      throw new CodecError("manifest is not valid JSON", { cause });
+    }
+  }
+  const source = readObject(parsed, "manifest");
+  const canonical = member(source, "canonical");
+  if (canonical !== true && options?.allowNonCanonical !== true) {
+    throw new NonCanonicalManifestError(
+      "the deployment manifest is not canonical: pass { allowNonCanonical: true } to use a test deployment",
+    );
+  }
+  if (typeof canonical !== "boolean") {
+    throw new CodecError("manifest.canonical must be a boolean");
+  }
+  if (member(source, "schema") !== DEPLOYMENT_MANIFEST_SCHEMA) {
+    throw new CodecError(`manifest.schema must be "${DEPLOYMENT_MANIFEST_SCHEMA}"`);
+  }
+  if (member(source, "deployable") !== true) {
+    throw new CodecError("manifest.deployable must be true");
+  }
+  const deployer = readAddress(member(source, "deployer"), "manifest.deployer");
+  requireEqual(deployer, NICK, "manifest.deployer", "the deterministic deployment proxy");
+
+  const dag = readObject(member(source, "nick_dag"), "manifest.nick_dag");
+  const dagDeployer = readAddress(member(dag, "deployer"), "manifest.nick_dag.deployer");
+  requireEqual(dagDeployer, deployer, "manifest.nick_dag.deployer", "the deployer of the manifest");
+  const rawSaltScheme = member(dag, "salt_scheme");
+  const saltScheme =
+    rawSaltScheme === undefined ? undefined : readText(rawSaltScheme, "manifest.nick_dag.salt_scheme");
+  const nodes = readNodes(dag, deployer);
+
+  const addresses = readAddresses(source, nodes);
+  const pins = readPins(source, nodes);
+  checkMode(source, canonical, addresses, pins);
+  checkSteps(source, nodes, deployer);
+  const chains = readChains(source, nodes, deployer, initHash(addresses.I));
+
+  const body: DeploymentManifestBody = {
+    schema: DEPLOYMENT_MANIFEST_SCHEMA,
+    deployable: true,
+    deployer,
+    addresses,
+    nick_dag:
+      saltScheme === undefined
+        ? { deployer: dagDeployer, nodes }
+        : { deployer: dagDeployer, salt_scheme: saltScheme, nodes },
+    pins,
+    chains,
+  };
+  return deepFreeze(canonical ? { ...body, canonical: true as const } : { ...body, canonical: false as const });
+}
+
+/** The creation hash of every account clone of a deployment: `initHash(addresses.I)`. */
+export function deploymentInitHash(manifest: DeploymentManifest): Hex32 {
+  return initHash(manifest.addresses.I);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The test deployment recorded in `deploy/glaux-k1-testnet-candidate.json`.
+// ---------------------------------------------------------------------------------------------------------------
+
+const CANDIDATE_F: Address = "0xa8aa7d6525ab427d1a4a51ce2a4b2ad7d97d6ef3";
+const CANDIDATE_V: Address = "0x8e54ce06a80620061bf0c54251f5f888b800caf9";
+const CANDIDATE_C: Address = "0xe57c6ad3eaac7bf64b8d423ae6b80accd467d8c4";
+const CANDIDATE_R: Address = "0xa334c6ca01c9747e2c831fc7eb2feeb47df23997";
+const CANDIDATE_I: Address = "0x196fea1ab1653a28e51f38ce4cc0d2eabc3b9689";
+const CANDIDATE_ENTRY: Address = "0x54ff4e4c6ab4556a9dc7525948299c2e2bad40f6";
+
+const CANDIDATE_F_CODEHASH: Hex32 = "0x861fcab33b8882c3e9d109fdeaf29d2c8b62a06079561b1c0b106c1ce04575f4";
+const CANDIDATE_V_CODEHASH: Hex32 = "0xe12f569992d5fe0c2c122e12f661ee1af45c14df882f3c4f37258f42b4207039";
+const CANDIDATE_C_CODEHASH: Hex32 = "0x429d0a301bce2e1fb56a79a0f4e7f4f43694ba066136867cae52eaba40bf806b";
+const CANDIDATE_R_CODEHASH: Hex32 = "0xe0ebef9d923004d78916b34db712c86f331fd6ba08d011dd73beb104024ba36d";
+const CANDIDATE_I_CODEHASH: Hex32 = "0x534d293fc04b256a692faf920e6fb879c579bb7722c71e0a130f573a9178e0f0";
+const CANDIDATE_ENTRY_CODEHASH: Hex32 = "0x85dcf4343ea3fdf4f9be53ac79e0daba4475cd4ea722da25423a7b7a2dd3ea79";
+
+const CANDIDATE: NonCanonicalDeploymentManifest = {
+  schema: DEPLOYMENT_MANIFEST_SCHEMA,
+  canonical: false,
+  deployable: true,
+  deployer: NICK,
+  addresses: {
+    F: CANDIDATE_F,
+    V: CANDIDATE_V,
+    C: CANDIDATE_C,
+    R: CANDIDATE_R,
+    I: CANDIDATE_I,
+    Entry: CANDIDATE_ENTRY,
+  },
+  nick_dag: {
+    deployer: NICK,
+    nodes: [
+      {
+        role: "F",
+        contract: "P256Verifier",
+        address: CANDIDATE_F,
+        args: [],
+        salt: "0x83d22f6b5c5e9c371e2ca7c73bccdb546d8efd2a387853838f2675af6a98f045",
+        initcode_keccak: "0xefb84c361c4fae246070238bddd318903e0f473a390f5a70f672ec16631e5a9c",
+        runtime_codehash: CANDIDATE_F_CODEHASH,
+      },
+      {
+        role: "V",
+        contract: "GlauxSlhVerifier",
+        address: CANDIDATE_V,
+        args: [],
+        salt: "0x1aa2b000491f5f1013239542b3ca591eccc590984e1d545669a326a54828e3b3",
+        initcode_keccak: "0x5dd33a37df505e72331e54c5802107c09b5c865840d23e89fcf3ec75cd8b228c",
+        runtime_codehash: CANDIDATE_V_CODEHASH,
+      },
+      {
+        role: "C",
+        contract: "GlauxChecks",
+        address: CANDIDATE_C,
+        args: [CANDIDATE_F, CANDIDATE_V],
+        salt: "0x295d6e24f1790d815f06c198b8a1a2851ba66b0ccf9c390e5244fd4b730c1186",
+        initcode_keccak: "0x520efcc1d9693ed97cce36f3aee1bbff4225fd38b188619abd27c9d566e62858",
+        runtime_codehash: CANDIDATE_C_CODEHASH,
+      },
+      {
+        role: "R",
+        contract: "GlauxCold",
+        address: CANDIDATE_R,
+        args: [CANDIDATE_F, CANDIDATE_C],
+        salt: "0xe31bfa7a173b8318e6c1bbfd21575c530509ca82cb19f5cecef364ac3c706655",
+        initcode_keccak: "0xfba5a8895fa6c2c8dc13a3ac82d453b1c673c9343a5e1f46c716279085b06a91",
+        runtime_codehash: CANDIDATE_R_CODEHASH,
+      },
+      {
+        role: "I",
+        contract: "GlauxAccount",
+        address: CANDIDATE_I,
+        args: [CANDIDATE_F, CANDIDATE_R, CANDIDATE_C],
+        salt: "0x002cb8d0084e0d49330ce00246cd1a4436188f30d1bad61877c317ef788bf201",
+        initcode_keccak: "0x2246e53b46a531577df5a861c62a97a67d731bc4886f6793f934bdb0481d9835",
+        runtime_codehash: CANDIDATE_I_CODEHASH,
+      },
+      {
+        role: "E",
+        contract: "GlauxEntry",
+        address: CANDIDATE_ENTRY,
+        args: [CANDIDATE_I],
+        salt: "0x7f11ddee9fc75786582c07bb58ed27dc6b005e362fb9f8433e9fc52c8503f66e",
+        initcode_keccak: "0xb5631db4abc8c5c1eff55cbe2e9368ef32d4d0a93775e529099fb3353ac589f2",
+        runtime_codehash: CANDIDATE_ENTRY_CODEHASH,
+      },
+    ],
+  },
+  pins: {
+    CHECKS_HASH: { value: CANDIDATE_C_CODEHASH, embedded_in: { GlauxAccount: true, GlauxCold: true } },
+    COLD_HASH: { value: CANDIDATE_R_CODEHASH, embedded_in: { GlauxAccount: true } },
+    P256_SOFT_HASH: {
+      value: CANDIDATE_F_CODEHASH,
+      embedded_in: { GlauxAccount: true, GlauxChecks: true, GlauxCold: true },
+    },
+    SLH_VERIFIER_HASH: { value: CANDIDATE_V_CODEHASH, embedded_in: { GlauxChecks: true } },
+  },
+  chains: {},
+};
+
+/**
+ * The test deployment candidate recorded in `deploy/glaux-k1-testnet-candidate.json`.
+ *
+ * It is an unbroadcast testnet candidate: the file records no deployed network yet, so `chains` is empty until the
+ * graph is broadcast to a test network and the file records it. It is not canonical: `canonical` is `false`, in the
+ * value and in its type. Its addresses serve testing only and are not the addresses of a production deployment. The
+ * creation calldata of the file is not repeated here.
+ */
+export const TESTNET_CANDIDATE_K1_MANIFEST: NonCanonicalDeploymentManifest = deepFreeze(CANDIDATE);

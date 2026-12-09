@@ -13,23 +13,24 @@ import {UpgradedKit, UpgradedStaticRelay, PortCall, Photo} from "./UpgradedKit.s
 
 /// @notice A test module of the post-MIGRA ports (spec §6.5, §7.2) that executes a 4337 batch only when it validated
 /// that same operation itself. Its validateUserOp accepts an operation whose signature is the module's own token and
-/// leaves a ticket for the hash of the operation's callData; the execution selector consumes that ticket before its
-/// call and reverts with BadAuth() when there is none. A batch authorized only by the base curve validation never
-/// runs.
+/// leaves a ticket for the hash of the operation's callData; its execution selector consumes that ticket before its
+/// call and reverts with BadAuth() when there is none.
 /// @dev Runs by DELEGATECALL in the account's frame: the ticket lives in the account's transient storage, at a slot
 /// derived from a dedicated tag and the callData hash, so it lasts from the validation phase of a bundle to its
-/// execution phase and no longer. The execution payload is the module's own: SEL_EXEC4337 || abi.encode(to, value,
-/// data). The state word is never touched.
+/// execution phase and no longer. The execution selector is a module selector, which the core forwards through its
+/// unknown branch; SEL_EXEC4337 is closed after MIGRA and never reaches a module. The execution payload is the
+/// module's own: execSelector || abi.encode(to, value, data). The state word is never touched.
 contract BoundExecModule {
-    bytes4 private constant EXEC4337 = GlauxEncoder.EXEC4337;
     bytes32 private constant TICKET_TAG = keccak256("glaux.test.boundExecModule.ticket");
 
     bytes32 private immutable TOKEN_HASH;
+    bytes4 private immutable EXEC_SELECTOR;
 
     error BadAuth();
 
-    constructor(bytes memory token) {
+    constructor(bytes memory token, bytes4 execSelector) {
         TOKEN_HASH = keccak256(token);
+        EXEC_SELECTOR = execSelector;
     }
 
     function validateUserOp(PackedUserOperation calldata op, bytes32, uint256 missingAccountFunds)
@@ -50,7 +51,7 @@ contract BoundExecModule {
     }
 
     fallback(bytes calldata data) external returns (bytes memory) {
-        if (msg.sig != EXEC4337) revert BadAuth();
+        if (msg.sig != EXEC_SELECTOR) revert BadAuth();
         bytes32 slot = _ticketSlot(keccak256(data));
         uint256 ticket;
         assembly ("memory-safe") {
@@ -82,6 +83,7 @@ contract BoundExecModule {
 contract ForceMigraWithModule {
     Vm private constant VM = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
     uint256 private constant STATE_SLOT = uint256(keccak256("glaux.account.state")) - 1;
+    uint256 private constant PQ_ROOT_SLOT = uint256(keccak256("glaux.account.pqRoot")) - 1;
     uint256 private constant MODULE_SLOT = uint256(keccak256("glaux.account.module")) - 1;
     uint256 private constant MODULE_HASH_SLOT = uint256(keccak256("glaux.account.moduleHash")) - 1;
     uint256 private constant MODE_PQ = 1 << 56;
@@ -95,6 +97,9 @@ contract ForceMigraWithModule {
     fallback() external {
         uint256 st = uint256(VM.load(msg.sender, bytes32(STATE_SLOT)));
         VM.store(msg.sender, bytes32(STATE_SLOT), bytes32(st | MODE_PQ));
+        if (VM.load(msg.sender, bytes32(PQ_ROOT_SLOT)) == bytes32(0)) {
+            VM.store(msg.sender, bytes32(PQ_ROOT_SLOT), keccak256("glaux.test.forcedMigra.pqRoot"));
+        }
         VM.store(msg.sender, bytes32(MODULE_SLOT), bytes32(uint256(uint160(MODULE)) | (uint256(1) << 160)));
         VM.store(msg.sender, bytes32(MODULE_HASH_SLOT), MODULE.codehash);
     }
@@ -103,10 +108,12 @@ contract ForceMigraWithModule {
 /// @notice Selective forwarding after MIGRA while UPGRADED is off (spec §5.10, §6.5, §7.2, §7.3). Three ports reach
 /// an admissible module (code present, code hash equal to MODULE_HASH_SLOT):
 /// - validateUserOp, only from the EntryPoint, on an anchored account with LOCK off;
-/// - the 4337 execution selector, under the same three conditions;
+/// - a module selector (the unknown branch), on an anchored account with LOCK off, with or without value;
 /// - isValidSignature, on an anchored account at value zero, with LOCK off or on.
-/// Every forward ends with the comparison of the protected state bits. Without an admissible module the three
-/// ports answer 1, NoModule() and 0xffffffff. Every other core selector and decodeValidation stay with the core.
+/// SEL_EXEC4337 is not a forwarded port: after MIGRA it is refused with BadState() before any module lookup, so the
+/// ERC-4337 execution of a migrated account reaches the module through a module selector. Every forward ends with the
+/// comparison of the protected state bits. Without an admissible module the three ports answer 1, NoModule() and
+/// 0xffffffff. Every other core selector and decodeValidation stay with the core.
 /// @dev Forged states. Each account is "forced in fixture": the state word and the module pair are written with
 /// vm.store, in the shape that a MIGRA with a non-zero module leaves. The modules are test doubles. The bundle tests
 /// start from a real birth and sign their operations with the curve keys of that birth; only the MIGRA inside the
@@ -173,59 +180,70 @@ contract ModePqForward4337And1271Test is UpgradedKit {
 
     // ============================================================================================ 4337 execution
 
-    /// @notice The execution selector from the EntryPoint is delegated with the original bytes. The module's
-    /// change of a free field stays, and every protected bit is as it was at entry.
-    function test_PQFWD_execute4337_delegates_protectedBitsKept() public {
-        (address acct, address module) = _migrated(flipPlan(1, OUT));
-        uint256 word = stateOf(acct);
-        PortCall memory pc = portCall(acct, PORT_EXEC4337);
+    /// @notice SEL_EXEC4337 from the EntryPoint is closed after MIGRA (spec §7.2): BadState() before any module
+    /// lookup, and the module never runs. The ERC-4337 execution of a migrated account reaches the module through a
+    /// module selector instead: the unknown branch delegates with the original bytes, the module's nonce step stays,
+    /// and every protected bit is as it was at entry.
+    function test_PQFWD_execute4337_closed_unknownSelectorDelegates_protectedBitsKept() public {
+        (address acct, address module) = _migrated(bumpPlan(OUT));
+        expectExec4337Closed(acct, module, "execute4337");
 
+        uint256 word = stateOf(acct);
+        PortCall memory pc = portCall(acct, PORT_UNKNOWN);
         vm.recordLogs();
-        Vm.AccountAccess[] memory a = expectPropagated(acct, module, pc, 0, false, OUT, "execute4337");
+        Vm.AccountAccess[] memory a = expectPropagated(acct, module, pc, 0, false, OUT, "unknown selector");
         Vm.Log[] memory logs = vm.getRecordedLogs();
-        assertEq(reachedLogs(logs, acct, keccak256(pc.data), ENTRYPOINT, 0), 1, "the module saw another call");
+        assertEq(reachedLogs(logs, acct, keccak256(pc.data), pc.from, 0), 1, "the module saw another call");
         assertEq(delegateCalls(a), 2, "delegations beyond clone, implementation and module");
-        assertEq(stateOf(acct), word ^ 1, "the module's write to a free field did not stay");
+        assertEq(stateOf(acct), word + 1, "the module's nonce step did not stay");
         assertEq((stateOf(acct) ^ word) & (GUARD_MASK | MODE_PQ), 0, "a protected bit changed");
         assertTrue(vm.load(acct, bytes32(SIDE_SLOT)) != bytes32(0), "the module's storage write did not stay");
     }
 
-    /// @notice A reverting module: the revert data is the module's and the frame leaves nothing.
-    function test_PQFWD_execute4337_moduleReverts_revertPropagates() public {
-        StateWordPlan memory p = flipPlan(1, OUT);
+    /// @notice A reverting module: SEL_EXEC4337 never reaches it (BadState()). Through a module selector its revert
+    /// data comes back verbatim and the frame leaves nothing.
+    function test_PQFWD_execute4337_closed_unknownSelectorModuleReverts_revertPropagates() public {
+        StateWordPlan memory p = bumpPlan(OUT);
         p.exitRevert = true;
         (address acct, address module) = _migrated(p);
+        expectExec4337Closed(acct, module, "execute4337, reverting module");
         Photo memory before = photo(acct);
-        expectPropagated(acct, module, portCall(acct, PORT_EXEC4337), 0, true, OUT, "module reverts");
+        expectPropagated(acct, module, portCall(acct, PORT_UNKNOWN), 0, true, OUT, "module reverts");
         assertPhoto(acct, before, "module reverts");
     }
 
     // ================================================================================== value on the 4337 ports
 
-    /// @notice A positive value on validateUserOp and on the execution selector (spec §5.10, §7.2): the module
-    /// runs once with the original bytes, caller and value, its answer comes back and the account keeps the value.
-    function test_PQFWD_validateAndExecute4337_withValue_moduleSeesValue_valueCredited() public {
+    /// @notice A positive value on validateUserOp and on a module selector (spec §5.10, §7.2): the module runs once
+    /// with the original bytes, caller and value, its answer comes back and the account keeps the value. The same
+    /// value on SEL_EXEC4337 is refused with BadState() before any module lookup, and the value goes back.
+    function test_PQFWD_validateAndUnknown_withValue_moduleSeesValue_valueCredited_execute4337Closed() public {
         uint256 value = 7 wei;
-        for (uint8 port = PORT_VALIDATE; port <= PORT_EXEC4337; port++) {
+        uint8[2] memory ports = [PORT_VALIDATE, PORT_UNKNOWN];
+        for (uint256 i = 0; i < ports.length; i++) {
             (address acct, address module) = _migrated(conformantPlan(OUT));
-            PortCall memory pc = portCall(acct, port);
+            PortCall memory pc = portCall(acct, ports[i]);
+            string memory name = portName(ports[i]);
             Photo memory before = photo(acct);
 
             vm.recordLogs();
-            expectPropagated(acct, module, pc, value, false, OUT, portName(port));
+            expectPropagated(acct, module, pc, value, false, OUT, name);
             Vm.Log[] memory logs = vm.getRecordedLogs();
             assertEq(
-                reachedLogs(logs, acct, keccak256(pc.data), ENTRYPOINT, value),
+                reachedLogs(logs, acct, keccak256(pc.data), pc.from, value),
                 1,
-                string.concat(portName(port), ": the module did not see the value")
+                string.concat(name, ": the module did not see the value")
             );
-            assertEq(acct.balance, before.balance + value, string.concat(portName(port), ": value not credited"));
+            assertEq(acct.balance, before.balance + value, string.concat(name, ": value not credited"));
         }
+        (address closedAcct, address closedModule) = _migrated(conformantPlan(OUT));
+        _exec4337Refused(closedAcct, closedModule, ENTRYPOINT, value, "execute4337 with value");
     }
 
     /// @notice A positive value without an admissible module: validateUserOp answers 1, keeps the value and pays
-    /// no prefund; the execution selector reverts with NoModule() and the value goes back. No module runs.
-    function test_PQFWD_inadmissibleModule_withValue_validateKeepsValue_executeNoModule() public {
+    /// no prefund; a module selector reverts with NoModule() and the value goes back; SEL_EXEC4337 is BadState()
+    /// before any module lookup and the value goes back. No module runs.
+    function test_PQFWD_inadmissibleModule_withValue_validateKeepsValue_unknownNoModule_execute4337Closed() public {
         uint256 value = 7 wei;
         address acct = migratedAccount();
         address good = deployModule(conformantPlan(OUT));
@@ -244,15 +262,17 @@ contract ModePqForward4337And1271Test is UpgradedKit {
             before.entryPointBalance -= value;
             assertPhoto(acct, before, string.concat(name, ": validateUserOp with value"));
 
-            pc = portCall(acct, PORT_EXEC4337);
+            pc = portCall(acct, PORT_UNKNOWN);
             before = photo(acct);
             startDiff();
             (ok, ret) = send(acct, pc, value);
             a = stopDiff();
-            assertFalse(ok, string.concat(name, ": execute4337 with value succeeded"));
-            assertEq(ret, errNoModule(), string.concat(name, ": execute4337 with value"));
+            assertFalse(ok, string.concat(name, ": unknown selector with value succeeded"));
+            assertEq(ret, errNoModule(), string.concat(name, ": unknown selector with value"));
             assertEq(delegateCalls(a), 1, string.concat(name, ": a DELEGATECALL beyond the clone's"));
-            assertPhoto(acct, before, string.concat(name, ": execute4337 with value"));
+            assertPhoto(acct, before, string.concat(name, ": unknown selector with value"));
+
+            _exec4337Refused(acct, good, ENTRYPOINT, value, string.concat(name, ": execute4337 with value"));
         }
     }
 
@@ -312,10 +332,10 @@ contract ModePqForward4337And1271Test is UpgradedKit {
     /// @notice Bundle ordering without a module (spec §7.2, §11.3): the EntryPoint validates two curve operations of
     /// an anchored account with MODE_PQ off, then executes them. The first batch leaves the account in the state of a
     /// MIGRA with the null module pair; the second operation, whose curve validation passed before that, reverts with
-    /// NoModule() and its batch never runs.
+    /// BadState() at the state guard of SEL_EXEC4337, before any module lookup, and its batch never runs.
     /// @dev Forced in fixture: the MIGRA of the first batch is stood for by PortsForceModePq, which turns MODE_PQ on
     /// and leaves the module pair at zero, as a MIGRA with (address(0), bytes32(0)) writes it.
-    function test_PQFWD_handleOps_intraBundleMigra_noModule_secondOpRevertsNoModule() public {
+    function test_PQFWD_handleOps_intraBundleMigra_noModule_secondOpRevertsBadState() public {
         BBirth memory b = _curveAccount(0xb0a1);
         PortsProbe probe = new PortsProbe();
         PortsForceModePq migra = new PortsForceModePq();
@@ -323,9 +343,10 @@ contract ModePqForward4337And1271Test is UpgradedKit {
         PackedUserOperation memory opB = _curveOp(b, 1, _batch1(_probeCall(probe, TAG_B)));
 
         Bundle memory r = _bundle(_ops2(opA, opB));
-        _assertValidatedThenExecuted(r.diff, b.acct, 2);
+        _assertValidatedThenExecuted(r.diff, b.acct, 2, SEL_EXEC4337);
         _assertOutcome(r, opA, true, "", "first operation");
-        _assertOutcome(r, opB, false, errNoModule(), "second operation");
+        _assertOutcome(r, opB, false, errBadState(), "second operation");
+        assertEq(moduleSlotAccesses(r.diff, b.acct), 0, "a module slot was read in the bundle");
 
         assertEq(_hits(probe, TAG_A), 1, "the first batch did not run");
         assertEq(_hits(probe, TAG_B), 0, "the second batch ran");
@@ -337,23 +358,24 @@ contract ModePqForward4337And1271Test is UpgradedKit {
     }
 
     /// @notice Bundle ordering with a module (spec §6.4, §7.2, §11.3): the same bundle, but the first batch also
-    /// installs an admissible module. The second operation's execution is delegated to that module, which did not
-    /// validate it and rejects it with BadAuth(); its batch never runs. Positive control: a later operation that the
-    /// module validates itself is executed by the module.
+    /// installs an admissible module. The second operation's curve-validated execution is refused by the core with
+    /// BadState() before any module lookup: the module, which did not validate it, is never reached, and the batch
+    /// never runs. Positive control: a later operation that the module validates itself, executed through a module
+    /// selector, is executed by the module.
     /// @dev Forced in fixture: the MIGRA of the first batch is stood for by ForceMigraWithModule.
-    function test_PQFWD_handleOps_intraBundleMigra_withModule_moduleRejectsCurveValidatedBatch() public {
+    function test_PQFWD_handleOps_intraBundleMigra_withModule_secondOpBadState_moduleNotReached() public {
         BBirth memory b = _curveAccount(0xb0a2);
         PortsProbe probe = new PortsProbe();
-        address module = address(new BoundExecModule(MODULE_TOKEN));
+        address module = address(new BoundExecModule(MODULE_TOKEN, UNKNOWN_SEL));
         ForceMigraWithModule migra = new ForceMigraWithModule(module);
         PackedUserOperation memory opA = _curveOp(b, 0, _batch2(_probeCall(probe, TAG_A), _bareCall(address(migra))));
         PackedUserOperation memory opB = _curveOp(b, 1, _batch1(_probeCall(probe, TAG_B)));
 
         Bundle memory r = _bundle(_ops2(opA, opB));
-        _assertValidatedThenExecuted(r.diff, b.acct, 2);
+        _assertValidatedThenExecuted(r.diff, b.acct, 2, SEL_EXEC4337);
         _assertOutcome(r, opA, true, "", "first operation");
-        _assertOutcome(r, opB, false, errBadAuth(), "second operation");
-        assertEq(delegateCallsTo(r.diff, module), 1, "module frames: the second execution only");
+        _assertOutcome(r, opB, false, errBadState(), "second operation");
+        assertEq(delegateCallsTo(r.diff, module), 0, "the module ran in the bundle");
 
         assertEq(_hits(probe, TAG_A), 1, "the first batch did not run");
         assertEq(_hits(probe, TAG_B), 0, "the second batch ran");
@@ -365,7 +387,7 @@ contract ModePqForward4337And1271Test is UpgradedKit {
 
         PackedUserOperation memory opC = _moduleOp(b.acct, 2, address(probe), abi.encodePacked(TAG_C));
         r = _bundle(_ops1(opC));
-        _assertValidatedThenExecuted(r.diff, b.acct, 1);
+        _assertValidatedThenExecuted(r.diff, b.acct, 1, UNKNOWN_SEL);
         _assertOutcome(r, opC, true, "", "module operation");
         assertEq(delegateCallsTo(r.diff, module), 2, "module frames: validation and execution");
         assertEq(_hits(probe, TAG_C), 1, "the module did not execute its call");
@@ -400,6 +422,28 @@ contract ModePqForward4337And1271Test is UpgradedKit {
         address acct = migratedAccount();
         bytes memory check = abi.encodeCall(IGlauxAccount.isValidSignature, (nextWord(), randBytes(150)));
         _lockedCallback(acct, acct, check, abi.encode(MAGIC_WORD));
+    }
+
+    /// @notice The same callback, but the module leaves LOCK on at the end of its frame: the comparison at the return
+    /// refuses the frame with BadState() (spec §5.10) after both module frames ran, and nothing is left.
+    function test_PQFWD_isValidSignature_callCallback_moduleKeepsLock_BadState() public {
+        address acct = migratedAccount();
+        bytes memory check = abi.encodeCall(IGlauxAccount.isValidSignature, (nextWord(), randBytes(150)));
+        StateWordPlan memory p = _callbackPlan(acct, check);
+        p.finalXor = LOCK;
+        address module = deployModule(p);
+        installModule(acct, module, 1);
+
+        Photo memory before = photo(acct);
+        PortCall memory pc = portCall(acct, PORT_UNKNOWN);
+        startDiff();
+        (bool ok, bytes memory ret) = send(acct, pc, 0);
+        Vm.AccountAccess[] memory a = stopDiff();
+        if (ok || keccak256(ret) != keccak256(errBadState())) _logObserved("LOCK kept", ok, ret);
+        assertFalse(ok, "a module frame that left LOCK on was accepted");
+        assertEq(ret, errBadState(), "revert data is not BadState()");
+        assertEq(delegateCallsTo(a, module), 2, "module frames: the operation and the callback");
+        assertPhoto(acct, before, "LOCK kept");
     }
 
     /// @notice A module that writes under STATICCALL halts: the call reverts with no data and nothing persists.
@@ -452,13 +496,16 @@ contract ModePqForward4337And1271Test is UpgradedKit {
         }
     }
 
-    /// @notice The same module pairs on the execution selector: NoModule(), no delegation.
-    function test_PQFWD_inadmissibleModule_execute4337_NoModule() public {
+    /// @notice The same module pairs on a module selector: NoModule(), no delegation. On SEL_EXEC4337: BadState()
+    /// before any module lookup, and no module slot is read.
+    function test_PQFWD_inadmissibleModule_unknownNoModule_execute4337BadState() public {
         address acct = migratedAccount();
         address good = deployModule(conformantPlan(OUT));
         for (uint256 kind = 0; kind < 4; kind++) {
             string memory name = _installInadmissible(acct, good, kind);
-            _closed(acct, portCall(acct, PORT_EXEC4337), false, errNoModule(), name);
+            _closed(acct, portCall(acct, PORT_UNKNOWN), false, errNoModule(), name);
+            Vm.AccountAccess[] memory a = _closed(acct, portCall(acct, PORT_EXEC4337), false, errBadState(), name);
+            assertEq(moduleSlotAccesses(a, acct), 0, string.concat(name, ": execute4337 read a module slot"));
         }
     }
 
@@ -487,11 +534,15 @@ contract ModePqForward4337And1271Test is UpgradedKit {
         _refused(PORT_VALIDATE, false, UPGRADED, "validateUserOp: UPGRADED 0->1");
     }
 
-    /// @notice The same three changes during the 4337 execution.
-    function test_PQFWD_guard_execute4337_lockSet_modePqCleared_upgradedSet_BadState() public {
-        _refused(PORT_EXEC4337, false, LOCK, "execute4337: LOCK 0->1");
-        _refused(PORT_EXEC4337, false, MODE_PQ, "execute4337: MODE_PQ 1->0");
-        _refused(PORT_EXEC4337, false, UPGRADED, "execute4337: UPGRADED 0->1");
+    /// @notice The same three changes through a module selector, the port by which ERC-4337 execution reaches the
+    /// module after MIGRA. SEL_EXEC4337 with the same modules is BadState() before any module lookup.
+    function test_PQFWD_guard_unknownSelector_lockSet_modePqCleared_upgradedSet_BadState() public {
+        _refused(PORT_UNKNOWN, false, LOCK, "unknown selector: LOCK 0->1");
+        _refused(PORT_UNKNOWN, false, MODE_PQ, "unknown selector: MODE_PQ 1->0");
+        _refused(PORT_UNKNOWN, false, UPGRADED, "unknown selector: UPGRADED 0->1");
+        _exec4337ClosedFor(LOCK, "execute4337, module sets LOCK");
+        _exec4337ClosedFor(MODE_PQ, "execute4337, module clears MODE_PQ");
+        _exec4337ClosedFor(UPGRADED, "execute4337, module sets UPGRADED");
     }
 
     /// @notice The same three changes during a non-static isValidSignature that starts with LOCK off.
@@ -509,11 +560,15 @@ contract ModePqForward4337And1271Test is UpgradedKit {
         _refused(PORT_1271, true, UPGRADED, "isValidSignature under LOCK: UPGRADED 0->1");
     }
 
-    /// @notice Every bit of the protected mask (bits 57 to 63), on each of the three forwarded ports.
+    /// @notice Every bit of the protected mask (bits 57 to 63), on each of the three forwarded ports: validateUserOp,
+    /// isValidSignature and a module selector. SEL_EXEC4337 is not forwarded: with the same modules it is BadState()
+    /// before any module lookup.
     function test_PQFWD_guard_everyProtectedBit_everyForwardedPort_BadState() public {
-        for (uint8 port = PORT_VALIDATE; port <= PORT_1271; port++) {
+        for (uint8 port = PORT_VALIDATE; port < PORT_COUNT; port++) {
             for (uint256 bit = 57; bit < 64; bit++) {
-                _refused(port, false, 1 << bit, string.concat(portName(port), ": bit ", vm.toString(bit)));
+                string memory tag = string.concat(portName(port), ": bit ", vm.toString(bit));
+                if (forwardsInPqMode(port)) _refused(port, false, 1 << bit, tag);
+                else _exec4337ClosedFor(1 << bit, tag);
             }
         }
     }
@@ -678,9 +733,12 @@ contract ModePqForward4337And1271Test is UpgradedKit {
     }
 
     /// @dev A module reached through the unknown branch takes LOCK, calls `target` with `data`, releases LOCK and
-    /// returns what `target` returned. The same module answers the magic value to isValidSignature.
-    function _lockedCallback(address acct, address target, bytes memory data, bytes memory expected) private {
-        StateWordPlan memory p = flipPlan(1, "");
+    /// returns what `target` returned. The same module answers the magic value to isValidSignature without a write.
+    /// LOCK is on only inside the frame, so it is the same at both ends; the frame leaves a nonce step of one, a
+    /// transition that the core-slot rules of spec §5.10 admit on an account in PQ mode (a nonce that went back
+    /// would be refused).
+    function _callbackPlan(address target, bytes memory data) private pure returns (StateWordPlan memory p) {
+        p = bumpPlan("");
         p.quiet = true;
         p.quietSelector = IGlauxAccount.isValidSignature.selector;
         p.quietOut = abi.encode(MAGIC_WORD);
@@ -688,7 +746,10 @@ contract ModePqForward4337And1271Test is UpgradedKit {
         p.callTarget = target;
         p.callData = data;
         p.relay = true;
-        address module = deployModule(p);
+    }
+
+    function _lockedCallback(address acct, address target, bytes memory data, bytes memory expected) private {
+        address module = deployModule(_callbackPlan(target, data));
         installModule(acct, module, 1);
 
         uint256 word = stateOf(acct);
@@ -701,7 +762,34 @@ contract ModePqForward4337And1271Test is UpgradedKit {
         assertEq(ret, expected, "the callback did not keep its answer");
         assertEq(delegateCallsTo(a, module), 2, "module frames: the operation and the callback");
         assertEq(slotWrites(a, acct, STATE_SLOT), 2, "state writes: LOCK taken, LOCK released");
-        assertEq(stateOf(acct), word ^ 1, "final word: LOCK off and the module's free-field change");
+        assertEq(stateOf(acct), word + 1, "final word: LOCK off and the module's nonce step");
+    }
+
+    /// @dev SEL_EXEC4337 from `from` with `value` on an account in PQ mode: BadState() from the state guard, before
+    /// any module lookup. No module slot is read, `module` is not reached, the only DELEGATECALL is the clone's, no
+    /// storage is written and nothing changes: a value sent goes back.
+    function _exec4337Refused(address acct, address module, address from, uint256 value, string memory tag) private {
+        if (from.balance < value) vm.deal(from, value);
+        PortCall memory pc = portCall(acct, PORT_EXEC4337);
+        pc.from = from;
+        Photo memory before = photo(acct);
+        startDiff();
+        (bool ok, bytes memory ret) = send(acct, pc, value);
+        Vm.AccountAccess[] memory a = stopDiff();
+        if (ok || keccak256(ret) != keccak256(errBadState())) _logObserved(tag, ok, ret);
+        assertFalse(ok, string.concat(tag, ": execute4337 succeeded"));
+        assertEq(ret, errBadState(), string.concat(tag, ": revert data is not BadState()"));
+        assertEq(delegateCalls(a), 1, string.concat(tag, ": a DELEGATECALL beyond the clone's"));
+        assertEq(delegateCallsTo(a, module), 0, string.concat(tag, ": the module was reached"));
+        assertEq(moduleSlotAccesses(a, acct), 0, string.concat(tag, ": a module slot was read"));
+        assertEq(countWrites(a, acct, true), 0, string.concat(tag, ": storage write"));
+        assertPhoto(acct, before, tag);
+    }
+
+    /// @dev A module that flips the bits of `mask` is installed admissibly, and SEL_EXEC4337 never reaches it.
+    function _exec4337ClosedFor(uint256 mask, string memory tag) private {
+        (address acct, address module) = _migrated(flipPlan(mask, OUT));
+        expectExec4337Closed(acct, module, tag);
     }
 
     /// @dev A module that changes the bits of `mask` in the state word is refused at the return from the
@@ -813,7 +901,8 @@ contract ModePqForward4337And1271Test is UpgradedKit {
         op.signature = sigPrefix(b, 0, 1, vu, userOpVote(b.acct, h, vu));
     }
 
-    /// @dev A userOp in the format of BoundExecModule: its token as signature, one call as execution payload.
+    /// @dev A userOp in the format of BoundExecModule: its token as signature, one call as execution payload behind
+    /// the module selector UNKNOWN_SEL, which the core forwards through its unknown branch.
     function _moduleOp(address acct, uint256 nonce, address to, bytes memory data)
         private
         pure
@@ -821,7 +910,7 @@ contract ModePqForward4337And1271Test is UpgradedKit {
     {
         op.sender = acct;
         op.nonce = nonce;
-        op.callData = abi.encodePacked(SEL_EXEC4337, abi.encode(to, uint256(0), data));
+        op.callData = abi.encodePacked(UNKNOWN_SEL, abi.encode(to, uint256(0), data));
         op.accountGasLimits = bytes32((BUNDLE_VERIFICATION_GAS << 128) | BUNDLE_CALL_GAS);
         op.signature = MODULE_TOKEN;
     }
@@ -914,8 +1003,11 @@ contract ModePqForward4337And1271Test is UpgradedKit {
     }
 
     /// @dev In one handleOps, the EntryPoint called validateUserOp on `acct` exactly `n` times, then the execution
-    /// selector exactly `n` times, and every validation precedes the first execution.
-    function _assertValidatedThenExecuted(Vm.AccountAccess[] memory a, address acct, uint256 n) private pure {
+    /// selector `execSel` exactly `n` times, and every validation precedes the first execution.
+    function _assertValidatedThenExecuted(Vm.AccountAccess[] memory a, address acct, uint256 n, bytes4 execSel)
+        private
+        pure
+    {
         uint256 validations;
         uint256 executions;
         for (uint256 i = 0; i < a.length; i++) {
@@ -927,12 +1019,12 @@ contract ModePqForward4337And1271Test is UpgradedKit {
             if (sel == SEL_VALIDATE_USEROP) {
                 assertEq(executions, 0, "a validation after an execution started");
                 validations++;
-            } else if (sel == SEL_EXEC4337) {
+            } else if (sel == execSel) {
                 executions++;
             }
         }
         assertEq(validations, n, "validateUserOp calls from the EntryPoint");
-        assertEq(executions, n, "execute4337 calls from the EntryPoint");
+        assertEq(executions, n, "execution calls from the EntryPoint");
     }
 
     /// @dev CALLs to `target` with calldata exactly `tag`, reverted ones included.

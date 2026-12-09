@@ -319,8 +319,9 @@ def test_reconstruct_entrypoint_v07_reverted_publish_preserves_birth() -> None:
     assert view.updates == ()
     assert view.published_configs == ()
 
-    # Read as executed, the publication claims the single Configured log and no birth remains.
-    with pytest.raises(chain.PrunedHistoryError, match="birth Configured event missing"):
+    # Read as executed, the calldata ran one publication more than the transaction has Configured logs: the first
+    # log is still the birth, and the publication that left no log fails the read.
+    with pytest.raises(chain.StateMismatchError, match="carries 1 Configured logs, inconsistent with its calldata"):
         chain.reconstruct_chain_state(_seeded_rpc(fx, input_data), account, dep)
 
 
@@ -396,6 +397,9 @@ def test_reconstruct_entrypoint_v07_ignores_sel_init_inside_execute4337() -> Non
     bundle = chain.RpcTx(tx_hash=TX_HASH, to=crypto.ENTRYPOINT, input_data=input_data, block_number=BLOCK)
     assert chain.extract_tx_artifacts(bundle, account, dep) == (None, (), False)
 
-    # A Configured log in that transaction has no birth to bind to: the reconstruction fails closed.
-    with pytest.raises(chain.PrunedHistoryError, match="lacks birth calldata"):
+    # A Configured log in that transaction has no birth to bind to: the reconstruction fails closed. The node
+    # served the transaction, so the error names an unparsed delivery and does not blame pruned history.
+    with pytest.raises(chain.PrunedHistoryError, match="lacks birth calldata") as excinfo:
         chain.reconstruct_chain_state(_seeded_rpc(fx, input_data), account, dep)
+    assert type(excinfo.value) is chain.IndirectDeliveryError
+    assert "pruned" not in str(excinfo.value)

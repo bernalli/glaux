@@ -998,7 +998,7 @@ def _apply(state: world.WorldState, doc: g.Doc, account: bytes, value: int, data
         # The external sender supplies the declared value for each independent submission.
         state = replace(state, accounts=state.accounts | {sender: replace(origin, balance=value)})
     action = world.Action(sender, account, value, data, 100_000_000)
-    result = world.apply_action(state, w.context(doc["chainId"], wd["timestamp"]), action)
+    result = world.apply_action(state, w.context(doc["chainId"], wd["timestamp"]), action, profile=g.CORPUS_PROFILE)
     error = error_from_returndata(result.returndata) if result.status == "revert" else None
     slots = result.world.accounts[account].storage
     got = dict(
@@ -1718,10 +1718,12 @@ def test_world_rejects_outcomes_it_does_not_decide(histories: list[g.Doc]) -> No
         slots,
         result(2, slots=dict(cycle["steps"][2]["expected"]["slots"], moduleHash=_hex(bytes(32)))),
     )
+    # Under v0.4.0 value with non-empty calldata is refused without a module; only empty calldata is received.
+    case("value with calldata refused without a module", cycle, "accepted", put(5, value=1))
     case(
-        "value is kept without forwarding",
+        "value with calldata declared received",
         cycle,
-        "accepted",
+        forwarding,
         put(5, value=1),
         result(5, outcome="success", returndata="0x", events=[]),
     )
@@ -1808,9 +1810,9 @@ def test_world_rejects_outcomes_it_does_not_decide(histories: list[g.Doc]) -> No
         v["bases"][selected["base"]]["steps"][-1]["value"] = 1
         selected["expected"].update(outcome="success", returndata="0x", events=[])
 
-    cases.append(("mutated selector keeping the value of its control", _refusal(doc, 0, valued), "accepted"))
+    cases.append(("mutated selector with the value of its control", _refusal(doc, 0, valued), forwarding))
     _check(cases)
-    assert len(cases) == 48
+    assert len(cases) == 49
 
 
 def test_world_rejects_duplicate_keys_through_the_reader(histories: list[g.Doc], tmp_path: Path) -> None:
@@ -1979,9 +1981,7 @@ def test_forwarding_guards_in_order(native_history: g.Doc) -> None:
             before["module"] = _hex(w.word(int.from_bytes(module, "big")))
             before["moduleHash"] = _hex(g.ECHO_HASH if hash_ok else bytes(32))
             forwards = anchored and not locked and pq and not upgraded and module == echo and hash_ok
-            want = (
-                ("success", b"") if value else ("success", raw(data)) if forwards else ("NoModule", w.error("NoModule"))
-            )
+            want = ("success", raw(data)) if forwards else ("NoModule", w.error("NoModule"))
             assert g._forward(raw(data), int(value), before, doc["world"]) == want
     # The returned bytes can themselves encode NoModule. Status still distinguishes return from revert.
     before.update(

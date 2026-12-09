@@ -30,25 +30,61 @@ The nodes are read from `nick_dag.nodes` of the manifest or, without it, from
 `steps`. A manifest that cannot be read or whose nodes are invalid is refused
 before any request is sent.
 
+The last check probes the gas bounds of `GlauxAccount`:
+
+- `call_overhead`: a read-only creation `eth_call` measures, inside the EVM of
+  the network, the gas of a `CALL` with value to a cold empty account (cold
+  access, value transfer, account creation) and of a cold `BALANCE` (the cold
+  access that an EIP-7702 delegation adds). Two projections follow, one per
+  bound of the account:
+
+  - new account: a value call to an account with no balance and no code is
+    guarded with `GlauxAccount.CALL_OVERHEAD_NEW_ACCOUNT` (250,000 gas). Its
+    projection is the measured state-creation call, the measured cold access
+    of the delegation and the local instructions (39,456 gas at the reference
+    L1 pricing);
+  - existing account: every other call is guarded with
+    `GlauxAccount.CALL_OVERHEAD` (39,456 gas). Its projection is two measured
+    cold accesses (the target and its delegation), the value transfer at its
+    reference price (9,000 gas; the probe does not measure it apart from the
+    account creation) and the local instructions (14,456 gas at the reference
+    L1 pricing).
+
+  The check fails when either projection exceeds its bound, and when the
+  probe is unavailable: a network whose pricing is unknown is not qualified.
+  A component priced above its reference (an L1 repricing, an L2 with its own
+  schedule) is flagged with a warning even while both bounds still hold.
+  The target of the `CALL` is a fresh random address drawn for each attempt
+  and never reported. The probe itself checks that the target is empty
+  (`EXTCODEHASH` is zero): a funded target would skip the account-creation
+  charge and understate the overhead. A non-empty target is retried with a new
+  one; when no target is empty, the probe is `unavailable`.
+
+Every warning is listed under `warnings` of the network entry and printed on
+standard error.
+
 The report is deterministic for a given set of replies: fixed check order, sorted
-keys, no timestamps and no RPC URL (an override may embed a credential). The
-HTTP transport refuses a redirected reply and a reply above `MAX_REPLY_BYTES`.
+keys, no timestamps and no RPC URL (an override may embed a credential). Every
+error message is scrubbed of any URL and of the echoes of the endpoint
+(`scripts.tools.rpc_url.redact`). An override must be `https://`; plain
+`http://` needs `--allow-insecure-rpc`. The HTTP transport refuses a redirected
+reply and a reply above `MAX_REPLY_BYTES`.
 
 Usage::
 
     python -m scripts.testnet.qualify_network --networks arbitrum-sepolia,base-sepolia,ethereum-sepolia
-        [--json-out FILE] [--rpc net=url] [--manifest FILE]
+        [--json-out FILE] [--rpc net=url] [--allow-insecure-rpc] [--manifest FILE]
 
 The return code is 0 when every requested network qualifies, 1 otherwise and 2
-when the manifest cannot be read or is invalid.
+when the arguments are invalid or the manifest cannot be read or is invalid.
 """
 
 import argparse
 import http.client
 import json
 import re
+import secrets
 import sys
-import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -57,7 +93,10 @@ from typing import Any
 
 from eth_utils import keccak
 
-SCHEMA = "testnet-qualification/1"
+from scripts.tools.rpc_url import redact, validate_rpc_url
+
+#: Version 2: `call_overhead` is a check that can disqualify, with one projection per bound of the account.
+SCHEMA = "testnet-qualification/2"
 NICK = "0x4e59b44847b379578588920cA78FbF26c0B4956C"
 NICK_RUNTIME_BYTES = 69
 #: Runtime code of the deterministic deployment proxy, as hex, and its keccak256. The code starts with `PUSH32` of
@@ -104,6 +143,47 @@ CLONE_INIT_SUFFIX = bytes.fromhex("5af43d82803e903d91603057fd5bf35b00")
 _ADDRESS = re.compile(r"0x[0-9a-fA-F]{40}")
 _CODEHASH = re.compile(r"0x[0-9a-fA-F]{64}")
 
+#: `CALL_OVERHEAD` of `GlauxAccount`: the gas the account requires on top of a call's `minCallGas` for the `CALL`.
+GLAUX_CALL_OVERHEAD = 39_456
+#: `CALL_OVERHEAD_NEW_ACCOUNT` of `GlauxAccount`: the bound that replaces `CALL_OVERHEAD` for a call with value to an
+#: account with no balance and no code, the call that creates the account.
+GLAUX_CALL_OVERHEAD_NEW_ACCOUNT = 250_000
+#: Reference pricing of its components (L1, Prague): cold account access (EIP-2929), value transfer, new account.
+REFERENCE_COLD_ACCESS_GAS = 2_600
+REFERENCE_VALUE_TRANSFER_GAS = 9_000
+REFERENCE_NEW_ACCOUNT_GAS = 25_000
+#: A `CALL` with value to a cold empty account: the state-creation call (36,600 gas).
+REFERENCE_CREATION_CALL_GAS = REFERENCE_COLD_ACCESS_GAS + REFERENCE_VALUE_TRANSFER_GAS + REFERENCE_NEW_ACCOUNT_GAS
+#: The rest of the bound: the local instructions of the account around the `CALL` (256 gas).
+CALL_OVERHEAD_LOCAL_GAS = GLAUX_CALL_OVERHEAD - REFERENCE_CREATION_CALL_GAS - REFERENCE_COLD_ACCESS_GAS
+#: Gas a `CALL` with value hands to the callee on top of the forwarded gas; an empty callee returns all of it.
+CALL_STIPEND = 2_300
+#: Gas of the probe's own instructions inside each measured window, at the reference pricing: five `PUSH1`, one
+#: `DUP6`, one `PUSH20` and the closing `GAS` around the `CALL`; one `PUSH20` and the closing `GAS` around the
+#: `BALANCE`. The value of the `CALL` is computed before its window and only copied into it by the `DUP6`, which is
+#: priced like a `PUSH1`.
+PROBE_CALL_WINDOW_LOCAL_GAS = 6 * 3 + 3 + 2
+PROBE_BALANCE_WINDOW_LOCAL_GAS = 3 + 2
+#: Address of the probe's cold access, derived from a fixed label: nobody holds a key for it and, untouched in the
+#: call, it is cold. A cold `BALANCE` is priced the same whatever the account holds.
+CALL_PROBE_COLD_ACCOUNT = "0x" + keccak(b"testnet-qualification/call-overhead/cold-account")[-20:].hex()
+#: The target of the probe's `CALL` lies at or above this address, out of the range of the precompiles.
+CALL_PROBE_MIN_TARGET = 0x10000
+#: Attempts of the probe, each with a fresh target; when every target is non-empty the diagnostic is unavailable.
+CALL_PROBE_ATTEMPTS = 3
+#: Random draws for one target before giving up; a single draw is unusable with probability about 2**-144.
+_CALL_PROBE_TARGET_DRAWS = 8
+#: The single word the probe returns when its target is not empty. As a 32-byte reply it starts with `0x00`.
+CALL_PROBE_NOT_EMPTY = 1
+#: Byte offsets in the probe's creation code of the 20-byte target, pushed for the `CALL` and for the
+#: `EXTCODEHASH` guard, and of the `JUMPDEST` of the reply that carries both windows.
+CALL_PROBE_TARGET_OFFSETS = (0x0F, 0x4F)
+CALL_PROBE_RETURN_DEST = 0x72
+#: Gas limit of the probe call: the creation, the measured instructions and the 64-byte code deposit fit well below.
+CALL_PROBE_GAS = 1_000_000
+#: A measured window above this is not a gas amount of these instructions.
+_CALL_PROBE_MAX_WINDOW = 10_000_000
+
 #: Transport: `(url, method, params) -> result`, raising `RpcError` on any failure.
 RpcCall = Callable[[str, str, list[Any]], Any]
 Check = tuple[bool, dict[str, Any]]
@@ -143,30 +223,6 @@ NETWORKS = {
 }
 
 
-def _scrub_url(message: str, url: str) -> str:
-    """Return `message` with every echo of `url`, or of a part of it that may carry a credential, redacted.
-
-    The parts are the network location, the host and the query, then, both as written in the URL and
-    percent-decoded, the user name, the password, each query value of at least 4 characters and each path segment
-    of at least 8. The parts are matched in one pass, ignoring case, the longest first.
-    """
-    parts = urllib.parse.urlsplit(url)
-    username, password = parts.username or "", parts.password or ""
-    secrets = {url, parts.netloc, parts.hostname or "", parts.query, username, password}
-    secrets.update(urllib.parse.unquote(credential) for credential in (username, password))
-    for pair in parts.query.split("&"):
-        # The value as written and as decoded: a provider may echo either form.
-        value = pair.partition("=")[2]
-        secrets.update(form for form in (value, urllib.parse.unquote_plus(value)) if len(form) >= 4)
-    for segment in parts.path.split("/"):
-        secrets.update(form for form in (segment, urllib.parse.unquote(segment)) if len(form) >= 8)
-    # One pass, so that a replacement is never scanned again; the placeholder comes first and maps to itself, which
-    # keeps a short secret such as `red` from rewriting a placeholder that is already in the message.
-    ordered = ("<redacted>", *sorted(secrets - {""}, key=lambda item: (-len(item), item)))
-    pattern = re.compile("|".join(re.escape(item) for item in ordered), re.IGNORECASE)
-    return pattern.sub(lambda match: "<redacted>", message)
-
-
 class _RedirectRejected(Exception):
     """An HTTP 30x reply was refused before any follow-up request was built."""
 
@@ -195,8 +251,14 @@ def http_rpc_call(url: str, method: str, params: list[Any], timeout: float = 20.
 
     A redirect is refused by the opener before any follow-up request is sent, and a reply that does not come from
     the configured URL is refused as well. At most `MAX_REPLY_BYTES` of the reply are accepted. These refusals
-    raise `RpcError`, which is not a transport failure.
+    raise `RpcError`, which is not a transport failure. A URL that is not a well-formed http(s) URL is refused
+    before anything is sent; whether plain `http://` is acceptable is decided by the caller (`qualify_network`).
     """
+    try:
+        validate_rpc_url(url, allow_insecure_http=True)
+    except ValueError as exc:
+        # The message never echoes the URL.
+        raise RpcError(f"{method}: {exc}") from None
     body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode()
     headers = {"Content-Type": "application/json", "User-Agent": "testnet-qualification/1"}
     try:
@@ -219,7 +281,7 @@ def http_rpc_call(url: str, method: str, params: list[Any], timeout: float = 20.
         error = answer.get("error") if isinstance(answer, dict) else None
         raw_message = error.get("message") if isinstance(error, dict) else None
         # A provider may echo the request URL in its error message: scrub it for the same reason.
-        message = _scrub_url(raw_message, url) if isinstance(raw_message, str) and raw_message else "malformed reply"
+        message = redact(raw_message, url) if isinstance(raw_message, str) and raw_message else "malformed reply"
         raise RpcError(f"{method}: {message}")
     return answer["result"]
 
@@ -386,22 +448,231 @@ def _check_init_hash(call: Callable[[str, list[Any]], Any], i_address: str) -> C
     return ok, {"address": i_address, "expected": expected_init_hash, "found": found}
 
 
+def _usable_call_probe_target(target: Any) -> bool:
+    """Tell whether `target` is 20 bytes at or above `CALL_PROBE_MIN_TARGET` and not `CALL_PROBE_COLD_ACCOUNT`."""
+    if not isinstance(target, bytes) or len(target) != 20:
+        return False
+    return int.from_bytes(target, "big") >= CALL_PROBE_MIN_TARGET and target.hex() != CALL_PROBE_COLD_ACCOUNT[2:]
+
+
+def call_probe_initcode(target: bytes) -> str:
+    """Return the creation code of the `CALL_OVERHEAD` probe for a 20-byte `target`, as `0x` hex.
+
+    Run by a read-only creation `eth_call`, the code returns two words: the gas of each measured window (`GAS` before
+    minus `GAS` after). The `CALL` sends one wei more than the creation holds (`SELFBALANCE + 1`, computed before the
+    first window), forwards no gas and is charged in full before the transfer, which then always fails for lack of
+    balance: the target is never credited, even when the creation address already holds a balance.
+
+    After both windows the code reads `EXTCODEHASH(target)`, which is zero only for an account without balance,
+    nonce and code (EIP-1052, EIP-161). Any other target skipped the account-creation charge, so the code then returns
+    the single word `CALL_PROBE_NOT_EMPTY` instead of the windows. Either reply starts with a `0x00` byte, which a
+    creation may return (EIP-3541). A target that is not 20 bytes, lies below `CALL_PROBE_MIN_TARGET` or is
+    `CALL_PROBE_COLD_ACCOUNT` raises `ValueError`.
+    """
+    if not _usable_call_probe_target(target):
+        raise ValueError("the call probe target must be 20 bytes above the precompiles and not the cold account")
+    push_target = "73" + target.hex()
+    return "0x" + "".join(
+        (
+            # Before the CALL window: its value.
+            "47",  # 0x00 SELFBALANCE
+            "6001",  # 0x01 PUSH1 1
+            "01",  # 0x03 ADD: value = SELFBALANCE + 1
+            # CALL window: 5 PUSH1, DUP6, PUSH20, CALL, GAS.
+            "5a",  # 0x04 GAS: start of the CALL window
+            "6000" * 4,  # 0x05 PUSH1 0, four times: retSize, retOffset, argsSize, argsOffset
+            "85",  # 0x0d DUP6: the value
+            push_target,  # 0x0e PUSH20 target, bytes 0x0f to 0x22
+            "6000",  # 0x23 PUSH1 0: gas, none forwarded
+            "f1",  # 0x25 CALL
+            "5a",  # 0x26 GAS: end of the CALL window
+            "90509003",  # 0x27 SWAP1 POP SWAP1 SUB: start minus end
+            "600052",  # 0x2b PUSH1 0 MSTORE: the CALL window at 0x00
+            # BALANCE window: PUSH20, BALANCE, GAS.
+            "5a",  # 0x2e GAS: start of the BALANCE window
+            "73" + CALL_PROBE_COLD_ACCOUNT[2:],  # 0x2f PUSH20 cold account, bytes 0x30 to 0x43
+            "31",  # 0x44 BALANCE
+            "5a",  # 0x45 GAS: end of the BALANCE window
+            "90509003",  # 0x46 SWAP1 POP SWAP1 SUB: start minus end
+            "602052",  # 0x4a PUSH1 0x20 MSTORE: the BALANCE window at 0x20
+            # After both windows: the emptiness guard.
+            "50",  # 0x4d POP: the value
+            push_target,  # 0x4e PUSH20 target, bytes 0x4f to 0x62
+            "3f",  # 0x63 EXTCODEHASH
+            "15",  # 0x64 ISZERO
+            f"60{CALL_PROBE_RETURN_DEST:02x}",  # 0x65 PUSH1 0x72
+            "57",  # 0x67 JUMPI: an empty target jumps to the reply with both windows
+            f"60{CALL_PROBE_NOT_EMPTY:02x}600052",  # 0x68 PUSH1 1 PUSH1 0 MSTORE: CALL_PROBE_NOT_EMPTY at 0x00
+            "60206000f3",  # 0x6d PUSH1 0x20 PUSH1 0 RETURN: 32 bytes from 0x00
+            "5b",  # 0x72 JUMPDEST
+            "60406000f3",  # 0x73 PUSH1 0x40 PUSH1 0 RETURN: 64 bytes from 0x00
+        )
+    )
+
+
+def _new_call_probe_target() -> bytes:
+    """Draw a fresh random target for the call probe.
+
+    Nobody holds a key for a random address and nobody can know it before the probe runs, so no third party can fund
+    it in advance to hide the account-creation charge. A draw below `CALL_PROBE_MIN_TARGET` or equal to
+    `CALL_PROBE_COLD_ACCOUNT` is drawn again; `ValueError` is raised when no usable draw comes.
+    """
+    for _ in range(_CALL_PROBE_TARGET_DRAWS):
+        target = secrets.token_bytes(20)
+        if _usable_call_probe_target(target):
+            return target
+    raise ValueError("no usable call probe target")
+
+
+STATUS_WITHIN = "within_call_overhead"
+STATUS_EXCEEDS = "exceeds_call_overhead"
+STATUS_UNAVAILABLE = "unavailable"
+
+
+def _bound(bound: int, projected: int) -> dict[str, Any]:
+    """Return the assessment of one bound of the account against its projected overhead."""
+    return {
+        "bound": bound,
+        "projected_gas": projected,
+        "headroom_gas": bound - projected,
+        "status": STATUS_EXCEEDS if projected > bound else STATUS_WITHIN,
+    }
+
+
+def unavailable_call_overhead(error: str) -> tuple[dict[str, Any], list[str]]:
+    """Return the failed `call_overhead` detail and its warning for a probe that yielded no measurement."""
+    detail = {
+        "status": STATUS_UNAVAILABLE,
+        "existing_account": {"bound": GLAUX_CALL_OVERHEAD},
+        "new_account": {"bound": GLAUX_CALL_OVERHEAD_NEW_ACCOUNT},
+        "error": error,
+    }
+    warning = (
+        f"call_overhead: probe unavailable ({error}); CALL_OVERHEAD and CALL_OVERHEAD_NEW_ACCOUNT are not qualified "
+        "on this network"
+    )
+    return detail, [warning]
+
+
+def assess_call_overhead(call_window: int, balance_window: int) -> tuple[dict[str, Any], list[str]]:
+    """Compare the two windows measured by `call_probe_initcode` with both call bounds of `GlauxAccount`.
+
+    The state-creation call is charged its window less the probe's own instructions, plus the stipend that the empty
+    callee handed back; the cold access is the `BALANCE` window less the probe's own instructions.
+
+    - `new_account`: the state-creation call, the cold access of a delegation and the local instructions of the
+      account, against `CALL_OVERHEAD_NEW_ACCOUNT`, the bound of a value call to an account with no balance and no
+      code;
+    - `existing_account`: two cold accesses (the target and its delegation), the value transfer at its reference
+      price and the local instructions, against `CALL_OVERHEAD`, the bound of every other call. The probe does not
+      measure the value transfer apart from the account creation, so the reference price stands in for it.
+
+    `status` is `exceeds_call_overhead` when either projection exceeds its bound, the point below which a call's
+    `minCallGas` is no longer guaranteed. Return the detail and its warnings: one per component priced above the
+    reference and one per bound exceeded.
+    """
+    windows = (call_window, balance_window)
+    if any(isinstance(window, bool) or not isinstance(window, int) for window in windows):
+        raise ValueError("implausible call probe result")
+    if not (PROBE_CALL_WINDOW_LOCAL_GAS <= call_window <= _CALL_PROBE_MAX_WINDOW):
+        raise ValueError("implausible call probe result")
+    if not (PROBE_BALANCE_WINDOW_LOCAL_GAS <= balance_window <= _CALL_PROBE_MAX_WINDOW):
+        raise ValueError("implausible call probe result")
+    state_creation = call_window - PROBE_CALL_WINDOW_LOCAL_GAS + CALL_STIPEND
+    cold_access = balance_window - PROBE_BALANCE_WINDOW_LOCAL_GAS
+    new_account = _bound(GLAUX_CALL_OVERHEAD_NEW_ACCOUNT, state_creation + cold_access + CALL_OVERHEAD_LOCAL_GAS)
+    existing_account = _bound(
+        GLAUX_CALL_OVERHEAD, 2 * cold_access + REFERENCE_VALUE_TRANSFER_GAS + CALL_OVERHEAD_LOCAL_GAS
+    )
+    exceeds = STATUS_EXCEEDS in (new_account["status"], existing_account["status"])
+    detail: dict[str, Any] = {
+        "status": STATUS_EXCEEDS if exceeds else STATUS_WITHIN,
+        "existing_account": existing_account,
+        "new_account": new_account,
+        "state_creation_call_gas": {"measured": state_creation, "reference": REFERENCE_CREATION_CALL_GAS},
+        "cold_access_gas": {"measured": cold_access, "reference": REFERENCE_COLD_ACCESS_GAS},
+        "value_transfer_gas": {"reference": REFERENCE_VALUE_TRANSFER_GAS},
+        "local_gas": CALL_OVERHEAD_LOCAL_GAS,
+        "windows": {"call": call_window, "balance": balance_window},
+    }
+    warnings = []
+    components = (
+        ("a CALL with value to a cold empty account", state_creation, REFERENCE_CREATION_CALL_GAS),
+        ("a cold account access", cold_access, REFERENCE_COLD_ACCESS_GAS),
+    )
+    for label, measured, reference in components:
+        if measured > reference:
+            excess = measured - reference
+            warnings.append(
+                f"call_overhead: {label} costs {measured} gas, {excess} above the L1 reference of {reference} "
+                f"({100 * excess / reference:.1f}%): state creation or access is repriced on this network"
+            )
+    bounds = (
+        ("a call to an existing account", existing_account, "CALL_OVERHEAD"),
+        ("a value call to an empty account", new_account, "CALL_OVERHEAD_NEW_ACCOUNT"),
+    )
+    for label, assessed, name in bounds:
+        if assessed["status"] == STATUS_EXCEEDS:
+            projected, bound = assessed["projected_gas"], assessed["bound"]
+            warnings.append(
+                f"call_overhead: the projected CALL overhead of {projected} gas for {label} exceeds "
+                f"GlauxAccount.{name} ({bound}) by {projected - bound} gas: a call's minCallGas is not guaranteed "
+                "on this network"
+            )
+    return detail, warnings
+
+
+def _probe_call_overhead(call: Callable[[str, list[Any]], Any]) -> tuple[dict[str, Any], list[str]]:
+    """Run the probe in a read-only creation `eth_call` and assess the two windows it returns.
+
+    Each attempt draws a fresh target. The reply `CALL_PROBE_NOT_EMPTY` says that the target was not empty, so its
+    `CALL` was not charged the account creation: the attempt is discarded and the next one draws a new target. Once
+    `CALL_PROBE_ATTEMPTS` targets were all non-empty, and for any reply other than two words, `ValueError` is raised;
+    the caller then reports the diagnostic as unavailable. No target appears in the result or in an error.
+    """
+    not_empty = CALL_PROBE_NOT_EMPTY.to_bytes(WORD, "big")
+    for _ in range(CALL_PROBE_ATTEMPTS):
+        target = _new_call_probe_target()
+        transaction = {"data": call_probe_initcode(target), "gas": hex(CALL_PROBE_GAS)}
+        try:
+            reply = _data(call("eth_call", [transaction, "latest"]))
+        except RpcError as exc:
+            # A provider may echo the request: the target stays out of the report.
+            raise RpcError(re.sub(target.hex(), "<target>", str(exc), flags=re.IGNORECASE)) from exc
+        if reply == not_empty:
+            continue
+        if len(reply) != 2 * WORD:
+            raise ValueError("malformed call probe result")
+        return assess_call_overhead(int.from_bytes(reply[:WORD], "big"), int.from_bytes(reply[WORD:], "big"))
+    raise ValueError(f"call probe target not empty in {CALL_PROBE_ATTEMPTS} attempts")
+
+
 def qualify_network(
     network: Network,
     rpc_call: RpcCall = http_rpc_call,
     rpc_url: str | None = None,
     manifest: dict[str, Any] | None = None,
+    *,
+    allow_insecure_rpc: bool = False,
 ) -> dict:
     """Run every check against one network and return its report entry.
 
-    With `manifest`, the checks `dag_nodes` and `account_init_hash` follow `p256_precompile`; a manifest whose DAG
-    nodes are invalid raises `ValueError` before any request is sent.
+    The URL must be `https://`, or plain `http://` with `allow_insecure_rpc`; any other URL raises `ValueError`,
+    whose text never echoes the URL, before any request is sent. With `manifest`, the checks `dag_nodes` and
+    `account_init_hash` follow `p256_precompile`; a manifest whose DAG nodes are invalid raises `ValueError` before
+    any request is sent. The check `call_overhead` comes last: it fails when a projected overhead exceeds its bound
+    or the probe is unavailable. Its warnings are listed under `warnings`.
     """
     url = rpc_url or network.rpc
+    validate_rpc_url(url, allow_insecure_http=allow_insecure_rpc)
     head: list[int] = []
 
     def call(method: str, params: list[Any]) -> Any:
-        return rpc_call(url, method, params)
+        try:
+            return rpc_call(url, method, params)
+        except RpcError as exc:
+            # An injected transport may echo the URL: every message is scrubbed at the source.
+            raise RpcError(redact(str(exc), url)) from exc
 
     def chain_id() -> Check:
         found = _quantity(call("eth_chainId", []))
@@ -438,13 +709,22 @@ def qualify_network(
         try:
             ok, detail = body()
         except (RpcError, ValueError) as exc:
-            ok, detail = False, {"error": str(exc)}
+            ok, detail = False, {"error": redact(str(exc), url)}
         checks.append({"name": name, "ok": ok, "detail": detail})
+    # The probe runs last; an exceeded bound and an unavailable probe both fail the check.
+    try:
+        call_overhead, warnings = _probe_call_overhead(call)
+    except (RpcError, ValueError) as exc:
+        call_overhead, warnings = unavailable_call_overhead(redact(str(exc), url))
+    checks.append(
+        {"name": "call_overhead", "ok": call_overhead["status"] == STATUS_WITHIN, "detail": call_overhead}
+    )
     return {
         "chain_id": network.chain_id,
         "rpc": "override" if rpc_url else "default",
         "qualified": all(check["ok"] for check in checks),
         "checks": checks,
+        "warnings": warnings,
     }
 
 
@@ -453,15 +733,25 @@ def build_report(
     rpc_call: RpcCall = http_rpc_call,
     urls: dict[str, str] | None = None,
     manifest: dict[str, Any] | None = None,
+    *,
+    allow_insecure_rpc: bool = False,
 ) -> dict:
     """Qualify the named networks, each on its default RPC unless `urls` overrides it, and return the report.
 
-    With `manifest`, every network is also checked for the DAG of that manifest; a manifest whose DAG nodes are
-    invalid raises `ValueError` before any request is sent.
+    Every URL is validated, and with `manifest` every network is also checked for the DAG of that manifest; an
+    invalid URL or a manifest whose DAG nodes are invalid raises `ValueError` before any request is sent.
     """
+    overrides = urls or {}
+    for name in names:
+        validate_rpc_url(overrides.get(name) or NETWORKS[name].rpc, allow_insecure_http=allow_insecure_rpc)
     if manifest is not None:
         extract_manifest_nodes(manifest)
-    networks = {name: qualify_network(NETWORKS[name], rpc_call, (urls or {}).get(name), manifest) for name in names}
+    networks = {
+        name: qualify_network(
+            NETWORKS[name], rpc_call, overrides.get(name), manifest, allow_insecure_rpc=allow_insecure_rpc
+        )
+        for name in names
+    }
     qualified = all(entry["qualified"] for entry in networks.values())
     return {"schema": SCHEMA, "qualified": qualified, "networks": networks}
 
@@ -471,7 +761,14 @@ def main(argv: list[str] | None = None, rpc_call: RpcCall = http_rpc_call) -> in
     parser = argparse.ArgumentParser(description="Qualify testnets for the deterministic deployment.")
     parser.add_argument("--networks", required=True, help="comma-separated names: " + ", ".join(NETWORKS))
     parser.add_argument("--json-out", type=Path, help="write the JSON report to this file instead of stdout")
-    parser.add_argument("--rpc", action="append", default=[], metavar="NET=URL", help="override one network's RPC")
+    parser.add_argument(
+        "--rpc", action="append", default=[], metavar="NET=URL", help="override one network's RPC (https://)"
+    )
+    parser.add_argument(
+        "--allow-insecure-rpc",
+        action="store_true",
+        help="accept a plain http:// override (a local node, say): the URL and every request travel unencrypted",
+    )
     parser.add_argument(
         "--manifest", type=Path, default=None, metavar="FILE", help="also verify the DAG of this deployment manifest"
     )
@@ -482,8 +779,13 @@ def main(argv: list[str] | None = None, rpc_call: RpcCall = http_rpc_call) -> in
     overrides: dict[str, str] = {}
     for item in args.rpc:
         name, _, url = item.partition("=")
-        if name not in names or not url.startswith(("https://", "http://")):
-            parser.error("--rpc takes NET=URL with a requested network and an http(s) URL")
+        if name not in names:
+            parser.error("--rpc takes NET=URL with a requested network and an https:// URL")
+        try:
+            validate_rpc_url(url, allow_insecure_http=args.allow_insecure_rpc)
+        except ValueError as exc:
+            # The message never echoes the URL.
+            parser.error(f"--rpc {name}: {exc}")
         overrides[name] = url
     manifest: dict[str, Any] | None = None
     if args.manifest is not None:
@@ -495,7 +797,7 @@ def main(argv: list[str] | None = None, rpc_call: RpcCall = http_rpc_call) -> in
             print(f"qualify_network: invalid manifest: {type(exc).__name__}: {exc}", file=sys.stderr)
             return 2
 
-    report = build_report(names, rpc_call, overrides, manifest)
+    report = build_report(names, rpc_call, overrides, manifest, allow_insecure_rpc=args.allow_insecure_rpc)
     text = json.dumps(report, indent=2, sort_keys=True) + "\n"
     if args.json_out is not None:
         args.json_out.write_text(text, encoding="utf-8")
@@ -504,6 +806,8 @@ def main(argv: list[str] | None = None, rpc_call: RpcCall = http_rpc_call) -> in
     for name, entry in report["networks"].items():
         failed = ", ".join(check["name"] for check in entry["checks"] if not check["ok"])
         print(f"{name}: " + (f"NOT QUALIFIED ({failed})" if failed else "QUALIFIED"), file=sys.stderr)
+        for warning in entry["warnings"]:
+            print(f"{name}: WARNING {warning}", file=sys.stderr)
     return 0 if report["qualified"] else 1
 
 

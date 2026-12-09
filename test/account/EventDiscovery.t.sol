@@ -31,14 +31,15 @@ contract DiscoverySpamImplementation {
     }
 }
 
-/// @notice A module target for SEL_PQ_MODULE and SEL_MIGRA. After MIGRA the zero-value unknown-selector branch reaches
-/// it by DELEGATECALL, so it runs in the frame of the account and its logs carry the account address.
+/// @notice A module target for SEL_PQ_MODULE and SEL_MIGRA. After MIGRA the unknown-selector branch reaches it by
+/// DELEGATECALL, so it runs in the frame of the account and its logs carry the account address.
 /// - 32 bytes of calldata: it emits Discover(bytes32(msg.data[0:32])) and nothing else.
-/// - abi.encode(slotHash, c, n, slotHashes, pqEpoch, keyIds, salt), 416 bytes: it rewrites commitmentHigh of the
-///   state word to the high 192 bits of c (outside the mask M, so the core accepts the return), emits a forged
-///   Configured of that opening, then Discover(slotHash).
-/// @dev It never touches the low 64 bits of the state word (nonce, updateNonce, flags), so the module-return check of
-/// spec §5.10 passes.
+/// - abi.encode(slotHash, c, n, slotHashes, pqEpoch, keyIds, salt, rewrite), 448 bytes: with `rewrite` it first
+///   rewrites commitmentHigh of the state word to the high 192 bits of c; then it emits a forged Configured of that
+///   opening, then Discover(slotHash).
+/// @dev It never touches the low 64 bits of the state word (nonce, updateNonce, flags). In PQ mode the core still
+/// refuses a module frame that changes any state bit outside the nonce (spec §5.10), so a rewrite reverts with
+/// BadState and only the non-rewriting form returns.
 contract DiscoveryModuleStub {
     event Discover(bytes32 indexed slotHash);
     event Configured(uint8 n, bytes32[4] slotHashes, uint32 pqEpoch, bytes32[4] keyIds, bytes32 salt);
@@ -51,15 +52,22 @@ contract DiscoveryModuleStub {
             emit Discover(bytes32(msg.data[0:32]));
             return;
         }
+        // The last word is the rewrite flag; the first 416 bytes are the forged opening.
+        if (abi.decode(msg.data[416:], (bool))) _rewriteCommitment(bytes32(msg.data[32:64]));
         (
-            bytes32 slotHash,
-            bytes32 c,
+            bytes32 slotHash,,
             uint8 n,
             bytes32[4] memory slotHashes,
             uint32 pqEpoch,
             bytes32[4] memory keyIds,
             bytes32 salt
-        ) = abi.decode(msg.data, (bytes32, bytes32, uint8, bytes32[4], uint32, bytes32[4], bytes32));
+        ) = abi.decode(msg.data[:416], (bytes32, bytes32, uint8, bytes32[4], uint32, bytes32[4], bytes32));
+        emit Configured(n, slotHashes, pqEpoch, keyIds, salt);
+        emit Discover(slotHash);
+    }
+
+    /// @dev Sets commitmentHigh of the state word to the high 192 bits of `c`, keeping the low 64 bits.
+    function _rewriteCommitment(bytes32 c) private {
         uint256 slot = STATE_SLOT;
         uint256 st;
         assembly ("memory-safe") {
@@ -69,8 +77,6 @@ contract DiscoveryModuleStub {
         assembly ("memory-safe") {
             sstore(slot, st)
         }
-        emit Configured(n, slotHashes, pqEpoch, keyIds, salt);
-        emit Discover(slotHash);
     }
 }
 
@@ -463,9 +469,10 @@ contract EventDiscoveryTest is EconomicPortsKit {
     /// @notice After a rotation (REPLACE of slot 1, which emits its one Discover), the later paths of the closed list
     /// emit no Discover: SEL_PUBLISH of the rotated opening (Configured only), SEL_EXEC4337 from ENTRYPOINT on the
     /// rotated configuration, decodeValidation in modes 1 and 2 under CALL, plain reception with value, the ERC-721,
-    /// ERC-1155 (single and batch) and ERC-777 hooks, the views state, pqRoot, module, initHash and supportsInterface
-    /// under CALL, and an unknown selector with value. Apart from SEL_PUBLISH and SEL_EXEC4337, none logs anything
-    /// from the account, and the state word is unchanged at the end.
+    /// ERC-1155 (single and batch) and ERC-777 hooks, and the views state, pqRoot, module, initHash and
+    /// supportsInterface under CALL. An unknown selector with value is refused with NoModule before any emission.
+    /// Apart from SEL_PUBLISH and SEL_EXEC4337, none logs anything from the account, and the state word is unchanged
+    /// at the end.
     function test_S4_closedNonEmittingPaths_laterPublishDecodeViewsHooksReception_noDiscover() public {
         BBirth memory b = _born(3, _k(3, 4, 1, 0), 0xd481);
         PChange memory ch = replaceOf(1, 0, 2, makeKey(3, 0xd482), keccak256("glaux.test.discover.closed"));
@@ -538,9 +545,10 @@ contract EventDiscoveryTest is EconomicPortsKit {
     /// - removed: born n = 4 with the key in slot 3, then REMOVE. Step 3 fails the same way.
     /// - unanchored: born with the key in slot 2, then ANCHORED cleared by a declared store. Step 2 fails.
     /// - migrated: born with m = 2 and without the key. SEL_MIGRA installs DiscoveryModuleStub, and the module runs by
-    ///   DELEGATECALL in the clone's frame. It emits Discover(target), then rewrites commitmentHigh and emits a forged
-    ///   Configured that lists the key with the real PQ vector. Step 1, step 3 and the ANCHORED part of step 2 hold;
-    ///   only the MODE_PQ part of step 2 rejects it.
+    ///   DELEGATECALL in the clone's frame. It emits Discover(target), then a forged Configured that lists the key with
+    ///   the real PQ vector, then Discover(target) again. The core refuses a module frame that rewrites commitmentHigh
+    ///   in PQ mode, so the forged opening is never committed. Step 1, the ANCHORED part of step 2 and the seat part of
+    ///   step 3 hold on the forged log; the MODE_PQ part of step 2 and the commitment part of step 3 reject it.
     /// - a non-clone contract and a clone of another implementation: step 1 fails.
     /// The clone-runtime filter alone would keep all five accounts.
     function test_S5_section79Verification_rejectsUnanchoredReplacedRemovedAndMigratedModuleSpoof() public {
@@ -555,7 +563,7 @@ contract EventDiscoveryTest is EconomicPortsKit {
         _assertVerdict(logs, c[1], target, DVerdict(true, true, true, true, false), "replaced key");
         _assertVerdict(logs, c[2], target, DVerdict(true, true, true, true, false), "removed key");
         _assertVerdict(logs, c[3], target, DVerdict(true, false, true, true, true), "unanchored clone");
-        _assertVerdict(logs, c[4], target, DVerdict(true, true, false, true, true), "post-MIGRA module spoof");
+        _assertVerdict(logs, c[4], target, DVerdict(true, true, false, false, true), "post-MIGRA module spoof");
         _assertVerdict(logs, c[5], target, DVerdict(false, false, true, false, false), "non-clone");
         _assertVerdict(logs, c[6], target, DVerdict(false, false, true, false, false), "clone of another impl");
 
@@ -564,6 +572,9 @@ contract EventDiscoveryTest is EconomicPortsKit {
         address[] memory found = _verifiedSection79Discoverers(logs, target);
         assertEq(found.length, 1, "section 7.9: one verified account");
         assertEq(found[0], c[0], "section 7.9: the genuine account");
+
+        // Outside the recorded history: the module cannot commit its forged opening to the state word.
+        _assertModuleCommitmentRewriteRefused(c[4], target);
     }
 
     // =================================================================================================== births
@@ -809,16 +820,20 @@ contract EventDiscoveryTest is EconomicPortsKit {
     }
 
     /// @dev A clone born with m = 2 and without `target`, migrated by a real SEL_MIGRA to DiscoveryModuleStub. The
-    /// module then runs twice in the clone's frame through the zero-value unknown-selector branch:
+    /// module then runs twice in the clone's frame through the unknown-selector branch, without touching the state
+    /// word:
     /// - Discover(target) alone;
-    /// - the rewrite of commitmentHigh to the commitment of a forged opening (target in slot 0, the other two slot
-    ///   hashes, the real PQ vector, a new salt), a forged Configured of that opening, then Discover(target).
-    /// ANCHORED stays set and the forged opening passes checkCommitment and the root check at the current block.
+    /// - a forged Configured of a forged opening (target in slot 0, the other two slot hashes, the real PQ vector, a
+    ///   new salt), then Discover(target).
+    /// ANCHORED stays set and the forged opening carries the real root, but the state word still commits to the birth
+    /// opening: the core refuses a module frame that rewrites commitmentHigh in PQ mode (see
+    /// `_assertModuleCommitmentRewriteRefused`), so the forged opening fails checkCommitment.
     function _migratedSpoof(bytes32 target, uint256 seed) private returns (address) {
         (BBirth memory b, bytes32[4] memory pks) = _pqBirth(3, _k(3, 1, 4, 0), seed, 2);
         callOkValue(ENTRY_ADDR, 0, entryCalldata(b.c, b.segment, ""));
         callOkValue(b.acct, 0, _migraTo(b, pks, address(new DiscoveryModuleStub())));
-        assertEq(stateOf(b.acct) & (ANCHORED | MODE_PQ), ANCHORED | MODE_PQ, "setup: MIGRA set MODE_PQ");
+        uint256 st = stateOf(b.acct);
+        assertEq(st & (ANCHORED | MODE_PQ), ANCHORED | MODE_PQ, "setup: MIGRA set MODE_PQ");
         callOkValue(b.acct, 0, abi.encode(target));
 
         EHashOpening memory f;
@@ -832,11 +847,35 @@ contract EventDiscoveryTest is EconomicPortsKit {
         }
         f.salt = keccak256("glaux.test.discover.forged-salt");
         bytes32 c = commitmentOf(f);
-        callOkValue(b.acct, 0, abi.encode(target, c, f.n, f.slotHashes, f.pqEpoch, f.keyIds, f.salt));
-        assertEq((stateOf(b.acct) ^ uint256(c)) >> 64, 0, "setup: the module rewrote commitmentHigh");
-        assertEq(stateOf(b.acct) & (ANCHORED | MODE_PQ), ANCHORED | MODE_PQ, "setup: flags kept by the module");
+        callOkValue(b.acct, 0, abi.encode(target, c, f.n, f.slotHashes, f.pqEpoch, f.keyIds, f.salt, false));
+        assertEq(stateOf(b.acct), st, "setup: the module frame kept the state word");
+        assertTrue((st ^ uint256(c)) >> 64 != 0, "setup: the forged opening differs from the committed one");
         assertEq(rootOf(f), pqRootOf(b.acct), "setup: the forged opening carries the real root");
         return b.acct;
+    }
+
+    /// @dev On the migrated account `acct`, a module frame that rewrites commitmentHigh to an opening listing `target`
+    /// reverts with exactly BadState (spec §5.10): the four slots are unchanged and none of the logs emitted inside
+    /// the reverted frame is committed.
+    function _assertModuleCommitmentRewriteRefused(address acct, bytes32 target) private {
+        assertEq(stateOf(acct) & (ANCHORED | MODE_PQ), ANCHORED | MODE_PQ, "setup: the account is in PQ mode");
+        bytes32[4] memory slotHashes;
+        bytes32[4] memory keyIds;
+        slotHashes[0] = target;
+        bytes32 c = keccak256("glaux.test.discover.rewrite");
+        assertTrue((stateOf(acct) ^ uint256(c)) >> 64 != 0, "setup: the rewrite changes commitmentHigh");
+        bytes memory data = abi.encode(target, c, uint8(3), slotHashes, uint32(0), keyIds, bytes32(0), true);
+
+        uint256[4] memory before = snapshotSlots(acct);
+        vm.recordLogs();
+        startDiff();
+        (bool ok, bytes memory ret) = callRaw(acct, 0, data);
+        Vm.AccountAccess[] memory d = stopDiff();
+        Vm.Log[] memory recorded = vm.getRecordedLogs();
+        assertFalse(ok, "module frame rewrote commitmentHigh in PQ mode");
+        assertEq(ret, errBadState(), "module rewrite: revert data is not BadState()");
+        assertSlotsUnchanged(acct, before);
+        assertEq(_committedLogs(recorded, d, acct).length, 0, "module rewrite: a log of the reverted frame committed");
     }
 
     /// @dev The candidates of the §7.9 test, in order: genuine, replaced key, removed key, unanchored clone,
@@ -914,12 +953,12 @@ contract EventDiscoveryTest is EconomicPortsKit {
         assertEq(ret, abi.encode(uint256(1), uint256(0), uint256(0)), "decodeValidation mode 2: words");
     }
 
-    /// @dev Plain reception and an unknown selector, both with value, then the ERC-721, ERC-1155 (single and batch)
-    /// and ERC-777 hooks.
+    /// @dev Plain reception with value, an unknown selector with value (refused with NoModule outside PQ mode, before
+    /// any emission), then the ERC-721, ERC-1155 (single and batch) and ERC-777 hooks.
     function _quietHooksAndReception(address acct) private {
         address me = address(this);
         _assertQuiet(me, acct, 1 ether, "", true, "reception");
-        _assertQuiet(me, acct, 1, abi.encodePacked(D_UNKNOWN_SELECTOR, uint256(7)), true, "unknown selector, value");
+        _assertRefusedWithValue(acct, 1, abi.encodePacked(D_UNKNOWN_SELECTOR, uint256(7)), errNoModule());
         uint256[] memory ids = new uint256[](1);
         uint256[] memory amounts = new uint256[](1);
         ids[0] = 7;
@@ -983,6 +1022,24 @@ contract EventDiscoveryTest is EconomicPortsKit {
         _assertNoDiscover(logs);
         assertNoLogsFrom(logs, acct);
         assertSlotsUnchanged(acct, before);
+    }
+
+    /// @dev `data` sent by this contract with `value` reverts with exactly `err` before any emission: no Discover from
+    /// any emitter, nothing recorded from `acct`, the four slots unchanged and the value not credited.
+    function _assertRefusedWithValue(address acct, uint256 value, bytes memory data, bytes memory err) private {
+        uint256[4] memory before = snapshotSlots(acct);
+        uint256 acctBefore = acct.balance;
+        uint256 selfBefore = address(this).balance;
+        vm.recordLogs();
+        (bool ok, bytes memory ret) = callRaw(acct, value, data);
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        assertFalse(ok, "call with value accepted, a revert was expected");
+        assertEq(ret, err, "revert data of the call with value");
+        _assertNoDiscover(logs);
+        assertNoLogsFrom(logs, acct);
+        assertSlotsUnchanged(acct, before);
+        assertEq(acct.balance, acctBefore, "value credited by a reverted call");
+        assertEq(address(this).balance, selfBefore, "caller balance changed by a reverted call");
     }
 
     /// @dev The logs that a receipt holds for a recording window with exactly one CALL from this contract into `acct`

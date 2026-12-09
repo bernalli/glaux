@@ -1514,7 +1514,11 @@ def _machine_receive_vector(
     timestamp: int = 1000,
     account_balance: int | None = None,
 ) -> dict[str, Any]:
-    """Build a receive/unknown-with-value transition and its full expected result by hand."""
+    """Build a receive/unknown-with-value transition and its full expected result by hand.
+
+    The reader recomputes `machine.tx` under the v0.4.0 runtime, whose fallback reads the state guard before any
+    credit: calldata with value on a curve account reverts with `NoModule` and only the origin nonce moves.
+    """
     from dataclasses import replace
 
     from scripts.oracle.tests import world_support as ws
@@ -1523,14 +1527,18 @@ def _machine_receive_vector(
     before = ws.make_world(cfg)
     if account_balance is not None:
         before.accounts[cfg.address] = replace(before.accounts[cfg.address], balance=account_balance)
+    rejected = bool(data) and value != 0
+    credit = 0 if rejected else value
+    returndata = ws.error("NoModule") if rejected else b""
+    status = "revert" if rejected else "success"
     after = copy.deepcopy(before)
     after.accounts[ws.ORIGIN] = replace(
         after.accounts[ws.ORIGIN],
         nonce=before.accounts[ws.ORIGIN].nonce + 1,
-        balance=before.accounts[ws.ORIGIN].balance - value,
+        balance=before.accounts[ws.ORIGIN].balance - credit,
     )
     after.accounts[cfg.address] = replace(
-        after.accounts[cfg.address], balance=before.accounts[cfg.address].balance + value
+        after.accounts[cfg.address], balance=before.accounts[cfg.address].balance + credit
     )
     return {
         "id": identifier,
@@ -1547,9 +1555,9 @@ def _machine_receive_vector(
             },
         },
         "expected": {
-            "status": "success",
-            "returndata": "0x",
-            "error": None,
+            "status": status,
+            "returndata": hexbytes(returndata),
+            "error": "NoModule" if rejected else None,
             "post": ws.world_json(after),
             "events": [],
             "frames": [
@@ -1561,8 +1569,8 @@ def _machine_receive_vector(
                     "codeAddress": hexbytes(cfg.address),
                     "value": hex(value),
                     "input": hexbytes(data),
-                    "status": "success",
-                    "output": "0x",
+                    "status": status,
+                    "output": hexbytes(returndata),
                     "unmodelledInputWords": [],
                 }
             ],
@@ -1579,10 +1587,12 @@ def _machine_document(*rows: dict[str, Any]) -> dict[str, Any]:
 
 def test_reader_machine_publish_storage_and_write_schema() -> None:
     """Keep the publication valid except for the single field under test."""
-    from scripts.oracle.gen_machine import row_publish
+    from scripts.oracle.gen_machine import generating, row_publish
+    from scripts.oracle.glaux_oracle.machine import Profile
     from scripts.oracle.tests import world_support as ws
 
-    (group,) = row_publish()
+    with generating(Profile.V04):
+        (group,) = row_publish()
     base = group.items[0]
     doc = _machine_document(base)
     vectors.load_document(json.dumps(doc))
@@ -1627,10 +1637,12 @@ _BAD_UINT256 = (
 
 def _publish_storage_document() -> tuple[dict[str, Any], str, str]:
     """Return the admitted publication positive, its account key and the canonical PUBLISHED_SLOT key."""
-    from scripts.oracle.gen_machine import row_publish
+    from scripts.oracle.gen_machine import generating, row_publish
+    from scripts.oracle.glaux_oracle.machine import Profile
     from scripts.oracle.tests import world_support as ws
 
-    (group,) = row_publish()
+    with generating(Profile.V04):
+        (group,) = row_publish()
     base = group.items[0]
     doc = _machine_document(base)
     vectors.load_document(json.dumps(doc))
@@ -1774,6 +1786,7 @@ def test_reader_machine_mutation_field_path_and_optional_case_are_accepted(
 ) -> None:
     """One input leaf may change, while id and recomputed expected are excluded from the diff."""
     from scripts.oracle.glaux_oracle import world
+    from scripts.oracle.glaux_oracle.machine import Profile
     from scripts.oracle.tests import world_support as ws
 
     base = _machine_receive_vector()
@@ -1794,8 +1807,9 @@ def test_reader_machine_mutation_field_path_and_optional_case_are_accepted(
             bytes.fromhex(row["calldata"][2:]),
             10_000_000,
         )
-        result = world.apply_action(before, ctx, action)
-        assert result.status == row["expected"]["status"] and result.returndata == b""
+        result = world.apply_action(before, ctx, action, profile=Profile.V04)
+        assert result.status == row["expected"]["status"]
+        assert hexbytes(result.returndata) == row["expected"]["returndata"]
         assert ws.world_json(result.world) == row["expected"]["post"]
         assert [ws.frame_json(frame) for frame in result.frames] == row["expected"]["frames"]
         assert not result.events and not result.writes and not result.user_ops
@@ -1875,12 +1889,17 @@ def test_reader_machine_malformed_mutation_id_is_bad_format(suffix: str) -> None
 
 @pytest.mark.parametrize("index", [0, 1])
 def test_reader_machine_recomputed_expected_deep_mismatch_points_to_expected(index: int) -> None:
-    """Both bases and mutations report a wrong result leaf at the entire expected object."""
+    """Both bases and mutations report a wrong result leaf at the entire expected object.
+
+    The mutation reverts with `NoModule`, whose returndata is bound to its error by the reader; the frame output is
+    a leaf the reader accepts as is, so only the recomputation can refuse it.
+    """
     base = _machine_receive_vector()
     mutation = _machine_receive_vector(base["id"] + "/mut/calldata/one", data=b"\xff")
+    assert mutation["expected"]["error"] == "NoModule"
     doc = _machine_document(base, mutation)
     vectors.load_document(json.dumps(doc))
-    doc["vectors"][index]["expected"]["returndata"] = "0x01"
+    doc["vectors"][index]["expected"]["frames"][0]["output"] = "0x01"
     reader_reject(json.dumps(doc), "INCONSISTENT", f"/vectors/{index}/expected")
 
 
@@ -1902,7 +1921,6 @@ def test_generator_callvalue_matrix_rejects_empty_or_single_entry(include_state_
     with pytest.raises(RuntimeError) as caught:
         require_callvalue_matrix(items)
     entries = (
-        "SEL_UPGRADE",
         "SEL_SPEND",
         "SEL_UPDATE_SPEND",
         "SEL_CONFIG",

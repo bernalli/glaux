@@ -120,8 +120,8 @@ contract NestedSpendModule {
 /// @notice Forwarding on an updated account (spec §5.9, §5.10, §8.1 points 2 to 4): with UPGRADED on and a qualified
 /// module (code present, code hash equal to MODULE_HASH_SLOT) every port reaches the module before the guards of
 /// the base branches, with one forward and the module's bytes returned verbatim; an absent, empty or mismatching
-/// module fails closed; the unknown branch keeps the reception rule and the refusal under LOCK; with UPGRADED off
-/// no base port reads the module slots.
+/// module fails closed; the unknown branch applies one rule at every callvalue and keeps the refusal under LOCK;
+/// SEL_EXEC4337 is never forwarded; with UPGRADED off no base port reads the module slots.
 /// @dev Both PQ modes forward the known operational selectors. The update module rejects repeated initialization
 /// with BadState() and leaves the account untouched (spec §8.1). For validateUserOp the head rule of the dispatch
 /// (spec §7.3) comes before the forward: an admitted head is forwarded whatever its inner fields hold.
@@ -162,12 +162,27 @@ contract UpgradedForwardTest is UpgradedKit {
         _singlePort(true, PORT_VALIDATE);
     }
 
-    function test_FWD_execute4337_reachesTheModule_modePqOff() public {
-        _singlePort(false, PORT_EXEC4337);
+    /// @notice Spec §5.10 and §7.2: SEL_EXEC4337 is never forwarded. In PQ mode it is BadState() from the core,
+    /// before the module pair is read; the EntryPoint reaches the module of a migrated account through a module
+    /// selector, which the unknown branch forwards with the original calldata and caller.
+    function test_FWD_execute4337_neverForwarded_modePqOff() public {
+        _exec4337Closed(false);
     }
 
-    function test_FWD_execute4337_reachesTheModule_modePqOn() public {
-        _singlePort(true, PORT_EXEC4337);
+    function test_FWD_execute4337_closed_moduleSelectorFromEntryPointReachesTheModule_modePqOn() public {
+        _exec4337Closed(true);
+    }
+
+    function _exec4337Closed(bool modePq) private {
+        if (!modePq) {
+            _assertUpgradedBlocked(false);
+            return;
+        }
+        (address acct, address module) = _account(true, conformantPlan(OUT));
+        expectExec4337Closed(acct, module, "execute4337");
+        _closedPort(acct, PortCall(ENTRYPOINT, abi.encodePacked(SEL_EXEC4337)), false, false, errBadState(), "bare");
+        PortCall memory pc = PortCall(ENTRYPOINT, abi.encodePacked(UNKNOWN_SEL, randBytes(41)));
+        _expectReached(acct, module, pc, 0, "module selector from the EntryPoint");
     }
 
     /// @notice Spec §8.1 point 4 and §7.3: isValidSignature reaches the module by CALL at value zero and by
@@ -630,8 +645,9 @@ contract UpgradedForwardTest is UpgradedKit {
         _verbatim(true, true);
     }
 
-    /// @notice Spec §5.10 (value): with UPGRADED on, value on a payable port is credited and the operation keeps
-    /// its meaning: the module is reached with that value.
+    /// @notice Spec §5.10 (value): in PQ mode, value on a payable port that delegates is credited and the operation
+    /// keeps its meaning: the module is reached with that value. The ports are validateUserOp and a module selector,
+    /// from the EntryPoint and from any caller.
     function test_FWD_value_onPayablePorts_creditedAndForwarded_modePqOff() public {
         _valueForwarded(false);
     }
@@ -686,13 +702,14 @@ contract UpgradedForwardTest is UpgradedKit {
 
     // ================================================================================== unknown branch, §5.9 kept
 
-    /// @notice Spec §5.9 and §8.1 point 3: with value the unknown branch accepts and returns empty before reading
-    /// the state word, with LOCK off and on, without forwarding, for lengths 1 to 3 as well.
-    function test_FWD_unknown_valuePositive_acceptedEmpty_noForward_modePqOff() public {
+    /// @notice Spec §5.9, §5.10 and §8.1 point 3: with value, the unknown branch applies the same rule as at value
+    /// zero, for lengths 1 to 3 as well. In PQ mode with LOCK off the module is reached with the value, which is
+    /// credited; under LOCK, and outside PQ mode, NoModule() before any read of the module slots, nothing credited.
+    function test_FWD_unknown_valuePositive_notPqMode_NoModule_noCredit_modePqOff() public {
         _unknownWithValue(false);
     }
 
-    function test_FWD_unknown_valuePositive_acceptedEmpty_noForward_modePqOn() public {
+    function test_FWD_unknown_valuePositive_forwardedWithValue_NoModuleUnderLock_modePqOn() public {
         _unknownWithValue(true);
     }
 
@@ -914,6 +931,10 @@ contract UpgradedForwardTest is UpgradedKit {
             Photo memory before = photo(acct);
             for (uint8 port = PORT_VALIDATE; port < PORT_COUNT; port++) {
                 string memory tag = string.concat(portName(port), ", ", vm.toString(lens[i]), " bytes");
+                if (port == PORT_EXEC4337) {
+                    expectExec4337Closed(acct, module, tag);
+                    continue;
+                }
                 expectPropagated(acct, module, portCall(acct, port), 0, reverts, p.out, tag);
                 assertPhoto(acct, before, tag);
             }
@@ -927,9 +948,14 @@ contract UpgradedForwardTest is UpgradedKit {
         }
         (address acct, address module) = _account(true, conformantPlan(OUT));
         uint256[2] memory values = [uint256(3), 1 ether];
-        for (uint8 port = PORT_VALIDATE; port <= PORT_EXEC4337; port++) {
+        PortCall[] memory pcs = new PortCall[](3);
+        pcs[0] = portCall(acct, PORT_VALIDATE);
+        pcs[1] = PortCall(ENTRYPOINT, abi.encodePacked(UNKNOWN_SEL, randBytes(41)));
+        pcs[2] = portCall(acct, PORT_UNKNOWN);
+        for (uint256 k = 0; k < pcs.length; k++) {
+            string memory tag = string.concat("port ", vm.toString(k), " + value");
             for (uint256 v = 0; v < values.length; v++) {
-                _expectReached(acct, module, portCall(acct, port), values[v], string.concat(portName(port), " + value"));
+                _expectReached(acct, module, pcs[k], values[v], tag);
             }
         }
     }
@@ -943,6 +969,10 @@ contract UpgradedForwardTest is UpgradedKit {
         p.exitRevert = true;
         (address acct, address module) = _account(true, p);
         for (uint8 port = PORT_VALIDATE; port < PORT_COUNT; port++) {
+            if (port == PORT_EXEC4337) {
+                expectExec4337Closed(acct, module, portName(port));
+                continue;
+            }
             Photo memory before = photo(acct);
             Vm.AccountAccess[] memory a =
                 expectPropagated(acct, module, portCall(acct, port), 0, true, OUT, portName(port));
@@ -1008,10 +1038,19 @@ contract UpgradedForwardTest is UpgradedKit {
         address good = deployModule(conformantPlan(OUT));
         for (uint256 kind; kind < 4; ++kind) {
             string memory tag = _installInvalid(acct, good, kind);
-            _closedPort(acct, PortCall(ENTRYPOINT, abi.encodePacked(SEL_EXEC4337)), false, false, errNoModule(), tag);
+            // SEL_EXEC4337 is closed in PQ mode whatever the module pair holds (spec §7.2).
+            _closedPort(acct, PortCall(ENTRYPOINT, abi.encodePacked(SEL_EXEC4337)), false, false, errBadState(), tag);
             _closedPort(
                 acct,
                 PortCall(ENTRYPOINT, abi.encodePacked(SEL_EXEC4337, randBytes(10))),
+                false,
+                false,
+                errBadState(),
+                tag
+            );
+            _closedPort(
+                acct,
+                PortCall(ENTRYPOINT, abi.encodePacked(UNKNOWN_SEL, randBytes(10))),
                 false,
                 false,
                 errNoModule(),
@@ -1112,19 +1151,22 @@ contract UpgradedForwardTest is UpgradedKit {
             if (lock == 1) setWord(acct, stateOf(acct) | LOCK);
             for (uint256 i = 0; i < cds.length; i++) {
                 string memory tag = string.concat(lock == 1 ? "LOCK on, " : "LOCK off, ", vm.toString(cds[i].length));
+                if (modePq && lock == 0) {
+                    _expectReached(acct, module, PortCall(address(this), cds[i]), values[i % 2], tag);
+                    continue;
+                }
                 Photo memory before = photo(acct);
                 vm.recordLogs();
                 startDiff();
                 (bool ok, bytes memory ret) = callRaw(acct, values[i % 2], cds[i]);
                 Vm.AccountAccess[] memory a = stopDiff();
-                if (!ok || ret.length != 0) _logObserved(tag, ok, ret);
-                assertTrue(ok, string.concat(tag, ": value refused"));
-                assertEq(ret.length, 0, string.concat(tag, ": returndata not empty"));
-                assertNoLogs(vm.getRecordedLogs());
+                if (ok || keccak256(ret) != keccak256(errNoModule())) _logObserved(tag, ok, ret);
+                assertFalse(ok, string.concat(tag, ": value accepted without a module"));
+                assertEq(ret, errNoModule(), string.concat(tag, ": revert data is not NoModule()"));
+                assertEq(vm.getRecordedLogs().length, 0, string.concat(tag, ": a log"));
+                assertEq(moduleSlotAccesses(a, acct), 0, string.concat(tag, ": a module slot was read"));
                 assertEq(delegateCallsTo(a, module), 0, string.concat(tag, ": forwarded"));
                 assertEq(delegateCalls(a), 1, string.concat(tag, ": a DELEGATECALL beyond the clone's"));
-                assertEq(storageAccesses(a, acct), 0, string.concat(tag, ": storage read before the return"));
-                before.balance += values[i % 2];
                 assertPhoto(acct, before, tag);
             }
         }

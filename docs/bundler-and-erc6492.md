@@ -1,6 +1,6 @@
 # ERC-4337 bundler qualification and ERC-6492 verification
 
-> **Status.** glaux is an unaudited reference implementation. Release `v0.3.0` runs in the local test bench only (on the current tree, the constructor code-hash pins bind the deterministic NICK CREATE2 addresses of an unaudited testnet-qualification candidate, `deploy/glaux-k1-testnet-candidate.json` with `canonical: false`, deployed for qualification testing on Arbitrum Sepolia, Base Sepolia, and Ethereum Sepolia; this is not a canonical deployment, and no canonical salts or qualified networks exist yet). Do not hold real funds in it.
+> **Status.** glaux is an unaudited reference implementation. Release `v0.3.0` runs in the local test bench only (on the current unreleased `v0.4.0` tree, the constructor code-hash pins bind the deterministic NICK CREATE2 addresses of an unbroadcast, unaudited testnet-qualification candidate, `deploy/glaux-k1-testnet-candidate.json` with `canonical: false` and `chains` empty until broadcast; this is not a canonical deployment, and no canonical salts or qualified networks exist yet). Do not hold real funds in it.
 
 This page describes three pieces of evidence for the ERC-4337 and ERC-6492 paths of the account, and the limits of each:
 
@@ -38,10 +38,10 @@ python -m scripts.bundler.probe_bundler --rpc-url https://bundler.example --json
 python -m scripts.bundler.probe_bundler --rpc-url https://bundler.example --ops-json signed-ops.json
 ```
 
-- `--rpc-url` must start with `http://` or `https://`, and is required unless `--dry-run` is given.
+- `--rpc-url` must start with `https://` (plain `http://` requires `--allow-insecure-rpc`), and is required unless `--dry-run` is given.
 - `--ops-json` supplies custom signed `PackedUserOperation` entries (`[{"profile": ..., "phase": ..., "operation": {...}}]`, or wrapped under `"operations"`) so a live bundler actually executes `validateUserOp` (including P-256 `0x100` checks) instead of stopping at placeholder `AA13`/`AA20` errors.
 - `--json-out` writes the same JSON document that is printed to standard output.
-- The exit status is `0` when the bundler serves EntryPoint v0.7 and `1` otherwise. A dry run exits `0`.
+- The exit status is `0` only when the bundler serves EntryPoint v0.7 and accepts every estimation; any rejected or failed estimation exits `1`, and a usage error exits `2`. A dry run exits `0`.
 
 ### What the probe sends and what it reports
 
@@ -49,14 +49,27 @@ python -m scripts.bundler.probe_bundler --rpc-url https://bundler.example --ops-
 - **No secrets in the report.** The report never contains the RPC URL, which may embed an API key. Requests carry the generic `User-Agent: erc4337-bundler-probe`.
 - **Structured JSON.** The live report holds `entrypoint`, `entrypoint_supported`, `supported_entrypoints`, `entrypoint_error`, and one `results` entry per profile and phase with an `outcome` object: `category`, `aa_code`, `error_code`, `verification_gas_limit`, and `message` (truncated to 300 characters).
 - **One category per answer**, assigned with a fixed precedence:
-  1. `precompile_0x100_rejected`: the error names `0x100`, RIP-7212, or `P256VERIFY`, or it is an ERC-7562 opcode-validation error (code `-32502`, or text naming ERC-7562) that mentions a precompile.
-  2. `verification_gas_exceeded`: `AA26`, or a message about the verification gas limit or running out of gas.
-  3. `aa_validation_error`: any other `AAxx` code.
-  4. `rpc_or_transport_error`: everything else, including an unreachable endpoint or a malformed response.
+  1. `precompile_0x100_rejected`: the error names `0x100`, RIP-7212, EIP-7951, or `P256VERIFY`, or it is an ERC-7562 opcode-validation error (code `-32502`, or text naming ERC-7562) that names the precompile or P-256/secp256r1 (without blaming a different precompile).
+  2. `verification_gas_exceeded` (EntryPoint gas codes): `AA26`, `AA40`, or `AA41`.
+  3. `signature_error`: `AA24` or `AA34` (account or paymaster returned normally with a signature error rather than running out of gas, regardless of gas wording appended by the bundler).
+  4. `verification_gas_exceeded` (text match): a message about the account verification gas limit, or `out of gas` / `OOG` (excluding the EntryPoint hints `failed or OOG` and `reverted (or OOG)`, and ignoring `out of gas` / `OOG` when error code `-32521` reports an execution-phase revert).
+  5. `aa_validation_error`: any other `AAxx` code.
+  6. `rpc_or_transport_error`: everything else, including an unreachable endpoint or a malformed response.
 
   A successful estimate is `accepted` and records the returned `verificationGasLimit`.
 
 For the built-in unsigned placeholder profiles, a category describes how the bundler treats that shape (`EntryPoint` reachability and error classification), not a verdict on a signed Glaux operation; passing real signed operations via `--ops-json` exercises full `validateUserOp` (including P-256 `0x100` checks). The probe's unit tests in [`scripts/bundler/tests/test_probe_bundler.py`](../scripts/bundler/tests/test_probe_bundler.py) run offline through a fake transport and fail if any test reaches the network.
+
+### Call gas of signed operations: existing vs empty recipients
+
+The built-in profiles stop at validation, so they never exercise the call guard of `execute4337WithCallGas`. A signed `--ops-json` operation does, and its `callGasLimit` must cover two different bases ([Specification §7.1](spec/spec-part-03.md#71-native-spending)):
+
+| Recipient of the call | Guard base on top of `minCallGas` | What the base covers at the L1 reference pricing |
+| --- | --- | --- |
+| An account with balance or code, or any call without value | `CALL_OVERHEAD = 39,456` gas | A cold access to the target and to its delegation, the value transfer and the local instructions (`14,456` gas), with headroom |
+| An account with no balance and no code, called with value | `CALL_OVERHEAD_NEW_ACCOUNT = 250,000` gas | The state-creation call (`36,600` gas: cold access, value transfer, account creation), the cold access of the delegation and the local instructions (`39,456` gas), with headroom for a network that reprices state creation |
+
+An estimate taken against a funded recipient therefore underfunds a value transfer to an empty one by about `210,544` gas plus its 1/63 share. The [`E8` comparative fixtures](e8-comparative-fixtures.md) measure that shift locally. The testnet qualifier [`scripts/testnet/qualify_network.py`](../scripts/testnet/qualify_network.py) measures the state-creation `CALL` and a cold access on each network and fails its `call_overhead` check when the projection for an empty recipient exceeds `250,000` gas, when the projection for an existing recipient exceeds `39,456` gas, or when the probe is unavailable.
 
 ## Local ERC-4337 validation matrix
 

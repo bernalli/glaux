@@ -25,6 +25,7 @@ from eth_utils import keccak, to_checksum_address
 
 from scripts.testnet import manifest as mf
 from scripts.testnet import qualify_network as qn
+from scripts.tools import rpc_url
 
 SALT = bytes(range(1, 33))
 SALT_HEX = "0x" + SALT.hex()
@@ -678,6 +679,57 @@ ONE_WORD = "0x" + "00" * 31 + "01"
 ZERO_WORD = "0x" + "00" * 32
 ORACLE_WORDS = {"arb_gas_info": 6, "op_gas_price_oracle": 1}
 LOG = {"topics": [qn.DISCOVER_TOPIC0, "0x" + "11" * 32], "data": "0x"}
+
+
+def _probe_reply(call_window: int, balance_window: int) -> str:
+    """Return the 64-byte reply of the `CALL_OVERHEAD` probe that measured these two gas windows."""
+    return "0x" + call_window.to_bytes(32, "big").hex() + balance_window.to_bytes(32, "big").hex()
+
+
+#: Windows of the probe at the L1 (Prague) pricing, written out independently of the module.
+#: The CALL window holds five PUSH1, one DUP6 and one PUSH20 (21), the CALL with value to a cold empty account
+#: charged 2600 + 9000 + 25000 less the 2300 stipend the empty callee hands back (34300), and the closing GAS (2).
+#: The BALANCE window holds one PUSH20 (3), a cold BALANCE (2600) and the closing GAS (2).
+REFERENCE_WINDOWS = (21 + 34_300 + 2, 3 + 2_600 + 2)
+REFERENCE_CALL_PROBE_REPLY = _probe_reply(*REFERENCE_WINDOWS)
+#: Reply of the probe whose target is not empty: the single word 1.
+NOT_EMPTY_REPLY = "0x" + (1).to_bytes(32, "big").hex()
+#: Fixed probe targets for the tests that choose the targets drawn.
+PROBE_TARGETS = [keccak(f"testnet-qualification/tests/probe-target/{index}".encode())[-20:] for index in range(4)]
+PROBE_TARGET = PROBE_TARGETS[0]
+
+
+def _call_probe_code(target: bytes) -> bytes:
+    """Return the probe's creation code for `target`, assembled from its disassembly independently of the module."""
+    cold = bytes.fromhex(qn.CALL_PROBE_COLD_ACCOUNT[2:])
+    return b"".join(
+        (
+            bytes([0x47, 0x60, 0x01, 0x01]),  # 0x00 SELFBALANCE, PUSH1 1, ADD
+            bytes([0x5A]),  # 0x04 GAS
+            bytes([0x60, 0x00]) * 4,  # 0x05 PUSH1 0, four times
+            bytes([0x85]),  # 0x0d DUP6
+            bytes([0x73]) + target,  # 0x0e PUSH20 target
+            bytes([0x60, 0x00, 0xF1, 0x5A]),  # 0x23 PUSH1 0, CALL, GAS
+            bytes([0x90, 0x50, 0x90, 0x03, 0x60, 0x00, 0x52]),  # 0x27 SWAP1, POP, SWAP1, SUB, PUSH1 0, MSTORE
+            bytes([0x5A, 0x73]) + cold,  # 0x2e GAS, PUSH20 cold account
+            bytes([0x31, 0x5A]),  # 0x44 BALANCE, GAS
+            bytes([0x90, 0x50, 0x90, 0x03, 0x60, 0x20, 0x52]),  # 0x46 SWAP1, POP, SWAP1, SUB, PUSH1 0x20, MSTORE
+            bytes([0x50, 0x73]) + target,  # 0x4d POP, PUSH20 target
+            bytes([0x3F, 0x15, 0x60, 0x72, 0x57]),  # 0x63 EXTCODEHASH, ISZERO, PUSH1 0x72, JUMPI
+            bytes([0x60, 0x01, 0x60, 0x00, 0x52]),  # 0x68 PUSH1 1, PUSH1 0, MSTORE
+            bytes([0x60, 0x20, 0x60, 0x00, 0xF3]),  # 0x6d PUSH1 0x20, PUSH1 0, RETURN
+            bytes([0x5B, 0x60, 0x40, 0x60, 0x00, 0xF3]),  # 0x72 JUMPDEST, PUSH1 0x40, PUSH1 0, RETURN
+        )
+    )
+
+
+def _probe_target(data: str) -> bytes | None:
+    """Return the target of a creation call whose data is the probe's code, None for any other data."""
+    code = bytes.fromhex(data[2:])
+    target = code[0x0F:0x23]
+    return target if len(code) == 120 and code == _call_probe_code(target) else None
+
+
 CHECKS = [
     "chain_id",
     "block_number",
@@ -688,8 +740,9 @@ CHECKS = [
     "safe_proxy_factory",
     "fee_oracle",
     "logs_window",
+    "call_overhead",
 ]
-CHAIN_CODE = Path(__file__).resolve().parents[3] / "test" / "base" / "ChainCode.sol"
+CHAIN_CODE =Path(__file__).resolve().parents[3] / "test" / "base" / "ChainCode.sol"
 
 
 def _entrypoint_runtime() -> bytes:
@@ -844,7 +897,8 @@ class FakeNode:
     """In-memory JSON-RPC endpoint of one healthy network; a test overrides the replies it wants to break.
 
     A reply set to a `Refused` instance is raised instead of returned. `calls` holds the replies of further
-    contracts to an `eth_call`, by `(address, calldata)`.
+    contracts to an `eth_call`, by `(address, calldata)`. The probe answers `call_probe` for an empty target and
+    `NOT_EMPTY_REPLY` for a target in `funded`; `probe_targets` lists the targets probed, in order.
     """
 
     def __init__(self, network: qn.Network = ARBITRUM) -> None:
@@ -856,6 +910,9 @@ class FakeNode:
         self.code: dict[str, Any] = {address: "0x" + code.hex() for address, code in CODE.items()}
         self.p256: dict[str, Any] = {qn.PROBE_VALID: ONE_WORD, qn.PROBE_INVALID: "0x"}
         self.oracle_reply: Any = "0x" + b"".join(value.to_bytes(32, "big") for value in range(1, words + 1)).hex()
+        self.call_probe: Any = REFERENCE_CALL_PROBE_REPLY
+        self.funded: set[bytes] = set()
+        self.probe_targets: list[bytes] = []
         self.logs: Callable[[int], Any] = _answer([])
         self.requests: list[tuple[str, list[Any]]] = []
 
@@ -869,7 +926,7 @@ class FakeNode:
         elif method == "eth_getCode":
             reply = self.code.get(params[0], "0x")
         elif method == "eth_call":
-            reply = self._call(params[0]["to"], params[0]["data"])
+            reply = self._call(params[0].get("to"), params[0]["data"])
         elif method == "eth_getLogs":
             reply = self.logs(int(params[0]["toBlock"], 16) - int(params[0]["fromBlock"], 16) + 1)
         else:
@@ -878,8 +935,17 @@ class FakeNode:
             raise reply
         return reply
 
-    def _call(self, to: str, data: str) -> Any:
-        """Answer an `eth_call` listed in `calls`, to the precompile or to the fee oracle; any other finds no code."""
+    def _call(self, to: str | None, data: str) -> Any:
+        """Answer an `eth_call`: listed in `calls`, to the precompile, to the fee oracle or the probe's creation call.
+
+        The creation call of the `CALL_OVERHEAD` probe has no `to`; any other call finds no code.
+        """
+        if to is None:
+            target = _probe_target(data)
+            if target is None:
+                return "0x"
+            self.probe_targets.append(target)
+            return NOT_EMPTY_REPLY if target in self.funded else self.call_probe
         if (to, data) in self.calls:
             return self.calls[(to, data)]
         if to == qn.P256_PRECOMPILE:
@@ -951,10 +1017,10 @@ def _detail(entry: dict[str, Any], name: str) -> dict[str, Any]:
 
 
 @pytest.mark.parametrize("network", list(qn.NETWORKS.values()), ids=list(qn.NETWORKS))
-def test_a_healthy_network_passes_all_nine_checks(network: qn.Network) -> None:
+def test_a_healthy_network_passes_all_ten_checks(network: qn.Network) -> None:
     entry = _qualify(FakeNode(network), network)
 
-    assert len(CHECKS) == 9
+    assert len(CHECKS) == 10
     assert [check["name"] for check in entry["checks"]] == CHECKS
     assert all(check["ok"] is True for check in entry["checks"])
     assert entry["qualified"] is True
@@ -996,7 +1062,7 @@ def test_the_precompile_is_probed_with_both_vectors() -> None:
     node = FakeNode()
     _qualify(node)
 
-    probes = [call["data"] for call in node.sent("eth_call") if call["to"] == qn.P256_PRECOMPILE]
+    probes = [call["data"] for call in node.sent("eth_call") if call.get("to") == qn.P256_PRECOMPILE]
     assert probes == [qn.PROBE_VALID, qn.PROBE_INVALID]
 
 
@@ -1160,7 +1226,7 @@ def test_an_l2_fee_oracle_read_passes_on_its_word_count(network: qn.Network, wor
     expected = {"applicable": True, "kind": kind, "address": address, "reply_bytes": 32 * words, "values": values}
 
     assert _detail(entry, "fee_oracle") == expected
-    (call,) = [call for call in node.sent("eth_call") if call["to"] == address]
+    (call,) = [call for call in node.sent("eth_call") if call.get("to") == address]
     assert call["data"].startswith(selector)
 
 
@@ -1168,7 +1234,7 @@ def test_the_op_fee_oracle_is_asked_for_the_fee_of_a_sample_payload() -> None:
     node = FakeNode(BASE)
     _qualify(node, BASE)
 
-    (call,) = [call for call in node.sent("eth_call") if call["to"] == BASE.fee_oracle[1]]
+    (call,) = [call for call in node.sent("eth_call") if call.get("to") == BASE.fee_oracle[1]]
     arguments = bytes.fromhex(call["data"][10:])
     assert call["data"][:10] == "0x49948e0e"
     assert int.from_bytes(arguments[:32], "big") == 32
@@ -1191,7 +1257,8 @@ def test_an_l1_has_no_fee_oracle_to_read() -> None:
     entry = _qualify(node, ETHEREUM)
 
     assert _detail(entry, "fee_oracle") == {"applicable": False}
-    assert all(call["to"] == qn.P256_PRECOMPILE for call in node.sent("eth_call"))
+    # Besides the two precompile probes, only the creation call of the `CALL_OVERHEAD` probe, which has no target.
+    assert [call.get("to") for call in node.sent("eth_call")] == [qn.P256_PRECOMPILE, qn.P256_PRECOMPILE, None]
 
 
 def test_the_log_windows_are_queried_by_topic_from_the_head() -> None:
@@ -1287,7 +1354,7 @@ def test_build_report_is_deterministic_and_qualifies_only_when_every_network_doe
     report = qn.build_report(names, _transport(nodes))
 
     assert report == qn.build_report(names, _transport(_healthy()))
-    assert report["schema"] == "testnet-qualification/1"
+    assert report["schema"] == "testnet-qualification/2"
     assert report["qualified"] is True
     assert list(report["networks"]) == names
 
@@ -1355,6 +1422,11 @@ def test_qualification_cli_rpc_override_stays_out_of_the_output(capsys: pytest.C
         ["--networks", ","],
         ["--networks", "base-sepolia", "--rpc", "ethereum-sepolia=https://rpc.invalid"],
         ["--networks", "base-sepolia", "--rpc", "base-sepolia=ftp://rpc.invalid"],
+        ["--networks", "base-sepolia", "--rpc", "base-sepolia=http://rpc.invalid"],
+        ["--networks", "base-sepolia", "--rpc", "base-sepolia=http://localhost:8545"],
+        ["--networks", "base-sepolia", "--rpc", "base-sepolia=https://rpc.invalid:badport"],
+        ["--networks", "base-sepolia", "--rpc", "base-sepolia"],
+        ["--networks", "base-sepolia", "--allow-insecure-rpc", "--rpc", "base-sepolia=file:///etc/hosts"],
     ],
 )
 def test_qualification_cli_rejects_invalid_arguments_before_any_request(
@@ -1388,7 +1460,8 @@ def test_a_json_rpc_error_object_on_the_log_query_is_a_structured_failure(
     assert qn.main(["--networks", ALL_NETWORKS]) == 1
     captured = capsys.readouterr()
     error = {"error": "eth_getLogs: Please specify an address in your request"}
-    logs = json.loads(captured.out)["networks"]["arbitrum-sepolia"]["checks"][-1]
+    checks = json.loads(captured.out)["networks"]["arbitrum-sepolia"]["checks"]
+    logs = next(check for check in checks if check["name"] == "logs_window")
     assert logs == {"name": "logs_window", "ok": False, "detail": error}
     assert "arbitrum-sepolia: NOT QUALIFIED (logs_window)" in captured.err.splitlines()
 
@@ -1473,7 +1546,8 @@ def test_http_rpc_call_scrubs_the_url_echoed_in_a_json_rpc_error_message(monkeyp
 
     with pytest.raises(qn.RpcError) as caught:
         qn.http_rpc_call(url, "eth_chainId", [])
-    redacted = "bad request to <redacted>; param <redacted> on /v2/<redacted> is rate limited"
+    # A URL runs up to the next white space: the semicolon goes with it.
+    redacted = "bad request to <redacted> param <redacted> on /v2/<redacted> is rate limited"
     assert str(caught.value) == f"eth_chainId: {redacted}"
     assert not any(part in str(caught.value) for part in (segment, query_val, "secret", "rpc.invalid"))
 
@@ -1593,28 +1667,106 @@ def test_the_redirect_handler_refuses_to_build_the_follow_up_request(status: int
         qn._NoRedirectHandler().redirect_request(request, None, status, "Redirect", Message(), REDIRECT_TARGET)
 
 
+def test_the_shared_url_helpers_are_wired_in() -> None:
+    assert qn.redact is rpc_url.redact
+    assert qn.validate_rpc_url is rpc_url.validate_rpc_url
+    assert not hasattr(qn, "_scrub_url")
+
+
 @pytest.mark.parametrize(("url", "message", "scrubbed", "gone"), SCRUBBED)
-def test_scrub_url_redacts_the_credentials_and_path_keys_of_the_url(
+def test_redact_removes_the_credentials_and_path_keys_of_the_url(
     url: str, message: str, scrubbed: str, gone: tuple[str, ...]
 ) -> None:
-    result = qn._scrub_url(message, url)
+    result = qn.redact(message, url)
 
     assert result == scrubbed
     assert not any(part in result for part in gone)
-    assert qn._scrub_url(f"cannot reach {url}", url) == "cannot reach <redacted>"
+    assert qn.redact(f"cannot reach {url}", url) == "cannot reach <redacted>"
 
 
 @pytest.mark.parametrize(("url", "message", "scrubbed"), SHORT_CREDENTIALS)
-def test_scrub_url_redacts_a_short_credential_without_rewriting_the_placeholder(
+def test_redact_removes_a_short_credential_without_rewriting_the_placeholder(
     url: str, message: str, scrubbed: str
 ) -> None:
-    result = qn._scrub_url(message, url)
+    result = qn.redact(message, url)
 
     assert result == scrubbed
-    assert qn._scrub_url(result, url) == scrubbed
+    assert qn.redact(result, url) == scrubbed
     assert result.replace("<redacted>", "").count("<") == result.replace("<redacted>", "").count(">") == 0
-    assert qn._scrub_url(f"cannot reach {url}", url) == "cannot reach <redacted>"
-    assert qn._scrub_url(f"cannot reach {url.upper()}", url) == "cannot reach <redacted>"
+    assert qn.redact(f"cannot reach {url}", url) == "cannot reach <redacted>"
+    assert qn.redact(f"cannot reach {url.upper()}", url) == "cannot reach <redacted>"
+
+
+INSECURE_OVERRIDE = "http://user:secret@rpc.invalid/v1"
+
+
+def test_a_plain_http_override_is_refused_before_any_request_unless_allowed() -> None:
+    node = FakeNode()
+
+    with pytest.raises(ValueError) as caught:
+        qn.qualify_network(ARBITRUM, _transport({INSECURE_OVERRIDE: node}), INSECURE_OVERRIDE)
+    assert "plain http:// has to be allowed explicitly" in str(caught.value)
+    assert not any(part in str(caught.value) for part in ("user", "secret", "rpc.invalid"))
+    assert node.requests == []
+
+    entry = qn.qualify_network(
+        ARBITRUM, _transport({INSECURE_OVERRIDE: node}), INSECURE_OVERRIDE, allow_insecure_rpc=True
+    )
+    assert entry["qualified"] is True
+    assert not any(part in json.dumps(entry) for part in ("secret", "rpc.invalid"))
+
+
+def test_build_report_validates_every_url_before_the_first_request() -> None:
+    nodes = _healthy() | {INSECURE_OVERRIDE: FakeNode(BASE)}
+    names = ["arbitrum-sepolia", "base-sepolia"]
+
+    with pytest.raises(ValueError, match="plain http:// has to be allowed explicitly"):
+        qn.build_report(names, _transport(nodes), {"base-sepolia": INSECURE_OVERRIDE})
+    assert all(node.requests == [] for node in nodes.values())
+    report = qn.build_report(names, _transport(nodes), {"base-sepolia": INSECURE_OVERRIDE}, allow_insecure_rpc=True)
+    assert report["qualified"] is True
+    assert report["networks"]["base-sepolia"]["rpc"] == "override"
+
+
+def test_qualification_cli_accepts_a_plain_http_override_only_when_allowed(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    nodes = {INSECURE_OVERRIDE: FakeNode(ETHEREUM)}
+    argv = ["--networks", "ethereum-sepolia", "--rpc", f"ethereum-sepolia={INSECURE_OVERRIDE}"]
+
+    with pytest.raises(SystemExit) as caught:
+        qn.main(argv, _transport(nodes))
+    assert caught.value.code == 2
+    refused = capsys.readouterr().err
+    assert "--rpc ethereum-sepolia: the RPC URL must start with https://" in refused
+    assert not any(part in refused for part in ("secret", "rpc.invalid"))
+    assert nodes[INSECURE_OVERRIDE].requests == []
+
+    assert qn.main([*argv, "--allow-insecure-rpc"], _transport(nodes)) == 0
+    captured = capsys.readouterr()
+    assert not any(part in captured.out + captured.err for part in ("secret", "rpc.invalid"))
+
+
+@pytest.mark.parametrize("url", ["file:///etc/hosts", "ftp://rpc.invalid/v1", "https://", "https://rpc.invalid/ x"])
+def test_http_rpc_call_refuses_a_url_that_is_not_http_before_opening_anything(url: str) -> None:
+    # The `_offline` fixture fails the test if the opener is reached.
+    with pytest.raises(qn.RpcError) as caught:
+        qn.http_rpc_call(url, "eth_chainId", [])
+    assert str(caught.value).startswith("eth_chainId: the RPC URL ")
+    assert not any(part in str(caught.value) for part in ("etc/hosts", "rpc.invalid"))
+
+
+def test_an_error_echoing_the_url_through_an_injected_transport_is_scrubbed() -> None:
+    def echoing(url: str, method: str, params: list[Any]) -> Any:
+        raise qn.RpcError(f"{method}: cannot reach {url} as user with secret at rpc.invalid")
+
+    entry = qn.qualify_network(ARBITRUM, echoing, OVERRIDE_URL, _dag_manifest())
+
+    assert _failed(entry) == DAG_CHECKS
+    scrubbed = "eth_chainId: cannot reach <redacted> as <redacted> with <redacted> at <redacted>"
+    assert _detail(entry, "chain_id") == {"error": scrubbed}
+    assert _detail(entry, "call_overhead")["status"] == "unavailable"
+    assert not any(part in json.dumps(entry) for part in ("secret", "rpc.invalid", "https://", "user:"))
 
 
 #: Candidate manifest of the repository; it is only read from disk.
@@ -1945,7 +2097,7 @@ def test_the_dag_is_read_with_one_code_request_per_node_and_one_init_hash_call()
     assert len(node.sent("eth_getCode")) == 10
     assert node.sent("eth_getCode")[2:8] == [DAG_ADDRESS[role] for role in DAG_ROLES]
     targets = [qn.P256_PRECOMPILE, qn.P256_PRECOMPILE, DAG_ADDRESS["I"], ARBITRUM.fee_oracle[1]]
-    assert [call["to"] for call in node.sent("eth_call")] == targets
+    assert [call.get("to") for call in node.sent("eth_call")] == [*targets, None]
     assert node.sent("eth_call")[2] == {"to": DAG_ADDRESS["I"], "data": "0xbce633c5"}
     assert all(params[1] == "latest" for method, params in node.requests if method in ("eth_getCode", "eth_call"))
 
@@ -1956,8 +2108,13 @@ def test_without_a_manifest_the_report_and_the_requests_are_unchanged() -> None:
 
     assert entry == _qualify(plain)
     assert [check["name"] for check in entry["checks"]] == CHECKS
-    assert node.requests == plain.requests
-    assert not any(call["to"] == DAG_ADDRESS["I"] for call in node.sent("eth_call"))
+    # The same requests in the same order; only the target of the closing probe is drawn afresh for each run.
+    assert node.requests[:-1] == plain.requests[:-1]
+    for fake in (node, plain):
+        (probe,) = _probe_calls(fake)
+        assert fake.requests[-1] == ("eth_call", [probe, "latest"])
+        assert probe == {"data": qn.call_probe_initcode(fake.probe_targets[0]), "gas": hex(1_000_000)}
+    assert not any(call.get("to") == DAG_ADDRESS["I"] for call in node.sent("eth_call"))
 
 
 @pytest.mark.parametrize("role", DAG_ROLES)
@@ -2091,7 +2248,7 @@ def test_build_report_verifies_the_dag_on_every_network() -> None:
     report = qn.build_report(names, _transport(nodes), manifest=_dag_manifest())
 
     assert report == qn.build_report(names, _transport(_deployed_everywhere()), None, _dag_manifest())
-    assert report["schema"] == "testnet-qualification/1"
+    assert report["schema"] == "testnet-qualification/2"
     assert report["qualified"] is True
     assert list(report["networks"]) == names
     for entry in report["networks"].values():
@@ -2215,3 +2372,675 @@ def test_the_candidate_manifest_of_the_repository_yields_the_six_pinned_nodes() 
     steps_copy[4]["runtime_codehash"] = None
     with pytest.raises(ValueError, match=re.escape("DAG node 4 (I): `runtime_codehash` must be")):
         qn.extract_manifest_nodes({"steps": steps_copy})
+
+
+#: Source of the account implementation, only read, to cross-check the bound of the diagnostic.
+GLAUX_ACCOUNT_SOURCE = Path(__file__).resolve().parents[3] / "src" / "GlauxAccount.sol"
+#: Reference price of the probe's own instructions, by name without its size suffix; the account accesses `CALL`,
+#: `BALANCE` and `EXTCODEHASH` are left out.
+LOCAL_PRICES = {
+    "PUSH": 3,
+    "DUP": 3,
+    "SWAP": 3,
+    "GAS": 2,
+    "POP": 2,
+    "ADD": 3,
+    "SUB": 3,
+    "MSTORE": 3,
+    "SELFBALANCE": 5,
+    "ISZERO": 3,
+    "JUMPI": 10,
+    "JUMPDEST": 1,
+}
+#: Every other opcode of the probe, by name; `PUSH1` to `PUSH32` and `DUP1` to `DUP16` are decoded apart.
+PROBE_OPCODES = {
+    0x01: "ADD",
+    0x03: "SUB",
+    0x15: "ISZERO",
+    0x31: "BALANCE",
+    0x3F: "EXTCODEHASH",
+    0x47: "SELFBALANCE",
+    0x50: "POP",
+    0x52: "MSTORE",
+    0x57: "JUMPI",
+    0x5A: "GAS",
+    0x5B: "JUMPDEST",
+    0x90: "SWAP1",
+    0xF1: "CALL",
+    0xF3: "RETURN",
+}
+#: `EXTCODEHASH` of targets that are not empty: a funded account without code, and an account with code.
+NON_EMPTY_CODEHASHES = [
+    pytest.param(int.from_bytes(keccak(b""), "big"), id="funded-account"),
+    pytest.param(int.from_bytes(keccak(b"\x60\x00"), "big"), id="contract"),
+]
+#: Targets the probe refuses: not 20 bytes, among the low addresses, or the account of the BALANCE window.
+UNUSABLE_TARGETS = [
+    pytest.param(bytes(20), id="zero"),
+    pytest.param((0x100).to_bytes(20, "big"), id="p256-precompile"),
+    pytest.param((0xFFFF).to_bytes(20, "big"), id="highest-low-address"),
+    pytest.param(bytes.fromhex(qn.CALL_PROBE_COLD_ACCOUNT[2:]), id="cold-account"),
+    pytest.param(PROBE_TARGET[:19], id="19-bytes"),
+    pytest.param(PROBE_TARGET + b"\x01", id="21-bytes"),
+    pytest.param("0x" + PROBE_TARGET.hex(), id="hex-string"),
+]
+#: Bounds of `GlauxAccount`, written out independently of the module: `CALL_OVERHEAD` for a call to an existing
+#: account, `CALL_OVERHEAD_NEW_ACCOUNT` for a value call to an account with no balance and no code.
+EXISTING_ACCOUNT_BOUND = 39_456
+NEW_ACCOUNT_BOUND = 250_000
+#: Projections at the L1 reference: two cold accesses, a value transfer and the local instructions for an existing
+#: account; the state-creation call, the cold access of the delegation and the local instructions for a new one.
+EXISTING_ACCOUNT_REFERENCE = 2 * 2_600 + 9_000 + 256
+NEW_ACCOUNT_REFERENCE = 36_600 + 2_600 + 256
+#: Probe windows on networks that price the CALL otherwise: (CALL window delta, BALANCE window delta, exceeded bounds,
+#: number of warnings). The CALL window moves the new-account projection only; the BALANCE window moves both, the
+#: existing-account one twice (the target and its delegation).
+CALL_OVERHEAD_CASES = [
+    pytest.param(0, 0, (), 0, id="l1-reference"),
+    pytest.param(-25_000, -2_500, (), 0, id="cheaper-schedule"),
+    # State creation repriced: a value call to an empty account has its own bound, far above.
+    pytest.param(12_500, 0, (), 1, id="repriced-account-creation"),
+    pytest.param(0, 2_400, (), 1, id="repriced-cold-access"),
+    pytest.param(300, -500, (), 1, id="creation-above-offset-by-cheaper-access"),
+    # Existing account: 2 * (2600 + 12500) + 9256 is exactly CALL_OVERHEAD; one more gas per access is above.
+    pytest.param(0, 12_500, (), 1, id="existing-account-at-its-bound"),
+    pytest.param(0, 12_501, ("existing_account",), 2, id="existing-account-above-its-bound"),
+    # New account: 39456 + 210544 is exactly CALL_OVERHEAD_NEW_ACCOUNT; one more gas is above.
+    pytest.param(210_544, 0, (), 1, id="new-account-at-its-bound"),
+    pytest.param(210_545, 0, ("new_account",), 2, id="new-account-one-gas-above-its-bound"),
+    pytest.param(210_545, 12_501, ("existing_account", "new_account"), 4, id="both-bounds-exceeded"),
+]
+
+
+def _expected_overhead(call_delta: int, balance_delta: int) -> dict[str, Any]:
+    """Return the `call_overhead` detail for the reference windows moved by these deltas, computed independently."""
+    cold = 2_600 + balance_delta
+    existing = 2 * cold + 9_000 + 256
+    new = 36_600 + call_delta + cold + 256
+
+    def bound(limit: int, projected: int) -> dict[str, Any]:
+        status = "exceeds_call_overhead" if projected > limit else "within_call_overhead"
+        return {"bound": limit, "projected_gas": projected, "headroom_gas": limit - projected, "status": status}
+
+    existing_account = bound(EXISTING_ACCOUNT_BOUND, existing)
+    new_account = bound(NEW_ACCOUNT_BOUND, new)
+    exceeded = "exceeds_call_overhead" in (existing_account["status"], new_account["status"])
+    return {
+        "status": "exceeds_call_overhead" if exceeded else "within_call_overhead",
+        "existing_account": existing_account,
+        "new_account": new_account,
+        "state_creation_call_gas": {"measured": 36_600 + call_delta, "reference": 36_600},
+        "cold_access_gas": {"measured": cold, "reference": 2_600},
+        "value_transfer_gas": {"reference": 9_000},
+        "local_gas": 256,
+        "windows": {"call": REFERENCE_WINDOWS[0] + call_delta, "balance": REFERENCE_WINDOWS[1] + balance_delta},
+    }
+
+
+def _unavailable(error: str) -> dict[str, Any]:
+    """Return the failed `call_overhead` detail of a probe that yielded no measurement."""
+    return {
+        "status": "unavailable",
+        "existing_account": {"bound": EXISTING_ACCOUNT_BOUND},
+        "new_account": {"bound": NEW_ACCOUNT_BOUND},
+        "error": error,
+    }
+
+
+def _unavailable_warning(error: str) -> str:
+    return (
+        f"call_overhead: probe unavailable ({error}); CALL_OVERHEAD and CALL_OVERHEAD_NEW_ACCOUNT are not qualified "
+        "on this network"
+    )
+#: Probe replies that leave the bound unqualified: (reply, error).
+CALL_PROBE_FAILURES = [
+    pytest.param(Refused("execution reverted"), "eth_call: execution reverted", id="rpc-error"),
+    pytest.param(None, "malformed data result", id="null-result"),
+    pytest.param("0x", "malformed call probe result", id="empty"),
+    pytest.param(ZERO_WORD, "malformed call probe result", id="zero-word"),
+    pytest.param("0x" + "00" * 31 + "02", "malformed call probe result", id="other-word"),
+    pytest.param(REFERENCE_CALL_PROBE_REPLY + "00" * 32, "malformed call probe result", id="three-words"),
+    pytest.param(_probe_reply(0, REFERENCE_WINDOWS[1]), "implausible call probe result", id="empty-call-window"),
+    pytest.param(_probe_reply(REFERENCE_WINDOWS[0], 4), "implausible call probe result", id="short-balance-window"),
+    pytest.param(_probe_reply(2**255, REFERENCE_WINDOWS[1]), "implausible call probe result", id="huge-call-window"),
+    # A node that answers "not empty" to every target, whatever it is, never yields a measurement.
+    pytest.param(NOT_EMPTY_REPLY, "call probe target not empty in 3 attempts", id="always-not-empty"),
+]
+
+
+def _jumpdests(code: bytes) -> set[int]:
+    """Return the offsets of the `JUMPDEST` instructions of `code`; a `0x5b` inside push data is none."""
+    dests: set[int] = set()
+    pc = 0
+    while pc < len(code):
+        if code[pc] == 0x5B:
+            dests.add(pc)
+        pc += 1 + (code[pc] - 0x5F if 0x60 <= code[pc] <= 0x7F else 0)
+    return dests
+
+
+def _run_probe(code: bytes, codehash: int = 0) -> dict[str, Any]:
+    """Run the probe's creation code on symbolic values; return what it calls, reads, stores and returns.
+
+    `GAS` pushes `g0`, `g1`, ..., `SELFBALANCE` pushes `"selfbalance"`, `EXTCODEHASH` pushes `codehash`, and `SUB`
+    and `ADD` push `(a, "-", b)` and `(a, "+", b)` with `a` the top of the stack. `local` holds, for each `GAS` read,
+    the reference gas of the probe's own instructions since the previous read, this read included; `trace` holds the
+    names of the instructions run, in order, and `jumps` the `(destination, condition)` of each `JUMPI`.
+    """
+    stack: list[Any] = []
+    run: dict[str, Any] = {
+        "calls": [],
+        "balances": [],
+        "codehashes": [],
+        "memory": {},
+        "local": [],
+        "trace": [],
+        "jumps": [],
+    }
+    dests = _jumpdests(code)
+    local, pc = 0, 0
+    while pc < len(code):
+        op, pc = code[pc], pc + 1
+        if 0x60 <= op <= 0x7F:
+            size = op - 0x5F
+            name = f"PUSH{size}"
+            stack.append(int.from_bytes(code[pc : pc + size], "big"))
+            pc += size
+        elif 0x80 <= op <= 0x8F:
+            name = f"DUP{op - 0x7F}"
+            stack.append(stack[-(op - 0x7F)])
+        elif op in PROBE_OPCODES:
+            name = PROBE_OPCODES[op]
+        else:
+            raise AssertionError(f"unexpected opcode {op:#04x}")
+        run["trace"].append(name)
+        local += LOCAL_PRICES.get(name.rstrip("0123456789"), 0)
+        if name == "GAS":
+            stack.append(f"g{len(run['local'])}")
+            run["local"].append(local)
+            local = 0
+        elif name == "SELFBALANCE":
+            stack.append("selfbalance")
+        elif name in ("ADD", "SUB"):
+            stack.append((stack.pop(), "+" if name == "ADD" else "-", stack.pop()))
+        elif name == "SWAP1":
+            stack[-1], stack[-2] = stack[-2], stack[-1]
+        elif name == "POP":
+            stack.pop()
+        elif name == "MSTORE":
+            offset = stack.pop()
+            run["memory"][offset] = stack.pop()
+        elif name == "CALL":
+            gas, to, value, *io = (stack.pop() for _ in range(7))
+            run["calls"].append({"gas": gas, "to": to, "value": value, "io": tuple(io)})
+            stack.append("success")
+        elif name == "BALANCE":
+            run["balances"].append(stack.pop())
+            stack.append("balance")
+        elif name == "EXTCODEHASH":
+            run["codehashes"].append(stack.pop())
+            stack.append(codehash)
+        elif name == "ISZERO":
+            stack.append(int(stack.pop() == 0))
+        elif name == "JUMPI":
+            dest, condition = stack.pop(), stack.pop()
+            run["jumps"].append((dest, condition))
+            if condition:
+                assert dest in dests, f"invalid jump destination {dest:#x}"
+                pc = dest
+        elif name == "RETURN":
+            run["returned"] = (stack.pop(), stack.pop())
+            run["stack"], run["trailing"] = stack, code[pc:]
+            return run
+    raise AssertionError("the probe does not return")
+
+
+def _draw(monkeypatch: pytest.MonkeyPatch, *targets: bytes) -> list[bytes]:
+    """Make the probe draw `targets`, in order, as its fresh targets; return the list of the targets drawn so far."""
+    queue = list(targets)
+    drawn: list[bytes] = []
+
+    def draw() -> bytes:
+        drawn.append(queue.pop(0))
+        return drawn[-1]
+
+    monkeypatch.setattr(qn, "_new_call_probe_target", draw)
+    return drawn
+
+
+def _probe_calls(node: FakeNode) -> list[dict[str, Any]]:
+    """Return the creation calls of the probe that `node` received, in order."""
+    return [call for call in node.sent("eth_call") if "to" not in call]
+
+
+def test_the_bound_is_the_call_overhead_of_the_account_source() -> None:
+    source = GLAUX_ACCOUNT_SOURCE.read_text(encoding="utf-8")
+    found = re.search(r"uint256 private constant CALL_OVERHEAD = ([0-9_]+);", source)
+
+    assert found is not None
+    assert int(found.group(1).replace("_", "")) == qn.GLAUX_CALL_OVERHEAD == EXISTING_ACCOUNT_BOUND
+    # Two cold accesses (the target and its delegation), a value transfer, an account creation, local instructions.
+    assert 2 * 2_600 + 9_000 + 25_000 + 256 == qn.GLAUX_CALL_OVERHEAD
+    assert (qn.REFERENCE_CREATION_CALL_GAS, qn.REFERENCE_COLD_ACCESS_GAS) == (36_600, 2_600)
+    assert (qn.CALL_OVERHEAD_LOCAL_GAS, qn.CALL_STIPEND) == (256, 2_300)
+    assert qn.REFERENCE_VALUE_TRANSFER_GAS == 9_000
+
+
+def test_the_new_account_bound_is_the_one_of_the_account_source() -> None:
+    source = GLAUX_ACCOUNT_SOURCE.read_text(encoding="utf-8")
+    found = re.search(r"uint256 private constant CALL_OVERHEAD_NEW_ACCOUNT = ([0-9_]+);", source)
+
+    assert found is not None
+    assert int(found.group(1).replace("_", "")) == qn.GLAUX_CALL_OVERHEAD_NEW_ACCOUNT == NEW_ACCOUNT_BOUND
+    assert qn.GLAUX_CALL_OVERHEAD_NEW_ACCOUNT != qn.GLAUX_CALL_OVERHEAD
+    # At the reference pricing an existing account has 25000 gas of headroom, the account creation it never pays.
+    assert EXISTING_ACCOUNT_BOUND - EXISTING_ACCOUNT_REFERENCE == 25_000
+    assert NEW_ACCOUNT_REFERENCE == EXISTING_ACCOUNT_BOUND
+    assert _expected_overhead(0, 0)["existing_account"]["projected_gas"] == EXISTING_ACCOUNT_REFERENCE
+    assert _expected_overhead(0, 0)["new_account"]["projected_gas"] == NEW_ACCOUNT_REFERENCE
+
+
+def test_the_call_probe_code_is_its_disassembly_byte_for_byte() -> None:
+    initcode = qn.call_probe_initcode(PROBE_TARGET)
+    code = bytes.fromhex(initcode[2:])
+
+    assert initcode.startswith("0x")
+    assert code == _call_probe_code(PROBE_TARGET)
+    assert len(code) == 120
+    # The target is pushed twice, for the CALL and for the guard; the cold account once, for the BALANCE.
+    assert qn.CALL_PROBE_TARGET_OFFSETS == (0x0F, 0x4F)
+    for offset in qn.CALL_PROBE_TARGET_OFFSETS:
+        assert (code[offset - 1], code[offset : offset + 20]) == (0x73, PROBE_TARGET)
+    assert code.count(PROBE_TARGET) == 2
+    assert (code[0x2F], code[0x30:0x44]) == (0x73, bytes.fromhex(qn.CALL_PROBE_COLD_ACCOUNT[2:]))
+    # The guard jumps to the only JUMPDEST, which no push data hides; both replies end in a RETURN.
+    assert qn.CALL_PROBE_RETURN_DEST == 0x72
+    assert code[0x65:0x68] == bytes([0x60, qn.CALL_PROBE_RETURN_DEST, 0x57])
+    assert _jumpdests(code) == {0x72}
+    assert (code[0x71], code[-1]) == (0xF3, 0xF3)
+    # Another target changes the two pushed targets and nothing else.
+    other = bytes.fromhex(qn.call_probe_initcode(PROBE_TARGETS[1])[2:])
+    assert other == _call_probe_code(PROBE_TARGETS[1])
+    changed = [index for index, (left, right) in enumerate(zip(code, other, strict=True)) if left != right]
+    differing = [index for index in range(20) if PROBE_TARGET[index] != PROBE_TARGETS[1][index]]
+    assert changed == [offset + index for offset in (0x0F, 0x4F) for index in differing]
+
+
+def test_the_call_probe_measures_a_value_call_to_a_cold_empty_account_and_a_cold_access() -> None:
+    run = _run_probe(bytes.fromhex(qn.call_probe_initcode(PROBE_TARGET)[2:]))
+    target, cold = int.from_bytes(PROBE_TARGET, "big"), int(qn.CALL_PROBE_COLD_ACCOUNT, 16)
+
+    # One CALL that sends one wei more than the creation holds, forwards no gas and touches no memory; one BALANCE
+    # of another account; one read of the target's code hash.
+    assert run["calls"] == [{"gas": 0, "to": target, "value": (1, "+", "selfbalance"), "io": (0, 0, 0, 0)}]
+    assert run["balances"] == [cold]
+    assert run["codehashes"] == [target]
+    assert target != cold
+    assert min(target, cold) > 0xFFFF
+    # Each window is the gas before minus the gas after; an empty target jumps to the reply with both words.
+    assert run["memory"] == {0: ("g0", "-", "g1"), 32: ("g2", "-", "g3")}
+    assert run["jumps"] == [(0x72, 1)]
+    assert (run["returned"], run["stack"], run["trailing"]) == ((0, 64), [], b"")
+    # The probe's own instructions inside each window: after g0 up to g1, after g2 up to g3.
+    assert (run["local"][1], run["local"][3]) == (23, 5)
+    assert (qn.PROBE_CALL_WINDOW_LOCAL_GAS, qn.PROBE_BALANCE_WINDOW_LOCAL_GAS) == (23, 5)
+    # The returned "code" cannot start with 0xEF, which a creation refuses.
+    assert bytes.fromhex(REFERENCE_CALL_PROBE_REPLY[2:])[0] == 0
+
+
+def test_the_value_is_computed_before_the_windows_and_the_guard_runs_after_them() -> None:
+    trace = _run_probe(bytes.fromhex(qn.call_probe_initcode(PROBE_TARGET)[2:]))["trace"]
+    reads = [index for index, name in enumerate(trace) if name == "GAS"]
+
+    assert len(reads) == 4
+    # Before the CALL window: SELFBALANCE + 1, and nothing else.
+    assert trace[: reads[0]] == ["SELFBALANCE", "PUSH1", "ADD"]
+    # The CALL window: eight instructions, the value only copied by a DUP6, priced like the PUSH1 it stands for.
+    assert trace[reads[0] + 1 : reads[1]] == ["PUSH1"] * 4 + ["DUP6", "PUSH20", "PUSH1", "CALL"]
+    assert LOCAL_PRICES["DUP"] == LOCAL_PRICES["PUSH"]
+    assert trace[reads[1] + 1 : reads[2]] == ["SWAP1", "POP", "SWAP1", "SUB", "PUSH1", "MSTORE"]
+    # The BALANCE window.
+    assert trace[reads[2] + 1 : reads[3]] == ["PUSH20", "BALANCE"]
+    # The EXTCODEHASH guard runs once, after the last window closed: it cannot warm the target or add to a window.
+    assert trace[reads[3] + 1 :] == [
+        *("SWAP1", "POP", "SWAP1", "SUB", "PUSH1", "MSTORE"),
+        *("POP", "PUSH20", "EXTCODEHASH", "ISZERO", "PUSH1", "JUMPI"),
+        *("JUMPDEST", "PUSH1", "PUSH1", "RETURN"),
+    ]
+    assert trace.count("EXTCODEHASH") == 1
+
+
+@pytest.mark.parametrize("codehash", NON_EMPTY_CODEHASHES)
+def test_the_call_probe_returns_the_not_empty_word_for_a_target_that_is_not_empty(codehash: int) -> None:
+    run = _run_probe(bytes.fromhex(qn.call_probe_initcode(PROBE_TARGET)[2:]), codehash)
+
+    assert codehash != 0
+    assert run["codehashes"] == [int.from_bytes(PROBE_TARGET, "big")]
+    assert run["jumps"] == [(0x72, 0)]
+    # The word 1 overwrites the CALL window and is returned alone: 32 bytes that start with 0x00.
+    assert qn.CALL_PROBE_NOT_EMPTY == 1
+    assert run["memory"] == {0: 1, 32: ("g2", "-", "g3")}
+    assert (run["returned"], run["stack"]) == ((0, 32), [])
+    assert run["trailing"] == bytes([0x5B, 0x60, 0x40, 0x60, 0x00, 0xF3])
+    assert bytes.fromhex(NOT_EMPTY_REPLY[2:]) == (1).to_bytes(32, "big")
+
+
+@pytest.mark.parametrize("target", UNUSABLE_TARGETS)
+def test_the_call_probe_refuses_a_target_that_is_not_a_fresh_high_address(target: Any) -> None:
+    with pytest.raises(ValueError, match="the call probe target must be 20 bytes above the precompiles"):
+        qn.call_probe_initcode(target)
+
+
+def test_the_lowest_usable_target_is_just_above_the_low_addresses() -> None:
+    lowest = (0x10000).to_bytes(20, "big")
+
+    assert qn.CALL_PROBE_MIN_TARGET == 0x10000
+    assert bytes.fromhex(qn.call_probe_initcode(lowest)[2:]) == _call_probe_code(lowest)
+
+
+def test_each_call_probe_target_is_a_fresh_random_address_above_the_low_addresses() -> None:
+    targets = [qn._new_call_probe_target() for _ in range(32)]
+
+    assert len(set(targets)) == 32
+    assert all(isinstance(target, bytes) and len(target) == 20 for target in targets)
+    assert all(int.from_bytes(target, "big") > 0xFFFF for target in targets)
+    assert all(target.hex() != qn.CALL_PROBE_COLD_ACCOUNT[2:] for target in targets)
+
+
+def test_an_unusable_random_draw_is_drawn_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    cold = bytes.fromhex(qn.CALL_PROBE_COLD_ACCOUNT[2:])
+    draws = iter([bytes(20), (0xFFFF).to_bytes(20, "big"), cold, PROBE_TARGET])
+    sizes: list[int] = []
+
+    def token_bytes(size: int) -> bytes:
+        sizes.append(size)
+        return next(draws)
+
+    monkeypatch.setattr(qn.secrets, "token_bytes", token_bytes)
+
+    assert qn._new_call_probe_target() == PROBE_TARGET
+    assert sizes == [20] * 4
+
+
+def test_a_source_of_unusable_draws_leaves_the_call_overhead_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(qn.secrets, "token_bytes", bytes)
+    node = FakeNode()
+    entry = _qualify(node)
+    error = "no usable call probe target"
+
+    # An unknown pricing is not a qualified one.
+    assert entry["qualified"] is False
+    assert _failed(entry) == ["call_overhead"]
+    assert _detail(entry, "call_overhead") == _unavailable(error)
+    assert entry["warnings"] == [_unavailable_warning(error)]
+    assert (_probe_calls(node), node.probe_targets) == ([], [])
+
+
+def test_the_call_probe_is_one_read_only_creation_call_after_the_checks() -> None:
+    node = FakeNode()
+    _qualify(node)
+    method, (transaction, block) = node.requests[-1]
+
+    assert (method, block) == ("eth_call", "latest")
+    assert transaction == {"data": transaction["data"], "gas": hex(1_000_000)}
+    assert len(node.probe_targets) == 1
+    assert transaction["data"] == qn.call_probe_initcode(node.probe_targets[0])
+    assert int.from_bytes(node.probe_targets[0], "big") > 0xFFFF
+    assert _probe_calls(node) == [transaction]
+    assert not any(name.startswith("eth_send") for name, _ in node.requests)
+
+
+def test_each_run_draws_a_new_target_and_reports_the_same_entry() -> None:
+    first, second = FakeNode(), FakeNode()
+
+    assert _qualify(first) == _qualify(second)
+    assert len(first.probe_targets) == len(second.probe_targets) == 1
+    assert first.probe_targets != second.probe_targets
+
+
+@pytest.mark.parametrize(("call_delta", "status"), [(0, "within_call_overhead"), (210_545, "exceeds_call_overhead")])
+def test_a_non_empty_target_is_retried_with_a_fresh_one(
+    monkeypatch: pytest.MonkeyPatch, call_delta: int, status: str
+) -> None:
+    funded, fresh = PROBE_TARGETS[0], PROBE_TARGETS[1]
+    drawn = _draw(monkeypatch, funded, fresh)
+    node = FakeNode()
+    node.funded.add(funded)
+    windows = (REFERENCE_WINDOWS[0] + call_delta, REFERENCE_WINDOWS[1])
+    node.call_probe = _probe_reply(*windows)
+    entry = _qualify(node)
+
+    assert node.probe_targets == drawn == [funded, fresh]
+    assert [call["data"] for call in _probe_calls(node)] == [qn.call_probe_initcode(target) for target in drawn]
+    assert _detail(entry, "call_overhead")["status"] == status
+    assert entry["qualified"] is (status == "within_call_overhead")
+    assert (_detail(entry, "call_overhead"), entry["warnings"]) == qn.assess_call_overhead(*windows)
+    assert not any(target.hex() in json.dumps(entry).lower() for target in drawn)
+
+
+@pytest.mark.parametrize("call_delta", [0, -25_000, 12_500, 210_545])
+def test_a_target_that_is_never_empty_leaves_the_call_overhead_unavailable(
+    monkeypatch: pytest.MonkeyPatch, call_delta: int
+) -> None:
+    drawn = _draw(monkeypatch, *PROBE_TARGETS)
+    node = FakeNode()
+    node.funded.update(PROBE_TARGETS)
+    node.call_probe = _probe_reply(REFERENCE_WINDOWS[0] + call_delta, REFERENCE_WINDOWS[1])
+    entry = _qualify(node)
+    error = "call probe target not empty in 3 attempts"
+
+    # Three fresh targets, all non-empty: no window is assessed and the diagnostic is never "within".
+    assert qn.CALL_PROBE_ATTEMPTS == 3
+    assert node.probe_targets == drawn == PROBE_TARGETS[:3]
+    assert entry["qualified"] is False
+    assert _failed(entry) == ["call_overhead"]
+    assert _detail(entry, "call_overhead") == _unavailable(error)
+    assert entry["warnings"] == [_unavailable_warning(error)]
+    assert not any(target.hex() in json.dumps(entry).lower() for target in PROBE_TARGETS)
+
+
+def test_an_rpc_error_that_echoes_the_probe_is_scrubbed_of_its_target(monkeypatch: pytest.MonkeyPatch) -> None:
+    drawn = _draw(monkeypatch, PROBE_TARGET)
+    # The address echoed in upper case, the creation code in lower case: the target is scrubbed in either case.
+    echo = f"execution reverted at 0x{PROBE_TARGET.hex().upper()} for {qn.call_probe_initcode(PROBE_TARGET)}"
+    node = FakeNode()
+    node.call_probe = Refused(echo)
+    entry = _qualify(node)
+    diagnostic = _detail(entry, "call_overhead")
+
+    # A transport failure is not retried: only a reply that says "not empty" draws another target.
+    assert node.probe_targets == drawn == [PROBE_TARGET]
+    assert diagnostic["status"] == "unavailable"
+    assert entry["qualified"] is False
+    assert diagnostic["error"].startswith("eth_call: execution reverted at 0x<target> for 0x")
+    assert diagnostic["error"].count("<target>") == 3
+    assert PROBE_TARGET.hex() not in json.dumps(entry).lower()
+
+
+def test_the_report_never_contains_a_call_probe_target(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    funded, fresh = PROBE_TARGETS[0], PROBE_TARGETS[1]
+    nodes = _healthy()
+    for node in nodes.values():
+        node.funded.add(funded)
+    draws = iter([funded, fresh] * len(nodes))
+    monkeypatch.setattr(qn.secrets, "token_bytes", lambda size: next(draws))
+
+    assert qn.main(["--networks", ALL_NETWORKS], _transport(nodes)) == 0
+    captured = capsys.readouterr()
+    report = json.loads(captured.out)
+    assert all(node.probe_targets == [funded, fresh] for node in nodes.values())
+    assert all(target.hex() not in (captured.out + captured.err).lower() for target in (funded, fresh))
+    for entry in report["networks"].values():
+        assert set(_detail(entry, "call_overhead")) == {
+            "status",
+            "existing_account",
+            "new_account",
+            "state_creation_call_gas",
+            "cold_access_gas",
+            "value_transfer_gas",
+            "local_gas",
+            "windows",
+        }
+        assert _detail(entry, "call_overhead")["status"] == "within_call_overhead"
+    # Other targets, drawn at random, yield the same document.
+    monkeypatch.setattr(qn.secrets, "token_bytes", lambda size: PROBE_TARGETS[2])
+    assert qn.build_report(list(qn.NETWORKS), _transport(_healthy())) == report
+
+
+@pytest.mark.parametrize(("call_delta", "balance_delta", "exceeded", "warnings"), CALL_OVERHEAD_CASES)
+def test_the_call_overhead_check_compares_each_projection_with_its_bound(
+    call_delta: int, balance_delta: int, exceeded: tuple[str, ...], warnings: int
+) -> None:
+    node = FakeNode()
+    windows = (REFERENCE_WINDOWS[0] + call_delta, REFERENCE_WINDOWS[1] + balance_delta)
+    node.call_probe = _probe_reply(*windows)
+    entry = _qualify(node)
+    expected = _expected_overhead(call_delta, balance_delta)
+
+    # The check is the last one and fails exactly when a bound is exceeded.
+    assert [check["name"] for check in entry["checks"]] == CHECKS
+    assert _detail(entry, "call_overhead") == expected
+    paths = ("existing_account", "new_account")
+    assert tuple(name for name in paths if expected[name]["headroom_gas"] < 0) == exceeded
+    assert entry["qualified"] is (not exceeded)
+    assert _failed(entry) == (["call_overhead"] if exceeded else [])
+    assert expected["status"] == ("exceeds_call_overhead" if exceeded else "within_call_overhead")
+    assert len(entry["warnings"]) == warnings
+    assert all(warning.startswith("call_overhead: ") for warning in entry["warnings"])
+    names = {"existing_account": "CALL_OVERHEAD", "new_account": "CALL_OVERHEAD_NEW_ACCOUNT"}
+    for name in exceeded:
+        projected, bound = expected[name]["projected_gas"], expected[name]["bound"]
+        assert any(
+            f"exceeds GlauxAccount.{names[name]} ({bound}) by {projected - bound} gas" in warning
+            for warning in entry["warnings"]
+        )
+    assert qn.assess_call_overhead(*windows) == (_detail(entry, "call_overhead"), entry["warnings"])
+
+
+def test_a_value_call_to_an_empty_account_is_held_to_the_new_account_bound() -> None:
+    # 12500 gas above the existing-account bound, 198044 below the new-account bound: qualified.
+    node = FakeNode()
+    node.call_probe = _probe_reply(REFERENCE_WINDOWS[0] + 12_500, REFERENCE_WINDOWS[1])
+    detail = _detail(_qualify(node), "call_overhead")
+
+    assert detail["new_account"] == {
+        "bound": 250_000,
+        "projected_gas": 51_956,
+        "headroom_gas": 198_044,
+        "status": "within_call_overhead",
+    }
+    assert detail["existing_account"]["projected_gas"] == EXISTING_ACCOUNT_REFERENCE
+    assert detail["status"] == "within_call_overhead"
+
+
+def test_a_repriced_account_creation_is_warned_about_in_the_report_and_on_stderr(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    nodes = _healthy()
+    nodes[ETHEREUM.rpc].call_probe = _probe_reply(REFERENCE_WINDOWS[0] + 12_500, REFERENCE_WINDOWS[1])
+
+    assert qn.main(["--networks", ALL_NETWORKS], _transport(nodes)) == 0
+    captured = capsys.readouterr()
+    report = json.loads(captured.out)
+    warnings = report["networks"]["ethereum-sepolia"]["warnings"]
+    assert report["qualified"] is True
+    assert warnings == [
+        "call_overhead: a CALL with value to a cold empty account costs 49100 gas, 12500 above the L1 reference of "
+        "36600 (34.2%): state creation or access is repriced on this network",
+    ]
+    assert [name for name, entry in report["networks"].items() if entry["warnings"]] == ["ethereum-sepolia"]
+    assert captured.err.splitlines() == [
+        "arbitrum-sepolia: QUALIFIED",
+        "base-sepolia: QUALIFIED",
+        "ethereum-sepolia: QUALIFIED",
+        *(f"ethereum-sepolia: WARNING {warning}" for warning in warnings),
+    ]
+
+
+def test_an_exceeded_bound_disqualifies_the_network_and_fails_the_cli(capsys: pytest.CaptureFixture[str]) -> None:
+    nodes = _healthy()
+    nodes[ETHEREUM.rpc].call_probe = _probe_reply(REFERENCE_WINDOWS[0] + 210_545, REFERENCE_WINDOWS[1])
+
+    assert qn.main(["--networks", ALL_NETWORKS], _transport(nodes)) == 1
+    captured = capsys.readouterr()
+    report = json.loads(captured.out)
+    warnings = report["networks"]["ethereum-sepolia"]["warnings"]
+    assert report["qualified"] is False
+    assert {name: entry["qualified"] for name, entry in report["networks"].items()} == {
+        "arbitrum-sepolia": True,
+        "base-sepolia": True,
+        "ethereum-sepolia": False,
+    }
+    assert warnings == [
+        "call_overhead: a CALL with value to a cold empty account costs 247145 gas, 210545 above the L1 reference of "
+        "36600 (575.3%): state creation or access is repriced on this network",
+        "call_overhead: the projected CALL overhead of 250001 gas for a value call to an empty account exceeds "
+        "GlauxAccount.CALL_OVERHEAD_NEW_ACCOUNT (250000) by 1 gas: a call's minCallGas is not guaranteed on this "
+        "network",
+    ]
+    assert captured.err.splitlines() == [
+        "arbitrum-sepolia: QUALIFIED",
+        "base-sepolia: QUALIFIED",
+        "ethereum-sepolia: NOT QUALIFIED (call_overhead)",
+        *(f"ethereum-sepolia: WARNING {warning}" for warning in warnings),
+    ]
+
+
+def test_an_exceeded_existing_account_bound_is_named_in_its_warning() -> None:
+    node = FakeNode()
+    node.call_probe = _probe_reply(REFERENCE_WINDOWS[0], REFERENCE_WINDOWS[1] + 12_501)
+    entry = _qualify(node)
+
+    assert entry["qualified"] is False
+    assert _failed(entry) == ["call_overhead"]
+    assert entry["warnings"][-1] == (
+        "call_overhead: the projected CALL overhead of 39458 gas for a call to an existing account exceeds "
+        "GlauxAccount.CALL_OVERHEAD (39456) by 2 gas: a call's minCallGas is not guaranteed on this network"
+    )
+
+
+@pytest.mark.parametrize(("reply", "error"), CALL_PROBE_FAILURES)
+def test_a_call_probe_that_fails_is_reported_unavailable_and_disqualifies(reply: Any, error: str) -> None:
+    node = FakeNode()
+    node.call_probe = reply
+    entry = _qualify(node)
+
+    assert entry["qualified"] is False
+    assert _failed(entry) == ["call_overhead"]
+    assert _detail(entry, "call_overhead") == _unavailable(error)
+    assert entry["warnings"] == [_unavailable_warning(error)]
+
+
+def test_an_unavailable_probe_fails_the_cli(capsys: pytest.CaptureFixture[str]) -> None:
+    nodes = _healthy()
+    nodes[BASE.rpc].call_probe = Refused("execution reverted")
+
+    assert qn.main(["--networks", ALL_NETWORKS], _transport(nodes)) == 1
+    captured = capsys.readouterr()
+    report = json.loads(captured.out)
+    assert report["qualified"] is False
+    assert [name for name, entry in report["networks"].items() if not entry["qualified"]] == ["base-sepolia"]
+    assert "base-sepolia: NOT QUALIFIED (call_overhead)" in captured.err.splitlines()
+
+
+@pytest.mark.parametrize("windows", [(True, 2_605), (34_323, None), (34_323.0, 2_605), (34_323, 10**8)])
+def test_assess_call_overhead_refuses_a_window_that_is_not_a_gas_amount(windows: tuple[Any, Any]) -> None:
+    with pytest.raises(ValueError, match="implausible call probe result"):
+        qn.assess_call_overhead(*windows)
+
+
+def test_an_unreachable_endpoint_leaves_the_call_overhead_unqualified_without_leaking_the_url(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def unreachable(request: urllib.request.Request, timeout: float | None = None) -> io.BytesIO:
+        raise urllib.error.URLError(f"cannot reach {OVERRIDE_URL}")
+
+    _serve(monkeypatch, unreachable)
+    entry = qn.qualify_network(ARBITRUM, rpc_url=OVERRIDE_URL)
+
+    assert _detail(entry, "call_overhead")["error"] == "eth_call: transport failure (URLError)"
+    assert entry["qualified"] is False
+    assert len(entry["warnings"]) == 1
+    assert not any(part in json.dumps(entry) for part in ("secret", "rpc.invalid", "https://"))
