@@ -479,6 +479,44 @@ describe("ERC-4337 operations and AA10 recovery", () => {
     assert.throws(() => buildGlauxInitCode(ENTRY_ADDR, badBirth), CommitmentError);
   });
 
+  it("uses the newAccount flag of the call that was encoded when calls are accessor-backed", () => {
+    const call: Call = { to: RECIPIENT_ADDR, value: 100n, minCallGas: 25_000n, data: "0x" };
+    const marked = { ...call, newAccount: true };
+    const params = {
+      sender: RECIPIENT_ADDR,
+      nonce: 0n,
+      expectedConfig: ZERO_WORD,
+      expectedUpdateNonce: 0n,
+      verificationGasLimit: 400_000n,
+      preVerificationGas: 50_000n,
+      maxPriorityFeePerGas: 1n,
+      maxFeePerGas: 2n,
+    };
+
+    let readCalls = false;
+    const accessorParams = {
+      ...params,
+      get calls() {
+        const calls = readCalls ? [call] : [marked];
+        readCalls = true;
+        return calls;
+      },
+    };
+    let readCall = false;
+    const accessorCalls = [marked];
+    Object.defineProperty(accessorCalls, 0, {
+      get() {
+        const result = readCall ? call : marked;
+        readCall = true;
+        return result;
+      },
+    });
+
+    // 250,000 + 25,000 + floor(24,999 / 63).
+    assert.equal(buildUserOperation(accessorParams).callGasFloor, 275_396n);
+    assert.equal(buildUserOperation({ ...params, calls: accessorCalls }).callGasFloor, 275_396n);
+  });
+
   it("builds and signs UserOperations across all four curve kinds", async () => {
     const fixture = await makeFixture();
     const calls: Call[] = [{ to: RECIPIENT_ADDR, value: 100n, minCallGas: 25_000n, data: "0xdeadbeef" }];

@@ -48,10 +48,12 @@ import {
   encodeUserOpSignature,
 } from "./codec/operations.js";
 import {
+  CALLS_MAX,
   type CurveOpening,
   type Encodable,
   curveOpeningCommitment,
   hashOpeningCommitment,
+  requireArray,
 } from "./codec/primitives.js";
 import { type StateWord, create2Address, decodeStateWord } from "./commitment.js";
 import { ABI_STATE, ENTRYPOINT, ZERO_ADDRESS, ZERO_WORD } from "./constants.js";
@@ -476,21 +478,27 @@ export function buildUserOperation(params: BuildUserOperationParams): BuiltUserO
   const chainId = fields["chainId"] === undefined ? undefined : requireChainId(fields["chainId"], "params.chainId");
   const initHashValue = resolveInitHash(fields["initHash"], fields["impl"], "params");
 
-  // The calls are held in their encoded form from here on: the floor is computed from the bytes that are signed.
+  const calls = fields["calls"] as readonly (Call & CallGasThresholdOptions)[];
+  requireArray(calls, "execute4337.calls");
+  const callCount = calls.length;
+  if (callCount > CALLS_MAX) {
+    throw new CodecError(`execute4337.calls must have at most ${CALLS_MAX} entries, got ${callCount}`);
+  }
+  // Capture the call objects once so encoding and gas calculation use the same entries even with accessors.
+  const givenCalls = Array.from({ length: callCount }, (_, index) => calls[index]!);
   const callData = bytesToHex(
     encodeExecute4337Calldata({
       expectedConfig,
       expectedUpdateNonce,
-      calls: fields["calls"] as readonly Call[],
+      calls: givenCalls,
     }),
   );
   // The encoding drops a per-call `newAccount` flag: it is carried over to the decoded call, index for index, so
   // the floor never falls back to `CALL_OVERHEAD` for a call the caller marked as creating an account.
-  const givenCalls = fields["calls"] as readonly object[];
   const callGasFloor = batchCallGasFloor(
     decodeExecute4337Calldata(callData).calls.map((call, index) => {
-      const given = givenCalls[index] as Record<string, unknown> | undefined;
-      return given !== undefined && "newAccount" in given ? { ...call, newAccount: given["newAccount"] as boolean } : call;
+      const given = givenCalls[index];
+      return given !== undefined && "newAccount" in given ? { ...call, newAccount: given.newAccount } : call;
     }),
     fields["perCallAccountOverhead"] as UintLike | undefined,
     fields["baseAccountOverhead"] as UintLike | undefined,
