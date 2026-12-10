@@ -1,236 +1,405 @@
-"""State-machine checks: the reserved upgrade selector and the reserved UPGRADED flag fail closed on every port.
+"""v0.5.0 activation, scheme transport, and immutable dispatch."""
 
-`GlauxAccount` has no upgrade entry. `0x0a802238` (`glaux.upgrade`) is an unknown selector: credited when it carries
-value, otherwise delegated to the admissible module of an anchored `MODE_PQ` account with LOCK and UPGRADED clear,
-otherwise NoModule. No row sets UPGRADED, and a state that carries it closes every port.
+import pytest
+from eth_abi import encode
+from eth_utils import keccak
 
-The transition tests pin `Profile.SPEC` (the default of `world_support.run`). Under `Profile.V04` the state guard
-precedes any credit; the generator rows are checked under both profiles.
-"""
-
-import unittest
-
-from scripts.oracle import gen_machine as gen
-from scripts.oracle.glaux_oracle import commitment, consts, vectors
+from scripts.oracle.glaux_oracle import consts, world
 from scripts.oracle.glaux_oracle.machine import Profile
 from scripts.oracle.tests import world_support as w
+from scripts.oracle.tests.world_support import pq_signer as pq_signer
 
-HEAD = bytes.fromhex("0a802238")
-UPGRADE = HEAD + b"\x00"
-TRANSPORT = HEAD + b"\x01"
-READY = w.ANCHORED | w.MODE_PQ
-TYPE = "GlauxUpgrade(address destination,bytes32 codeHash,uint32 n,bytes32 pqRoot,bytes32 curveConfig)"
-VOTE = "GlauxVote(bytes32 operationDigest,uint8 voterIndex,bytes32 voterSlotHash)"
-#: Calldata that starts with the reserved selector, from the bare head to complete former bodies.
-RESERVED = (HEAD[:3], HEAD, HEAD + b"\xff", UPGRADE, UPGRADE + bytes(4), TRANSPORT + b"\x99", TRANSPORT + HEAD)
+UPGRADE = bytes.fromhex("0a802238")
+ACTIVATE = UPGRADE + b"\x00"
+SCHEME = UPGRADE + b"\x01"
+READY = w.ANCHORED | w.MODE_PQ | w.UPGRADED
+CORE = (2000).to_bytes(20, "big")
+NEXT_CORE = (2001).to_bytes(20, "big")
+TYPE = (
+    "GlauxUpgrade(address destination,bytes32 codeHash,uint32 n,uint40 validUntil,"
+    "bytes32 pqRoot,bytes32 curveConfig)"
+)
+TYPES = ["address", "bytes32", "uint32", "uint40", "bytes32", "bytes32"]
+LAYOUT = keccak(text="glaux.coreUpgrade.layout.v1")
 
 
-def settled(cfg, low=w.ANCHORED):
-    """The state word that opens `cfg`: the low 64 bits of `low`, ROTATED and the high 192 bits of its commitment."""
-    return commitment.with_commitment(low, cfg.c)
+def core_fixture(code: bytes = b"\x60\x01", layout: bytes = LAYOUT, reverts: bool = False) -> world.AccountEntry:
+    fixture = {
+        "behavior": "echo", "slot": 0, "value": 0, "revert_data": b"",
+        "layout": layout, "layout_revert": reverts,
+    }
+    return world.AccountEntry("core_module", 0, 1, len(code), keccak(code), {}, fixture, code)
 
 
-def wire(cfg, pre, n, target=w.MODULE):
-    """A former tag-0 body with two valid curve votes: well formed and signed, and still meaningless on chain."""
+def install(pre, account, target, epoch=1, *, scheme=False):
+    st = pre.accounts[account].storage
+    slot, hash_slot = (w.SCHEME_SLOT, w.SCHEME_HASH_SLOT) if scheme else (w.MODULE_SLOT, w.MODULE_HASH_SLOT)
+    st[slot] = int.from_bytes(target, "big") | (epoch << 160)
+    st[hash_slot] = int.from_bytes(pre.accounts[target].code_hash, "big")
+
+
+def prefix(n=1, expiry=w.DEADLINE):
+    return ACTIVATE + n.to_bytes(4, "big") + expiry.to_bytes(5, "big")
+
+
+def wire(cfg, pre, signer=None, *, n=1, expiry=w.DEADLINE, target=CORE, code_hash=None):
+    if code_hash is None:
+        code_hash = pre.accounts[target].code_hash
+    d = w.digest(TYPE, cfg.address, TYPES, [target, code_hash, n, expiry, cfg.pq_root, w.ZERO])
+    pair = bytes(7889) + b"\x01" + bytes(7888) if signer is None else signer.pair(d)
+    return prefix(n, expiry) + target + code_hash + w.pq_opening(cfg) + pair
+
+
+@pytest.fixture
+def ready_for_upgrade(pq_signer):
+    cfg = w.pq_config(pq_signer, epoch=9)
+    pre = w.make_world(cfg, state=w.pq_state(cfg, nonce=5, update_nonce=9))
+    pre.accounts[CORE] = core_fixture()
+    pre.accounts[NEXT_CORE] = core_fixture(b"\x60\x02")
+    return cfg, pre
+
+
+@pytest.mark.parametrize(
+    "tail,st,epoch,error",
+    [
+        (b"", 0, 0, "BadEncoding"),
+        (b"\x02", w.LOCK, 0, "BadEncoding"),
+        (b"\x00", 0, 0, "BadState"),
+        (b"\x00", w.ANCHORED | w.LOCK, 0, "BadState"),
+        (b"\x00", READY, 2**32 - 1, "BadEncoding"),
+        (prefix(expiry=0)[4:], READY, 2**32 - 1, "Overflow"),
+        (prefix(expiry=0)[4:], READY, 1, "BadState"),
+        (prefix(expiry=0)[4:], w.ANCHORED, 7, "BadEncoding"),
+        (prefix(expiry=999)[4:], w.ANCHORED, 7, "Expired"),
+        (prefix(expiry=1000)[4:], w.ANCHORED, 7, "BadEncoding"),
+    ],
+)
+@pytest.mark.parametrize("value", [0, 3])
+def test_activation_precedence(tail, st, epoch, error, value):
+    pre = w.make_world(state=st)
+    storage = pre.accounts[w.Config().address].storage
+    storage[w.MODULE_SLOT] = epoch << 160
+    if tail[:1] != b"\x00":
+        del storage[w.STATE_SLOT]
+    result = w.run(pre, UPGRADE + tail, value=value)
+    w.assert_revert(result, pre, error)
+    assert not result.writes
+    assert len(result.frames) == (2 if tail[:1] == b"\x00" else 1)
+
+
+@pytest.mark.parametrize("mode", ["curve", "pq", "removed"])
+def test_activation_copies_previous_scheme_only_in_pq_mode(pq_signer, ready_for_upgrade, mode):
+    cfg, pre = ready_for_upgrade
     account = cfg.address
-    code_hash = pre.accounts[target].code_hash
-    d = w.digest(
-        TYPE,
-        account,
-        ["address", "bytes32", "uint32", "bytes32", "bytes32"],
-        [target, code_hash, n, cfg.pq_root, cfg.c],
+    st = pre.accounts[account].storage
+    if mode != "curve":
+        st[w.STATE_SLOT] |= w.MODE_PQ
+        if mode == "removed":
+            st[w.MODULE_SLOT] = 4 << 160
+        else:
+            install(pre, account, w.MODULE, epoch=7)
+    st[w.PUBLISHED_SLOT] = 1 << 48
+    data = wire(cfg, pre, pq_signer, n=5)
+    result = w.run(pre, data, value=13, ctx=w.context(chain_id=84532, timestamp=w.DEADLINE))
+    assert (result.status, result.returndata) == ("success", b"")
+    post = result.world.accounts[account]
+    assert post.balance == pre.accounts[account].balance + 13
+    assert post.storage == {
+        **st,
+        w.MODULE_SLOT: int.from_bytes(CORE, "big") | (5 << 160),
+        w.MODULE_HASH_SLOT: int.from_bytes(pre.accounts[CORE].code_hash, "big"),
+        w.SCHEME_SLOT: st[w.MODULE_SLOT] if mode != "curve" else 0,
+        w.SCHEME_HASH_SLOT: st[w.MODULE_HASH_SLOT] if mode != "curve" else 0,
+        w.STATE_SLOT: st[w.STATE_SLOT] | w.UPGRADED,
+    }
+    assert result.events == (world.Log(
+        account, (keccak(text="Upgraded(uint32,address,bytes32)"),),
+        encode(["uint32", "address", "bytes32"], [5, CORE, pre.accounts[CORE].code_hash]),
+    ),)
+    assert [(f.kind, f.sender, f.code_address) for f in result.frames] == [
+        ("CALL", w.ORIGIN, account),
+        ("DELEGATECALL", w.ORIGIN, w.COLD),
+        ("STATICCALL", account, account),
+        ("STATICCALL", account, w.CHECKS),
+        ("STATICCALL", w.CHECKS, w.SLH_VERIFIER),
+        ("STATICCALL", w.CHECKS, w.SLH_VERIFIER),
+        ("STATICCALL", account, CORE),
+    ]
+    bridge = result.frames[3]
+    assert bridge.input == w.abi_call(
+        "checkUpgrade(uint256,bytes32,bytes32,bytes)",
+        ["uint256", "bytes32", "bytes32", "bytes"],
+        [st[w.STATE_SLOT], cfg.pq_root, keccak(w.clone_init_code()), data[5:]],
     )
-    votes = cfg.curve_opening((0, 2))
-    for i in (0, 2):
-        vote = w.digest(VOTE, account, ["bytes32", "uint8", "bytes32"], [d, i, cfg.slot_hashes[i]])
-        votes += cfg.keys[i].sign(vote, account)
-    opening = cfg.pq_epoch.to_bytes(4, "big") + b"".join(cfg.key_ids)
-    return UPGRADE + n.to_bytes(4, "big") + target + code_hash + opening + votes
+    assert len(bridge.input) == 16_164 and len(bridge.output) == 64
+    assert result.frames[1].output == w.word(1) + bytes(96)
+    assert [write.slot for write in result.writes] == [
+        *([w.SCHEME_SLOT, w.SCHEME_HASH_SLOT] if mode != "curve" else []),
+        w.MODULE_SLOT, w.MODULE_HASH_SLOT, w.STATE_SLOT,
+    ]
+    w.assert_revert(w.run(result.world, data), result.world, "BadState")
 
 
-class UpgradeMachineTest(unittest.TestCase):
-    def reject(self, pre, data, error, **kwargs):
-        result = w.run(pre, data, **kwargs)
-        w.assert_revert(result, pre, error, kwargs.get("sender", w.ORIGIN))
-        return result
+def test_replacement_preserves_scheme_with_unavailable_old_core(pq_signer, ready_for_upgrade):
+    cfg, pre = ready_for_upgrade
+    account = cfg.address
+    st = pre.accounts[account].storage
+    st[w.STATE_SLOT] |= w.MODE_PQ | w.UPGRADED
+    install(pre, account, CORE, epoch=5)
+    install(pre, account, w.MODULE, epoch=7, scheme=True)
+    st[w.MODULE_HASH_SLOT] ^= 1
+    data = wire(cfg, pre, pq_signer, n=2**32 - 1, target=NEXT_CORE)
+    result = w.run(pre, data)
+    assert result.status == "success"
+    after = result.world.accounts[account].storage
+    assert (after[w.SCHEME_SLOT], after[w.SCHEME_HASH_SLOT]) == (st[w.SCHEME_SLOT], st[w.SCHEME_HASH_SLOT])
+    assert after[w.MODULE_SLOT] == int.from_bytes(NEXT_CORE, "big") | ((2**32 - 1) << 160)
+    w.assert_revert(w.run(result.world, data), result.world, "Overflow")
 
-    def put_module(self, pre, account, epoch=1, target=w.MODULE):
-        storage = pre.accounts[account].storage
-        storage[w.MODULE_SLOT] = int.from_bytes(target, "big") | (epoch << 160)
-        storage[w.MODULE_HASH_SLOT] = int.from_bytes(pre.accounts[target].code_hash, "big")
 
-    def assert_credited(self, pre, data, account, value=6):
-        """`fallback` returns on `msg.value != 0` before it reads the state: no write, no delegation."""
-        result = w.run(pre, data, value=value)
-        self.assertEqual((result.status, result.returndata, len(result.frames)), ("success", b"", 1))
-        self.assertFalse([x for x in result.writes if x.address == account])
-        self.assertEqual(result.world.accounts[account].balance, pre.accounts[account].balance + value)
+@pytest.mark.parametrize("quorum", ["empty", "one", "duplicate", "wrong-root", "bad-index", "bad-binding"])
+def test_checks_authentication_precedes_target_checks(pq_signer, quorum):
+    keys = pq_signer.key_ids
+    ids = {
+        "empty": (w.ZERO,) * 4,
+        "one": (keys[0], w.ZERO, w.ZERO, w.ZERO),
+        "duplicate": (keys[0], keys[0], keys[1], w.ZERO),
+    }.get(quorum, keys)
+    cfg = w.Config(key_ids=ids, pq_epoch=int(quorum != "empty"))
+    pre = w.make_world(cfg)
+    data = wire(cfg, pre, target=w.ZERO_ADDRESS)
+    error = "BadConfig"
+    if quorum == "wrong-root":
+        pre.accounts[cfg.address].storage[w.ROOT_SLOT] ^= 1
+    elif quorum == "bad-index":
+        pre.accounts[cfg.address].storage[w.ROOT_SLOT] ^= 1
+        data = data[:198] + b"\x04" + data[199:]
+        error = "BadEncoding"
+    elif quorum == "bad-binding":
+        error = "BadAuth"
+    result = w.run(pre, data)
+    w.assert_revert(result, pre, error)
+    assert [f.code_address for f in result.frames] == [cfg.address, w.COLD, cfg.address, w.CHECKS]
 
-    def test_signed_former_body_is_refused_without_a_write(self):
-        cfg = w.Config()
-        # A curve account never selects a module, installed or not; the MODE_PQ account here has none.
-        for low, installed in ((w.ANCHORED, False), (w.ANCHORED, True), (READY, False)):
-            with self.subTest(low=hex(low), installed=installed):
-                pre = w.make_world(cfg, state=settled(cfg, low))
-                if installed:
-                    self.put_module(pre, cfg.address)
-                raw = wire(cfg, pre, 3)
-                self.assertEqual(len(self.reject(pre, raw, "NoModule").frames), 1)
-                self.assert_credited(pre, raw, cfg.address)
 
-    def test_reserved_selector_fails_closed_in_every_state_that_selects_no_module(self):
-        cfg = w.Config()
-        states = (
-            0,
-            w.MODE_PQ,
-            w.ANCHORED,
-            settled(cfg),
-            w.ANCHORED | w.LOCK,
-            w.ANCHORED | w.UPGRADED,
-            READY | w.LOCK,
-            READY | w.UPGRADED,
-            READY | w.LOCK | w.UPGRADED,
-        )
-        for st in states:
-            for installed in (False, True):
-                with self.subTest(st=hex(st), installed=installed):
-                    pre = w.make_world(cfg, state=st)
-                    if installed:
-                        self.put_module(pre, cfg.address)
-                    for data in RESERVED:
-                        self.assertEqual(len(self.reject(pre, data, "NoModule").frames), 1)
-                        self.assert_credited(pre, data, cfg.address)
+@pytest.mark.parametrize("fault", ["absent", "hash", "7702", "other-clone", "wrong-layout", "long-layout", "revert"])
+def test_core_target_admissibility(pq_signer, ready_for_upgrade, fault):
+    cfg, pre = ready_for_upgrade
+    signed_hash = pre.accounts[CORE].code_hash
+    if fault == "absent":
+        pre.accounts[CORE] = world.AccountEntry("none", 0, 0, 0, w.ZERO, {}, {})
+    elif fault == "hash":
+        pre.accounts[CORE] = core_fixture(b"\x60\x00")
+    elif fault == "7702":
+        pre.accounts[CORE] = core_fixture(b"\xef\x01\x00" + w.MODULE)
+        signed_hash = pre.accounts[CORE].code_hash
+    elif fault == "other-clone":
+        pre.accounts[CORE] = core_fixture(w.clone_runtime(w.MODULE))
+        signed_hash = pre.accounts[CORE].code_hash
+    elif fault == "wrong-layout":
+        pre.accounts[CORE] = core_fixture(layout=w.ZERO)
+    elif fault == "long-layout":
+        pre.accounts[CORE] = core_fixture(layout=LAYOUT + w.ZERO)
+    else:
+        pre.accounts[CORE] = core_fixture(reverts=True)
+    raw = wire(cfg, pre, pq_signer, code_hash=signed_hash)
+    result = w.run(pre, raw, value=5)
+    w.assert_revert(result, pre, "NoModule")
+    assert result.frames[3].status == "success"
+    assert (result.frames[-1].code_address == CORE) == (fault in {"wrong-layout", "long-layout", "revert"})
+    assert not result.writes
 
-    def test_reserved_selector_reaches_the_admissible_module_like_any_unknown_selector(self):
-        cfg = w.Config()
-        pre = w.make_world(cfg, state=settled(cfg, READY))
-        self.put_module(pre, cfg.address)
-        for data in (*RESERVED, b"\x99\x88\x77\x66\x55"):
-            with self.subTest(data=data.hex()):
-                result = w.run(pre, data)
-                # The module runs on the original calldata, selector and tag included; nothing is stripped.
-                self.assertEqual((result.status, result.returndata), ("success", data))
-                inner = [(f.kind, f.code_address, f.input) for f in result.frames[1:]]
-                self.assertEqual(inner, [("DELEGATECALL", w.MODULE, data)])
-                self.assertFalse([x for x in result.writes if x.address == cfg.address])
-                self.assert_credited(pre, data, cfg.address)
-        pre.accounts[cfg.address].storage[w.MODULE_HASH_SLOT] ^= 1
-        for data in RESERVED:
-            self.assertEqual(len(self.reject(pre, data, "NoModule").frames), 1)
 
-    def test_upgraded_closes_every_port_without_delegation(self):
-        cfg = w.Config()
-        account = cfg.address
-        validate = w.validate_call(w.user_op(cfg), missing=9)
-        erc1271 = w.abi_call("isValidSignature(bytes32,bytes)", ["bytes32", "bytes"], [w.ZERO, b""])
-        publish = consts.SEL_PUBLISH + cfg.hash_opening()
-        guarded = [head for head in consts.COMPACT_SELECTORS if head != consts.SEL_PUBLISH]
-        refused = ("STATICCALL", account, "revert", w.error("BadState"))
-        # Outside MODE_PQ isValidSignature still asks decodeValidation in a self-STATICCALL, which refuses the
-        # state: two frames. In MODE_PQ the core issues no self-call: one frame. Neither reaches the module.
-        cases = (
-            (w.UPGRADED | w.LOCK, 2),
-            (settled(cfg, w.ANCHORED | w.UPGRADED), 2),
-            (settled(cfg, READY | w.UPGRADED), 1),
-            (settled(cfg, READY | w.UPGRADED | w.LOCK), 1),
-        )
-        for st, erc1271_frames in cases:
-            for installed in (False, True):
-                with self.subTest(st=hex(st), installed=installed):
-                    pre = w.make_world(cfg, state=st)
-                    if installed:
-                        self.put_module(pre, account)
-                    balance = pre.accounts[account].balance
-                    for sender in (w.ORIGIN, w.EP):
-                        result = w.run(pre, validate, sender=sender)
-                        outcome = (result.status, result.returndata, len(result.frames))
-                        self.assertEqual(outcome, ("success", w.word(1), 1))
-                        self.assertEqual(result.world.accounts[account].balance, balance)
-                        result = w.run(pre, consts.SEL_EXEC4337, sender=sender)
-                        w.assert_revert(result, pre, "BadState", sender=sender)
-                        self.assertEqual(len(result.frames), 1)
-                    result = w.run(pre, erc1271)
-                    self.assertEqual((result.status, result.returndata), ("success", b"\xff" * 4 + bytes(28)))
-                    inner = [(f.kind, f.code_address, f.status, f.output) for f in result.frames[1:]]
-                    self.assertEqual(inner, [refused] * (erc1271_frames - 1))
-                    for head in guarded:
-                        self.assertEqual(len(self.reject(pre, head, "BadState").frames), 1)
-                    # PUBLISH has no UPGRADED guard: it meets ANCHORED alone and then opens its commitment.
-                    if st & w.ANCHORED:
-                        result = w.run(pre, publish)
-                        self.assertEqual((result.status, len(result.frames)), ("success", 1))
-                        self.assertEqual([x.slot for x in result.writes], [w.PUBLISHED_SLOT])
-                    else:
-                        self.reject(pre, publish, "BadState")
-                    for data in (b"\x99", *RESERVED):
-                        self.assertEqual(len(self.reject(pre, data, "NoModule").frames), 1)
-                        self.assert_credited(pre, data, account)
-                    self.assertEqual(w.run(pre, consts.ABI_STATE).returndata, w.word(st))
-                    result = w.run(pre, erc1271, value=1)
-                    self.assertEqual((result.status, result.returndata, len(result.frames)), ("revert", b"", 1))
+@pytest.mark.parametrize("target", [w.ZERO_ADDRESS, w.IMPL, w.COLD, w.CHECKS, None])
+def test_reserved_core_addresses(pq_signer, ready_for_upgrade, target):
+    cfg, pre = ready_for_upgrade
+    raw = wire(cfg, pre, pq_signer, target=cfg.address if target is None else target)
+    result = w.run(pre, raw)
+    w.assert_revert(result, pre, "NoModule")
+    assert len(result.frames) == 6
 
-    def generated(self, profile):
-        with gen.generating(profile):
-            groups = gen.row_upgrade()
-        for group in groups:
-            vectors.check_machine_mutations(group.items)
-        names = ("curve-unknown", "pq-forward", "known-closed", "unknown-closed")
-        self.assertEqual([group.base_id for group in groups], [f"machine-tx/a-upgrade/{name}" for name in names])
-        return groups
 
-    @staticmethod
-    def outcomes(group):
-        expected = [item["expected"] for item in group.items]
-        return [(x["status"], x["error"], len(x["frames"])) for x in expected]
+@pytest.mark.parametrize("selector", [b"", *sorted(consts.KNOWN_SELECTORS)], ids=lambda data: data.hex() or "empty")
+def test_scheme_classification_before_value_and_storage(selector):
+    pre = w.make_world()
+    pre.accounts[w.Config().address].storage.clear()
+    result = w.run(pre, SCHEME + selector, value=7)
+    w.assert_revert(result, pre, "BadEncoding")
+    assert [f.code_address for f in result.frames] == [w.Config().address, w.COLD, w.CHECKS]
 
-    def test_generator_rows_and_callvalue_matrix(self):
-        """`Profile.SPEC`: the unknown selector credits value before it reads the state."""
-        groups = self.generated(Profile.SPEC)
-        closed, credited = ("revert", "NoModule", 1), ("success", None, 1)
-        curve, forward, known, unknown = groups
-        self.assertEqual(self.outcomes(curve), [closed, credited, closed, closed, closed])
-        delegated = ("success", None, 2)
-        self.assertEqual(self.outcomes(forward), [delegated, credited, delegated, closed, closed, closed])
-        self.assertEqual(self.outcomes(known), [("revert", "BadState", 1)] * 2)
-        self.assertEqual(self.outcomes(unknown), [closed, credited, closed, closed])
 
-        matrix = gen.callvalue_matrix([item for group in groups for item in group.items])
-        self.assertNotIn("SEL_UPGRADE", matrix)
-        self.assertEqual(matrix["SEL_INIT"], {"zero": [], "positive": []})
-        value = gen.MUTATION_MARK + ".".join(gen.VALUE_PATH)
-        transport = gen.MUTATION_MARK + ".".join(gen.CALLDATA_PATH) + "/transport"
-        self.assertEqual(
-            matrix[gen.A_UNKNOWN],
-            {
-                "zero": [forward.base_id, forward.base_id + transport],
-                "positive": [
-                    curve.base_id + value + "/credited",
-                    forward.base_id + value + "/credited",
-                    unknown.base_id + value + "/value",
-                ],
-            },
-        )
+@pytest.mark.parametrize("payload", [b"\x99", b"\x99\x88", b"\x99\x88\x77", b"\x99\x88\x77\x66\x55"])
+def test_value_bearing_scheme_classifies_then_credits_without_storage(payload):
+    pre = w.make_world()
+    account = w.Config().address
+    pre.accounts[account].storage.clear()
+    result = w.run(pre, SCHEME + payload, value=7)
+    assert result.status == "success" and result.returndata == b""
+    assert result.world.accounts[account].balance == pre.accounts[account].balance + 7
+    assert not result.writes and len(result.frames) == 3
+    assert result.frames[2].input == w.abi_call(
+        "classify(uint256,bytes32,bytes32,bytes)", ["uint256", "bytes32", "bytes32", "bytes"],
+        [len(payload), payload[:4].ljust(32, b"\x00"), w.ZERO, b""],
+    )
 
-    def test_generator_rows_and_callvalue_matrix_v04(self):
-        """`Profile.V04`: the state guard precedes any credit; value reaches only the admissible module."""
-        groups = self.generated(Profile.V04)
-        closed, delegated = ("revert", "NoModule", 1), ("success", None, 2)
-        curve, forward, known, unknown = groups
-        self.assertEqual(self.outcomes(curve), [closed] * 5)
-        self.assertEqual(self.outcomes(forward), [delegated, delegated, delegated, closed, closed, closed])
-        self.assertEqual(self.outcomes(known), [("revert", "BadState", 1)] * 2)
-        self.assertEqual(self.outcomes(unknown), [closed] * 4)
-        # The module frame carries the value: it is credited to the account, never to the module.
-        valued = forward.items[1]
-        frames = valued["expected"]["frames"]
-        self.assertEqual([(f["kind"], f["value"]) for f in frames], [("CALL", "0x7"), ("DELEGATECALL", "0x7")])
 
-        matrix = gen.callvalue_matrix([item for group in groups for item in group.items])
-        self.assertNotIn("SEL_UPGRADE", matrix)
-        self.assertEqual(matrix["SEL_INIT"], {"zero": [], "positive": []})
-        value = gen.MUTATION_MARK + ".".join(gen.VALUE_PATH)
-        transport = gen.MUTATION_MARK + ".".join(gen.CALLDATA_PATH) + "/transport"
-        self.assertEqual(
-            matrix[gen.A_UNKNOWN],
-            {"zero": [forward.base_id, forward.base_id + transport], "positive": [forward.base_id + value + "/value"]},
-        )
+@pytest.mark.parametrize("flags", [0, w.ANCHORED, READY ^ w.MODE_PQ, READY ^ w.UPGRADED, READY | w.LOCK])
+def test_zero_value_scheme_guards_before_routing_record(flags):
+    pre = w.make_world(state=flags)
+    storage = pre.accounts[w.Config().address].storage
+    del storage[w.SCHEME_SLOT], storage[w.SCHEME_HASH_SLOT]
+    w.assert_revert(w.run(pre, SCHEME + b"x"), pre, "NoModule")
+
+
+def test_scheme_uses_preserved_record_and_strips_header():
+    cfg = w.Config()
+    pre = w.make_world(cfg, state=READY)
+    pre.accounts[CORE] = core_fixture()
+    pre.accounts[cfg.address].storage[w.ROOT_SLOT] = 1
+    install(pre, cfg.address, CORE)
+    install(pre, cfg.address, w.MODULE, scheme=True)
+    payload = b"\x99\x88\x77\x66\x55"
+    result = w.run(pre, SCHEME + payload)
+    assert result.status == "success" and result.returndata == payload
+    assert [(f.kind, f.code_address, f.input) for f in result.frames[-1:]] == [("DELEGATECALL", w.MODULE, payload)]
+    assert len(result.frames[2].input) == 164 and result.frames[2].output == w.word(1)
+    raw = w.run(pre, payload, value=1)
+    assert raw.frames[-1].code_address == CORE and raw.frames[-1].value == 1
+    pre.accounts[cfg.address].storage[w.SCHEME_HASH_SLOT] ^= 1
+    w.assert_revert(w.run(pre, SCHEME + payload), pre, "NoModule")
+
+
+@pytest.mark.parametrize("selector", [s for s in consts.COMPACT_SELECTORS if s != UPGRADE], ids=lambda s: s.hex())
+def test_known_operational_selector_routes_to_core_before_body(selector):
+    cfg = w.Config()
+    pre = w.make_world(cfg, state=w.ANCHORED | w.UPGRADED)
+    pre.accounts[CORE] = core_fixture()
+    pre.accounts[cfg.address].storage[w.ROOT_SLOT] = 1
+    install(pre, cfg.address, CORE)
+    sender = w.EP if selector == consts.SEL_EXEC4337 else w.ORIGIN
+    result = w.run(pre, selector, sender=sender)
+    assert (result.status, result.returndata, result.frames[-1].code_address) == ("success", selector, CORE)
+    if sender == w.EP:
+        w.assert_revert(w.run(pre, selector), pre, "BadState")
+    pre.accounts[cfg.address].storage[w.STATE_SLOT] |= w.LOCK
+    w.assert_revert(w.run(pre, selector, sender=sender), pre, "BadState", sender)
+
+
+@pytest.mark.parametrize("flags,expected", [(w.ANCHORED, 0), (READY, 1), (w.ANCHORED | w.UPGRADED, 0)])
+def test_reserve_getter_and_interface(flags, expected):
+    pre = w.make_world(state=flags)
+    mode = bytes.fromhex("e5a63915")
+    assert w.run(pre, mode).returndata == w.word(expected)
+    assert w.run(pre, mode + b"x").returndata == w.word(expected)
+    assert w.run(pre, mode, value=1).returndata == b""
+    query = w.abi_call("supportsInterface(bytes4)", ["bytes4"], [bytes.fromhex("c73bddda")])
+    assert w.run(pre, query).returndata == w.word(1)
+    assert w.run(pre, query, profile=Profile.V04).returndata == w.word(0)
+
+
+def test_v04_treats_both_new_selectors_as_unknown():
+    cfg = w.Config()
+    pre = w.make_world(cfg, state=w.ANCHORED | w.MODE_PQ)
+    pre.accounts[cfg.address].storage[w.ROOT_SLOT] = 1
+    install(pre, cfg.address, w.MODULE)
+    for data in (UPGRADE, ACTIVATE, SCHEME + b"x", bytes.fromhex("e5a63915")):
+        result = w.run(pre, data, value=5, profile=Profile.V04)
+        assert (result.status, result.returndata, len(result.frames)) == ("success", data, 2)
+
+@pytest.mark.parametrize("upgrade_first", [False, True])
+def test_exec4337_batch_checks_upgraded_before_the_next_call(pq_signer, ready_for_upgrade, upgrade_first):
+    cfg, pre = ready_for_upgrade
+    account = cfg.address
+    raw = wire(cfg, pre, pq_signer, n=5)
+    upgrade = (account, 0, raw)
+    payment = (w.RECIPIENT, 5, b"")
+    calls = (upgrade, payment) if upgrade_first else (payment, upgrade)
+    data = w.exec4337(cfg, calls=calls, update_nonce=9)
+    result = w.run(pre, data, sender=w.EP)
+    assert any(f.kind == "CALL" and f.input == raw and f.status == "success" for f in result.frames)
+    if upgrade_first:
+        w.assert_revert(result, pre, "BadState", w.EP)
+        assert not any(f.to == w.RECIPIENT for f in result.frames)
+        assert result.writes and all(write.reverted for write in result.writes)
+    else:
+        assert result.status == "success"
+        assert result.world.accounts[account].storage[w.STATE_SLOT] & w.UPGRADED
+        assert result.world.accounts[w.RECIPIENT].balance == pre.accounts[w.RECIPIENT].balance + 5
+
+
+@pytest.mark.parametrize("stage", ["checks-short", "checks-high-bits", "checks-bad-hash", "cold-short", "cold-verdict"])
+def test_activation_reply_is_bound_before_committing(pq_signer, ready_for_upgrade, monkeypatch, stage):
+    from scripts.oracle.glaux_oracle import external, machine
+
+    cfg, pre = ready_for_upgrade
+    raw = wire(cfg, pre, pq_signer, n=5)
+    normal_checks, normal_cold = machine.checks_call, external.delegate_call
+
+    def checks(ex, ctx):
+        output = normal_checks(ex, ctx)
+        if stage == "checks-short":
+            return output[:32]
+        if stage == "checks-high-bits":
+            return b"\x01" + output[1:]
+        if stage == "checks-bad-hash":
+            return output[:32] + w.ZERO
+        return output
+
+    def cold(ex, ctx):
+        output = normal_cold(ex, ctx)
+        if stage == "cold-short":
+            return output[:-1]
+        if stage == "cold-verdict":
+            return w.word(2) + output[32:]
+        return output
+
+    if not world._HANDLERS:
+        monkeypatch.setattr(world, "_HANDLERS", world._handlers())
+    monkeypatch.setitem(world._HANDLERS, "glaux_checks", checks)
+    monkeypatch.setattr(external, "delegate_call", cold)
+    result = w.run(pre, raw, value=2)
+    w.assert_revert(result, pre, "BadState")
+    if stage.startswith("checks"):
+        assert not result.writes
+    else:
+        assert result.writes and all(write.reverted for write in result.writes)
+
+
+def test_generated_upgrade_vectors_replay_under_their_profile():
+    import json
+
+    from scripts.oracle import gen_machine as gen
+    from scripts.oracle.glaux_oracle import vectors
+
+    with gen.generating(Profile.SPEC):
+        groups = gen.row_upgrade()
+    items = [item for group in groups for item in group.items]
+    document = {"format": "glaux.vectors/1", "op": "machine.tx", "seed": "0x28", "vectors": items}
+    assert vectors.load_document(json.dumps(document)) == document
+    matrix = gen.callvalue_matrix(items, profile=Profile.SPEC)
+    assert len(matrix) == 26 and all(matrix["SEL_UPGRADE"].values())
+    assert len(gen.MATRIX_ENTRIES_V04) == 24
+    assert gen._entry_of(UPGRADE, profile=Profile.V04) == gen.A_UNKNOWN
+
+
+def test_subsequent_upgrade_cannot_change_core_inside_a_module_frame(pq_signer, ready_for_upgrade, monkeypatch):
+    from scripts.oracle.glaux_oracle import external
+
+    cfg, pre = ready_for_upgrade
+    pre.accounts[cfg.address].storage[w.STATE_SLOT] |= w.UPGRADED
+    install(pre, cfg.address, CORE, epoch=5)
+    raw = wire(cfg, pre, pq_signer, n=2**32 - 1, target=NEXT_CORE)
+    normal_delegate = external.delegate_call
+
+    def delegate(ex, ctx):
+        if ctx.code_address != CORE:
+            return normal_delegate(ex, ctx)
+        result = ex.call("CALL", ctx.address, ctx.address, 0, raw)
+        assert result.success
+        return b"would succeed"
+
+    monkeypatch.setattr(external, "delegate_call", delegate)
+    result = w.run(pre, b"outer")
+    w.assert_revert(result, pre, "BadState")
+    assert result.frames[1].output == b"would succeed"
+    assert result.writes and all(write.reverted for write in result.writes)

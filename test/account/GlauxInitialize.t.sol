@@ -216,7 +216,7 @@ contract GlauxInitializeTest is BirthKit {
         _expectInitRevert(b.acct, _prefix(data, data.length - 1), errBadState());
     }
 
-    /// @notice With UPGRADED alone in STATE_SLOT, both zero and nonzero value calls give NoModule (spec §8.1).
+    /// @notice With UPGRADED alone in STATE_SLOT, the upgraded dispatch rejects an unanchored clone.
     function test_INIT_1_upgradedOnly_badState() public {
         BBirth memory b = makeBirth(3, [uint8(4), 3, 3, 0], 0x1005);
         _clone(b);
@@ -224,21 +224,22 @@ contract GlauxInitializeTest is BirthKit {
         _expectInitRevert(b.acct, initCalldata(b.segment), errBadState());
     }
 
-    /// @notice A born account with UPGRADED fails closed with BadState at both call values.
-    function test_INIT_1_bornWithUpgraded_badState() public {
+    /// @notice A born, unlocked UPGRADED account without a core returns NoModule at both call values.
+    function test_INIT_1_bornWithUpgraded_noModule() public {
         BBirth memory b = makeBirth(3, [uint8(3), 4, 4, 0], 0x1006);
         _bornOk(b, 0);
         orState(b.acct, UPGRADED);
-        _expectInitRevert(b.acct, initCalldata(b.segment), errBadState());
+        _expectInitRevert(b.acct, initCalldata(b.segment), errNoModule());
     }
 
-    /// @notice A valid segment for the clone's own commitment gives BadState for any nonzero state (spec §5.8).
-    function testFuzz_INIT_1_anyNonZeroState_badState(uint256 seed, uint256 st) public {
+    /// @notice A nonzero state rejects initialize. Anchored, unlocked upgraded dispatch returns NoModule without a core.
+    function testFuzz_INIT_1_anyNonZeroState_rejected(uint256 seed, uint256 st) public {
         st = st == 0 ? 1 : st;
         BBirth memory b = makeBirth(3, [uint8(3), 3, 4, 0], seed);
         _clone(b);
         vm.store(b.acct, bytes32(STATE_SLOT), bytes32(st));
-        _expectInitRevert(b.acct, initCalldata(b.segment), errBadState());
+        bool routesToCore = st & (ANCHORED | UPGRADED | LOCK) == (ANCHORED | UPGRADED);
+        _expectInitRevert(b.acct, initCalldata(b.segment), routesToCore ? errNoModule() : errBadState());
     }
 
     // ====================================================================================== step 2: BadEncoding

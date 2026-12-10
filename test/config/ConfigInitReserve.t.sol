@@ -1041,15 +1041,15 @@ contract ConfigInitReserveGrammarTest is ConfigInitReserveBase {
 
 /// @notice CONFIG steps 1-3, 5, 6, 10, 11 and 12b on op 4: state guards, anchor, counters, signatures and proofs.
 contract ConfigInitReserveAuthTest is ConfigInitReserveBase {
-    // LOCK, MODE_PQ, and UPGRADED all give BadState.
-    function test_CONFIG_1_badState_reserveFlagsSet() public {
+    // LOCK and base MODE_PQ give BadState. Unlocked upgraded dispatch without a core gives NoModule.
+    function test_CONFIG_1_reserveFlagsSet_rejected() public {
         RBase[] memory bs = _bases("1 flags");
         uint256[3] memory flags = [LOCK, MODE_PQ, UPGRADED];
         for (uint256 i = 0; i < bs.length; i++) {
             bytes memory data = ReserveOps.encode(_baseOp(bs[i]));
             for (uint256 f = 0; f < 3; f++) {
                 _setFlag(bs[i].a.addr, flags[f], true);
-                _rejectsReserve(bs[i].a.addr, data, errBadState());
+                _rejectsReserve(bs[i].a.addr, data, flags[f] == UPGRADED ? errNoModule() : errBadState());
                 _setFlag(bs[i].a.addr, flags[f], false);
             }
         }

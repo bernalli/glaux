@@ -636,11 +636,15 @@ abstract contract ConfigStepsBase is CurveFixture {
     /// From the account frame, precompiles 0x01-0x11, 0x100 and P256_SOFT may use CALL or STATICCALL; SLH_VERIFIER
     /// is reached by C only (spec §5.1, line 1360).
     function _assertNoCommittedWrite(address account, VmSafe.AccountAccess[] memory diff) internal view {
+        bool upgraded = _state(account) & UPGRADED != 0;
         uint256 delegates;
         CoreFrames.Frames memory core = CoreFrames.frames(diff, account);
         for (uint256 i = 0; i < diff.length; i++) {
             VmSafe.AccountAccess memory x = diff[i];
             assertTrue(x.kind != VmSafe.AccountAccessKind.CallCode, "rejected config: CALLCODE");
+            if (upgraded && CoreFrames.byAccountFrame(core, i)) {
+                assertFalse(CoreFrames.opensFrame(x), "rejected upgraded config opened a child frame");
+            }
             // The jump of I to R and the delegation serving R's initHash() read are inside the core: CoreFrames
             // proves their shape below (spec §5.1, lines 1365-1366 and 1421-1422). Every other one is the clone's.
             if (x.kind == VmSafe.AccountAccessKind.DelegateCall && !CoreFrames.isCoreDelegation(core, diff, i)) {
@@ -665,7 +669,7 @@ abstract contract ConfigStepsBase is CurveFixture {
         }
         // R and C: closed call lists, one jump per operation, for the closed list only (spec §5.1, lines 1372-1388,
         // 1410-1415; C: lines 1262-1263). SLH_VERIFIER is reached by C only (line 1360).
-        CoreFrames.checkOperation(diff, core);
+        if (!upgraded) CoreFrames.checkOperation(diff, core);
         assertEq(delegates, 1, "rejected config: delegate count");
     }
 
@@ -854,7 +858,7 @@ abstract contract ConfigStepsBase is CurveFixture {
     /// @notice The error of each defect alone (the dispatch specification CONFIG).
     function _err(Defect d) internal pure returns (bytes memory) {
         require(d != Defect.None, "no error without a defect");
-        if (d == Defect.Upgraded) return errBadState();
+        if (d == Defect.Upgraded) return errNoModule();
         if (d == Defect.Lock || d == Defect.ModePq || d == Defect.Unanchored) {
             return errBadState();
         }
@@ -1232,12 +1236,12 @@ contract ConfigStateStepsTest is ConfigStepsBase {
     }
 
     // Upgraded dispatch gives NoModule at both call values when no module is installed (spec §8.1).
-    function test_CONFIG_1_badState_upgradedOn() public {
+    function test_CONFIG_1_noModule_upgradedOn() public {
         _sweepDefect("upgraded", true, Defect.Upgraded);
     }
 
     // Upgraded dispatch also gives NoModule on accounts without a PQ reserve (spec §8.1).
-    function test_CONFIG_1_badState_upgradedOnWithoutReserve() public {
+    function test_CONFIG_1_noModule_upgradedOnWithoutReserve() public {
         _sweepDefect("upgraded no reserve", false, Defect.Upgraded);
     }
 

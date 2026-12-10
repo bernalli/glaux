@@ -343,7 +343,7 @@ contract ConfigTransitionsTest is CurveFixture {
 
     // Every op and signer pair gives NoModule with UPGRADED at both call values (spec §8.1). The same block
     // applies with the bit cleared.
-    function test_CONFIG_1_upgradedOn_everyOpAndPair_revertsBadState() public {
+    function test_CONFIG_1_upgradedOn_everyOpAndPair_revertsNoModule() public {
         assertEq(_sweepGuard(UPGRADED, true), VARIANT_CASES);
     }
 
@@ -357,7 +357,7 @@ contract ConfigTransitionsTest is CurveFixture {
         assertEq(_sweepGuard(LOCK, true), VARIANT_CASES);
     }
 
-    // With LOCK, MODE_PQ and UPGRADED together, upgraded dispatch gives NoModule (spec §8.1).
+    // With LOCK, MODE_PQ and UPGRADED together, the lock guard returns BadState before routing.
     function test_CONFIG_1_allGuardFlagsOn_everyOpAndPair_revertsBadState() public {
         assertEq(_sweepGuard(LOCK | MODE_PQ | UPGRADED, true), VARIANT_CASES);
     }
@@ -380,7 +380,7 @@ contract ConfigTransitionsTest is CurveFixture {
 
     // Base state guards and upgraded dispatch (spec §8.1) reject empty, truncated, and overlong requests
     // before decoding the body.
-    function test_CONFIG_1_2_guardBeforeAnyField_revertsBadState() public {
+    function test_CONFIG_1_2_guardBeforeAnyField_rejected() public {
         for (uint256 v = 0; v < VARIANTS; v++) {
             _guardBeforeFields(Variant(v));
         }
@@ -827,7 +827,7 @@ contract ConfigTransitionsTest is CurveFixture {
     /// with the state word restored: the guard was the only cause.
     function _guardOnAccount(uint256 bits, bool on, Variant v, uint256 p) internal returns (uint256 total) {
         Acct memory a = _acct(keccak256(abi.encode("guard", bits, on, v)), _n(v), p);
-        bytes memory expected = errBadState();
+        bytes memory expected = bits == UPGRADED ? errNoModule() : errBadState();
         ConfigOp memory last;
         for (uint8 i1 = 1; i1 < a.n; i1++) {
             for (uint8 i0 = 0; i0 < i1; i0++) {
@@ -863,7 +863,7 @@ contract ConfigTransitionsTest is CurveFixture {
         uint256[5] memory states = [st | LOCK, st | MODE_PQ, st | UPGRADED, st & ~ANCHORED, uint256(0)];
         for (uint256 i = 0; i < states.length; i++) {
             _setState(a.addr, states[i]);
-            _rejectBodies(a.addr, full, errBadState());
+            _rejectBodies(a.addr, full, states[i] & UPGRADED == 0 ? errBadState() : errNoModule());
         }
         _setState(a.addr, st);
     }
@@ -1929,11 +1929,15 @@ contract ConfigTransitionsTest is CurveFixture {
         internal
         view
     {
+        bool upgraded = _state(account) & UPGRADED != 0;
         uint256 delegates;
         CoreFrames.Frames memory core = CoreFrames.frames(diff, account);
         for (uint256 i = 0; i < diff.length; i++) {
             VmSafe.AccountAccess memory x = diff[i];
             assertTrue(x.kind != VmSafe.AccountAccessKind.CallCode, "rejected: CALLCODE");
+            if (upgraded && CoreFrames.byAccountFrame(core, i)) {
+                assertFalse(CoreFrames.opensFrame(x), "rejected upgraded config opened a child frame");
+            }
             // The jump of I to R and the delegation serving R's initHash() read are inside the core: CoreFrames
             // proves their shape below (spec §5.1, lines 1365-1366 and 1421-1422). Every other one is the clone's.
             if (x.kind == VmSafe.AccountAccessKind.DelegateCall && !CoreFrames.isCoreDelegation(core, diff, i)) {
@@ -1958,7 +1962,7 @@ contract ConfigTransitionsTest is CurveFixture {
         }
         // R and C: closed call lists, one jump per operation, for the closed list only (spec §5.1, lines 1372-1388,
         // 1410-1415; C: lines 1262-1263). SLH_VERIFIER is reached by C only (line 1360).
-        CoreFrames.checkOperation(diff, core);
+        if (!upgraded) CoreFrames.checkOperation(diff, core);
         assertEq(delegates, 1, "rejected: delegate count");
     }
 

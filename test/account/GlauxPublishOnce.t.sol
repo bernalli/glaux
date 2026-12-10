@@ -329,8 +329,8 @@ contract GlauxPublishOnceTest is BirthKit {
         _po10Certificate(acct, h, key);
     }
 
-    /// @notice PO-11: LOCK on: first publication, then Duplicate; STATE_SLOT and LOCK unchanged.
-    function test_PO11_lockOn_firstThenDuplicate_stateKept() public {
+    /// @notice PO-11: LOCK returns BadState before first publication and before Duplicate.
+    function test_PO11_lockOn_rejectsUnpublishedAndPublishedState() public {
         BBirth memory b = makeBirth(3, [uint8(3), 1, 4, 0], 0xAB01);
         _bornViaInit(b);
         _po11Lock(b.acct, b.h);
@@ -339,9 +339,9 @@ contract GlauxPublishOnceTest is BirthKit {
         _po11Lock(acct, h);
     }
 
-    /// @notice With UPGRADED set and no module installed, publish reverts with NoModule and makes no writes or logs
-    /// (spec §8.1). Non-upgraded accounts still publish once with LOCK, MODE_PQ, or both.
-    function test_PO12_upgradedForced_sameOutcomeAsNoFlag() public {
+    /// @notice LOCK blocks base and upgraded publication. With LOCK clear, an upgraded clone with no core returns
+    /// NoModule, and the base clone can publish once even with MODE_PQ set.
+    function test_PO12_lockAndUpgradedDispatch_precedePublication() public {
         for (uint256 i = 0; i < 8; i++) {
             EHashOpening memory h = reachableOpening(uint8(3 + i % 2), uint8(2 + i % 3));
             (address acct,) = anchoredClone(h, uint16(i + 1));
@@ -359,8 +359,16 @@ contract GlauxPublishOnceTest is BirthKit {
                 if (variant == 0) continue;
                 assertTrue(vm.revertToState(snap), "snapshot restore failed");
                 orState(acct, variant);
-                assertEq(_publishOk(acct, 0, h, CALLER), key, "flags changed the publication key");
-                _expectPublishRevert(acct, address(this), data, errDuplicate());
+                if (variant & LOCK != 0) {
+                    _expectPublishRevert(acct, CALLER, data, errBadState());
+                    _expectPublishRevert(acct, CALLER, abi.encodePacked(SEL_PUBLISH), errBadState());
+                } else if (variant & UPGRADED != 0) {
+                    _expectPublishRevert(acct, CALLER, data, errNoModule());
+                    _expectPublishRevert(acct, CALLER, abi.encodePacked(SEL_PUBLISH), errNoModule());
+                } else {
+                    assertEq(_publishOk(acct, 0, h, CALLER), key, "MODE_PQ changed the publication key");
+                    _expectPublishRevert(acct, address(this), data, errDuplicate());
+                }
             }
         }
     }
@@ -979,12 +987,16 @@ contract GlauxPublishOnceTest is BirthKit {
     }
 
     function _po11Lock(address acct, EHashOpening memory h) private {
-        orState(acct, LOCK);
         uint256 st = stateOf(acct);
+        bytes memory data = _publishData(h);
+        orState(acct, LOCK);
+        _expectPublishRevert(acct, CALLER, data, errBadState());
+
+        vm.store(acct, bytes32(STATE_SLOT), bytes32(st));
         _publishOk(acct, 0, h, CALLER);
-        _expectPublishRevert(acct, CALLER, _publishData(h), errDuplicate());
-        assertEq(stateOf(acct), st, "STATE_SLOT changed");
-        assertEq(stateOf(acct) & LOCK, LOCK, "LOCK must stay on");
+        _expectPublishRevert(acct, CALLER, data, errDuplicate());
+        orState(acct, LOCK);
+        _expectPublishRevert(acct, CALLER, data, errBadState());
     }
 
     // ========================================================================================== accounts

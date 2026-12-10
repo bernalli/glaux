@@ -12,7 +12,7 @@ from . import consts
 from .errors import require_bytes, require_int
 
 _ADDRESS_MASK = (1 << 160) - 1
-_EPOCH_MASK = (1 << 32) - 1
+_EPOCH_MASK = consts.EPOCH_MAX
 
 
 def _st(st: int) -> int:

@@ -885,7 +885,7 @@ abstract contract UpdateSpendBase is InitReserveFixture {
         for (uint256 mode = 0; mode < 5; mode++) {
             uint256 id = vm.snapshotState();
             _applyGuard(acct, mode);
-            bytes memory expected = errBadState();
+            bytes memory expected = mode == 4 ? errNoModule() : errBadState();
             for (uint256 i = 0; i < datas.length; i++) {
                 _rejectsTraced(at, datas[i], expected, step);
             }
@@ -1227,8 +1227,9 @@ abstract contract UpdateSpendBase is InitReserveFixture {
     /// @notice The verifier calls of `acct` in `d` are exactly `e`; on a mismatch the index, the expected and the
     /// observed targets are logged first.
     function _assertTrace(VmSafe.AccountAccess[] memory d, address acct, Expect memory e, bool rejected) internal {
-        // The plumbing the projection leaves out: one jump, closed call lists of R and C (spec §5.1).
-        CoreFrames.checkOperation(d, acct);
+        // The base plumbing: one jump, closed call lists of R and C (spec §5.1).
+        // For an upgraded rejection, _assertNoKeptWrite already checks for zero calls or jumps from the core.
+        if (!rejected || _state(acct) & UPGRADED == 0) CoreFrames.checkOperation(d, acct);
         (VCall[] memory obs, uint256 others) = _observed(d, acct, rejected);
         (uint8 code, uint256 i) = _traceVerdict(obs, others, e);
         if (code != T_MATCH) {
@@ -2001,7 +2002,7 @@ contract UpdateSpendGuardTest is UpdateSpendBase {
     // trailing byte, call count + 1 and - 1, the nonce at its maximum) and a duplicate candidate, on state zero, ANCHORED
     // off, LOCK, MODE_PQ and UPGRADED. Both call values give BadState for base guards or NoModule under upgraded
     // dispatch (spec §8.1), with no writes. The valid bundle applies after restoring the state.
-    function test_UPDSPEND_1_badState_validBundleUnderEveryGuardFlag() public {
+    function test_UPDSPEND_1_validBundleRejectedUnderEveryGuardFlag() public {
         Acct memory a = _updNoReserve("tu10", 4, [uint8(3), 1, 4, 2]);
         UpdChain memory c = _tu5Chain(a, 2);
         SpendOp memory sp = _spendOn(c.models[2], 1, 3, _payCalls(), _nonce(a.addr));

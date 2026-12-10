@@ -286,6 +286,7 @@ def test_erc721_receiver_bad_return_length_or_magic(returned: bytes) -> None:
     """Successful receiver calls still require exactly one ABI word of magic."""
     cfg = w.Config()
     before = w.make_world(cfg, state=w.ANCHORED | w.MODE_PQ)
+    before.accounts[cfg.address].storage[w.ROOT_SLOT] = 1
     before.accounts[cfg.address].storage[w.MODULE_SLOT] = int.from_bytes(w.MODULE)
     before.accounts[cfg.address].storage[w.MODULE_HASH_SLOT] = int.from_bytes(before.accounts[w.MODULE].code_hash)
     # A caller obtains arbitrary successful output through the account's echo module.
@@ -529,8 +530,9 @@ def _module_world(
     world.accounts[cfg.address].storage[w.MODULE_SLOT] = int.from_bytes(w.MODULE) | (7 << 160)
     world.accounts[cfg.address].storage[w.MODULE_HASH_SLOT] = int.from_bytes(world.accounts[w.MODULE].code_hash)
     world.accounts[cfg.address].storage[123] = 0
-    if root is not None:
-        world.accounts[cfg.address].storage[w.ROOT_SLOT] = root
+    world.accounts[cfg.address].storage[w.ROOT_SLOT] = (
+        int.from_bytes(cfg.pq_root) or _PQ_ROOT if root is None else root
+    )
     world.accounts[w.MODULE].fixture.update(behavior=behavior, slot=123, value=456, revert_data=b"module revert")
     return world
 
@@ -592,16 +594,15 @@ def test_UNKNOWN_3_noModule_exact(failure: str) -> None:
 
 
 @pytest.mark.parametrize("module_valid", [False, True])
-def test_UNKNOWN_1_value_precedes_forward_or_noModule(module_valid: bool) -> None:
-    """`Profile.SPEC`: value reception returns empty without delegating even to a reverting module."""
+def test_UNKNOWN_1_value_has_same_routing_as_zero(module_valid: bool) -> None:
     cfg = w.Config()
     before = _module_world(cfg, "revert") if module_valid else _anchored(cfg)
-    result = w.run(before, b"unknown", to=cfg.address, value=17, profile=Profile.SPEC)
-    w.assert_core(result, before, cfg.address)
-    assert result.returndata == b""
-    assert result.world.accounts[cfg.address].balance == before.accounts[cfg.address].balance + 17
-    assert not result.writes and not result.events
-    assert not any(f.kind == "DELEGATECALL" for f in result.frames)
+    result = w.run(before, b"unknown", to=cfg.address, value=17)
+    if module_valid:
+        _revert(result, before, b"module revert")
+        assert result.frames[-1].kind == "DELEGATECALL" and result.frames[-1].value == 17
+    else:
+        w.assert_revert(result, before, "NoModule")
 
 
 def test_UNKNOWN_1_v04_state_precedes_value_on_a_curve_account() -> None:
@@ -655,24 +656,17 @@ def test_unknown_edge_states_are_fourteen() -> None:
 @pytest.mark.parametrize("profile", list(Profile), ids=lambda profile: profile.value)
 @pytest.mark.parametrize("value", [0, 17])
 @pytest.mark.parametrize("flags", [flags for _, flags in _EDGE_STATES], ids=[name for name, _ in _EDGE_STATES])
-def test_unknown_edge_state_never_reaches_an_installed_module(flags: int, value: int, profile: Profile) -> None:
-    """An installed admissible module is never selected outside ANCHORED | MODE_PQ with LOCK and UPGRADED clear.
-
-    `Profile.V04` answers NoModule with or without value. `Profile.SPEC` credits a call with value before the state
-    is read and answers NoModule without value.
-    """
+def test_unknown_edge_state_dispatch(flags: int, value: int, profile: Profile) -> None:
     cfg = w.Config()
     before = _module_world(cfg, "revert", state=flags, root=_PQ_ROOT)
     result = w.run(before, b"\x99\x88\x77\x66\x55", to=cfg.address, value=value, profile=profile)
-    assert len(result.frames) == 1
-    assert not any(f.kind == "DELEGATECALL" for f in result.frames)
-    if profile is Profile.SPEC and value:
-        assert (result.status, result.returndata) == ("success", b"")
-        assert not result.writes and not result.events
-        assert result.world.accounts[cfg.address].balance == before.accounts[cfg.address].balance + value
-        assert result.world.accounts[cfg.address].storage == before.accounts[cfg.address].storage
-        return
-    w.assert_revert(result, before, "NoModule")
+    ready = bool(flags & w.ANCHORED) and not flags & w.LOCK
+    if profile is Profile.SPEC and ready and flags & w.UPGRADED:
+        _revert(result, before, b"module revert")
+        assert result.frames[-1].kind == "DELEGATECALL"
+    else:
+        assert len(result.frames) == 1
+        w.assert_revert(result, before, "NoModule")
 
 
 @pytest.mark.parametrize("target", [w.TOKEN, w.NFT, w.MULTI, w.FUNGIBLE, w.ROUTER])
@@ -943,12 +937,10 @@ def test_PQMOD_7_positive_exact_slots_no_state_sstore(pq_signer: w.PqSigner, val
     "state", [0, w.MODE_PQ, w.ANCHORED, w.ANCHORED | w.MODE_PQ | w.LOCK, w.ANCHORED | w.MODE_PQ | w.UPGRADED]
 )
 def test_PQMOD_1_badState_each_guard(pq_signer: w.PqSigner, state: int) -> None:
-    """Every independent state restriction rejects an otherwise fully authorized operation.
-
-    UPGRADED selects no module: the compact selector meets its own state guard, like LOCK.
-    """
+    """State gates reject the native lane and a missing upgraded core fails admission."""
     cfg = w.pq_config(pq_signer)
-    _pqmod_rejected(_pqmod_world(cfg, state=state), cfg, _pqmod_data(cfg, pq_signer), "BadState")
+    error = "NoModule" if state & w.UPGRADED else "BadState"
+    _pqmod_rejected(_pqmod_world(cfg, state=state), cfg, _pqmod_data(cfg, pq_signer), error)
 
 
 @pytest.mark.parametrize("cut", range(132))
@@ -1135,15 +1127,9 @@ def test_S20_module_publication_checked_on_every_forward(pq_signer: w.PqSigner, 
     _module_changed(installed, before, cfg, w.MODULE, published.code_hash, 1)
     failed = w.run(installed.world, b"\x99", to=cfg.address)
     w.assert_revert(failed, installed.world, "NoModule")
-    # The v0.4.0 fallback reads the state and the module before any credit; the specification credits first.
-    refused = w.run(installed.world, b"\x99", to=cfg.address, value=17, profile=Profile.V04)
-    w.assert_revert(refused, installed.world, "NoModule")
-    received = w.run(installed.world, b"\x99", to=cfg.address, value=17, profile=Profile.SPEC)
-    w.assert_core(received, installed.world, cfg.address)
-    assert received.returndata == b"" and not received.writes and not received.events
-    assert received.world.accounts[cfg.address].balance == installed.world.accounts[cfg.address].balance + 17
-    assert received.world.accounts[w.ORIGIN].balance == installed.world.accounts[w.ORIGIN].balance - 17
-    assert not any(frame.kind == "DELEGATECALL" for frame in received.frames)
+    for profile in Profile:
+        refused = w.run(installed.world, b"\x99", to=cfg.address, value=17, profile=profile)
+        w.assert_revert(refused, installed.world, "NoModule")
     after_publication = deepcopy(installed.world)
     after_publication.accounts[w.MODULE] = published
     echoed = w.run(after_publication, b"\x99", to=cfg.address)

@@ -297,6 +297,23 @@ contract GlauxV050UpgradeTest is V050Fixture {
         _refused(abi.encodePacked(hex"0a80223800", uint32(0), uint40(0)), G.Overflow.selector);
     }
 
+    function test_upgradeRejectsWrongLengthBeforeCallingChecks() public {
+        _activate(address(core), 1);
+        bytes memory shortFrame = _upgrade(address(scheme), address(scheme).codehash, 2, EXPIRY);
+        bytes memory longFrame = bytes.concat(shortFrame, hex"00");
+        assembly ("memory-safe") {
+            mstore(shortFrame, sub(mload(shortFrame), 1))
+        }
+        assertEq(shortFrame.length, 15975);
+        assertEq(longFrame.length, 15977);
+
+        vm.expectCall(address(checks), "", 0);
+        _refused(shortFrame, G.BadEncoding.selector);
+        _refused(longFrame, G.BadEncoding.selector);
+        _assertCore(address(core), 1);
+        assertEq(account.state(), INITIAL | G.UPGRADED);
+    }
+
     function test_insufficientQuorumAfterGrammarAndRoot() public {
         ids[2] = 0;
         _anchor();
@@ -338,6 +355,30 @@ contract GlauxV050UpgradeTest is V050Fixture {
             _refused(_upgrade(target, target.codehash, 1, EXPIRY), G.NoModule.selector);
         }
         assertEq(account.state(), INITIAL);
+    }
+
+    function test_upgradeRejectsCloneTargetWithDirtyColdScratch() public {
+        (bool deployed, bytes memory out) = G.NICK.call(
+            abi.encodePacked(bytes32("dirty scratch clone"), GlauxCommit.cloneInitCode(address(core)))
+        );
+        assertTrue(deployed);
+        address target = address(bytes20(out));
+        assertEq(target.code.length, 52);
+        bytes memory sentinel = abi.encodePacked(G.SEL_LAYOUT);
+        (bool answers, bytes memory layout) = target.staticcall(sentinel);
+        assertTrue(answers);
+        assertEq(layout, abi.encode(G.CORE_LAYOUT));
+
+        // The cold helper's initHash STATICCALL writes its reply at memory offset 0 in the upgrade frame.
+        // Its final 12 nonzero bytes survive the 20-byte copy of the account's implementation address.
+        bytes memory initHashCall = abi.encodeCall(GlauxAccount.initHash, ());
+        vm.mockCall(address(account), initHashCall, abi.encode(type(uint256).max));
+        vm.expectCall(address(account), initHashCall, 1);
+        vm.expectCall(target, sentinel, 0);
+        _refused(_upgrade(target, target.codehash, 1, EXPIRY), G.NoModule.selector);
+        assertEq(account.state(), INITIAL);
+        assertEq(_load(G.MODULE_SLOT), bytes32(0));
+        assertEq(_load(G.MODULE_HASH_SLOT), bytes32(0));
     }
 
     function test_targetIdentityAndExactLayoutReply() public {

@@ -70,6 +70,9 @@ KINDS: tuple[str, ...] = (
     "reverter",
     "caller",
     "module",
+    "core_module",
+    "glaux_cold",
+    "glaux_checks",
 )
 #: Kinds without code.
 CODELESS_KINDS: tuple[str, ...] = ("none", "eoa")
@@ -80,13 +83,15 @@ COMPONENT_KINDS: dict[str, str] = {
     "p256_soft": "p256_soft",
     "slh_verifier": "slh_verifier",
 }
+V050_COMPONENT_KINDS: dict[str, str] = {"cold": "glaux_cold", "checks": "glaux_checks"}
+
 #: Canonical addresses every world declares, with their kinds.
 FIXED_KINDS: dict[bytes, str] = {
     consts.ENTRYPOINT: "entrypoint",
     consts.SENDER_CREATOR: "sender_creator",
     consts.NICK: "nick",
 }
-#: A newly created clone declares each account storage slot with value zero.
+#: The legacy storage fixture and the additional v0.5.0 scheme record.
 ACCOUNT_SLOTS: tuple[int, ...] = (
     consts.STATE_SLOT,
     consts.PQ_ROOT_SLOT,
@@ -94,6 +99,8 @@ ACCOUNT_SLOTS: tuple[int, ...] = (
     consts.MODULE_HASH_SLOT,
     consts.PUBLISHED_SLOT,
 )
+V050_ACCOUNT_SLOTS = (*ACCOUNT_SLOTS, consts.PQ_SCHEME_SLOT, consts.PQ_SCHEME_HASH_SLOT)
+
 #: Frame kinds and statuses.
 FRAME_KINDS: tuple[str, ...] = ("CALL", "STATICCALL", "DELEGATECALL", "CREATE2")
 STATUSES: tuple[str, ...] = ("success", "revert")
@@ -120,11 +127,20 @@ class AccountEntry:
     code_hash: bytes
     storage: dict[int, int]
     fixture: dict[str, Any]
+    runtime_code: bytes | None = None
+
+    def runtime(self) -> bytes:
+        """Runtime bytes needed by code-prefix and clone-layout predicates."""
+        if self.runtime_code is not None:
+            return self.runtime_code
+        if self.kind == "glaux_account":
+            return consts.clone_runtime(self.fixture["impl"])
+        return b""
 
 
 @dataclass(frozen=True)
 class WorldState:
-    """The components (impl, entry, p256_soft, slh_verifier) and the declared accounts by address."""
+    """The pinned components and the declared accounts by address."""
 
     components: dict[str, bytes]
     accounts: dict[bytes, AccountEntry]
@@ -416,6 +432,13 @@ _U256 = _Uint(256)
 _ADDRESS = _Bytes(consts.ADDRESS_LENGTH)
 _HOLDER = _Holder()
 
+_MODULE_FIXTURE = (
+    ("behavior", "behavior", _Enum(("echo", "write", "revert"))),
+    ("slot", "slot", _U256),
+    ("value", "value", _U256),
+    ("revert_data", "revertData", _Bytes()),
+)
+
 #: Fixture fields of each kind, in schema order: (Python name, JSON name, type).
 FIXTURE_SCHEMAS: dict[str, tuple[tuple[str, str, _Spec], ...]] = {
     "none": (),
@@ -457,12 +480,10 @@ FIXTURE_SCHEMAS: dict[str, tuple[tuple[str, str, _Spec], ...]] = {
         ("value", "value", _U256),
         ("mode", "mode", _Enum(("bubble", "catch"))),
     ),
-    "module": (
-        ("behavior", "behavior", _Enum(("echo", "write", "revert"))),
-        ("slot", "slot", _U256),
-        ("value", "value", _U256),
-        ("revert_data", "revertData", _Bytes()),
-    ),
+    "module": _MODULE_FIXTURE,
+    "core_module": (*_MODULE_FIXTURE, ("layout", "layout", _Bytes()), ("layout_revert", "layoutRevert", _Bool())),
+    "glaux_cold": (),
+    "glaux_checks": (),
 }
 if tuple(FIXTURE_SCHEMAS) != KINDS:
     raise RuntimeError("every kind needs exactly one fixture schema")
@@ -472,6 +493,8 @@ _COMPONENT_JSON: dict[str, str] = {
     "entry": "entry",
     "p256_soft": "p256Soft",
     "slh_verifier": "slhVerifier",
+    "cold": "cold",
+    "checks": "checks",
 }
 _ACCOUNT_FIELDS = ("kind", "balance", "nonce", "codeSize", "codeHash", "storage", "fixture")
 
@@ -502,6 +525,11 @@ def _read_fixture(kind: str, node: object, path: _JsonPath, declared: frozenset[
 
 def _check_entry_consistency(entry: AccountEntry, components: dict[str, bytes], path: _JsonPath) -> None:
     """Derived fields of an account entry: code of the clone, of codeless kinds, of contracts."""
+    if entry.runtime_code is not None and (
+        entry.code_size != len(entry.runtime_code)
+        or entry.code_hash != (consts.ZERO_WORD if entry.kind == "none" else keccak(entry.runtime_code))
+    ):
+        _fail("INCONSISTENT", (*path, "runtimeCode"), "runtime bytes must match codeSize and codeHash")
     if entry.kind == "none":
         for name, actual, zero in (
             ("balance", entry.balance, 0),
@@ -532,7 +560,7 @@ def _check_entry_consistency(entry: AccountEntry, components: dict[str, bytes], 
 
 def _read_account(node: object, path: _JsonPath, declared: frozenset[bytes]) -> AccountEntry:
     """One account entry, without the cross-entry checks."""
-    value = _object(node, path, _ACCOUNT_FIELDS)
+    value = _object(node, path, _ACCOUNT_FIELDS, optional=("runtimeCode",))
     kind = _enum(value["kind"], (*path, "kind"), KINDS)
     return AccountEntry(
         kind,
@@ -542,6 +570,7 @@ def _read_account(node: object, path: _JsonPath, declared: frozenset[bytes]) -> 
         _word(value["codeHash"], (*path, "codeHash")),
         _read_storage(value["storage"], (*path, "storage")),
         _read_fixture(kind, value["fixture"], (*path, "fixture"), declared),
+        _bytes(value["runtimeCode"], (*path, "runtimeCode")) if "runtimeCode" in value else None,
     )
 
 
@@ -549,8 +578,13 @@ def read_world(node: object, path: _JsonPath = ()) -> WorldState:
     """Read a WorldState JSON object at `path` (pointers of errors are prefixed by it)."""
     value = _object(node, path, ("components", "accounts"))
     components_path = (*path, "components")
-    raw_components = _object(value["components"], components_path, tuple(_COMPONENT_JSON.values()))
-    components = {name: _address(raw_components[key], (*components_path, key)) for name, key in _COMPONENT_JSON.items()}
+    base_keys = tuple(_COMPONENT_JSON[name] for name in COMPONENT_KINDS)
+    extra_keys = tuple(_COMPONENT_JSON[name] for name in V050_COMPONENT_KINDS)
+    raw_components = _object(value["components"], components_path, base_keys, optional=extra_keys)
+    if any(key in raw_components for key in extra_keys) and not all(key in raw_components for key in extra_keys):
+        _fail("INCONSISTENT", components_path, "cold and checks components must be declared together")
+    components = {name: _address(raw_components[key], (*components_path, key))
+                  for name, key in _COMPONENT_JSON.items() if key in raw_components}
     accounts_path = (*path, "accounts")
     raw_accounts = value["accounts"]
     if type(raw_accounts) is not dict:
@@ -560,12 +594,13 @@ def read_world(node: object, path: _JsonPath = ()) -> WorldState:
     accounts: dict[bytes, AccountEntry] = {}
     for raw_key, raw_entry in raw_accounts.items():
         accounts[keys[raw_key]] = _read_account(raw_entry, (*accounts_path, raw_key), declared)
-    for name, key in _COMPONENT_JSON.items():
-        address = components[name]
+    kinds = COMPONENT_KINDS | V050_COMPONENT_KINDS
+    for name, address in components.items():
+        key = _COMPONENT_JSON[name]
         if address not in accounts:
             _fail("UNDECLARED_REF", (*components_path, key), "the component is not declared in the accounts")
-        if accounts[address].kind != COMPONENT_KINDS[name]:
-            _fail("INCONSISTENT", (*components_path, key), f"the component must be a {COMPONENT_KINDS[name]}")
+        if accounts[address].kind != kinds[name]:
+            _fail("INCONSISTENT", (*components_path, key), f"the component must be a {kinds[name]}")
     for address, kind in FIXED_KINDS.items():
         if address not in accounts:
             _fail("UNDECLARED_REF", (*accounts_path, hex_bytes(address)), f"the world must declare the {kind}")
@@ -802,8 +837,13 @@ def world_to_json(world: WorldState) -> dict[str, Any]:
             "storage": {hex_uint(slot): hex_uint(entry.storage[slot]) for slot in sorted(entry.storage)},
             "fixture": {json_name: spec.write(entry.fixture[name]) for name, json_name, spec in schema},
         }
+        if entry.runtime_code is not None:
+            accounts[hex_bytes(address)]["runtimeCode"] = hex_bytes(entry.runtime_code)
     return {
-        "components": {key: hex_bytes(world.components[name]) for name, key in _COMPONENT_JSON.items()},
+        "components": {
+            key: hex_bytes(world.components[name]) for name, key in _COMPONENT_JSON.items()
+            if name in world.components
+        },
         "accounts": accounts,
     }
 
@@ -1004,11 +1044,14 @@ class Execution:
             raise undeclared(f"{what} {label}")
         return mapping[key]
 
-    @staticmethod
-    def require_mutable(ctx: CallContext) -> None:
-        """A state change in a static context is outside the model."""
+    def require_mutable(self, ctx: CallContext) -> None:
+        """A forbidden opcode faults its frame before effects are recorded."""
         if ctx.static:
-            raise OracleModelError("state change inside a STATICCALL")
+            from .machine import Profile
+
+            if self.profile is Profile.V04:
+                raise OracleModelError("state change inside a STATICCALL")
+            raise Revert(b"")
 
     def code_size(self, address: bytes) -> int:
         """EXTCODESIZE."""
@@ -1109,7 +1152,11 @@ class Execution:
         self.account(code)
         static = static or kind == "STATICCALL" or self.static
         if static and kind == "CALL" and value:
-            raise OracleModelError("value transfer inside a STATICCALL")
+            from .machine import Profile
+
+            if self.profile is Profile.V04:
+                raise OracleModelError("value transfer inside a STATICCALL")
+            raise Revert(b"")
         index = self.open_frame()
         depth = self.depth
         marks = tuple(unmodelled_input_words)
@@ -1199,10 +1246,13 @@ def _handlers() -> dict[str, Handler]:
         "router": external.router_call,
         "reverter": external.reverter_call,
         "caller": external.caller_call,
-        "module": external.direct_component,
+        "module": external.module_call,
+        "core_module": external.module_call,
+        "glaux_cold": machine.cold_call,
+        "glaux_checks": machine.checks_call,
         "glaux_impl": external.direct_component,
         "p256_soft": external.direct_component,
-        "slh_verifier": external.direct_component,
+        "slh_verifier": external.slh_call,
     }
 
 
@@ -1229,10 +1279,12 @@ def _check_world(world: WorldState) -> None:
     """The structural preconditions the engine relies on."""
     if type(world) is not WorldState:
         raise TypeError(f"world must be a WorldState, not {type(world).__name__}")
-    if set(world.components) != set(COMPONENT_KINDS):
-        raise OracleModelError("the world must name the four components")
-    for name, kind in COMPONENT_KINDS.items():
-        entry = world.accounts.get(world.components[name])
+    kinds = COMPONENT_KINDS | V050_COMPONENT_KINDS
+    if set(world.components) not in (set(COMPONENT_KINDS), set(kinds)):
+        raise OracleModelError("the world must name the base components and optionally cold and checks")
+    for name, address in world.components.items():
+        kind = kinds[name]
+        entry = world.accounts.get(address)
         if entry is None or entry.kind != kind:
             raise OracleModelError(f"component {name} must be a declared {kind}")
     for address, kind in FIXED_KINDS.items():

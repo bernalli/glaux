@@ -42,6 +42,7 @@ SELECTOR_STRINGS: Final[tuple[tuple[str, str], ...]] = (
     ("SEL_PUBLISH", "glaux.publishConfig"),
     ("SEL_INIT", "glaux.initialize"),
     ("SEL_EXEC4337", "glaux.execute4337WithCallGas"),
+    ("SEL_UPGRADE", "glaux.upgrade"),
 )
 
 SEL_SPEND: Final = _selector("glaux.spend")
@@ -55,6 +56,13 @@ SEL_PUBLISH: Final = _selector("glaux.publishConfig")
 SEL_INIT: Final = _selector("glaux.initialize")
 SEL_EXEC4337: Final = _selector("glaux.execute4337WithCallGas")
 
+SEL_UPGRADE: Final = _selector("glaux.upgrade")
+SEL_LAYOUT: Final = _selector("glauxCoreUpgradeLayout()")
+CORE_LAYOUT: Final = keccak(text="glaux.coreUpgrade.layout.v1")
+SEL_CHECK_UPGRADE: Final = _selector("checkUpgrade(uint256,bytes32,bytes32,bytes)")
+SEL_CLASSIFY: Final = _selector("classify(uint256,bytes32,bytes32,bytes)")
+RELAY_SIGNATURE_SELECTOR: Final = _selector("relaySignature(bytes)")
+
 COMPACT_SELECTORS: Final = (
     SEL_SPEND,
     SEL_UPDATE_SPEND,
@@ -66,6 +74,7 @@ COMPACT_SELECTORS: Final = (
     SEL_PUBLISH,
     SEL_INIT,
     SEL_EXEC4337,
+    SEL_UPGRADE,
 )
 
 #: Selector name by selector bytes, for compact operations handled by the base codec.
@@ -79,6 +88,12 @@ PQ_SELECTOR_NAMES: Final = ("SEL_PQ_CERT", "SEL_MIGRA", "SEL_PQ_SPEND", "SEL_PQ_
 # Typehashes of the signature domains.
 # ---------------------------------------------------------------------------
 
+UPGRADE_TYPEHASH: Final = keccak(
+    text=(
+        "GlauxUpgrade(address destination,bytes32 codeHash,uint32 n,uint40 validUntil,"
+        "bytes32 pqRoot,bytes32 curveConfig)"
+    )
+)
 VOTE_TYPEHASH: Final = keccak(b"GlauxVote(bytes32 operationDigest,uint8 voterIndex,bytes32 voterSlotHash)")
 SPEND_TYPEHASH: Final = keccak(text="GlauxSpend(uint256 chainId,uint64 nonce,uint40 validUntil,bytes32 callsHash)")
 CALL_TYPEHASH: Final = keccak(text="GlauxCall(address to,uint256 value,uint32 minCallGas,bytes32 dataHash)")
@@ -146,6 +161,8 @@ STATE_SLOT: Final = _slot("glaux.account.state")
 PQ_ROOT_SLOT: Final = _slot("glaux.account.pqRoot")
 MODULE_SLOT: Final = _slot("glaux.account.module")
 MODULE_HASH_SLOT: Final = _slot("glaux.account.moduleHash")
+PQ_SCHEME_SLOT: Final = _slot("glaux.account.pqScheme")
+PQ_SCHEME_HASH_SLOT: Final = _slot("glaux.account.pqSchemeHash")
 PUBLISHED_SLOT: Final = _slot("glaux.account.published")
 
 TAG_COMMIT: Final = 0x10
@@ -173,8 +190,10 @@ UINT256_BITS: Final = 256
 
 MAX_NONCE: Final = (1 << NONCE_BITS) - 1
 MAX_UPDATE_NONCE: Final = (1 << UPDATE_NONCE_BITS) - 1
-MAX_PQ_EPOCH: Final = (1 << 32) - 1
-MAX_MODULE_EPOCH: Final = (1 << 32) - 1
+EPOCH_MAX: Final = (1 << 32) - 1
+MAX_PQ_EPOCH: Final = EPOCH_MAX
+MAX_MODULE_EPOCH: Final = EPOCH_MAX
+MAX_STEP_PQ: Final = 255
 
 # ---------------------------------------------------------------------------
 # Key kinds and configuration operations.
@@ -217,6 +236,9 @@ PQ_PAIR_LEN: Final = 2 * PQ_SIG_LEN
 PQ_SLOTS: Final = 4
 #: PqOpening: pqEpoch(4) + 4 key ids.
 PQ_OPENING_LEN: Final = 4 + PQ_SLOTS * WORD_LENGTH
+UPGRADE_BODY_AT: Final = SELECTOR_LENGTH + 1
+UPGRADE_PREFIX_LEN: Final = UPGRADE_BODY_AT + 4 + VALID_UNTIL_LENGTH
+UPGRADE_LEN: Final = UPGRADE_PREFIX_LEN + ADDRESS_LENGTH + WORD_LENGTH + PQ_OPENING_LEN + PQ_PAIR_LEN
 #: HashOpening: n(1) + n slot hashes + pqEpoch(4) + 4 key ids + salt(32).
 HASH_OPENING_LEN_3: Final = 1 + 3 * WORD_LENGTH + 4 + PQ_SLOTS * WORD_LENGTH + WORD_LENGTH
 HASH_OPENING_LEN_4: Final = 1 + 4 * WORD_LENGTH + 4 + PQ_SLOTS * WORD_LENGTH + WORD_LENGTH
@@ -249,6 +271,7 @@ WEBAUTHN_FLAGS_OFFSET: Final = 32
 def _check_lengths() -> None:
     """Cross-check the derived lengths against the literals of the specification."""
     literals = {
+        "UPGRADE_LEN": (UPGRADE_LEN, 15_976),
         "PQ_SIG_LEN": (PQ_SIG_LEN, 7889),
         "PQ_PAIR_LEN": (PQ_PAIR_LEN, 15778),
         "HASH_OPENING_LEN_3": (HASH_OPENING_LEN_3, 261),
@@ -336,6 +359,7 @@ ABI_SIGNATURES: Final[tuple[tuple[str, str], ...]] = (
     ("ABI_MODULE", "module()"),
     ("ABI_INIT_HASH", "initHash()"),
     ("ABI_PQ_ROOT", "pqRoot()"),
+    ("ABI_IS_PQ_MODE", "isPqMode()"),
     ("ABI_DECODE_VALIDATION", "decodeValidation(uint8,bytes,bytes,bytes32)"),
 )
 ABI_VALIDATE_USER_OP: Final = _selector("validateUserOp(" + PACKED_USER_OPERATION + ",bytes32,uint256)")
@@ -349,13 +373,15 @@ ABI_STATE: Final = _selector("state()")
 ABI_MODULE: Final = _selector("module()")
 ABI_INIT_HASH: Final = _selector("initHash()")
 ABI_PQ_ROOT: Final = _selector("pqRoot()")
+SEL_IS_PQ_MODE: Final = _selector("isPqMode()")
+ABI_IS_PQ_MODE: Final = SEL_IS_PQ_MODE
+IID_PQ_RESERVE: Final = bytes(a ^ b for a, b in zip(ABI_PQ_ROOT, SEL_IS_PQ_MODE, strict=True))
 ABI_DECODE_VALIDATION: Final = _selector("decodeValidation(uint8,bytes,bytes,bytes32)")
 #: Selector name by selector bytes, for every ABI function of the account.
 ABI_SELECTOR_NAMES: Final[dict[bytes, str]] = {_selector(text): name for name, text in ABI_SIGNATURES}
 
-#: Reserved selector value with no dispatch entry: the account treats it as any unknown selector (spec §5.10),
-#: so it never sets UPGRADED. Kept only to pin that fail-closed behaviour in tests and vectors.
-SEL_UPGRADE: Final = _selector("glaux.upgrade")
+KNOWN_SELECTORS: Final = frozenset((*COMPACT_SELECTORS, *ABI_SELECTOR_NAMES))
+V050_SELECTORS: Final = frozenset((SEL_UPGRADE, SEL_IS_PQ_MODE))
 
 # ---------------------------------------------------------------------------
 # Event topics (Executed is anonymous and has no topic constant).
@@ -364,6 +390,7 @@ SEL_UPGRADE: Final = _selector("glaux.upgrade")
 TOPIC_KEY_CHANGED: Final = keccak(text="KeyChanged(uint16,uint8,uint8,bytes32,bytes32)")
 TOPIC_PQ_CHANGED: Final = keccak(text="PqChanged(uint32,bytes32[4])")
 TOPIC_MIGRATED: Final = keccak(text="Migrated(address,bytes32)")
+UPGRADED_TOPIC: Final = keccak(text="Upgraded(uint32,address,bytes32)")
 TOPIC_MODULE_CHANGED: Final = keccak(text="ModuleChanged(uint32,address,bytes32)")
 TOPIC_CONFIGURED: Final = keccak(text="Configured(uint8,bytes32[4],uint32,bytes32[4],bytes32)")
 #: `Discover(bytes32 indexed slotHash)`: topic0 of a LOG2 whose second topic is the slot hash; the data is empty.
@@ -383,6 +410,15 @@ def clone_runtime(impl: bytes) -> bytes:
     """Runtime code of a clone of `impl` (52 bytes): the last 52 bytes of its creation code."""
     require_bytes("impl", impl, ADDRESS_LENGTH)
     return _CLONE_RUNTIME_HEAD + impl + _CLONE_RUNTIME_TAIL
+
+
+def is_clone_runtime(code: bytes) -> bool:
+    """Match the 52-byte runtime while allowing any embedded implementation."""
+    return (
+        len(code) == CLONE_RUNTIME_LENGTH
+        and code.startswith(_CLONE_RUNTIME_HEAD)
+        and code.endswith(_CLONE_RUNTIME_TAIL)
+    )
 
 
 def clone_init_code(impl: bytes) -> bytes:

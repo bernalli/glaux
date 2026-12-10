@@ -1076,7 +1076,7 @@ contract GlauxEntryTest is BirthKit {
     }
 
     /// @dev Every selector the packed entry might be confused with: knownSelectors() of the base, that is the compact
-    /// selectors, the 12 ABI functions of the account (ERC-165, ERC-721/1155 hooks, ERC-777 tokensReceived, ERC-1271,
+    /// selectors, the 13 ABI functions of the account (ERC-165, ERC-721/1155 hooks, ERC-777 tokensReceived, ERC-1271,
     /// ERC-4337 validateUserOp, the views and decodeValidation), the ERC-1155 receiver id and createSender.
     function _packedSelectors() private pure returns (bytes4[] memory) {
         return knownSelectors();

@@ -210,14 +210,22 @@ contract GlauxPqModuleTest is CurveFixture {
     }
 
     /// @notice With an admissible module installed, an unknown selector is refused with NoModule, with or without
-    /// value, whenever the state is not ANCHORED and MODE_PQ with LOCK and UPGRADED clear. The state word is the only
-    /// slot read: neither module slot is read, nothing is written and no value is credited.
+    /// value, unless ANCHORED is set, LOCK is clear, and at least one of MODE_PQ and UPGRADED is set.
+    /// The rejected calls read only the state word and roll back the value transfer.
     function test_stateGuardPrecedesModuleSlotsForUnknownSelector() public {
         _installModule();
         uint256 installed = _state(account);
         assertEq(installed & (G.ANCHORED | G.LOCK | G.MODE_PQ | G.UPGRADED), G.ANCHORED | G.MODE_PQ);
-        uint256[5] memory states =
-            [installed | G.LOCK, installed | G.UPGRADED, installed & ~G.MODE_PQ, installed & ~G.ANCHORED, uint256(0)];
+        uint256 upgraded = (installed & ~G.MODE_PQ) | G.UPGRADED;
+        uint256[7] memory states = [
+            installed | G.LOCK,
+            installed & ~G.MODE_PQ,
+            installed & ~G.ANCHORED,
+            upgraded | G.LOCK,
+            (installed | G.UPGRADED) & ~G.ANCHORED,
+            installed | G.UPGRADED | G.LOCK,
+            uint256(0)
+        ];
         for (uint256 s; s < states.length; ++s) {
             vm.store(account, bytes32(G.STATE_SLOT), bytes32(states[s]));
             for (uint256 value; value < 2; ++value) {
@@ -227,11 +235,15 @@ contract GlauxPqModuleTest is CurveFixture {
             assertEq(_state(account), states[s]);
         }
 
-        // Control: the restored state forwards the same input to the module.
-        vm.store(account, bytes32(G.STATE_SLOT), bytes32(installed));
-        (bool ok, bytes memory result) = account.call{value: 1}(hex"7d0123");
-        assertTrue(ok);
-        assertEq(result, hex"7d0123");
+        uint256 balanceBefore = account.balance;
+        uint256[3] memory admitted = [installed, upgraded, installed | G.UPGRADED];
+        for (uint256 s; s < admitted.length; ++s) {
+            vm.store(account, bytes32(G.STATE_SLOT), bytes32(admitted[s]));
+            (bool ok, bytes memory result) = account.call{value: 1}(hex"7d0123");
+            assertTrue(ok);
+            assertEq(result, hex"7d0123");
+        }
+        assertEq(account.balance, balanceBefore + admitted.length);
     }
 
     function _assertRefusedBeforeModuleSlots(bytes memory input, uint256 value) private {
@@ -351,9 +363,14 @@ contract GlauxPqModuleTest is CurveFixture {
         uint256 upgraded = (beforeState & ~G.MODE_PQ) | G.UPGRADED;
         vm.store(account, bytes32(G.STATE_SLOT), bytes32(upgraded));
         (ok, result) = account.call(abi.encodeCall(ModuleStateMutator.xorState, (G.MODE_PQ)));
+        assertTrue(ok);
+        assertEq(result.length, 0);
+        assertEq(_state(account), upgraded | G.MODE_PQ);
+
+        (ok, result) = account.call(abi.encodeCall(ModuleStateMutator.xorState, (G.MODE_PQ)));
         assertFalse(ok);
-        assertEq(result, abi.encodePacked(G.NoModule.selector));
-        assertEq(_state(account), upgraded);
+        assertEq(result, abi.encodePacked(G.BadState.selector));
+        assertEq(_state(account), upgraded | G.MODE_PQ);
 
         vm.store(account, bytes32(G.STATE_SLOT), bytes32(beforeState));
         (ok, result) = account.call(abi.encodeCall(ModuleStateMutator.xorState, (G.UPGRADED)));

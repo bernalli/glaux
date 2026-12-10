@@ -239,17 +239,19 @@ def test_EIP1271_anchored_positive_and_S24_zero_state_rejected(kind: int, flags:
 
 @pytest.mark.parametrize("flag", [ws.MODE_PQ, ws.UPGRADED, 1])
 def test_EIP1271_R4_forbidden_state_returns_fail(flag: int) -> None:
-    """Forbidden modes and partial unanchored states return the failure word.
-
-    MODE_PQ without a module answers with no self-call. UPGRADED selects no module: outside MODE_PQ it takes
-    the decodeValidation self-call, which refuses the state like the unanchored one.
-    """
+    """An anchored account with a missing delegate returns the failure word through the relay."""
     cfg = ws.Config()
     before = ws.make_world(cfg, state=1) if flag == 1 else _world(cfg, flag)
     result = _message(cfg, ws.wrapper(cfg, _message_digest(cfg.address)), before=before)
-    assert [(f.kind, f.status, f.output) for f in result.frames[1:]] == (
-        [] if flag == ws.MODE_PQ else [("STATICCALL", "revert", ws.error("BadState"))]
-    )
+    inner = [(f.kind, f.to, f.status, f.output) for f in result.frames[1:]]
+    if flag == 1:
+        assert inner == [("STATICCALL", cfg.address, "revert", ws.error("BadState"))]
+    else:
+        failure_word = encode(["bytes4"], [FAIL])
+        assert inner == [
+            ("STATICCALL", ws.CHECKS, "success", failure_word),
+            ("STATICCALL", cfg.address, "success", failure_word),
+        ]
 
 
 @pytest.mark.parametrize(
@@ -818,8 +820,7 @@ def test_S11_actual_migration_disables_all_curve_paths(pq_signer: ws.PqSigner) -
     assert event.unmodelled_words == ()
     block, following = ws.update(cfg, update_nonce=10)
     calls = ((ws.RECIPIENT, 1, b""),)
-    # The native curve paths answer BadState. The ERC-4337 execution port selects the module after MIGRA, and
-    # this migration installed none: NoModule.
+    # The native execution lanes close after MIGRA.
     paths = (
         (ws.spend(cfg, nonce=7, calls=calls), ws.ORIGIN, 1, 0, (ws.STATE_SLOT,), "BadState"),
         (ws.sel("config") + block, ws.ORIGIN, 0, 1, (ws.STATE_SLOT,), "BadState"),
@@ -831,7 +832,7 @@ def test_S11_actual_migration_disables_all_curve_paths(pq_signer: ws.PqSigner) -
             (ws.STATE_SLOT,),
             "BadState",
         ),
-        (ws.exec4337(cfg, calls=calls, update_nonce=9), ws.EP, 0, 0, (), "NoModule"),
+        (ws.exec4337(cfg, calls=calls, update_nonce=9), ws.EP, 0, 0, (), "BadState"),
     )
     for data, sender, nonce_delta, update_delta, slots, refusal in paths:
         control = ws.run(before, data, to=cfg.address, sender=sender)
@@ -863,6 +864,7 @@ def _with_module(before: world.WorldState, account: bytes, state: int, **fixture
     after = deepcopy(before)
     storage = after.accounts[account].storage
     storage[ws.STATE_SLOT] = state
+    storage[ws.ROOT_SLOT] = 1
     storage[ws.MODULE_SLOT] = int.from_bytes(ws.MODULE, "big") | (1 << 160)
     storage[ws.MODULE_HASH_SLOT] = int.from_bytes(after.accounts[ws.MODULE].code_hash, "big")
     after.accounts[ws.MODULE].fixture.update(fixture)
@@ -880,8 +882,8 @@ def _delegated(result: world.ActionResult) -> list[tuple[bytes, bytes, bytes]]:
         (_PQ_READY, ws.ORIGIN, False),
         (_PQ_READY | ws.LOCK, ws.EP, False),
         (ws.MODE_PQ, ws.EP, False),
-        (_PQ_READY | ws.UPGRADED, ws.EP, False),
-        (ws.ANCHORED | ws.UPGRADED, ws.EP, False),
+        (_PQ_READY | ws.UPGRADED, ws.EP, True),
+        (ws.ANCHORED | ws.UPGRADED, ws.EP, True),
     ],
 )
 def test_VALIDATE_mode_pq_forwards_only_for_entrypoint_anchored_and_unlocked(
@@ -889,7 +891,7 @@ def test_VALIDATE_mode_pq_forwards_only_for_entrypoint_anchored_and_unlocked(
 ) -> None:
     """After MIGRA the admissible module answers validateUserOp; every other closed case returns one, unpaid.
 
-    UPGRADED selects no module, in MODE_PQ or outside it: the installed module is never run.
+    An upgraded account delegates to the replacement core under the same caller and lock gates.
     """
     cfg = ws.Config()
     before = _with_module(_world(cfg), cfg.address, state)
@@ -915,12 +917,12 @@ def test_VALIDATE_mode_pq_inadmissible_module_returns_one_without_prefund() -> N
 
 @pytest.mark.parametrize(
     "state,forwarded",
-    [(_PQ_READY, True), (_PQ_READY | ws.LOCK, True), (ws.MODE_PQ, False), (_PQ_READY | ws.UPGRADED, False)],
+    [(_PQ_READY, True), (_PQ_READY | ws.LOCK, True), (ws.MODE_PQ, False), (_PQ_READY | ws.UPGRADED, True)],
 )
 def test_EIP1271_mode_pq_forwards_when_anchored_with_lock_included(state: int, forwarded: bool) -> None:
     """After MIGRA isValidSignature reaches the admissible module, also under LOCK, never with value.
 
-    UPGRADED selects no module: the answer is 0xffffffff with neither a delegation nor a self-call.
+    Upgraded accounts use the same static relay with the replacement core.
     """
     cfg = ws.Config()
     before = _with_module(_world(cfg), cfg.address, state)
@@ -929,8 +931,7 @@ def test_EIP1271_mode_pq_forwards_when_anchored_with_lock_included(state: int, f
     _unchanged(result, before, ws.ORIGIN)
     assert result.returndata == (data if forwarded else encode(["bytes4"], [FAIL]))
     assert _delegated(result) == ([(ws.MODULE, data, data)] if forwarded else [])
-    # No decodeValidation self-call in MODE_PQ.
-    assert len(result.frames) == (2 if forwarded else 1)
+    assert len(result.frames) == (4 if forwarded else 1)
     valued = ws.run(before, data, to=cfg.address, value=1)
     assert valued.status == "revert" and valued.returndata == b""
     ws.assert_rollback(valued, before)
@@ -950,14 +951,16 @@ def test_EIP1271_mode_pq_module_revert_bubbles_and_inadmissible_module_fails_clo
     closed = ws.run(stale, data, to=cfg.address)
     _unchanged(closed, stale, ws.ORIGIN)
     assert closed.returndata == encode(["bytes4"], [FAIL])
-    assert len(closed.frames) == 1
+    assert len(closed.frames) == 3
 
 
 @pytest.mark.parametrize(
     "state,sender,admissible,refusal",
     [
-        (_PQ_READY, ws.EP, True, None),
-        (_PQ_READY, ws.EP, False, "NoModule"),
+        (_PQ_READY, ws.EP, True, "BadState"),
+        (_PQ_READY, ws.EP, False, "BadState"),
+        (_PQ_READY | ws.UPGRADED, ws.EP, True, None),
+        (_PQ_READY | ws.UPGRADED, ws.EP, False, "NoModule"),
         (_PQ_READY, ws.ORIGIN, True, "BadState"),
         (_PQ_READY | ws.LOCK, ws.EP, True, "BadState"),
         (_PQ_READY | ws.LOCK, ws.EP, False, "BadState"),
@@ -989,7 +992,8 @@ def test_EXEC4337_mode_pq_module_cannot_clear_mode_pq() -> None:
     """A forwarded execution that returns with MODE_PQ cleared is BadState, and the write is rolled back."""
     cfg = ws.Config()
     before = _with_module(
-        _world(cfg), cfg.address, _PQ_READY, behavior="write", slot=ws.STATE_SLOT, value=ws.ANCHORED
+        _world(cfg), cfg.address, _PQ_READY | ws.UPGRADED,
+        behavior="write", slot=ws.STATE_SLOT, value=ws.ANCHORED | ws.UPGRADED
     )
     result = ws.run(before, ws.exec4337(cfg), to=cfg.address, sender=ws.EP)
     ws.assert_revert(result, before, "BadState", sender=ws.EP)

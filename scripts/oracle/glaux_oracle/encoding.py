@@ -586,9 +586,40 @@ class UserOpSignature:
         _check_fields(self, {"prefix": WrapperSignature, "birth": _OneOf((BirthSegment, None))})
 
 
+@dataclass(frozen=True, slots=True)
+class Upgrade:
+    """Tag 0: a PQ-authorized core replacement."""
+
+    SELECTOR_NAME: ClassVar[str] = "SEL_UPGRADE"
+    n: int
+    valid_until: int
+    destination: bytes
+    code_hash: bytes
+    opening: PqOpening
+    pair: PqPair
+
+    def __post_init__(self) -> None:
+        _check_fields(self, {
+            "n": int, "valid_until": int, "destination": bytes, "code_hash": bytes,
+            "opening": PqOpening, "pair": PqPair,
+        })
+
+
+@dataclass(frozen=True, slots=True)
+class SchemeCall:
+    """Tag 1: the opaque calldata for the preserved scheme."""
+
+    SELECTOR_NAME: ClassVar[str] = "SEL_UPGRADE"
+    payload: bytes
+
+    def __post_init__(self) -> None:
+        _check_fields(self, {"payload": bytes})
+
+
 #: A parsed compact operation.
 Operation = (
     Spend | UpdateAndSpend | Config | PqCert | Migra | PqSpend | PqSetModule | PublishConfig | Initialize | Execute4337
+    | Upgrade | SchemeCall
 )
 _OPERATION_TYPES: tuple[type, ...] = (
     Spend,
@@ -601,6 +632,8 @@ _OPERATION_TYPES: tuple[type, ...] = (
     PublishConfig,
     Initialize,
     Execute4337,
+    Upgrade,
+    SchemeCall,
 )
 
 
@@ -1187,6 +1220,45 @@ def _read_execute4337(reader: _Reader) -> Execute4337:
     return Execute4337(expected_config, expected_update_nonce, _read_calls(reader))
 
 
+def _read_upgrade_tag(reader: _Reader) -> int:
+    tag = reader.uint(1, "upgrade tag")
+    if tag > 1:
+        raise _bad("unknown upgrade tag")
+    return tag
+
+
+def _read_upgrade_head(reader: _Reader) -> tuple[int, int, bytes, bytes]:
+    n = reader.uint(4, "upgrade epoch")
+    expiry = reader.uint(consts.VALID_UNTIL_LENGTH, "validUntil")
+    destination = reader.take(consts.ADDRESS_LENGTH, "destination")
+    code_hash = reader.take(consts.WORD_LENGTH, "codeHash")
+    return n, expiry, destination, code_hash
+
+
+def _read_upgrade(reader: _Reader) -> Upgrade:
+    return Upgrade(*_read_upgrade_head(reader), _read_pq_opening(reader), _read_pq_pair(reader))
+
+
+def _read_upgrade_envelope(reader: _Reader) -> Upgrade | SchemeCall:
+    if _read_upgrade_tag(reader) == 0:
+        return _read_upgrade(reader)
+    remaining = len(reader.data) - reader.pos
+    if remaining == 0:
+        raise _bad("empty scheme payload")
+    return SchemeCall(reader.take(remaining, "scheme payload"))
+
+
+def parse_upgrade_envelope(calldata: bytes) -> Upgrade | SchemeCall:
+    """Decode an exact tag-0 activation or the nonempty payload of tag 1."""
+    require_bytes("calldata", calldata)
+    if not calldata.startswith(consts.SEL_UPGRADE):
+        raise ValueError("calldata does not select SEL_UPGRADE")
+    reader = _Reader(calldata, consts.SELECTOR_LENGTH)
+    envelope = _read_upgrade_envelope(reader)
+    _require_end(reader)
+    return envelope
+
+
 def _read_body(name: str, reader: _Reader, mode_pq: bool) -> Operation:
     """Dispatch the body reader of a compact selector."""
     if name == "SEL_SPEND":
@@ -1209,6 +1281,8 @@ def _read_body(name: str, reader: _Reader, mode_pq: bool) -> Operation:
         return Initialize(_read_birth_segment(reader))
     if name == "SEL_EXEC4337":
         return _read_execute4337(reader)
+    if name == "SEL_UPGRADE":
+        return _read_upgrade_envelope(reader)
     raise ValueError(f"unknown selector name {name!r}")
 
 
@@ -1520,6 +1594,18 @@ def _segments_body(value: Operation) -> list[Segment]:
             ),
         ]
         return segments + _prefixed("calls", _segments_calls(value.calls))
+    if type(value) is Upgrade:
+        return [
+            ("tag", b"\x00"),
+            ("n", _uint_bytes("n", value.n, 4)),
+            ("valid_until", _uint_bytes("valid_until", value.valid_until, consts.VALID_UNTIL_LENGTH)),
+            ("destination", value.destination),
+            ("code_hash", value.code_hash),
+            *_prefixed("opening", _segments_pq_opening(value.opening)),
+            *_prefixed("pair", _segments_pq_pair(value.pair)),
+        ]
+    if type(value) is SchemeCall:
+        return [("tag", b"\x01"), ("payload", value.payload)]
     raise TypeError(f"not an operation: {type(value).__name__}")
 
 

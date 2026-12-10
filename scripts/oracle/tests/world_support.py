@@ -31,6 +31,7 @@ EP = bytes.fromhex("0000000071727de22e5e9d8baf0edac6f37da032")
 CREATOR = bytes.fromhex("efc2c1444ebcc4db75e7613d20c6a62ff67a167c")
 NICK = bytes.fromhex("4e59b44847b379578588920ca78fbf26c0b4956c")
 IMPL, ENTRY, P256_SOFT, SLH_VERIFIER = (i.to_bytes(20, "big") for i in range(1001, 1005))
+COLD, CHECKS = (i.to_bytes(20, "big") for i in range(1005, 1007))
 ORIGIN, BENEFICIARY, RECIPIENT = (i.to_bytes(20, "big") for i in range(1011, 1014))
 TOKEN, TOKEN_OUT, NFT, MULTI, FUNGIBLE, ROUTER, REVERTER, CALLER, MODULE = (
     i.to_bytes(20, "big") for i in range(1021, 1030)
@@ -38,6 +39,9 @@ TOKEN, TOKEN_OUT, NFT, MULTI, FUNGIBLE, ROUTER, REVERTER, CALLER, MODULE = (
 STATE_SLOT, ROOT_SLOT, MODULE_SLOT, MODULE_HASH_SLOT = (
     int.from_bytes(keccak(text="glaux.account." + name), "big") - 1
     for name in ("state", "pqRoot", "module", "moduleHash")
+)
+SCHEME_SLOT, SCHEME_HASH_SLOT = (
+    int.from_bytes(keccak(text="glaux.account." + name), "big") - 1 for name in ("pqScheme", "pqSchemeHash")
 )
 PUBLISHED_SLOT = 0x950E3542763B5B6397DCE247DF4262E41D629B8AC6F68D02015A578F47699B6F
 MODE_PQ, LOCK, ROTATED, UPGRADED, ANCHORED = (1 << i for i in range(56, 61))
@@ -622,6 +626,8 @@ def make_world(
         ENTRY,
         P256_SOFT,
         SLH_VERIFIER,
+        COLD,
+        CHECKS,
         ORIGIN,
         BENEFICIARY,
         RECIPIENT,
@@ -648,6 +654,8 @@ def make_world(
         ENTRY: "glaux_entry",
         P256_SOFT: "p256_soft",
         SLH_VERIFIER: "slh_verifier",
+        COLD: "glaux_cold",
+        CHECKS: "glaux_checks",
         TOKEN: "erc20",
         TOKEN_OUT: "erc20",
         NFT: "erc721",
@@ -675,6 +683,8 @@ def make_world(
             MODULE_SLOT: 0,
             MODULE_HASH_SLOT: 0,
             PUBLISHED_SLOT: 0,
+            SCHEME_SLOT: 0,
+            SCHEME_HASH_SLOT: 0,
         },
         {"impl": IMPL},
     )
@@ -703,7 +713,9 @@ def make_world(
         {"deposits": {a: (0, False, 0, 0, 0) for a in addresses}, "nonces": {a: {0: 0, 1: 0} for a in addresses}}
     )
     return world.WorldState(
-        {"impl": IMPL, "entry": ENTRY, "p256_soft": P256_SOFT, "slh_verifier": SLH_VERIFIER}, accounts
+        {"impl": IMPL, "entry": ENTRY, "p256_soft": P256_SOFT, "slh_verifier": SLH_VERIFIER,
+         "cold": COLD, "checks": CHECKS},
+        accounts,
     )
 
 
@@ -830,7 +842,11 @@ def _json_value(value: Any) -> Any:
     if isinstance(value, bytes):
         return "0x" + value.hex()
     if is_dataclass(value):
-        return {_camel(f.name): _json_value(getattr(value, f.name)) for f in fields(value)}
+        return {
+            _camel(f.name): _json_value(getattr(value, f.name))
+            for f in fields(value)
+            if not (f.name == "runtime_code" and getattr(value, f.name) is None)
+        }
     if isinstance(value, dict):
         return {(_camel(k) if isinstance(k, str) else _json_value(k)): _json_value(v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):

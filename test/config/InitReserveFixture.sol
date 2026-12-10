@@ -729,11 +729,15 @@ abstract contract InitReserveFixture is CurveTokenWorld {
     /// 0x01-0x11, 0x100 and P256_SOFT are accepted by CALL or STATICCALL from the account frame: no spec line fixes
     /// the call kind for them there.
     function _assertNoKeptWrite(address account, VmSafe.AccountAccess[] memory diff) internal view {
+        bool upgraded = _state(account) & UPGRADED != 0;
         uint256 delegates;
         CoreFrames.Frames memory core = CoreFrames.frames(diff, account);
         for (uint256 i = 0; i < diff.length; i++) {
             VmSafe.AccountAccess memory x = diff[i];
             assertTrue(x.kind != VmSafe.AccountAccessKind.CallCode, "rejected config: CALLCODE");
+            if (upgraded && CoreFrames.byAccountFrame(core, i)) {
+                assertFalse(CoreFrames.opensFrame(x), "rejected upgraded operation opened a child frame");
+            }
             // The jump of I to R and the delegation serving R's initHash() read are inside the core: CoreFrames
             // proves their shape below (spec §5.1, lines 1365-1366 and 1421-1422). Every other one is the clone's.
             if (x.kind == VmSafe.AccountAccessKind.DelegateCall && !CoreFrames.isCoreDelegation(core, diff, i)) {
@@ -755,7 +759,7 @@ abstract contract InitReserveFixture is CurveTokenWorld {
         }
         // R and C: closed call lists, one jump per operation, for the closed list only (spec §5.1, lines 1372-1388,
         // 1410-1415; C: lines 1262-1263). SLH_VERIFIER is reached by C only (line 1360).
-        CoreFrames.checkOperation(diff, core);
+        if (!upgraded) CoreFrames.checkOperation(diff, core);
         assertEq(delegates, 1, "rejected config: delegate count");
     }
 

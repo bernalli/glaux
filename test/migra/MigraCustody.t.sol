@@ -218,10 +218,10 @@ contract MigraCustodyTest is MigraKit {
     }
 
     // =========================================================================================================
-    // Frames (spec §5.1): account delegates directly to cold with zero own reads, cold performs one call to checks
+    // Frames (spec §5.1): the account may read state for routing, then cold performs one call to checks
     // =========================================================================================================
 
-    function test_frames_oneJump_oneCheck_accountReadsNothing() public {
+    function test_frames_oneJump_oneCheck_accountReadsAtMostState() public {
         MigraWorld memory w = loadWorld();
         scripted.script(plainRef, false);
         bytes memory data = plainData;
@@ -234,22 +234,29 @@ contract MigraCustodyTest is MigraKit {
         assertEq(countCalls(a, acct, CHECKS_ADDR, VmSafe.AccountAccessKind.StaticCall), 1, "calls to the checks");
         assertNoAccess(a, SLH_VERIFIER_ADDR);
         bytes32 request = keccak256(migraRequest(w.root0, data));
-        uint256 ownAccesses;
+        uint256 ownReads;
+        bool enteredCold;
         for (uint256 i = 0; i < a.length; i++) {
             if (a[i].account == CHECKS_ADDR) assertEq(keccak256(a[i].data), request, "request of port 2");
             if (a[i].account == COLD_ADDR && a[i].kind == VmSafe.AccountAccessKind.DelegateCall) {
-                assertEq(ownAccesses, 0, "the account must not read state before the cold jump");
+                enteredCold = true;
                 assertEq(keccak256(a[i].data), keccak256(data), "calldata forwarded to the cold runtime");
             }
             if (a[i].account == IMPL_ADDR) {
-                ownAccesses += a[i].storageAccesses.length;
+                for (uint256 j = 0; j < a[i].storageAccesses.length; ++j) {
+                    VmSafe.StorageAccess memory access = a[i].storageAccesses[j];
+                    assertFalse(access.isWrite, "the account wrote storage");
+                    assertFalse(enteredCold, "the account read storage after the cold jump");
+                    assertEq(access.slot, bytes32(STATE_SLOT), "the account read a slot other than state");
+                    ++ownReads;
+                }
             }
         }
-        assertEq(ownAccesses, 0, "the account frame must not access storage");
+        assertLe(ownReads, 1, "the account read state more than once");
     }
 
-    /// @notice The account delegates MIGRA directly to the cold helper with zero own storage accesses and accepts
-    /// the four-word reply with first word 1. It refuses any other reply with BadState and bubbles revert data.
+    /// @notice The account delegates MIGRA to the cold helper with at most a routing read of STATE_SLOT and
+    /// accepts the four-word reply with first word 1. It refuses any other reply with BadState and bubbles revert data.
     function test_account_servesMigra_throughTheColdHelperOnly() public {
         bytes memory data = plainData;
         vm.expectCall(CHECKS_ADDR, "", 0);
@@ -262,7 +269,8 @@ contract MigraCustodyTest is MigraKit {
         (bytes32[] memory reads, bytes32[] memory writes) = vm.accesses(acct);
         assertTrue(ok, "four-word reply refused");
         assertEq(ret.length, 0, "the account returns nothing");
-        assertEq(reads.length, 0, "the account must not read storage before cold jump");
+        assertLe(reads.length, 1, "the account read state more than once");
+        if (reads.length == 1) assertEq(reads[0], bytes32(STATE_SLOT), "the account read a slot other than state");
         assertEq(writes.length, 0, "the account wrote storage");
         assertEq(vm.getRecordedLogs().length, 0, "the account emitted");
         assertSlotsUnchanged(acct, slots);

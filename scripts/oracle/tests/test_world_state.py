@@ -899,3 +899,22 @@ def test_S23_weak_birth_reserve_has_no_pq_authority(pq_signer: PqSigner, shape: 
     assert slh.pq_pair_verify(d, cfg.key_ids, pair) is False
     data = sel("migra") + b"\x00" + pq_opening(cfg) + ZERO_ADDRESS + ZERO + raw
     assert_revert(run(pre, data, to=cfg.address), pre, "BadAuth")
+
+
+def test_world_round_trips_scheme_record_and_runtime_bytes() -> None:
+    from scripts.oracle.glaux_oracle import consts
+    from scripts.oracle.tests import world_support as w
+
+    cfg = Config()
+    pre = make_world(cfg, state=ANCHORED | w.MODE_PQ | w.UPGRADED)
+    runtime = b"\xef\x01\x00" + w.MODULE
+    pre.accounts[w.MODULE] = replace(
+        pre.accounts[w.MODULE], code_size=len(runtime), code_hash=keccak(runtime), runtime_code=runtime
+    )
+    storage = pre.accounts[cfg.address].storage
+    storage[consts.PQ_SCHEME_SLOT] = (7 << 160) | int.from_bytes(w.MODULE, "big")
+    storage[consts.PQ_SCHEME_HASH_SLOT] = int.from_bytes(keccak(runtime), "big")
+    reloaded = world.load_world(world_json(pre))
+    assert reloaded == pre
+    assert reloaded.accounts[w.MODULE].runtime() == runtime
+    assert_revert(run(reloaded, sel("upgrade") + b"\x01x"), reloaded, "NoModule")

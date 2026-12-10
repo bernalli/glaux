@@ -1,8 +1,6 @@
 """State-word comparison at the module return boundary (spec §5.10), under both profiles.
 
-`Profile.SPEC` keeps the protected bits only. `Profile.V04` also applies the core-slot rules of
-`GlauxAccount._moduleFrameFault` when the state before the frame has MODE_PQ set and UPGRADED clear; the
-reference below restates them independently of the oracle.
+Compare both return guards against independent state-word predicates.
 """
 
 import random
@@ -57,7 +55,17 @@ def compare(request):
         flags_changed = ((before >> 57) & 0x7F) != ((after >> 57) & 0x7F)
         pq_fell = bool(before & (1 << 56)) and not (after & (1 << 56))
         core = profile is Profile.V04 and _v04_rules_fail(before, after, root)
-        expected = ErrorCode.BAD_STATE if flags_changed or pq_fell or core else None
+        if profile is Profile.SPEC:
+            if before & w.LOCK:
+                fault = before != after
+            else:
+                pq_nonce_fault = bool(before & w.MODE_PQ) and (
+                    (before ^ after) >> 40 != 0 or (after - before) % (1 << 40) > 255
+                )
+                fault = flags_changed or pq_fell or root == 0 or pq_nonce_fault
+        else:
+            fault = flags_changed or pq_fell or core
+        expected = ErrorCode.BAD_STATE if fault else None
         assert observed == expected, f"{profile=} {seed=} before={before:#066x} after={after:#066x}"
 
     return check
@@ -98,9 +106,10 @@ def test_dispatch_gate_all_flag_bytes(profile: Profile) -> None:
         storage[w.ROOT_SLOT] = _ROOT  # The PQ root of a migrated account is nonzero (rule R1).
         storage[w.MODULE_SLOT] = int.from_bytes(w.MODULE, "big") | (7 << 160)
         storage[w.MODULE_HASH_SLOT] = int.from_bytes(pre.accounts[w.MODULE].code_hash, "big")
-        # Bits 60 (ANCHORED) and 56 (MODE_PQ) set, bits 57 (LOCK) and 59 (UPGRADED) clear: UPGRADED selects no
-        # module. Bits 58 (ROTATED) and 61-63 never decide.
-        admitted = flags & 0x1B == 0x11
+        if profile is Profile.SPEC:
+            admitted = flags & 0x12 == 0x10 and bool(flags & 0x09)
+        else:
+            admitted = flags & 0x1B == 0x11
         if admitted:
             result = w.run(pre, b"unknown", profile=profile)
             assert (result.status, result.returndata) == ("success", b"unknown"), hex(flags)
@@ -111,4 +120,4 @@ def test_dispatch_gate_all_flag_bytes(profile: Profile) -> None:
         result = w.run(pre, b"unknown", profile=profile)
         w.assert_revert(result, pre, "NoModule")
         assert len(result.frames) == 1, hex(flags)
-    assert forwarded == 16
+    assert forwarded == (48 if profile is Profile.SPEC else 16)

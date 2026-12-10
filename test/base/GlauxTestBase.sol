@@ -590,7 +590,7 @@ abstract contract GlauxTestBase is Test {
     // ------------------------------------------------------------------------------------------- selector sets
 
     function compactSelectors() internal pure returns (bytes4[] memory s) {
-        s = new bytes4[](10);
+        s = new bytes4[](11);
         s[0] = SEL_SPEND;
         s[1] = SEL_UPDATE_SPEND;
         s[2] = SEL_CONFIG;
@@ -601,11 +601,12 @@ abstract contract GlauxTestBase is Test {
         s[7] = SEL_PUBLISH;
         s[8] = SEL_INIT;
         s[9] = SEL_EXEC4337;
+        s[10] = 0x0a802238; // glaux.upgrade
     }
 
-    /// @notice The 12 ABI functions of spec §5.10 (lines 1397-1398), decodeValidation last.
+    /// @notice The 13 ABI functions of the v0.5.0 account.
     function abiSelectors() internal pure returns (bytes4[] memory s) {
-        s = new bytes4[](12);
+        s = new bytes4[](13);
         s[0] = SEL_VALIDATE_USEROP;
         s[1] = SEL_IS_VALID_SIGNATURE;
         s[2] = SEL_SUPPORTS_INTERFACE;
@@ -618,11 +619,11 @@ abstract contract GlauxTestBase is Test {
         s[9] = SEL_INIT_HASH;
         s[10] = SEL_PQ_ROOT;
         s[11] = SEL_DECODE_VALIDATION;
+        s[12] = 0xe5a63915; // isPqMode()
     }
 
-    /// @notice The reference set of selector surface (spec §5.6, lines 1150-1151; §11.1, lines 2829-2830): the 10 compact
-    /// selectors, the 12 ABI selectors, the ERC-1155 receiver interface id and createSender. The ERC-165 and ERC-721
-    /// receiver ids coincide with the supportsInterface and onERC721Received selectors, already in the set.
+    /// @notice The 11 compact selectors, the 13 ABI selectors, the ERC-1155 receiver interface id and createSender.
+    /// The ERC-165 and ERC-721 receiver ids coincide with selectors already in the set.
     function knownSelectors() internal pure returns (bytes4[] memory s) {
         bytes4[] memory c = compactSelectors();
         bytes4[] memory f = abiSelectors();

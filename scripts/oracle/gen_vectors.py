@@ -9,7 +9,7 @@ Usage::
 
 The pure-layer op ids are built here; the state-transition vectors (`machine.tx`) and the
 `glaux.sequence/1` files come from `gen_machine`, generated under `CORPUS_PROFILE`
-(`machine.Profile.V04`: the corpus replays against the v0.4.0 runtime, and the reader
+(`machine.Profile.SPEC`: the corpus replays against the v0.5.0 runtime, and the reader
 recomputes it under the same profile). The file formats carry no profile field.
 
 Every file records the seed of its op: the first 8 bytes of
@@ -127,7 +127,7 @@ PART_BUDGET = 1_900_000
 SEED_DOMAIN = b"glaux.vectors/1 seed "
 EXIT_OK, EXIT_DIFF, EXIT_ERROR = 0, 1, 2
 #: The account semantics of the committed `machine.tx` vectors and sequences, passed explicitly to `gen_machine`.
-CORPUS_PROFILE = machine.Profile.V04
+CORPUS_PROFILE = machine.Profile.SPEC
 
 Json = dict[str, Any]
 #: A base vector followed by its one-field mutations; a group is never split across files.
@@ -152,10 +152,9 @@ CALL_VALUES = tuple(value for _, value in CALL_VALUE_CASES)
 ORIGIN_FIELDS = b'"origin":"https://example.invalid"'
 #: The id segment of every vector whose input carries bytes of a PQ proof list (schema v3 §2).
 PQPROOF = "pqproof"
-#: The size budget of the vector root in KiB as `du -sk` counts it: the measured corpus, with the signed upgrade
-#: rows since replaced by smaller fail-closed ones and the signed gas budget of each call (56,412 KiB), plus a 124 KiB
-#: margin.
-SIZE_BUDGET_KIB = 56_536
+#: The size budget of the vector root in KiB as `du -sk` counts it: the measured v0.5.0 corpus (57,440 KiB),
+#: plus a 124 KiB margin.
+SIZE_BUDGET_KIB = 57_564
 #: The allocation unit `du` counts a file in.
 DU_BLOCK = 4096
 PROOF_LEN = consts.PQ_PROOF_LEN

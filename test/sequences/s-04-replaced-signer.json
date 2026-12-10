@@ -8,7 +8,9 @@
           "impl": "0x000000000000000000000000000000000000a001",
           "entry": "0x000000000000000000000000000000000000a002",
           "p256Soft": "0xa8aa7d6525ab427d1a4a51ce2a4b2ad7d97d6ef3",
-          "slhVerifier": "0x8e54ce06a80620061bf0c54251f5f888b800caf9"
+          "slhVerifier": "0x8e54ce06a80620061bf0c54251f5f888b800caf9",
+          "cold": "0xf787c1aa21a75352b7f72dba97bdbd3811db4a80",
+          "checks": "0x7eeb55a568a267465a1744b24c2b7c78c388be7c"
         },
         "accounts": {
           "0x000000000000000000000000000000000000a001": {
@@ -96,15 +98,26 @@
             "codeSize": "0x34",
             "codeHash": "0xfbd41258a675f93827f6d2fabacb55bc841e9df5c48e215b5847cc552e291a2c",
             "storage": {
+              "0x202cacd4d720c80d77a869b215289cbf300bb2ed329536c30bfd8a2799221d2b": "0x0",
               "0x3550438b409726a1b544ab7c4b3cea9bb069be6d895c0315fa8c17f793549052": "0x8fd43d99f5622d4a2443d80490972b9dfe642e098c87d9b81400000000000000",
               "0x70cb13fb081c2f8ead723c6713ba7dd56a57753859685f7bb98d194761218c8d": "0x0",
               "0x7c440aa26a0e3adf8a3372bf19e0886e7a4850d569e2804c11eeda20b5d241e7": "0x0",
               "0x950e3542763b5b6397dce247df4262e41d629b8ac6f68d02015a578f47699b6f": "0x0",
-              "0x990adddccb028b885bf2ceddbae5dccd5734778017110bafa2e908185cadb6fb": "0x0"
+              "0x990adddccb028b885bf2ceddbae5dccd5734778017110bafa2e908185cadb6fb": "0x0",
+              "0xa33f715dc7c09ae306c61b3dd5dc504e413e310b6d43262de88670896d3ed54b": "0x0"
             },
             "fixture": {
               "impl": "0x000000000000000000000000000000000000a001"
             }
+          },
+          "0x7eeb55a568a267465a1744b24c2b7c78c388be7c": {
+            "kind": "glaux_checks",
+            "balance": "0x0",
+            "nonce": "0x1",
+            "codeSize": "0x1",
+            "codeHash": "0x1fc9dbeb4b5d08b8a74880d346cbb34386fee26e0547294a66c7597cd2587299",
+            "storage": {},
+            "fixture": {}
           },
           "0x8e54ce06a80620061bf0c54251f5f888b800caf9": {
             "kind": "slh_verifier",
@@ -130,6 +143,15 @@
             "nonce": "0x1",
             "codeSize": "0x1",
             "codeHash": "0xb455fa9cebaf674e04957ebc8bebe20c81097c846d6f4e99f5c374b9bed66a1e",
+            "storage": {},
+            "fixture": {}
+          },
+          "0xf787c1aa21a75352b7f72dba97bdbd3811db4a80": {
+            "kind": "glaux_cold",
+            "balance": "0x0",
+            "nonce": "0x1",
+            "codeSize": "0x1",
+            "codeHash": "0xd312d0a6ca5a2d6ed4443d096eadb33a35eee6ae1442afcd4f61db15551f84dc",
             "storage": {},
             "fixture": {}
           }
@@ -165,7 +187,9 @@
             "impl": "0x000000000000000000000000000000000000a001",
             "entry": "0x000000000000000000000000000000000000a002",
             "p256Soft": "0xa8aa7d6525ab427d1a4a51ce2a4b2ad7d97d6ef3",
-            "slhVerifier": "0x8e54ce06a80620061bf0c54251f5f888b800caf9"
+            "slhVerifier": "0x8e54ce06a80620061bf0c54251f5f888b800caf9",
+            "cold": "0xf787c1aa21a75352b7f72dba97bdbd3811db4a80",
+            "checks": "0x7eeb55a568a267465a1744b24c2b7c78c388be7c"
           },
           "accounts": {
             "0x000000000000000000000000000000000000a001": {
@@ -253,15 +277,26 @@
               "codeSize": "0x34",
               "codeHash": "0xfbd41258a675f93827f6d2fabacb55bc841e9df5c48e215b5847cc552e291a2c",
               "storage": {
+                "0x202cacd4d720c80d77a869b215289cbf300bb2ed329536c30bfd8a2799221d2b": "0x0",
                 "0x3550438b409726a1b544ab7c4b3cea9bb069be6d895c0315fa8c17f793549052": "0xe5bc8dade1a38af735a1cdc32811ecfb694df361af7741cb1400010000000000",
                 "0x70cb13fb081c2f8ead723c6713ba7dd56a57753859685f7bb98d194761218c8d": "0x0",
                 "0x7c440aa26a0e3adf8a3372bf19e0886e7a4850d569e2804c11eeda20b5d241e7": "0x0",
                 "0x950e3542763b5b6397dce247df4262e41d629b8ac6f68d02015a578f47699b6f": "0x0",
-                "0x990adddccb028b885bf2ceddbae5dccd5734778017110bafa2e908185cadb6fb": "0x0"
+                "0x990adddccb028b885bf2ceddbae5dccd5734778017110bafa2e908185cadb6fb": "0x0",
+                "0xa33f715dc7c09ae306c61b3dd5dc504e413e310b6d43262de88670896d3ed54b": "0x0"
               },
               "fixture": {
                 "impl": "0x000000000000000000000000000000000000a001"
               }
+            },
+            "0x7eeb55a568a267465a1744b24c2b7c78c388be7c": {
+              "kind": "glaux_checks",
+              "balance": "0x0",
+              "nonce": "0x1",
+              "codeSize": "0x1",
+              "codeHash": "0x1fc9dbeb4b5d08b8a74880d346cbb34386fee26e0547294a66c7597cd2587299",
+              "storage": {},
+              "fixture": {}
             },
             "0x8e54ce06a80620061bf0c54251f5f888b800caf9": {
               "kind": "slh_verifier",
@@ -287,6 +322,15 @@
               "nonce": "0x1",
               "codeSize": "0x1",
               "codeHash": "0xb455fa9cebaf674e04957ebc8bebe20c81097c846d6f4e99f5c374b9bed66a1e",
+              "storage": {},
+              "fixture": {}
+            },
+            "0xf787c1aa21a75352b7f72dba97bdbd3811db4a80": {
+              "kind": "glaux_cold",
+              "balance": "0x0",
+              "nonce": "0x1",
+              "codeSize": "0x1",
+              "codeHash": "0xd312d0a6ca5a2d6ed4443d096eadb33a35eee6ae1442afcd4f61db15551f84dc",
               "storage": {},
               "fixture": {}
             }
@@ -355,7 +399,9 @@
             "impl": "0x000000000000000000000000000000000000a001",
             "entry": "0x000000000000000000000000000000000000a002",
             "p256Soft": "0xa8aa7d6525ab427d1a4a51ce2a4b2ad7d97d6ef3",
-            "slhVerifier": "0x8e54ce06a80620061bf0c54251f5f888b800caf9"
+            "slhVerifier": "0x8e54ce06a80620061bf0c54251f5f888b800caf9",
+            "cold": "0xf787c1aa21a75352b7f72dba97bdbd3811db4a80",
+            "checks": "0x7eeb55a568a267465a1744b24c2b7c78c388be7c"
           },
           "accounts": {
             "0x000000000000000000000000000000000000a001": {
@@ -443,15 +489,26 @@
               "codeSize": "0x34",
               "codeHash": "0xfbd41258a675f93827f6d2fabacb55bc841e9df5c48e215b5847cc552e291a2c",
               "storage": {
+                "0x202cacd4d720c80d77a869b215289cbf300bb2ed329536c30bfd8a2799221d2b": "0x0",
                 "0x3550438b409726a1b544ab7c4b3cea9bb069be6d895c0315fa8c17f793549052": "0xe5bc8dade1a38af735a1cdc32811ecfb694df361af7741cb1400010000000000",
                 "0x70cb13fb081c2f8ead723c6713ba7dd56a57753859685f7bb98d194761218c8d": "0x0",
                 "0x7c440aa26a0e3adf8a3372bf19e0886e7a4850d569e2804c11eeda20b5d241e7": "0x0",
                 "0x950e3542763b5b6397dce247df4262e41d629b8ac6f68d02015a578f47699b6f": "0x0",
-                "0x990adddccb028b885bf2ceddbae5dccd5734778017110bafa2e908185cadb6fb": "0x0"
+                "0x990adddccb028b885bf2ceddbae5dccd5734778017110bafa2e908185cadb6fb": "0x0",
+                "0xa33f715dc7c09ae306c61b3dd5dc504e413e310b6d43262de88670896d3ed54b": "0x0"
               },
               "fixture": {
                 "impl": "0x000000000000000000000000000000000000a001"
               }
+            },
+            "0x7eeb55a568a267465a1744b24c2b7c78c388be7c": {
+              "kind": "glaux_checks",
+              "balance": "0x0",
+              "nonce": "0x1",
+              "codeSize": "0x1",
+              "codeHash": "0x1fc9dbeb4b5d08b8a74880d346cbb34386fee26e0547294a66c7597cd2587299",
+              "storage": {},
+              "fixture": {}
             },
             "0x8e54ce06a80620061bf0c54251f5f888b800caf9": {
               "kind": "slh_verifier",
@@ -477,6 +534,15 @@
               "nonce": "0x1",
               "codeSize": "0x1",
               "codeHash": "0xb455fa9cebaf674e04957ebc8bebe20c81097c846d6f4e99f5c374b9bed66a1e",
+              "storage": {},
+              "fixture": {}
+            },
+            "0xf787c1aa21a75352b7f72dba97bdbd3811db4a80": {
+              "kind": "glaux_cold",
+              "balance": "0x0",
+              "nonce": "0x1",
+              "codeSize": "0x1",
+              "codeHash": "0xd312d0a6ca5a2d6ed4443d096eadb33a35eee6ae1442afcd4f61db15551f84dc",
               "storage": {},
               "fixture": {}
             }
@@ -519,7 +585,9 @@
             "impl": "0x000000000000000000000000000000000000a001",
             "entry": "0x000000000000000000000000000000000000a002",
             "p256Soft": "0xa8aa7d6525ab427d1a4a51ce2a4b2ad7d97d6ef3",
-            "slhVerifier": "0x8e54ce06a80620061bf0c54251f5f888b800caf9"
+            "slhVerifier": "0x8e54ce06a80620061bf0c54251f5f888b800caf9",
+            "cold": "0xf787c1aa21a75352b7f72dba97bdbd3811db4a80",
+            "checks": "0x7eeb55a568a267465a1744b24c2b7c78c388be7c"
           },
           "accounts": {
             "0x000000000000000000000000000000000000a001": {
@@ -607,15 +675,26 @@
               "codeSize": "0x34",
               "codeHash": "0xfbd41258a675f93827f6d2fabacb55bc841e9df5c48e215b5847cc552e291a2c",
               "storage": {
+                "0x202cacd4d720c80d77a869b215289cbf300bb2ed329536c30bfd8a2799221d2b": "0x0",
                 "0x3550438b409726a1b544ab7c4b3cea9bb069be6d895c0315fa8c17f793549052": "0xf5cd1bc4bd1898e90d6dfd921b837d72f1be5c67f64854581400020000000000",
                 "0x70cb13fb081c2f8ead723c6713ba7dd56a57753859685f7bb98d194761218c8d": "0x0",
                 "0x7c440aa26a0e3adf8a3372bf19e0886e7a4850d569e2804c11eeda20b5d241e7": "0x0",
                 "0x950e3542763b5b6397dce247df4262e41d629b8ac6f68d02015a578f47699b6f": "0x0",
-                "0x990adddccb028b885bf2ceddbae5dccd5734778017110bafa2e908185cadb6fb": "0x0"
+                "0x990adddccb028b885bf2ceddbae5dccd5734778017110bafa2e908185cadb6fb": "0x0",
+                "0xa33f715dc7c09ae306c61b3dd5dc504e413e310b6d43262de88670896d3ed54b": "0x0"
               },
               "fixture": {
                 "impl": "0x000000000000000000000000000000000000a001"
               }
+            },
+            "0x7eeb55a568a267465a1744b24c2b7c78c388be7c": {
+              "kind": "glaux_checks",
+              "balance": "0x0",
+              "nonce": "0x1",
+              "codeSize": "0x1",
+              "codeHash": "0x1fc9dbeb4b5d08b8a74880d346cbb34386fee26e0547294a66c7597cd2587299",
+              "storage": {},
+              "fixture": {}
             },
             "0x8e54ce06a80620061bf0c54251f5f888b800caf9": {
               "kind": "slh_verifier",
@@ -641,6 +720,15 @@
               "nonce": "0x1",
               "codeSize": "0x1",
               "codeHash": "0xb455fa9cebaf674e04957ebc8bebe20c81097c846d6f4e99f5c374b9bed66a1e",
+              "storage": {},
+              "fixture": {}
+            },
+            "0xf787c1aa21a75352b7f72dba97bdbd3811db4a80": {
+              "kind": "glaux_cold",
+              "balance": "0x0",
+              "nonce": "0x1",
+              "codeSize": "0x1",
+              "codeHash": "0xd312d0a6ca5a2d6ed4443d096eadb33a35eee6ae1442afcd4f61db15551f84dc",
               "storage": {},
               "fixture": {}
             }
