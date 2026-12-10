@@ -1,6 +1,6 @@
 # Building glaux
 
-Run these commands from the root of a clean `bernalli/glaux` checkout. Use Bash for the CI setup steps and stop if a command fails.
+Run these commands from the root of a clean `glaux-eth/glaux` checkout. Use Bash for the CI setup steps and stop if a command fails.
 
 ## Prerequisites
 

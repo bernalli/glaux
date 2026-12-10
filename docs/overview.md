@@ -267,7 +267,7 @@ glaux is an unaudited reference implementation. For release `v0.4.0`, `codehash.
 See [what v0.1.0 delivers](milestones.md#what-v010-delivers) for release scope and [open items after v0.1.0](milestones.md#open-items-after-v010) for network qualification, device support, and external assurance.
 
 
-Contract sources are released under the MIT licence, with offline-vendored dependencies and two test-only exceptions (NIST ACVP SLH-DSA test vectors and an Unlicense file in the test-only `account-abstraction` dependency); see [docs/licences.md](licences.md). Contributions are accepted through issues and pull requests on [`github.com/bernalli/glaux`](https://github.com/bernalli/glaux) and are reviewed and merged by the repository owner.
+Contract sources are released under the MIT licence, with offline-vendored dependencies and two test-only exceptions (NIST ACVP SLH-DSA test vectors and an Unlicense file in the test-only `account-abstraction` dependency); see [docs/licences.md](licences.md). Contributions are accepted through issues and pull requests on [`github.com/glaux-eth/glaux`](https://github.com/glaux-eth/glaux) and are reviewed and merged by the repository owner.
 
 ### Where to read next
 

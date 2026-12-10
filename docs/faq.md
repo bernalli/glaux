@@ -252,7 +252,7 @@ The specified route uses a different address. The glaux address derives from the
 
 ### Is glaux audited? Can I use it with real funds?
 
-No. The `v0.4.0` candidate deployed on the three Sepolia testnets is unaudited and for testing only. Do not use it to hold real funds. An external security audit and an end-to-end multi-testnet recovery demonstration are planned, seeking funding, with no fixed dates, and no bug bounty exists. Before any mainnet use, the project requires closing open assurance items (including correlated-key quorum assurance), network qualification, canonical deployment, red-team review, and an external audit. Vulnerability reporting instructions live in `SECURITY.md` in the repository (`https://github.com/bernalli/glaux`). See [Open items after v0.1.0](milestones.md#open-items-after-v010) and [Open questions and proof obligations](threat-model.md#open-questions-and-proof-obligations).
+No. The `v0.4.0` candidate deployed on the three Sepolia testnets is unaudited and for testing only. Do not use it to hold real funds. An external security audit and an end-to-end multi-testnet recovery demonstration are planned, seeking funding, with no fixed dates, and no bug bounty exists. Before any mainnet use, the project requires closing open assurance items (including correlated-key quorum assurance), network qualification, canonical deployment, red-team review, and an external audit. Vulnerability reporting instructions live in `SECURITY.md` in the repository (`https://github.com/glaux-eth/glaux`). See [Open items after v0.1.0](milestones.md#open-items-after-v010) and [Open questions and proof obligations](threat-model.md#open-questions-and-proof-obligations).
 
 ### What does glaux intentionally leave out?
 
@@ -268,7 +268,7 @@ Before relying on a device, network, or wallet integration, check its status in 
 
 ### What is the licence, and how can I contribute?
 
-All glaux contract source files are licensed under MIT ([Specification §1.2](spec/spec-part-01.md#12-requirements)). Vendored dependency licences, the two test-only exceptions (NIST ACVP test vectors and an Unlicense file in the `account-abstraction` test dependency), and the patent notice are documented in [licences](licences.md#contract-source). Contributions are welcome through issues and pull requests at `https://github.com/bernalli/glaux`, reviewed and merged by the repository owner. See [Contract source](licences.md#contract-source) and [Contributing](../README.md#contributing).
+All glaux contract source files are licensed under MIT ([Specification §1.2](spec/spec-part-01.md#12-requirements)). Vendored dependency licences, the two test-only exceptions (NIST ACVP test vectors and an Unlicense file in the `account-abstraction` test dependency), and the patent notice are documented in [licences](licences.md#contract-source). Contributions are welcome through issues and pull requests at `https://github.com/glaux-eth/glaux`, reviewed and merged by the repository owner. See [Contract source](licences.md#contract-source) and [Contributing](../README.md#contributing).
 
 ## Sources
 
