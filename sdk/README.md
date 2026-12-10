@@ -38,7 +38,7 @@ Not in this release: a recovery planner is in progress. Until it ships, the Pyth
 
 ## Quickstart
 
-Derive the counterfactual address of a fresh 2-of-3 account on the testnet candidate. It is the same on every network the graph is deployed to. The candidate is not broadcast yet, so no network holds its contracts and the address is offline only.
+Derive the counterfactual address of a fresh 2-of-3 account on the testnet candidate. It is the same on every network the graph is deployed to. The current implementation and entry contract are unbroadcast, so the account address in this example is offline only.
 
 ```ts
 import {

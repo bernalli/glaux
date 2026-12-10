@@ -34,7 +34,7 @@ Every acceptance item below states a core protocol or ownership claim, the test 
 
 ## Release `v0.4.0` local measurements
 
-Provenance for every figure in this section: Foundry `1.7.1`; `solc 0.8.28+commit.7893614a` with the legacy pipeline (`via_ir = false`) for account contracts and `solc 0.8.21` for `P256Verifier`; `foundry.toml` (Prague) and `foundry.osaka.toml` (Osaka), both with `isolate = true` on Osaka; `src/` bytecode locked in `codehash.lock` (`canonical: false`). These are local test-bench results on the `v0.4.0` tree with constructor pins bound to the deterministic NICK CREATE2 addresses of the unbroadcast testnet-qualification candidate (`canonical: false`), not results from a canonical deployment or a public network. Compared to `v0.3.0`, `GlauxAccount` increases by `510 B` to `20,876 B` runtime (`21,458 B` unlinked initcode), `GlauxEntry` unlinked initcode increases by `63 B` to `5,773 B` (`5,428 B` runtime unchanged), and `GlauxChecks` initcode is `18,428 B` (`+25 B` vs the `v0.3.0` tag to embed `SLH_VERIFIER_HASH`; runtime `18,121 B` unchanged) (see [contract sizes](#contract-sizes-n28)). Items that need physical devices, external RPC history, or external forks stay `pending` until measured; no figure below is extrapolated.
+Provenance for every figure in this section: Foundry `1.7.1`; `solc 0.8.28+commit.7893614a` with the legacy pipeline (`via_ir = false`) for account contracts and `solc 0.8.21` for `P256Verifier`; `foundry.toml` (Prague) and `foundry.osaka.toml` (Osaka), with `isolate = true` in the Osaka profile; `src/` bytecode locked in `codehash.lock` (`canonical: false`). These are local test-bench results on the `v0.4.0` tree with constructor pins bound to the deterministic NICK CREATE2 addresses of the unbroadcast testnet-qualification candidate (`canonical: false`), not results from a canonical deployment or a public network. Compared to `v0.3.0`, `GlauxAccount` increases by `510 B` to `20,876 B` runtime (`21,458 B` unlinked initcode), `GlauxEntry` unlinked initcode increases by `63 B` to `5,773 B` (`5,428 B` runtime unchanged), and `GlauxChecks` initcode is `18,428 B` (`+25 B` vs the `v0.3.0` tag to embed `SLH_VERIFIER_HASH`; runtime `18,121 B` unchanged) (see [contract sizes](#contract-sizes-n28)). Items that need physical devices, external RPC history, or external forks stay `pending` until measured; no figure below is extrapolated.
 
 | ID | Item | Live result at `v0.4.0` | Status |
 |---|---|---|---|
@@ -50,12 +50,12 @@ Provenance for every figure in this section: Foundry `1.7.1`; `solc 0.8.28+commi
 
 ### Contract sizes (`N28`)
 
-| Contract | Runtime | Margin below EIP-170 (`24,576 B`) | Initcode | Margin below EIP-3860 (`49,152 B`) |
+| Contract | Runtime | Margin below EIP-170 (`24,576 B`) | Initcode before constructor arguments | Candidate margin below EIP-3860 (`49,152 B`, arguments included) |
 |---|---:|---:|---:|---:|
-| `GlauxAccount` | `20,876 B` | `3,700 B` | `21,458 B` | `27,694 B` |
-| `GlauxChecks` | `18,121 B` | `6,455 B` | `18,428 B` | `30,724 B` |
-| `GlauxCold` | `15,276 B` | `9,300 B` | `15,596 B` | `33,556 B` |
-| `GlauxEntry` | `5,428 B` | `19,148 B` | `5,773 B` | `43,379 B` |
+| `GlauxAccount` | `20,876 B` | `3,700 B` | `21,458 B` | `27,598 B` |
+| `GlauxChecks` | `18,121 B` | `6,455 B` | `18,428 B` | `30,660 B` |
+| `GlauxCold` | `15,276 B` | `9,300 B` | `15,596 B` | `33,492 B` |
+| `GlauxEntry` | `5,428 B` | `19,148 B` | `5,773 B` | `43,347 B` |
 | `GlauxSlhVerifier` | `2,058 B` | `22,518 B` | `2,086 B` | `47,066 B` |
 | `P256Verifier` | `3,470 B` | `21,106 B` | `3,497 B` | `45,655 B` |
 

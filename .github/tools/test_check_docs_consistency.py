@@ -599,6 +599,7 @@ class DocsConsistencyGateTests(unittest.TestCase):
             "The feature is not yet implemented in `v0.3.0`.",
             "`UPGRADED` stays reserved-zero in `v0.3.0`.",
             "Current pre-release tag `v0.3.0` runs locally.",
+            "Current pre-release tag `v0.1.1-rc.1` runs locally.",
             "The channel is absent from `v0.3.0`.",
             "Ships 10 compact selectors in `v0.3.0`.",
             "Includes 8 implemented ports in `v0.3.0`.",
@@ -615,7 +616,7 @@ class DocsConsistencyGateTests(unittest.TestCase):
                     self.assertEqual(
                         [(f.code, f.path) for f in findings], [("STATUS_VERSION_DRIFT", "docs/whitepaper.md")]
                     )
-                    self.assertIn("v0.3.0", findings[0].message)
+                    self.assertIn("v0.1.1-rc.1" if "-rc.1" in line else "v0.3.0", findings[0].message)
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -628,6 +629,7 @@ class DocsConsistencyGateTests(unittest.TestCase):
                 + "- **Status at `v0.1.1`.** Included since `v0.1.0`; inactive in `v0.1.1`.\n"
                 + "`GlauxAccount` is `+510 B` vs `v0.3.0`; this is not the `v0.3.0` tag build.\n"
                 + "There is one trade-off in v0.3.0 documented in history.\n"
+                + "```markdown\n## Status at v0.3.0\n```\n"
                 + "The earlier DAG predates the v0.3.0 tag build and was off before `v0.1.0`.\n",
                 encoding="utf-8",
             )
@@ -639,6 +641,9 @@ class DocsConsistencyGateTests(unittest.TestCase):
             "(`chains` empty until broadcast).\n"
             "Release `v0.1.1` holds an unbroadcast `canonical: false` candidate DAG.\n"
             "Unreleased changes since `v0.1.1` go to the changelog.\n"
+            "Since `v0.1.1`, unreleased changes are tracked separately.\n"
+            "`v0.1.1` is released, but the wallet is unreleased.\n"
+            "The unreleased v0.1.1-rc.2 candidate has different pins.\n"
             "The unreleased `v0.1.2` line is not described here.\n"
             "```text\nunreleased v0.1.1 inside a code fence\n```\n"
         )
@@ -649,7 +654,9 @@ class DocsConsistencyGateTests(unittest.TestCase):
             "| Unreleased `v0.1.1` candidate | none |",
             "`v0.1.1` (unreleased) candidate pins.",
             "`v0.1.1` is unreleased today.",
+            "`v0.1.1` is an unreleased version.",
             "| `v0.1.1` | Unreleased |",
+            "The **unreleased** release `v0.1.1` adds pins.",
         )
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -675,9 +682,12 @@ class DocsConsistencyGateTests(unittest.TestCase):
             "No public client kit ships in `v0.1.1`.",
             "No client kit ships here.",
             "No public client SDK ships in `v0.1.1`.",
+            "The TypeScript client SDK does not ship in this release.",
+            "No public client kit shipped in `v0.1.1`.",
             "The release ships without a public client kit.",
             "Release `v0.1.1` excludes a public client kit.",
             "The public client kit is outside `v0.1.1`.",
+            "The [public client kit](https://github.com/bernalli/glaux) is outside this release.",
             "The public client kit sits in the roadmap.",
             "The client kit sits in `docs/milestones.md`.",
             "The client kit remains open.",
@@ -733,10 +743,26 @@ class DocsConsistencyGateTests(unittest.TestCase):
             page.write_text(
                 page.read_text(encoding="utf-8")
                 + "\n`@glaux-eth/sdk` ships in `sdk/`; npm publication and a full end-user wallet remain open.\n"
+                + "No public client SDK is published on npm yet.\n"
+                + "No public client kit shipped in `v0.1.0`.\n"
+                + "ERC-6492 passes locally; the hardware end-to-end test is pending.\n"
+                + "ERC-6492 third-party end-to-end tests are pending.\n"
                 + "```text\nno public client kit inside a code fence\n```\n",
                 encoding="utf-8",
             )
             self.assertEqual(gate.check_repo(root), [])
+
+    def test_sdk_readme_resolves_package_relative_code_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_clean_fixture(root)
+            sdk = root / "sdk"
+            (sdk / "src").mkdir(parents=True)
+            (sdk / "src/index.ts").touch()
+            (sdk / "README.md").write_text("See `src/index.ts` and `src/missing.ts`.\n", encoding="utf-8")
+            findings = gate.check_repo(root)
+            self.assertEqual([(f.code, f.path) for f in findings], [("BROKEN_CODE_PATH", "sdk/README.md")])
+            self.assertIn("src/missing.ts", findings[0].message)
 
     def test_live_repository_passes_docs_consistency_gate(self) -> None:
         findings = gate.check_repo(REPO_ROOT)
