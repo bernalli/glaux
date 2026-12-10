@@ -23,7 +23,6 @@ contract GlauxCold is GlauxChecksBridge {
 
     address private immutable P256_SOFT;
     address private immutable SELF;
-    address private immutable CHECKS_TARGET;
 
     struct CurvePair {
         GlauxCodec.CurveOpening opening;
@@ -50,7 +49,6 @@ contract GlauxCold is GlauxChecksBridge {
         if (p256Soft.codehash != G.P256_SOFT_HASH || checks.codehash != CHECKS_HASH) revert G.BadState();
         P256_SOFT = p256Soft;
         SELF = address(this);
-        CHECKS_TARGET = checks;
     }
 
     /// @notice Serve the closed list of cold entries of the delegating account (spec §5.1).
@@ -104,16 +102,20 @@ contract GlauxCold is GlauxChecksBridge {
         uint40 expiry = GlauxCodec.u40(9, msg.data.length);
         if (expiry == 0) revert G.BadEncoding();
         GlauxCodec.checkValidUntil(expiry);
+        if (msg.data.length != 66 + G.PQ_OPENING_LEN + G.PQ_PAIR_LEN) revert G.BadEncoding();
 
         bytes32 creationHash = _initHash();
         uint256 data = _callChecks(
             GlauxChecks.checkUpgrade.selector, st, GlauxState.loadPqRoot(), creationHash, msg.data[5:], 64
         );
-        if (msg.data.length != 66 + G.PQ_OPENING_LEN + G.PQ_PAIR_LEN) revert G.BadState();
-        bytes32[2] memory reply;
-        assembly ("memory-safe") { reply := data }
+        uint256 replyTarget;
+        bytes32 replyHash;
+        assembly ("memory-safe") {
+            replyTarget := mload(data)
+            replyHash := mload(add(data, 32))
+        }
         GlauxCodec.UpgradeHead memory h = GlauxCodec.upgradeHead(5, msg.data.length);
-        if (uint256(reply[0]) != uint160(h.target) || reply[1] != h.codeHash) revert G.BadState();
+        if (replyTarget != uint160(h.target) || replyHash != h.codeHash) revert G.BadState();
         _requireCoreTarget(h.target, h.codeHash);
         if (st & (G.MODE_PQ | G.UPGRADED) == G.MODE_PQ) GlauxState.preservePqScheme();
         GlauxState.storeModule(h.target, h.epoch, h.codeHash);
@@ -130,14 +132,16 @@ contract GlauxCold is GlauxChecksBridge {
         }
         if (
             !GlauxState.admissible(target, expected) || target == address(this) || target == implementation
-                || target == SELF || target == CHECKS_TARGET
+                || target == SELF || target == CHECKS
         ) revert G.NoModule();
         if (target.code.length == 52) {
             bytes15 prefix;
             bytes17 suffix;
             assembly ("memory-safe") {
+                mstore(0, 0)
                 extcodecopy(target, 0, 0, 15)
                 prefix := mload(0)
+                mstore(0, 0)
                 extcodecopy(target, 0, 35, 17)
                 suffix := mload(0)
             }

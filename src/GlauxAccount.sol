@@ -40,7 +40,6 @@ contract GlauxAccount is GlauxChecksBridge {
     uint256 private constant PQ_CALLS_AT = 4 + 5 + G.PQ_OPENING_LEN + G.PQ_PAIR_LEN;
 
     address private immutable COLD;
-    address private immutable SIGNATURE_RELAY;
     address private immutable P256_SOFT;
     bytes32 private immutable INIT_HASH;
 
@@ -57,7 +56,6 @@ contract GlauxAccount is GlauxChecksBridge {
             revert G.BadState();
         }
         COLD = cold;
-        SIGNATURE_RELAY = checks;
         P256_SOFT = p256Soft;
         INIT_HASH = GlauxCommit.initHash(address(this));
     }
@@ -539,7 +537,7 @@ contract GlauxAccount is GlauxChecksBridge {
         uint256 st = GlauxState.loadState();
         if (st & (G.MODE_PQ | G.UPGRADED) != 0) {
             if (st & G.ANCHORED != 0) {
-                if (msg.sender != SIGNATURE_RELAY) _relaySignature();
+                if (msg.sender != CHECKS) _relaySignature();
                 _forwardIfAdmissible(st, false);
             }
             return bytes4(0xffffffff);
@@ -550,7 +548,7 @@ contract GlauxAccount is GlauxChecksBridge {
     }
 
     function _relaySignature() private view {
-        address relay = SIGNATURE_RELAY;
+        address relay = CHECKS;
         bytes memory request = abi.encodeCall(GlauxChecks.relaySignature, (msg.data));
         assembly ("memory-safe") {
             let buf := mload(0x40)

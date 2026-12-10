@@ -5,7 +5,7 @@ import "./GlauxConstants.sol" as G;
 
 /// @dev The checks boundary shared by both account runtimes (spec §5.6).
 abstract contract GlauxChecksBridge {
-    address private immutable CHECKS;
+    address internal immutable CHECKS;
 
     constructor(address checks) {
         CHECKS = checks;
