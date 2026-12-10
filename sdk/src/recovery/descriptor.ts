@@ -92,7 +92,7 @@ import { verifyCurveSig, verifyPqSig } from "../signers/index.js";
 /** The only descriptor schema this module reads and writes. */
 export const DESCRIPTOR_SCHEMA = "glaux.recovery-descriptor.v1";
 /** Protocol version written into a descriptor that is built without an explicit one. */
-export const DEFAULT_PROTOCOL_VERSION = "0.3.0";
+export const DEFAULT_PROTOCOL_VERSION = "0.4.0";
 
 /** Name of the operation of an update block, as a descriptor writes it. */
 export type UpdateOpName = "REPLACE" | "ADD" | "REMOVE" | "INIT_RESERVE";
@@ -716,7 +716,7 @@ function readEach<T>(value: unknown, name: string, read: (item: unknown, itemNam
  * integer, and an unknown or a missing field is refused. Only `pq_changes` may be absent, and is then empty, and so
  * may the `certificate` of a change, which then carries none.
  */
-function readDescriptor(value: unknown, name: string): RecoveryDescriptor {
+export function readRecoveryDescriptor(value: unknown, name: string): RecoveryDescriptor {
   const source = readRecord(value, name, TOP_KEYS, OPTIONAL_TOP_KEYS);
   const schema = readText(member(source, "schema"), `${name}.schema`);
   if (schema !== DESCRIPTOR_SCHEMA) {
@@ -757,7 +757,7 @@ export function parseRecoveryDescriptor(text: string): RecoveryDescriptor {
   if (typeof text !== "string") {
     throw new CodecError("the descriptor text must be a string");
   }
-  return readDescriptor(new JsonScanner(text).document(), "descriptor");
+  return readRecoveryDescriptor(new JsonScanner(text).document(), "descriptor");
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -874,7 +874,7 @@ function emitAnchor(anchor: TxAnchor): EmitObject {
  * `CodecError`: nothing is coerced. The history is not validated here: see `validateRecoveryDescriptor`.
  */
 export function serializeRecoveryDescriptor(descriptor: RecoveryDescriptor): string {
-  const source = readDescriptor(descriptor, "descriptor");
+  const source = readRecoveryDescriptor(descriptor, "descriptor");
   const members: (readonly [string, Emit])[] = [
     ["schema", source.schema],
     ["protocol_version", source.protocol_version],
@@ -1867,7 +1867,7 @@ export function validateRecoveryDescriptor(
   options?: ValidateDescriptorOptions,
 ): DerivedHistoryState {
   const checked = readOptions(options, "options");
-  return replayDescriptor(readDescriptor(descriptor, "descriptor"), checked);
+  return replayDescriptor(readRecoveryDescriptor(descriptor, "descriptor"), checked);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -2049,8 +2049,8 @@ export function mergeRecoveryDescriptors(
   options?: MergeDescriptorOptions,
 ): RecoveryDescriptor {
   const checked = readOptions(options, "options");
-  const left = readDescriptor(base, "base");
-  const right = readDescriptor(incoming, "incoming");
+  const left = readRecoveryDescriptor(base, "base");
+  const right = readRecoveryDescriptor(incoming, "incoming");
 
   if (left.account !== right.account) {
     throw new CommitmentError("cannot merge descriptors of different accounts");

@@ -47,7 +47,7 @@ import {
   utf8ToBytes,
 } from "./bytes.js";
 import { type DecodedCall, CALLS_MAX, CALL_DATA_LEN_MAX, encodeCalls } from "./codec/primitives.js";
-import { ENTRYPOINT, PQ_SLOTS, SEL_EXEC4337, SEL_SPEND, SEL_UPDATE_SPEND, ZERO_ADDRESS } from "./constants.js";
+import { ENTRYPOINT, PQ_SLOTS, SEL_EXEC4337, SEL_SPEND, SEL_UPDATE_SPEND, ZERO_ADDRESS, ZERO_WORD } from "./constants.js";
 import { type DeploymentManifest, checksumAddress, loadDeploymentManifest } from "./deployments.js";
 import { callsHash, spendDigest } from "./digests.js";
 import { CodecError, Eip5792Error, GlauxError } from "./errors.js";
@@ -57,6 +57,7 @@ import {
   type Fields,
   type Mutable,
   abiAddressWord,
+  readCode,
   requireBlockTag,
   requireChainId,
   requireKnownFields,
@@ -324,6 +325,8 @@ interface GlauxEip5792RequestBase {
   readonly callsHash: Hex32;
   /** `batchCallGasFloor(calls)`: the least gas the calls are signed to receive, without the account overhead. */
   readonly callGasFloor: bigint;
+  /** Call with the signed transaction or user operation hash before broadcasting to reserve its derived bundle id. */
+  readonly reserveBundleId?: (hash: BytesLike) => void;
 }
 
 /** A batch to sign as a spend and to submit in a transaction that an external submitter pays for. */
@@ -361,7 +364,7 @@ export interface GlauxEip5792UserOpRequest extends GlauxEip5792RequestBase {
   /** `SEL_EXEC4337`. */
   readonly selector: Hex;
   readonly entryPoint: Address;
-  /** Present when the paymaster of the network pays for the operation. */
+  /** Paymaster configuration available to the sender. */
   readonly paymaster?: GlauxEip5792PaymasterRequest;
 }
 
@@ -370,6 +373,8 @@ export interface GlauxEip5792UserOpSubmission {
   readonly userOpHash: BytesLike;
   /** The expiry that was signed, a `uint40` that is not zero. */
   readonly validUntil: UintLike;
+  /** True when a paymaster was attached to the submitted operation. Defaults to false until reported by a receipt. */
+  readonly paymasterSponsored?: boolean;
 }
 
 /** Sign a spend and submit it. A failure must throw: an answer means the transaction was sent. */
@@ -632,7 +637,7 @@ const STATUS_FIELDS = ["anchored", "birthPqFingerprints", "lagsUpdateNonce"] as 
 const SEND_FIELDS = ["version", "id", "from", "chainId", "atomicRequired", "calls", "capabilities"] as const;
 const CALL_FIELDS = ["to", "data", "value", "capabilities", "minCallGas", "type", "operation"] as const;
 const NATIVE_SUBMISSION_FIELDS = ["txHash", "submitterAddress", "nonce", "validUntil"] as const;
-const USER_OP_SUBMISSION_FIELDS = ["userOpHash", "validUntil"] as const;
+const USER_OP_SUBMISSION_FIELDS = ["userOpHash", "validUntil", "paymasterSponsored"] as const;
 const ESTIMATE_GAS_OPTION_FIELDS = ["minGas", "maxGas", "safetyMarginGas", "blockTag"] as const;
 
 const CAPABILITY_ATOMIC = "atomic";
@@ -896,6 +901,7 @@ interface ChainReceipt {
 interface Outcome {
   readonly status: Eip5792Status;
   readonly receipt?: Eip5792Receipt;
+  readonly paymasterSponsored?: boolean;
 }
 
 /** A user operation found in a mined transaction. */
@@ -904,6 +910,7 @@ interface UserOpInclusion {
   /** Position of the `UserOperationEvent` of the operation among the logs of the transaction. */
   readonly index: number;
   readonly success: boolean;
+  readonly paymasterSponsored: boolean;
 }
 
 function readLog(value: unknown, name: string): Eip5792Log {
@@ -1114,7 +1121,11 @@ async function userOpInclusion(
   if (success !== 0n && success !== 1n) {
     throw new CodecError("UserOperationEvent.success must be a boolean");
   }
-  return { receipt, index, success: success === 1n };
+  const paymaster = event.topics[3];
+  if (paymaster === undefined || !paymaster.startsWith(`0x${"00".repeat(12)}`)) {
+    throw new CodecError("UserOperationEvent.paymaster must be an address word");
+  }
+  return { receipt, index, success: success === 1n, paymasterSponsored: paymaster !== ZERO_WORD };
 }
 
 /**
@@ -1166,6 +1177,8 @@ export class GlauxEip5792Adapter {
   readonly #reserved = new Set<Hex>();
   /** The transaction in which a user operation was last found, by batch id. */
   readonly #userOpTransactions = new Map<Hex, Hex32>();
+  /** Sponsorship observed in the last receipt, by batch id. */
+  readonly #receiptSponsorship = new Map<Hex, boolean>();
   /** The transaction other than its own in which a native batch was last found executed, by batch id. */
   readonly #nativeTransactions = new Map<Hex, Hex32>();
 
@@ -1290,7 +1303,8 @@ export class GlauxEip5792Adapter {
    * otherwise. An error thrown by a sender is rethrown as it is.
    *
    * The answer is `{ id }`. Without `params.id` the id is `encodeEip5792BundleId(chainId, lane, hash)`, with the
-   * transaction hash or the hash of the user operation.
+   * transaction hash or the hash of the user operation. Senders can reserve that id with `reserveBundleId` as
+   * soon as the signed hash is known and before broadcasting. Senders that only return a hash are checked on return.
    */
   async wallet_sendCalls(params: WalletSendCallsParams): Promise<WalletSendCallsResult> {
     const fields = param(() => {
@@ -1332,11 +1346,10 @@ export class GlauxEip5792Adapter {
       throw new Eip5792RpcError(EIP5792_ERR_UNSUPPORTED_CHAIN, `the network ${chainId} is not configured`);
     }
     if (requestedId !== undefined) {
-      if (this.#bundles.has(requestedId) || this.#reserved.has(requestedId)) {
-        throw new Eip5792RpcError(EIP5792_ERR_DUPLICATE_ID, "params.id is the id of another batch");
-      }
-      this.#reserved.add(requestedId);
+      this.#reserveId(requestedId);
     }
+    let reservedId = requestedId;
+    let submissionOpen = true;
 
     try {
       if (!(await servesChain(chain))) {
@@ -1366,9 +1379,19 @@ export class GlauxEip5792Adapter {
       }
 
       const calls: DecodedCall[] = [];
+      const newAccounts: boolean[] = [];
       for (const [index, call] of parsed.entries()) {
         const minCallGas = call.minCallGas ?? (await this.#estimateCallGas(chain, account, call, index));
         calls.push(Object.freeze({ to: call.to, value: call.value, minCallGas: Number(minCallGas), data: call.data }));
+        let isNew = false;
+        if (call.value > 0n) {
+          const [balance, code] = await Promise.all([
+            rpcRead(chain.provider, "eth_getBalance", [call.to, "latest"]),
+            readCode(chain.provider, call.to, "latest"),
+          ]);
+          isNew = rpcQuantity(balance, "eth_getBalance") === 0n && code === "0x";
+        }
+        newAccounts.push(isNew);
       }
       // The calls must be ones the account encodes: the senders sign these and no others.
       encodeCalls(calls);
@@ -1377,21 +1400,42 @@ export class GlauxEip5792Adapter {
         account,
         calls: Object.freeze(calls),
         callsHash: callsHash(calls),
-        callGasFloor: batchCallGasFloor(calls),
+        callGasFloor: batchCallGasFloor(calls, 0n, 0n, { newAccounts }),
+        reserveBundleId: (hash) => {
+          if (!submissionOpen) {
+            throw new CodecError("the batch submission has already finished");
+          }
+          if (requestedId !== undefined) {
+            return;
+          }
+          const id = encodeEip5792BundleId(chainId, lane, hash);
+          if (reservedId === id) {
+            return;
+          }
+          if (reservedId !== undefined) {
+            throw new CodecError("the sender already reserved another bundle id");
+          }
+          this.#reserveId(id);
+          reservedId = id;
+        },
       };
 
       const bundle =
         lane === "native"
           ? await this.#submitNative(chain, status, base, requestedId)
           : await this.#submitUserOp(chain, base, sponsorable ? paymaster : undefined, sponsorable, requestedId);
-      if (this.#bundles.has(bundle.id)) {
-        throw new Eip5792RpcError(EIP5792_ERR_DUPLICATE_ID, `the batch ${bundle.id} is already tracked`);
+      if (reservedId === undefined) {
+        this.#reserveId(bundle.id);
+        reservedId = bundle.id;
+      } else if (bundle.id !== reservedId) {
+        throw new CodecError("the submitted hash does not match the reserved bundle id");
       }
       this.#bundles.set(bundle.id, bundle);
       return { id: bundle.id };
     } finally {
-      if (requestedId !== undefined) {
-        this.#reserved.delete(requestedId);
+      submissionOpen = false;
+      if (reservedId !== undefined) {
+        this.#reserved.delete(reservedId);
       }
     }
   }
@@ -1433,6 +1477,13 @@ export class GlauxEip5792Adapter {
     }
     const outcome =
       bundle.lane === "native" ? await this.#nativeOutcome(chain, bundle) : await this.#userOpOutcome(chain, bundle);
+    if (bundle.lane === "erc4337") {
+      if (outcome.paymasterSponsored === undefined) {
+        this.#receiptSponsorship.delete(bundle.id);
+      } else {
+        this.#receiptSponsorship.set(bundle.id, outcome.paymasterSponsored);
+      }
+    }
     const result: Mutable<WalletGetCallsStatusResult> = {
       version: EIP5792_VERSION,
       id: bundle.id,
@@ -1448,7 +1499,19 @@ export class GlauxEip5792Adapter {
 
   /** What the adapter recorded of a batch it submitted: its lane, who pays its gas and what confirms it. */
   getBundle(id: string): GlauxEip5792Bundle | undefined {
-    return this.#bundles.get(bundleIdOf(id, "id"));
+    const key = bundleIdOf(id, "id");
+    const bundle = this.#bundles.get(key);
+    const observed = this.#receiptSponsorship.get(key);
+    return bundle?.lane === "erc4337" && observed !== undefined
+      ? Object.freeze({ ...bundle, paymasterSponsored: observed })
+      : bundle;
+  }
+
+  #reserveId(id: Hex): void {
+    if (this.#bundles.has(id) || this.#reserved.has(id)) {
+      throw new Eip5792RpcError(EIP5792_ERR_DUPLICATE_ID, `the batch ${id} is already tracked or reserved`);
+    }
+    this.#reserved.add(id);
   }
 
   // -------------------------------------------------------------------------------------------------------------
@@ -1578,7 +1641,7 @@ export class GlauxEip5792Adapter {
     chain: ChainEntry,
     base: GlauxEip5792RequestBase,
     asked: PaymasterAsk | undefined,
-    sponsored: boolean,
+    sponsorable: boolean,
     requestedId: Hex | undefined,
   ): Promise<GlauxEip5792UserOpBundle> {
     const send = this.#sendUserOperation;
@@ -1595,7 +1658,7 @@ export class GlauxEip5792Adapter {
       selector: SEL_EXEC4337,
       entryPoint: ENTRYPOINT,
     };
-    if (sponsored) {
+    if (sponsorable) {
       const paymaster: Mutable<GlauxEip5792PaymasterRequest> = {};
       if (chain.paymasterUrl !== undefined) {
         paymaster.configuredUrl = chain.paymasterUrl;
@@ -1615,6 +1678,10 @@ export class GlauxEip5792Adapter {
     requireKnownFields(answer, USER_OP_SUBMISSION_FIELDS, name, "a user operation submission");
     const userOpHash = rpcWord(answer["userOpHash"], `${name}.userOpHash`);
     const validUntil = requireValidUntil(answer["validUntil"], `${name}.validUntil`);
+    const sponsored = answer["paymasterSponsored"];
+    if (sponsored !== undefined && typeof sponsored !== "boolean") {
+      throw new CodecError(`${name}.paymasterSponsored must be a boolean`);
+    }
     return Object.freeze({
       id: requestedId ?? encodeEip5792BundleId(chain.chainId, "erc4337", userOpHash),
       chainId: chain.chainId,
@@ -1627,7 +1694,7 @@ export class GlauxEip5792Adapter {
       selector: SEL_EXEC4337,
       entryPoint: ENTRYPOINT,
       userOpHash,
-      paymasterSponsored: sponsored,
+      paymasterSponsored: sponsored === true,
       fromBlock,
     });
   }
@@ -1666,6 +1733,7 @@ export class GlauxEip5792Adapter {
     return {
       status: inclusion.success ? EIP5792_STATUS_CONFIRMED : EIP5792_STATUS_REVERTED,
       receipt: bundleReceipt(inclusion.receipt, inclusion.success, userOpLogs(inclusion, bundle.entryPoint)),
+      paymasterSponsored: inclusion.paymasterSponsored,
     };
   }
 

@@ -370,6 +370,8 @@ export interface BuildUserOperationParams {
   /** The configuration nonce of the account, a `uint16`. */
   readonly expectedUpdateNonce: UintLike;
   readonly calls: readonly Call[];
+  /** One flag per call, true for a positive-value call to an account with no balance or code. */
+  readonly newAccounts?: readonly boolean[];
   readonly verificationGasLimit: UintLike;
   readonly preVerificationGas: UintLike;
   readonly maxPriorityFeePerGas: UintLike;
@@ -417,6 +419,7 @@ const BUILD_FIELDS = [
   "expectedConfig",
   "expectedUpdateNonce",
   "calls",
+  "newAccounts",
   "verificationGasLimit",
   "preVerificationGas",
   "maxPriorityFeePerGas",
@@ -439,8 +442,10 @@ const BUILD_FIELDS = [
  * Assemble an unsigned user operation whose `callData` runs `calls` through the ERC-4337 port of the account.
  *
  * The gas of the execution is never below what the calls are signed to receive. `callGasFloor` is
- * `batchCallGasFloor(calls, perCallAccountOverhead, baseAccountOverhead)`: the account requires
- * `CALL_OVERHEAD + m + floor((m - 1) / 63)` gas before each call whose signed budget is `m`. A `callGasLimit` below
+ * `batchCallGasFloor(calls, perCallAccountOverhead, baseAccountOverhead, { newAccounts })`. Before each call whose
+ * signed budget is `m`, the account requires `m + floor((m - 1) / 63)` gas plus `CALL_OVERHEAD` (39,456).
+ * Mark positive-value calls to empty accounts in `newAccounts` to use `CALL_OVERHEAD_NEW_ACCOUNT` (250,000).
+ * A `callGasLimit` below
  * the floor is refused with `CommitmentError`; when it is omitted, it is the floor plus `callGasBuffer`. With both
  * overheads at their default of zero the floor covers the calls only, not what the account spends around them:
  * pass measured overheads, a buffer or an estimated `callGasLimit` to cover that.
@@ -482,6 +487,7 @@ export function buildUserOperation(params: BuildUserOperationParams): BuiltUserO
     decodeExecute4337Calldata(callData).calls,
     fields["perCallAccountOverhead"] as UintLike | undefined,
     fields["baseAccountOverhead"] as UintLike | undefined,
+    fields["newAccounts"] === undefined ? undefined : { newAccounts: fields["newAccounts"] as readonly boolean[] },
   );
   const callGasBuffer =
     fields["callGasBuffer"] === undefined ? 0n : toUint(fields["callGasBuffer"], HALF_BITS, "params.callGasBuffer");

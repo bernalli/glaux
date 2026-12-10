@@ -491,6 +491,10 @@ describe("deployment manifest", () => {
   });
 
   it("does not accept the test deployment relabelled as canonical", () => {
+    assert.throws(
+      () => loadDeploymentManifest({ ...TESTNET_CANDIDATE_K1_MANIFEST, canonical: true }),
+      { name: "CodecError", message: "known non-canonical test deployment cannot be loaded as canonical" },
+    );
     assert.throws(() => loadDeploymentManifest({ ...file(), canonical: true }), CodecError);
     assert.throws(() => loadDeploymentManifest({ ...file(), canonical: true }, optIn), CodecError);
   });

@@ -120,8 +120,12 @@ function byteLength(hex: Hex): number {
   return (hex.length - 2) / 2;
 }
 
+function redactUrls(message: string): string {
+  return message.replace(/https?:(?:\\?\/){2}\S+|(?:[a-z][a-z\d+.-]*:\/\/|\/\/)?[^\s/@]+@[^\s/@]+\S*/gi, "[redacted URL]");
+}
+
 function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return redactUrls(error instanceof Error ? error.message : String(error));
 }
 
 function nowSeconds(): bigint {
@@ -254,6 +258,7 @@ function jsonRpcProvider(url: string): Eip1193Provider {
       try {
         const response = await fetch(url, {
           method: "POST",
+          redirect: "error",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ jsonrpc: "2.0", id: nextId++, method, params: params ?? [] }),
           signal: controller.signal,
@@ -268,7 +273,7 @@ function jsonRpcProvider(url: string): Eip1193Provider {
         const answer = body as { readonly result?: unknown; readonly error?: unknown };
         if (answer.error !== undefined && answer.error !== null) {
           const detail = answer.error as { readonly code?: unknown; readonly message?: unknown };
-          throw Object.assign(new Error(`${method}: ${String(detail.message ?? "JSON-RPC error")}`), {
+          throw Object.assign(new Error(`${method}: ${redactUrls(String(detail.message ?? "JSON-RPC error"))}`), {
             code: detail.code,
           });
         }

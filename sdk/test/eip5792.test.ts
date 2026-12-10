@@ -61,6 +61,7 @@ import {
   birthStructHash,
   birthpqDigest,
   bytesToHex,
+  callGasThreshold,
   callsHash,
   cloneRuntime,
   concatBytes,
@@ -283,6 +284,10 @@ describe("EIP-5792 adapter", () => {
     const baseProvider = makeChainProvider(CHAIN_BASE_SEPOLIA, { receipts });
     const dynamicProvider: Eip1193Provider = {
       async request(req) {
+        if (req.method === "eth_getBalance" || req.method === "eth_getCode") {
+          assert.deepEqual(req.params, [TARGET_ADDR, "latest"]);
+          return req.method === "eth_getBalance" ? "0x0" : "0x";
+        }
         if (req.method === "eth_getBlockByNumber") {
           return { number: "0x64", timestamp: `0x${blockTs.toString(16)}` };
         }
@@ -313,6 +318,7 @@ describe("EIP-5792 adapter", () => {
         seenNativeSelectors.push(req.selector);
         assert.equal(req.submitterPaysGas, true);
         assert.equal(req.calls[0]?.minCallGas, 25_000);
+        assert.equal(req.callGasFloor, callGasThreshold(25_000n) + 210_544n);
         return { txHash: txHashNative, submitterAddress: SUBMITTER_ADDR, nonce: 5n, validUntil };
       },
       sendUpdateAndSpend: async (req) => {
@@ -450,7 +456,13 @@ describe("EIP-5792 adapter", () => {
       concatBytes(uintToBytes(1n, 32), uintToBytes(1n, 32), uintToBytes(1000n, 32), uintToBytes(2000n, 32)),
     );
     const senderTopic = bytesToHex(concatBytes(new Uint8Array(12), hexToBytes(EOA_ADDR)));
-    const paymasterTopic = bytesToHex(new Uint8Array(32));
+    const paymasterTopic = bytesToHex(concatBytes(new Uint8Array(12), hexToBytes(SUBMITTER_ADDR)));
+    const sponsored = () => {
+      const current = adapter.getBundle(opSent.id);
+      assert.equal(current?.lane, "erc4337");
+      return current?.lane === "erc4337" && current.paymasterSponsored;
+    };
+    assert.equal(sponsored(), false);
     userOpLogs = [{ transactionHash: txHash4337 }];
     receipts.set(txHash4337, {
       status: "0x1",
@@ -468,6 +480,7 @@ describe("EIP-5792 adapter", () => {
     });
     const opFailed = await adapter.wallet_getCallsStatus(opSent.id);
     assert.equal(opFailed.status, EIP5792_STATUS_REVERTED);
+    assert.equal(sponsored(), true);
 
     receipts.set(txHash4337, {
       status: "0x1",
@@ -478,7 +491,7 @@ describe("EIP-5792 adapter", () => {
       logs: [
         {
           address: ENTRYPOINT,
-          topics: [TOPIC_USER_OPERATION_EVENT, userOpHash, senderTopic, paymasterTopic],
+          topics: [TOPIC_USER_OPERATION_EVENT, userOpHash, senderTopic, ZERO_WORD],
           data: trueData,
         },
       ],
@@ -486,6 +499,7 @@ describe("EIP-5792 adapter", () => {
     const opSucceeded = await adapter.wallet_getCallsStatus(opSent.id);
     assert.equal(opSucceeded.status, EIP5792_STATUS_CONFIRMED);
     assert.equal(opSucceeded.receipts?.[0]?.status, "0x1");
+    assert.equal(sponsored(), false);
   });
 });
 
@@ -988,6 +1002,48 @@ describe("EOA migration sweep and EIP-7702 refusal", () => {
 });
 
 describe("EIP-5792 adapter edge cases, race handling, and estimateGasOptions guard", () => {
+  it("reserves a signed hash before the sender broadcasts when the bundle id is derived", async () => {
+    const txHash = bytesToHex(seed(0xab));
+    const id = encodeEip5792BundleId(CHAIN_BASE_SEPOLIA, "native", txHash);
+    let markEntered!: () => void;
+    const entered = new Promise<void>((resolve) => { markEntered = resolve; });
+    let finish!: () => void;
+    const release = new Promise<void>((resolve) => { finish = resolve; });
+    let broadcasts = 0;
+    const adapter = new GlauxEip5792Adapter({
+      chains: [{
+        chainId: CHAIN_BASE_SEPOLIA, provider: makeChainProvider(CHAIN_BASE_SEPOLIA),
+        manifest: MANIFEST, allowNonCanonical: true,
+      }],
+      getAccountStatus: () => ({ anchored: true, birthPqFingerprints: 0 }),
+      sendNativeSpend: async (request) => {
+        request.reserveBundleId?.(txHash);
+        broadcasts += 1;
+        if (broadcasts === 1) {
+          markEntered();
+          await release;
+        }
+        return { txHash, submitterAddress: SUBMITTER_ADDR, nonce: 0n, validUntil: 1_800_000_000n };
+      },
+    });
+    const params = {
+      version: EIP5792_VERSION, from: EOA_ADDR, chainId: CHAIN_BASE_SEPOLIA,
+      calls: [{ to: TARGET_ADDR, minCallGas: 25_000 }],
+    } as const;
+    const first = adapter.wallet_sendCalls(params);
+    await entered;
+    const conflicting = await Promise.allSettled([
+      adapter.wallet_sendCalls({ ...params, id }),
+      adapter.wallet_sendCalls(params),
+    ]);
+    finish();
+    assert.deepEqual(await first, { id });
+    for (const result of conflicting) {
+      assert.equal(result.status, "rejected");
+      assert.equal(result.reason.rpcCode, EIP5792_ERR_DUPLICATE_ID);
+    }
+    assert.equal(broadcasts, 1);
+  });
   it("validates and freezes options.estimateGasOptions at construction", async () => {
     const baseOpts = {
       chains: [
@@ -1149,7 +1205,7 @@ describe("EIP-5792 adapter edge cases, race handling, and estimateGasOptions gua
         nonce: 1n,
         validUntil,
       }),
-      sendUserOperation: async () => ({ userOpHash, validUntil }),
+      sendUserOperation: async () => ({ userOpHash, validUntil, paymasterSponsored: true }),
     });
 
     // lagsUpdateNonce omits paymasterService and refuses required paymasterService with 5700
@@ -1332,6 +1388,7 @@ describe("EIP-5792 adapter edge cases, race handling, and estimateGasOptions gua
     const opBundle = adapter.getBundle(opRes.id);
     assert.ok(opBundle !== undefined && opBundle.lane === "erc4337");
     assert.equal(opBundle.fromBlock, 84n);
+    assert.equal(opBundle.paymasterSponsored, true);
 
     // First status query at block 100 asserts raw 16-block lookback (fromBlock === 84n)
     assert.equal((await adapter.wallet_getCallsStatus(opRes.id)).status, EIP5792_STATUS_PENDING);
@@ -1370,6 +1427,9 @@ describe("EIP-5792 adapter edge cases, race handling, and estimateGasOptions gua
     const firstInBundleStatus = await adapter.wallet_getCallsStatus(opRes.id);
     assert.equal(seenGetLogsFromBlocks[1], 70n);
     assert.equal(firstInBundleStatus.status, EIP5792_STATUS_CONFIRMED);
+    const minedBundle = adapter.getBundle(opRes.id);
+    assert.ok(minedBundle?.lane === "erc4337");
+    assert.equal(minedBundle.paymasterSponsored, false);
     assert.equal(firstInBundleStatus.receipts?.[0]?.logs.length, 2);
     assert.equal(firstInBundleStatus.receipts?.[0]?.logs[0]?.data, "0x2222");
 
@@ -1406,6 +1466,9 @@ describe("EIP-5792 adapter edge cases, race handling, and estimateGasOptions gua
     receipts.delete(txBundle);
     userOpLogs = [];
     assert.equal((await adapter.wallet_getCallsStatus(opRes.id)).status, EIP5792_STATUS_PENDING);
+    const pendingBundle = adapter.getBundle(opRes.id);
+    assert.ok(pendingBundle?.lane === "erc4337");
+    assert.equal(pendingBundle.paymasterSponsored, true);
 
     // eth_chainId mismatch across all 3 methods
     liveChainId = CHAIN_ARB_SEPOLIA;

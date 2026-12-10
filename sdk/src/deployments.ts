@@ -8,8 +8,8 @@
  * canonical unless the caller opts in, and the two cases have distinct static types, so a test deployment cannot be
  * passed where the canonical one is required.
  *
- * The loader does not trust the document. It rederives what can be derived and refuses a manifest that disagrees
- * with itself:
+ * The loader checks internal CREATE2, pin and init-hash consistency and refuses to relabel the embedded test
+ * candidate as canonical. Obtain canonical manifests from a trusted distribution. The consistency checks are:
  *
  *     node.address    = create2Address(node.salt, node.initcode_keccak, deployer)
  *     addresses[role] = node.address
@@ -509,8 +509,9 @@ function checkMode(
  * Validate a deployment manifest and return its typed, frozen form.
  *
  * `raw` is the JSON text of a manifest or the value parsed from it. A manifest whose `canonical` member is not
- * `true` is refused with `NonCanonicalManifestError` unless `{ allowNonCanonical: true }` is passed. A malformed or
- * self-inconsistent manifest is refused with `CodecError`.
+ * `true` is refused with `NonCanonicalManifestError` unless `{ allowNonCanonical: true }` is passed. The loader
+ * checks internal CREATE2, pin and init-hash consistency and refuses malformed data or the embedded test candidate
+ * relabeled as canonical with `CodecError`. Obtain canonical manifests from a trusted distribution.
  */
 export function loadDeploymentManifest(
   raw: unknown,
@@ -555,6 +556,15 @@ export function loadDeploymentManifest(raw: unknown, options?: LoadDeploymentMan
 
   const addresses = readAddresses(source, nodes);
   const pins = readPins(source, nodes);
+  if (canonical && (
+    addresses.I === CANDIDATE_I ||
+    addresses.Entry === CANDIDATE_ENTRY ||
+    pins.CHECKS_HASH.value === CANDIDATE_C_CODEHASH ||
+    pins.COLD_HASH.value === CANDIDATE_R_CODEHASH ||
+    nodes.find((node) => node.role === "I")?.runtime_codehash === CANDIDATE_I_CODEHASH
+  )) {
+    throw new CodecError("known non-canonical test deployment cannot be loaded as canonical");
+  }
   checkMode(source, canonical, addresses, pins);
   checkSteps(source, nodes, deployer);
   const chains = readChains(source, nodes, deployer, initHash(addresses.I));

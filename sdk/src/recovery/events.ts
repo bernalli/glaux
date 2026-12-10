@@ -334,6 +334,15 @@ export async function verifyCloneAtBlock(
   if (implementationCode.length === 0 || isDelegation(implementationCode)) {
     throw new CommitmentError("the implementation has no contract code at this block");
   }
+  if (trustedManifest !== undefined) {
+    const nodes = trustedManifest.nick_dag?.nodes;
+    const implementation = Array.isArray(nodes) ? nodes.find((node) => node?.role === "I") : undefined;
+    const expectedCodeHash = implementation?.runtime_codehash;
+    const codeHash = lower(toHex(keccak_256(implementationCode), "implementation code hash", WORD_LENGTH) as Hex32);
+    if (typeof expectedCodeHash !== "string" || codeHash !== expectedCodeHash.toLowerCase()) {
+      throw new CommitmentError("the implementation code hash does not match the trusted manifest");
+    }
+  }
   const call = (selector: Hex, name: string): Promise<Uint8Array> =>
     readData(provider, "eth_call", [{ to: account, data: selector }, blockTag], name);
   const stateData = await call(ABI_STATE, "state()");
