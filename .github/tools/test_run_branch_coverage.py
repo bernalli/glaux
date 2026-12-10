@@ -139,8 +139,12 @@ def test_expected_branch_files_filters_interfaces_and_constants(tmp_path: Path) 
     (repo / "src/interfaces").mkdir(parents=True)
     (repo / "src/GlauxAccount.sol").write_text("contract A { fallback() external payable {} }\n", encoding="utf-8")
     (repo / "src/lib/GlauxCommit.sol").write_text("library L { function f() internal pure {} }\n", encoding="utf-8")
-    (repo / "src/lib/GlauxConstants.sol").write_text("uint256 constant X = 1;\nerror E();\n", encoding="utf-8")
+    (repo / "src/lib/GlauxConstants.sol").write_text(
+        "uint256 constant X = 1;\nerror E();\nfunction helper() pure returns (bool) { return true; }\n",
+        encoding="utf-8",
+    )
     (repo / "src/interfaces/Types.sol").write_text("struct S { uint256 a; }\n", encoding="utf-8")
+    (repo / "src/interfaces/IFoo.sol").write_text("interface IFoo { function f() external; }\n", encoding="utf-8")
 
     assert rbc.expected_branch_files(repo) == {
         "src/GlauxAccount.sol",

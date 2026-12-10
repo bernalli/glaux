@@ -16,30 +16,29 @@ import {ReplayCorpus, RpShard, RpList, RpGate, RpOutcome} from "./ReplayCorpus.s
 ///   cost. Per-frame log attribution, revert reasons as results, and results in reverted or ambiguous calls remain
 ///   unverified. The oracle omits actualGasUsed and masks only that event word and the two innerHandleOp input words.
 /// - Clone code, declared balance, nonce and storage, and declared EntryPoint and ERC-20 ledger entries are compared.
-///   Fixture runtime identity, full non-clone storage, SLOADs and undeclared state are outside the comparison.
+///   Explicit runtime bytes and core module layout replies are also compared. Full non-clone storage, SLOADs and
+///   undeclared state are outside the comparison.
 /// A case with unavailable observations is reported and counted as unverified, even when its observable fields agree.
 /// Machine shards are bound to their MANIFEST digests. Generator verification covers same-count corpus replacements.
 /// The part and lane counts bound the work of each test.
 contract CorpusReplayTest is ReplayCorpus {
-    uint256 internal constant SHARDS = 11;
-    uint256 internal constant MACHINE_VECTORS = 375;
+    uint256 internal constant SHARDS = 12;
+    uint256 internal constant MACHINE_VECTORS = 377;
     uint256 internal constant SEQUENCE_FILES = 24;
-    uint256 internal constant SEQUENCE_STEPS = 277;
+    uint256 internal constant SEQUENCE_STEPS = 261;
     /// @dev Filename order places the 84-step and 97-step histories in lanes 4 and 5.
     /// The highest measured lane uses about 824M gas against the 2^30 test limit.
     uint256 internal constant SEQUENCE_LANES = 8;
 
     /// @dev The vector count of shard `index` (machine/machine-tx-<index>.json).
     function _pinnedCount(uint256 index) internal pure returns (uint256) {
-        uint16[11] memory c = [uint16(98), 67, 94, 12, 20, 4, 19, 16, 15, 29, 1];
+        uint16[12] memory c = [uint16(69), 67, 66, 56, 15, 20, 4, 19, 16, 15, 29, 1];
         return c[index - 1];
     }
 
-    /// @dev The number of tests sharing each shard. Before parsing was paused, shard 2 hit the 2^30 gas limit
-    /// with the original partition. With metering paused for inventory parsing, the largest shard test
-    /// in this partition uses about 809M gas: shard 1, part 5, which replays a birth with two SLH proofs.
+    /// @dev Keep proof-heavy shards split across multiple tests to bound replay gas.
     function _parts(uint256 index) internal pure returns (uint256) {
-        uint8[11] memory p = [uint8(6), 10, 6, 1, 3, 1, 3, 3, 3, 3, 1];
+        uint8[12] memory p = [uint8(6), 10, 6, 1, 3, 3, 1, 3, 3, 3, 3, 1];
         return p[index - 1];
     }
 
@@ -197,16 +196,16 @@ contract CorpusReplayTest is ReplayCorpus {
         _shard(6, 0);
     }
 
+    function test_replay_shard06_part1() public {
+        _shard(6, 1);
+    }
+
+    function test_replay_shard06_part2() public {
+        _shard(6, 2);
+    }
+
     function test_replay_shard07_part0() public {
         _shard(7, 0);
-    }
-
-    function test_replay_shard07_part1() public {
-        _shard(7, 1);
-    }
-
-    function test_replay_shard07_part2() public {
-        _shard(7, 2);
     }
 
     function test_replay_shard08_part0() public {
@@ -247,6 +246,18 @@ contract CorpusReplayTest is ReplayCorpus {
 
     function test_replay_shard11_part0() public {
         _shard(11, 0);
+    }
+
+    function test_replay_shard11_part1() public {
+        _shard(11, 1);
+    }
+
+    function test_replay_shard11_part2() public {
+        _shard(11, 2);
+    }
+
+    function test_replay_shard12_part0() public {
+        _shard(12, 0);
     }
 
     /// @dev The inventory is read again in every test: the shard replayed is the one of this run's MANIFEST, and this

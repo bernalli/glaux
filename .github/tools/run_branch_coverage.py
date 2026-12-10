@@ -63,17 +63,18 @@ COPY_DIRS = ("src", "test", "lib", "script")
 COPY_FILES = ("foundry.toml", "remappings.txt")
 COMMENT_RE = re.compile(r"//[^\n]*|/\*.*?\*/", re.DOTALL)
 EXECUTABLE_SOL_RE = re.compile(r"\b(?:function|constructor|fallback|receive)\b")
+CONTRACT_OR_LIB_RE = re.compile(r"\b(?:contract|library)\b")
 
 
 def expected_branch_files(repo_root: Path) -> set[str]:
-    """Return every production Solidity source under src/ containing executable definitions."""
+    """Return every production Solidity contract/library source under src/ with executable definitions."""
     src_dir = repo_root / "src"
     expected: set[str] = set()
     if not src_dir.is_dir():
         return expected
     for sol in sorted(src_dir.rglob("*.sol")):
         stripped = COMMENT_RE.sub("", sol.read_text(encoding="utf-8"))
-        if EXECUTABLE_SOL_RE.search(stripped):
+        if CONTRACT_OR_LIB_RE.search(stripped) and EXECUTABLE_SOL_RE.search(stripped):
             expected.add(sol.relative_to(repo_root).as_posix())
     return expected
 
@@ -189,6 +190,8 @@ def run_coverage(
                 "--force",
                 "--optimize",
                 "false",
+                "--optimizer-runs",
+                "200",
                 "--ast",
                 "--out",
                 "out",
@@ -210,6 +213,8 @@ def run_coverage(
                 "--offline",
                 "--optimize",
                 "false",
+                "--optimizer-runs",
+                "200",
                 "--ast",
                 "--out",
                 "out",

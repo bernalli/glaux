@@ -25,6 +25,7 @@ import {
     SEL_INIT,
     SEL_PQ_CERT,
     SEL_PQ_MODULE,
+    SEL_UPGRADE,
     STATE_SLOT,
     VOTE_TYPEHASH
 } from "../../src/lib/GlauxConstants.sol";
@@ -518,6 +519,34 @@ contract SrcBranchCoverageTest is Test {
         uint256 epoch1Word = GlauxState.packModule(address(0x1234), 1);
         vm.store(coldFrame, bytes32(MODULE_SLOT), bytes32(epoch1Word));
         _expectColdBadState(abi.encodePacked(SEL_PQ_MODULE, new bytes(10)));
+    }
+
+    function test_checks_v050_upgradeTrailingByte_and_relayBadSelector() public {
+        bytes32 pk0 = bytes32(uint256(0xA1));
+        bytes32 pk1 = bytes32(uint256(0xA2));
+        bytes32 id0 = GlauxCommit.keyId(pk0);
+        bytes32 id1 = GlauxCommit.keyId(pk1);
+        bytes32[4] memory ids = [id0, id1, bytes32(0), bytes32(0)];
+        bytes32 root = GlauxCommit.pqRoot(1, ids);
+        bytes memory head = abi.encodePacked(uint32(1), uint40(2000), address(0x1234), bytes32(uint256(1)));
+        bytes memory opening = abi.encodePacked(uint32(1), id0, id1, bytes32(0), bytes32(0));
+        bytes memory pair = _dummyPqPair(0, pk0, 1, pk1);
+        bytes memory trailingBody = bytes.concat(head, opening, pair, hex"00");
+        vm.expectRevert(BadEncoding.selector);
+        GlauxChecks(CHECKS_ADDR).checkUpgrade(0, root, 0, trailingBody);
+
+        vm.expectRevert(BadEncoding.selector);
+        GlauxChecks(CHECKS_ADDR).relaySignature(hex"deadbeef");
+    }
+
+    function test_cold_v050_unknownUpgradeTag_and_classifyBadVerdict() public {
+        (bool ok, bytes memory ret) = coldFrame.call(abi.encodePacked(SEL_UPGRADE, uint8(2)));
+        assertFalse(ok, "expected BadEncoding for unknown upgrade tag");
+        assertEq(ret, abi.encodePacked(BadEncoding.selector), "expected BadEncoding");
+
+        ConfigurableChecksMock mock = _installChecksMock();
+        mock.setReply(GlauxChecks.classify.selector, abi.encode(uint256(2)));
+        _expectColdBadState(abi.encodePacked(SEL_UPGRADE, uint8(1), hex"deadbeef"));
     }
 
     // --------------------------------------------------------------------------- helpers

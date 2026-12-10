@@ -70,6 +70,8 @@ interface V050FrameSampler {
 abstract contract V050Fixture is Test, V050FrameSampler {
     address internal constant F = 0xA8Aa7d6525aB427D1A4a51cE2a4b2ad7D97d6EF3;
     address internal constant V = 0x8E54Ce06A80620061bf0c54251F5F888b800CAf9;
+    address internal constant C = 0x7eeb55A568A267465A1744B24c2B7C78c388bE7C;
+    address internal constant R = 0xF787C1aA21a75352B7F72Dba97bDbD3811db4a80;
     uint40 internal constant EXPIRY = 5000;
     uint256 internal constant INITIAL = (uint256(0x1234) << 64) | G.ANCHORED | G.ROTATED | (3 << 40) | 9;
     bytes32 internal constant PK0 = bytes32("v050 seat 0");
@@ -95,8 +97,10 @@ abstract contract V050Fixture is Test, V050FrameSampler {
         vm.etch(G.NICK, ChainCode.NICK_RUNTIME);
         deployCodeTo("P256Verifier.sol:P256Verifier", F);
         deployCodeTo("GlauxSlhVerifier.sol:GlauxSlhVerifier", V);
-        checks = GlauxChecks(_nick("C", "GlauxChecks.sol:GlauxChecks", abi.encode(F, V)));
-        cold = _nick("R", "GlauxCold.sol:GlauxCold", abi.encode(F, checks));
+        deployCodeTo("GlauxChecks.sol:GlauxChecks", abi.encode(F, V), C);
+        checks = GlauxChecks(C);
+        deployCodeTo("GlauxCold.sol:GlauxCold", abi.encode(F, C), R);
+        cold = R;
         impl = _nick("I", "GlauxAccount.sol:GlauxAccount", abi.encode(F, cold, checks));
         assertEq(address(checks).codehash, CHECKS_HASH);
         assertEq(cold.codehash, COLD_HASH);

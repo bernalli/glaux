@@ -5,6 +5,7 @@ import {Vm, VmSafe} from "forge-std/Vm.sol";
 import {BirthKit} from "../base/BirthKit.sol";
 import {ReplayJson as J, JDoc, ReplayFormat} from "./ReplayJson.sol";
 import {CoreFrames} from "../lib/CoreFrames.sol";
+import {PQ_SCHEME_SLOT, PQ_SCHEME_HASH_SLOT, SEL_LAYOUT, SEL_UPGRADE} from "../../src/lib/GlauxConstants.sol";
 
 /// @dev The replay could not rebuild the declared world: `cause` names the check, `account` the declared account.
 error ReplayReconstruction(string cause, address account);
@@ -93,7 +94,7 @@ struct RpExpected {
     bytes ret;
     RpFrame[] frames;
     RpWrite[] writes;
-    bytes32[] initialModules;
+    bytes32[2][] initialModules;
     uint256[] events;
     uint256[] calls;
 }
@@ -134,7 +135,8 @@ abstract contract ReplayEngine is BirthKit {
     using J for JDoc;
 
     string internal constant KINDS = "none,eoa,glaux_account,glaux_impl,glaux_entry,nick,entrypoint,sender_creator,"
-        "p256_soft,slh_verifier,erc20,erc721,erc1155,erc777,router,reverter,caller,module";
+        "p256_soft,slh_verifier,erc20,erc721,erc1155,erc777,router,reverter,caller,module,"
+        "core_module,glaux_cold,glaux_checks";
     uint256 internal constant K_NONE = 0;
     uint256 internal constant K_EOA = 1;
     uint256 internal constant K_GLAUX = 2;
@@ -150,6 +152,9 @@ abstract contract ReplayEngine is BirthKit {
     uint256 internal constant K_REVERTER = 15;
     uint256 internal constant K_CALLER = 16;
     uint256 internal constant K_MODULE = 17;
+    uint256 internal constant K_CORE_MODULE = 18;
+    uint256 internal constant K_COLD = 19;
+    uint256 internal constant K_CHECKS = 20;
 
     string internal constant ACCOUNT_KEYS = "kind,balance,nonce,codeSize,codeHash,storage,fixture";
     string internal constant EXPECTED_KEYS = "status,returndata,error,post,events,frames,writes,userOps";
@@ -158,11 +163,11 @@ abstract contract ReplayEngine is BirthKit {
         "depth,kind,sender,to,codeAddress,value,input,status,output,unmodelledInputWords";
     string internal constant ERRORS = "BadState,BadEncoding,BadConfig,BadAuth,Expired,Overflow,Duplicate,NoModule";
 
-    string internal constant SLH_ARTIFACT = "GlauxSlhVerifier.sol:GlauxSlhVerifier";
     string internal constant ERC20_ARTIFACT = "Erc20Fixture.sol:Erc20Fixture";
     string internal constant REVERTER_ARTIFACT = "ReverterFixture.sol:ReverterFixture";
     string internal constant CALLER_ARTIFACT = "CallerFixture.sol:CallerFixture";
     string internal constant MODULE_ARTIFACT = "ModuleFixture.sol:ModuleFixture";
+    string internal constant CORE_MODULE_ARTIFACT = "ModuleFixture.sol:CoreModuleFixture";
 
     /// @dev UserOperationEvent of EntryPoint v0.7; data words: nonce, success, actualGasCost, actualGasUsed.
     bytes32 internal constant USER_OP_EVENT =
@@ -197,7 +202,6 @@ abstract contract ReplayEngine is BirthKit {
     function setUp() public virtual override {
         super.setUp();
         installEntry();
-        deployCodeTo(SLH_ARTIFACT, SLH_VERIFIER_ADDR);
         vm.label(SLH_VERIFIER_ADDR, "GlauxSlhVerifier");
     }
 
@@ -206,23 +210,30 @@ abstract contract ReplayEngine is BirthKit {
     /// @notice The accounts of the world object `world`, with the component and fixed-address rules of the model.
     function _declare(JDoc memory d, uint256 world) internal pure returns (RpDecl memory w) {
         d.requireKeys(world, "components,accounts");
-        uint256 comp = d.get(world, "components");
-        d.requireKeys(comp, "impl,entry,p256Soft,slhVerifier");
-        if (
-            d.getAddr(comp, "impl") != IMPL_ADDR || d.getAddr(comp, "entry") != ENTRY_ADDR
-                || d.getAddr(comp, "p256Soft") != P256_SOFT_ADDR || d.getAddr(comp, "slhVerifier") != SLH_VERIFIER_ADDR
-        ) revert ReplayUnsupported("component outside its base address", address(0));
+        bool splitCore = _checkComponents(d, d.get(world, "components"));
         w.node = d.members(d.get(world, "accounts"));
         w.addr = new address[](w.node.length);
         w.kind = new uint256[](w.node.length);
         uint256 fixedSeen;
         for (uint256 i; i < w.node.length; ++i) {
-            w.addr[i] = d.keyAddr(w.node[i]);
-            d.requireKeys(w.node[i], ACCOUNT_KEYS);
-            w.kind[i] = d.enumAt(d.get(w.node[i], "kind"), KINDS);
-            if (_placement(w.addr[i], w.kind[i])) fixedSeen++;
+            uint256 n = w.node[i];
+            w.addr[i] = d.keyAddr(n);
+            bool runtime = d.find(n, "runtimeCode") != J.NONE;
+            d.requireKeys(n, runtime ? string.concat(ACCOUNT_KEYS, ",runtimeCode") : ACCOUNT_KEYS);
+            w.kind[i] = d.enumAt(d.get(n, "kind"), KINDS);
+            if (_placement(w.addr[i], w.kind[i], splitCore)) fixedSeen++;
         }
-        if (fixedSeen != 7) revert ReplayFormat("world.fixedAccounts", d.start[world]);
+        if (fixedSeen != (splitCore ? 9 : 7)) revert ReplayFormat("world.fixedAccounts", d.start[world]);
+    }
+
+    function _checkComponents(JDoc memory d, uint256 comp) private pure returns (bool splitCore) {
+        splitCore = d.find(comp, "cold") != J.NONE;
+        d.requireKeys(comp, splitCore ? "impl,entry,p256Soft,slhVerifier,cold,checks" : "impl,entry,p256Soft,slhVerifier");
+        if (
+            d.getAddr(comp, "impl") != IMPL_ADDR || d.getAddr(comp, "entry") != ENTRY_ADDR
+                || d.getAddr(comp, "p256Soft") != P256_SOFT_ADDR || d.getAddr(comp, "slhVerifier") != SLH_VERIFIER_ADDR
+                || (splitCore && (d.getAddr(comp, "cold") != COLD_ADDR || d.getAddr(comp, "checks") != CHECKS_ADDR))
+        ) revert ReplayUnsupported("component outside its base address", address(0));
     }
 
     function _validateWorld(JDoc memory d, RpDecl memory w) private pure {
@@ -241,6 +252,7 @@ abstract contract ReplayEngine is BirthKit {
 
     /// @dev Split from _validateAccount to keep the legacy pipeline within the stack limit.
     function _validateDescriptor(JDoc memory d, uint256 n, uint256 k) private pure {
+        uint256 code = d.find(n, "runtimeCode");
         uint256 balance = d.getUint(n, "balance", 256);
         uint256 nonce = d.getUint(n, "nonce", 64);
         uint256 size = d.getUint(n, "codeSize", 64);
@@ -250,6 +262,12 @@ abstract contract ReplayEngine is BirthKit {
         }
         if (k == K_EOA && (size != 0 || hash != keccak256(""))) revert ReplayFormat("world.eoa", d.start[n]);
         if (k > K_EOA && size == 0) revert ReplayFormat("world.codeSize", d.start[n]);
+        if (code != J.NONE) {
+            bytes memory runtime = d.bytesAt(code);
+            if (runtime.length != size || (k != K_NONE && keccak256(runtime) != hash)) {
+                revert ReplayFormat("world.runtimeCode", d.start[code]);
+            }
+        }
     }
 
     function _validateStorageShape(JDoc memory d, uint256 n, uint256 k) private pure {
@@ -267,12 +285,18 @@ abstract contract ReplayEngine is BirthKit {
             d.getAddr(n, "impl");
         } else if (k == K_EP || k == K_ERC20) {
             _validateLedger(d, w, k, n);
-        } else if (k == K_MODULE) {
-            d.requireKeys(n, "behavior,slot,value,revertData");
+        } else if (_isModuleKind(k)) {
+            d.requireKeys(
+                n, k == K_CORE_MODULE ? "behavior,slot,value,revertData,layout,layoutRevert" : "behavior,slot,value,revertData"
+            );
             d.enumAt(d.get(n, "behavior"), "echo,write,revert");
             d.getUint(n, "slot", 256);
             d.getUint(n, "value", 256);
             d.getBytes(n, "revertData");
+            if (k == K_CORE_MODULE) {
+                d.getBytes(n, "layout");
+                d.boolAt(d.get(n, "layoutRevert"));
+            }
         } else if (k == K_CALLER) {
             d.requireKeys(n, "target,data,value,mode");
             _requireDeclared(w, d.getAddr(n, "target"), "fixture.target");
@@ -317,12 +341,13 @@ abstract contract ReplayEngine is BirthKit {
         if (_indexOf(w.addr, a) == J.NONE) revert ReplayFormat(rule, 0);
     }
 
-    /// @dev True for one of the seven fixed accounts. A fixed kind away from its address, a fixed address with another
+    /// @dev True for a fixed account. A fixed kind away from its address, a fixed address with another
     /// kind, and the four token and router kinds have no stand-in here.
-    function _placement(address a, uint256 k) private pure returns (bool) {
+    function _placement(address a, uint256 k, bool splitCore) private pure returns (bool) {
         address home = _home(k);
         bool fixedAddr = a == IMPL_ADDR || a == ENTRY_ADDR || a == P256_SOFT_ADDR || a == SLH_VERIFIER_ADDR || a == NICK
-            || a == ENTRYPOINT || a == SENDER_CREATOR;
+            || a == ENTRYPOINT || a == SENDER_CREATOR || a == COLD_ADDR || a == CHECKS_ADDR;
+        if (!splitCore && (a == COLD_ADDR || a == CHECKS_ADDR)) revert ReplayUnsupported("undeclared component", a);
         if (home != address(0) && home != a) revert ReplayUnsupported("fixed kind away from its address", a);
         if (fixedAddr && home != a) revert ReplayUnsupported("fixed address with another kind", a);
         if (k >= K_ERC20 + 1 && k <= K_ROUTER) revert ReplayUnsupported("kind without a replay fixture", a);
@@ -337,17 +362,37 @@ abstract contract ReplayEngine is BirthKit {
         if (k == K_NICK) return NICK;
         if (k == K_EP) return ENTRYPOINT;
         if (k == K_SENDER_CREATOR) return SENDER_CREATOR;
+        if (k == K_COLD) return COLD_ADDR;
+        if (k == K_CHECKS) return CHECKS_ADDR;
         return address(0);
     }
 
-    /// @notice Rebuilds every declared account of `w`. Modules first: a clone may declare their code hash.
+    function _isModuleKind(uint256 k) private pure returns (bool) {
+        return k == K_MODULE || k == K_CORE_MODULE;
+    }
+
+    /// @notice Rebuilds every declared account of `w`. Deploy fixture code first for clone hash translation.
     function _build(JDoc memory d, RpDecl memory w) internal {
         for (uint256 i; i < w.addr.length; ++i) {
-            if (w.kind[i] == K_MODULE) _buildModule(d, w.node[i], w.addr[i]);
+            uint256 k = w.kind[i];
+            if (k > K_GLAUX && _home(k) == address(0)) _buildFixtureCode(d, w.node[i], w.addr[i], k);
         }
         for (uint256 i; i < w.addr.length; ++i) {
             _buildAccount(d, w, i);
         }
+    }
+
+    function _buildFixtureCode(JDoc memory d, uint256 e, address a, uint256 k) private {
+        uint256 runtime = d.find(e, "runtimeCode");
+        if (runtime != J.NONE) {
+            vm.etch(a, d.bytesAt(runtime));
+            return;
+        }
+        uint256 fx = d.get(e, "fixture");
+        if (_isModuleKind(k)) _buildModule(d, fx, a, k == K_CORE_MODULE);
+        else if (k == K_ERC20) deployCodeTo(ERC20_ARTIFACT, a);
+        else if (k == K_REVERTER) deployCodeTo(REVERTER_ARTIFACT, abi.encode(d.getBytes(fx, "revertData")), a);
+        else if (k == K_CALLER) _buildCaller(d, fx, a);
     }
 
     function _buildAccount(JDoc memory d, RpDecl memory w, uint256 i) private {
@@ -361,13 +406,6 @@ abstract contract ReplayEngine is BirthKit {
             _buildEntryPoint(d, fx);
         } else if (k == K_ERC20) {
             _buildErc20(d, fx, a);
-        } else if (k == K_REVERTER) {
-            d.requireKeys(fx, "revertData");
-            deployCodeTo(REVERTER_ARTIFACT, abi.encode(d.getBytes(fx, "revertData")), a);
-        } else if (k == K_CALLER) {
-            _buildCaller(d, fx, a);
-        } else if (k != K_MODULE) {
-            d.requireKeys(fx, "");
         }
         vm.deal(a, d.getUint(e, "balance", 256));
         vm.setNonceUnsafe(a, uint64(d.getUint(e, "nonce", 64)));
@@ -383,11 +421,10 @@ abstract contract ReplayEngine is BirthKit {
         ) revert ReplayReconstruction(C_NOT_CLONE, a);
         vm.etch(a, runtime);
         uint256[] memory slots = d.members(d.get(e, "storage"));
-        bytes32 moduleWord = _slot(d, e, bytes32(MODULE_SLOT));
         for (uint256 j; j < slots.length; ++j) {
             bytes32 slot = bytes32(d.keyUint(slots[j], 256));
             bytes32 value = bytes32(d.uintAt(slots[j], 256));
-            if (uint256(slot) == MODULE_HASH_SLOT) value = _moduleHash(d, w, moduleWord, value);
+            value = _storageValue(d, w, e, slot, value);
             vm.store(a, slot, value);
         }
     }
@@ -400,7 +437,7 @@ abstract contract ReplayEngine is BirthKit {
         return 0;
     }
 
-    /// @dev Translate only a hash that actually names the module at the packed MODULE_SLOT address.
+    /// @dev Translate only a hash that names the fixture at the address in the corresponding module record.
     function _moduleHash(JDoc memory d, RpDecl memory w, bytes32 moduleWord, bytes32 hash)
         internal
         view
@@ -409,18 +446,23 @@ abstract contract ReplayEngine is BirthKit {
         address module = address(uint160(uint256(moduleWord)));
         if (module == address(0) || hash == 0) return hash;
         uint256 i = _indexOf(w.addr, module);
-        if (i == J.NONE || w.kind[i] != K_MODULE || d.getB32(w.node[i], "codeHash") != hash) return hash;
+        if (i == J.NONE || !_isModuleKind(w.kind[i]) || d.getB32(w.node[i], "codeHash") != hash) return hash;
         return module.codehash;
     }
 
-    function _buildModule(JDoc memory d, uint256 e, address a) private {
-        uint256 fx = d.get(e, "fixture");
-        d.requireKeys(fx, "behavior,slot,value,revertData");
-        uint256 behavior = d.enumAt(d.get(fx, "behavior"), "echo,write,revert");
-        bytes memory args = abi.encode(
-            uint8(behavior), d.getUint(fx, "slot", 256), d.getUint(fx, "value", 256), d.getBytes(fx, "revertData")
-        );
-        deployCodeTo(MODULE_ARTIFACT, args, a);
+    function _buildModule(JDoc memory d, uint256 fx, address a, bool core) private {
+        uint8 behavior = uint8(d.enumAt(d.get(fx, "behavior"), "echo,write,revert"));
+        uint256 slot = d.getUint(fx, "slot", 256);
+        uint256 value = d.getUint(fx, "value", 256);
+        bytes memory data = d.getBytes(fx, "revertData");
+        if (core) {
+            bytes memory layout = d.getBytes(fx, "layout");
+            bool layoutRevert = d.boolAt(d.get(fx, "layoutRevert"));
+            bytes memory args = abi.encode(behavior, slot, value, data, layout, layoutRevert);
+            deployCodeTo(CORE_MODULE_ARTIFACT, args, a);
+        } else {
+            deployCodeTo(MODULE_ARTIFACT, abi.encode(behavior, slot, value, data), a);
+        }
     }
 
     function _buildCaller(JDoc memory d, uint256 fx, address a) private {
@@ -433,7 +475,6 @@ abstract contract ReplayEngine is BirthKit {
 
     function _buildErc20(JDoc memory d, uint256 fx, address a) private {
         d.requireKeys(fx, "mode,balances,allowances");
-        deployCodeTo(ERC20_ARTIFACT, a);
         IErc20FixtureState t = IErc20FixtureState(a);
         t.fixtureSetMode(uint8(d.enumAt(d.get(fx, "mode"), "revert,false")));
         uint256[] memory bal = d.members(d.get(fx, "balances"));
@@ -528,6 +569,14 @@ abstract contract ReplayEngine is BirthKit {
         if (k == K_GLAUX) _checkStorage(d, w, i, c);
         else if (k == K_EP) _checkEntryPoint(d, d.get(e, "fixture"), c);
         else if (k == K_ERC20) _checkErc20(d, d.get(e, "fixture"), a, c);
+        else if (k == K_CORE_MODULE) _checkCoreLayout(d, d.get(e, "fixture"), a, c);
+    }
+
+    function _checkCoreLayout(JDoc memory d, uint256 fx, address a, RpCheck memory c) private view {
+        (bool ok, bytes memory reply) = a.staticcall(abi.encodePacked(SEL_LAYOUT));
+        if (ok == d.boolAt(d.get(fx, "layoutRevert")) || keccak256(reply) != keccak256(d.getBytes(fx, "layout"))) {
+            _bad(c, "core module layout reply differs", a);
+        }
     }
 
     function _checkCode(JDoc memory d, uint256 e, address a, uint256 k, RpCheck memory c) private view returns (bool) {
@@ -548,14 +597,22 @@ abstract contract ReplayEngine is BirthKit {
             }
             return true;
         }
-        if (size != 0) return true;
-        _bad(c, C_CONTRACT, a);
-        return false;
+        if (size == 0) {
+            _bad(c, C_CONTRACT, a);
+            return false;
+        }
+        if (
+            d.find(e, "runtimeCode") != J.NONE
+                && (size != d.getUint(e, "codeSize", 64) || a.codehash != d.getB32(e, "codeHash"))
+        ) {
+            _bad(c, "runtime code differs from the declared code", a);
+            return false;
+        }
+        return true;
     }
 
-    /// @dev The declared slots of a clone, then the four account slots of the base (STATE, PQ_ROOT, MODULE,
-    /// MODULE_HASH): one of them that the declaration leaves out must be zero. Other undeclared slots are not
-    /// enumerable here; every SSTORE of the action to a clone is compared through the writes.
+    /// @dev Check the declared slots of a clone and require zero for any omitted slot of the account layout.
+    /// Other slots are compared through the recorded SSTOREs.
     function _checkStorage(JDoc memory d, RpDecl memory w, uint256 i, RpCheck memory c) private view {
         uint256 e = w.node[i];
         address a = w.addr[i];
@@ -564,14 +621,15 @@ abstract contract ReplayEngine is BirthKit {
         for (uint256 j; j < slots.length; ++j) {
             bytes32 slot = bytes32(d.keyUint(slots[j], 256));
             bytes32 want = bytes32(d.uintAt(slots[j], 256));
-            if (uint256(slot) == MODULE_HASH_SLOT) want = _moduleHashOf(d, w, e, want);
+            want = _storageValue(d, w, e, slot, want);
             if (vm.load(a, slot) != want) {
                 _bad(c, string.concat(C_STORAGE, vm.toString(slot)), a);
                 return;
             }
         }
-        uint256[4] memory known = [STATE_SLOT, PQ_ROOT_SLOT, MODULE_SLOT, MODULE_HASH_SLOT];
-        for (uint256 j; j < 4; ++j) {
+        uint256[7] memory known =
+            [STATE_SLOT, PQ_ROOT_SLOT, MODULE_SLOT, MODULE_HASH_SLOT, PUBLISHED_SLOT, PQ_SCHEME_SLOT, PQ_SCHEME_HASH_SLOT];
+        for (uint256 j; j < known.length; ++j) {
             if (_declaresSlot(d, slots, known[j])) continue;
             if (vm.load(a, bytes32(known[j])) != 0) {
                 _bad(c, string.concat(C_STORAGE, vm.toString(bytes32(known[j]))), a);
@@ -580,14 +638,22 @@ abstract contract ReplayEngine is BirthKit {
         }
     }
 
-    /// @dev The real code hash for a declared MODULE_HASH_SLOT value, using that account's MODULE_SLOT. Split from
-    /// _checkStorage to keep the legacy pipeline within the stack limit.
-    function _moduleHashOf(JDoc memory d, RpDecl memory w, uint256 account, bytes32 hash)
+    /// @dev Resolve synthetic storage hashes through their module pointers. Signed calldata is replayed verbatim.
+    function _storageValue(JDoc memory d, RpDecl memory w, uint256 account, bytes32 slot, bytes32 value)
         private
         view
         returns (bytes32)
     {
-        return _moduleHash(d, w, _slot(d, account, bytes32(MODULE_SLOT)), hash);
+        if (!_isModuleHash(slot) || value == 0) return value;
+        return _moduleHash(d, w, _slot(d, account, _modulePointer(slot)), value);
+    }
+
+    function _isModuleHash(bytes32 slot) private pure returns (bool) {
+        return uint256(slot) == MODULE_HASH_SLOT || uint256(slot) == PQ_SCHEME_HASH_SLOT;
+    }
+
+    function _modulePointer(bytes32 slot) private pure returns (bytes32) {
+        return bytes32(uint256(slot) == MODULE_HASH_SLOT ? MODULE_SLOT : PQ_SCHEME_SLOT);
     }
 
     function _declaresSlot(JDoc memory d, uint256[] memory slots, uint256 slot) private pure returns (bool) {
@@ -737,12 +803,13 @@ abstract contract ReplayEngine is BirthKit {
     /// @dev Reads the state diff into the modelled frames and the SSTOREs to clones. Call entries open a frame at their
     /// depth (a later entry at the same or a lower depth closes it); a Resume entry returns to the open frame of its
     /// depth whose code address it names. A DELEGATECALL to IMPL_ADDR is not a modelled frame (its SSTOREs
-    /// belong to the frame of the clone); a call to a precompile or a verifier is not modelled, nor anything under it.
+    /// belong to the frame of the clone). The model omits calls to precompiles and verifiers except the SLH calls
+    /// made through checkUpgrade.
     /// The core of a clone is one logical frame (spec §5.1, line 1425: the frame of I and that of R count together):
     /// the jump of the implementation to COLD_ADDR with the clone frame's whole calldata, for an entry of the closed
     /// list (lines 1365-1366 and 1372-1388), is not a modelled frame either, and the STATICCALLs of that cold frame to
     /// CHECKS_ADDR and to the clone's initHash() (lines 1413-1415 and 1421-1422) are not modelled, nor anything under
-    /// them. Any other call of the cold frame is modelled, so the comparison with the model still sees it.
+    /// them. The upgrade envelope records its cold jump, checks and layout probe as separate frames.
     /// Entries of the cheatcode address are excluded.
     function _trace(RpRun memory r, Vm.AccountAccess[] memory acc, address[] memory glaux) internal pure {
         uint256 len = acc.length;
@@ -816,8 +883,8 @@ abstract contract ReplayEngine is BirthKit {
     function _push(RpRun memory r, RpStack memory s, Vm.AccountAccess memory a) private pure {
         uint256 sp = s.sp;
         bool delegated = a.kind == VmSafe.AccountAccessKind.DelegateCall || a.kind == VmSafe.AccountAccessKind.CallCode;
-        bool subtree = sp != 0 && (s.drop[sp - 1] || _silent(a.account) || _coreRead(r, s, a));
         uint256 f = sp == 0 ? J.NONE : s.frame[sp - 1];
+        bool subtree = sp != 0 && (s.drop[sp - 1] || _silent(r, f, a.account) || _coreRead(r, s, a, f));
         bool readOnly = a.kind == VmSafe.AccountAccessKind.StaticCall || (sp != 0 && s.readOnly[sp - 1]);
         bool technicalClone = _technicalCloneFrame(r, s, a, f) || _technicalColdFrame(r, s, a, f);
         if (sp != 0 && !readOnly && !technicalClone && _isPotentialEmitter(r, a, delegated ? s.ctx[sp - 1] : a.account))
@@ -861,16 +928,26 @@ abstract contract ReplayEngine is BirthKit {
         }
         address context = s.ctx[s.sp - 1];
         return s.code[s.sp - 1] == IMPL_ADDR && _contains(r.cloneAccounts, context) && r.frames[parent].code == context
-            && keccak256(r.frames[parent].input) == keccak256(a.data) && CoreFrames.isColdJump(a.data);
+            && bytes4(a.data) != SEL_UPGRADE && keccak256(r.frames[parent].input) == keccak256(a.data)
+            && CoreFrames.isColdJump(a.data);
     }
 
-    /// @dev A read of the cold frame inside the clone's logical frame: its STATICCALL to CHECKS_ADDR (spec §5.1, lines
-    /// 1413-1415) or to the clone's initHash() (lines 1421-1422). Neither is modelled, nor anything under it.
-    function _coreRead(RpRun memory r, RpStack memory s, Vm.AccountAccess memory a) private pure returns (bool) {
-        if (s.sp == 0 || s.code[s.sp - 1] != COLD_ADDR || a.kind != VmSafe.AccountAccessKind.StaticCall) return false;
-        if (!_contains(r.cloneAccounts, s.ctx[s.sp - 1])) return false;
+    /// @dev The oracle omits the PQ spend check and the check and initHash() reads of a collapsed cold frame.
+    function _coreRead(RpRun memory r, RpStack memory s, Vm.AccountAccess memory a, uint256 parent)
+        private
+        pure
+        returns (bool)
+    {
+        if (parent == J.NONE || a.kind != VmSafe.AccountAccessKind.StaticCall) return false;
+        address context = s.ctx[s.sp - 1];
+        if (!_contains(r.cloneAccounts, context)) return false;
+        address issuer = s.code[s.sp - 1];
+        if (issuer == IMPL_ADDR && a.account == CHECKS_ADDR && bytes4(r.frames[parent].input) == SEL_PQ_SPEND) {
+            return true;
+        }
+        if (issuer != COLD_ADDR || r.frames[parent].code != context) return false;
         if (a.account == CHECKS_ADDR) return true;
-        return a.account == s.ctx[s.sp - 1] && a.data.length == 4 && bytes4(a.data) == CoreFrames.INIT_HASH_SELECTOR;
+        return a.account == context && a.data.length == 4 && bytes4(a.data) == CoreFrames.INIT_HASH_SELECTOR;
     }
 
     /// @dev The frame as the model describes it (world.py, Frame): msg.sender, address(this), the code address and
@@ -925,10 +1002,11 @@ abstract contract ReplayEngine is BirthKit {
         return false;
     }
 
-    /// @dev Precompiles 0x01-0x11 and 0x100, and the two verifiers: the model lists no frame for them.
-    function _silent(address a) private pure returns (bool) {
+    /// @dev The oracle records SLH verification inside the modelled checks frame of an upgrade.
+    function _silent(RpRun memory r, uint256 parent, address a) private pure returns (bool) {
+        if (a == SLH_VERIFIER_ADDR) return parent == J.NONE || r.frames[parent].code != CHECKS_ADDR;
         uint160 v = uint160(a);
-        return (v >= 1 && v <= 0x11) || v == 0x100 || a == P256_SOFT_ADDR || a == SLH_VERIFIER_ADDR;
+        return (v >= 1 && v <= 0x11) || v == 0x100 || a == P256_SOFT_ADDR;
     }
 
     /// @dev Foundry 1.7.1's append_storage_access can append a caller's write to the last Resume of a child.
@@ -988,12 +1066,13 @@ abstract contract ReplayEngine is BirthKit {
     function _expectedModuleWords(JDoc memory d, RpDecl memory w, RpExpected memory e) private pure {
         for (uint256 i; i < e.writes.length; ++i) {
             RpWrite memory x = e.writes[i];
-            if (uint256(x.slot) != MODULE_HASH_SLOT || x.value == 0) continue;
-            if (e.initialModules.length == 0) e.initialModules = new bytes32[](e.world.addr.length);
+            if (!_isModuleHash(x.slot) || x.value == 0) continue;
+            if (e.initialModules.length == 0) e.initialModules = new bytes32[2][](e.world.addr.length);
             uint256 from = _indexOf(w.addr, x.account);
             uint256 to = _indexOf(e.world.addr, x.account);
             if (from != J.NONE && to != J.NONE && w.kind[from] == K_GLAUX) {
-                e.initialModules[to] = _slot(d, w.node[from], bytes32(MODULE_SLOT));
+                bytes32 pointer = _modulePointer(x.slot);
+                e.initialModules[to][pointer == bytes32(MODULE_SLOT) ? 0 : 1] = _slot(d, w.node[from], pointer);
             }
         }
     }
@@ -1298,7 +1377,7 @@ abstract contract ReplayEngine is BirthKit {
             RpWrite memory w = e.writes[i];
             RpWrite memory x = r.writes[i];
             bytes32 value = w.value;
-            if (uint256(w.slot) == MODULE_HASH_SLOT && value != 0) {
+            if (_isModuleHash(w.slot) && value != 0) {
                 value = _moduleHash(d, e.world, _moduleAtWrite(e, i), value);
             }
             if (
@@ -1313,13 +1392,14 @@ abstract contract ReplayEngine is BirthKit {
 
     function _moduleAtWrite(RpExpected memory e, uint256 i) private pure returns (bytes32) {
         RpWrite memory w = e.writes[i];
+        bytes32 pointer = _modulePointer(w.slot);
         for (uint256 j = i; j > 0;) {
             RpWrite memory preceding = e.writes[--j];
-            if (preceding.account != w.account || uint256(preceding.slot) != MODULE_SLOT) continue;
+            if (preceding.account != w.account || preceding.slot != pointer) continue;
             if (_writeStillVisible(e.frames, preceding.frame, w.frame)) return preceding.value;
         }
         uint256 account = _indexOf(e.world.addr, w.account);
-        return account == J.NONE ? bytes32(0) : e.initialModules[account];
+        return account == J.NONE ? bytes32(0) : e.initialModules[account][pointer == bytes32(MODULE_SLOT) ? 0 : 1];
     }
 
     function _writeStillVisible(RpFrame[] memory fs, uint256 writer, uint256 reader) private pure returns (bool) {
@@ -1545,7 +1625,7 @@ abstract contract ReplayEngine is BirthKit {
             uint256 n = writes[i];
             if (d.boolAt(d.get(n, "reverted"))) continue;
             bytes32 slot = bytes32(d.getUint(n, "slot", 256));
-            if ((uint256(slot) == MODULE_HASH_SLOT) != hashes) continue;
+            if (_isModuleHash(slot) != hashes) continue;
             if (_restoreSlot(delta, d.getAddr(n, "address"), slot)) changed = true;
         }
     }
@@ -1561,16 +1641,15 @@ abstract contract ReplayEngine is BirthKit {
         return before != after_ && _applyCloneDelta(a, slot, before, after_);
     }
 
-    function _slotImage(JDoc memory d, RpDecl memory w, uint256 i, bytes32 slot) private view returns (bytes32 value) {
+    function _slotImage(JDoc memory d, RpDecl memory w, uint256 i, bytes32 slot) private view returns (bytes32) {
         uint256 node = w.node[i];
-        value = _slot(d, node, slot);
-        if (uint256(slot) == MODULE_HASH_SLOT) value = _moduleHash(d, w, _slot(d, node, bytes32(MODULE_SLOT)), value);
+        return _storageValue(d, w, node, slot, _slot(d, node, slot));
     }
 
     function _applyCloneDelta(address a, bytes32 slot, bytes32 before, bytes32 after_) internal returns (bool) {
         bytes32 live = vm.load(a, slot);
         bytes32 mask = before ^ after_;
-        if (uint256(slot) == MODULE_HASH_SLOT) mask = bytes32(type(uint256).max);
+        if (_isModuleHash(slot)) mask = bytes32(type(uint256).max);
         bytes32 repaired = (live & ~mask) | (after_ & mask);
         if (live == repaired) return false;
         vm.store(a, slot, repaired);
@@ -1612,7 +1691,7 @@ abstract contract ReplayEngine is BirthKit {
         pure
         returns (bool)
     {
-        if (kind == K_REVERTER || kind == K_CALLER || kind == K_MODULE) {
+        if (kind == K_REVERTER || kind == K_CALLER || _isModuleKind(kind)) {
             return pd.equal(pd.get(pe, "fixture"), ed, ed.get(ee, "fixture"));
         }
         if (kind == K_ERC20) {
@@ -1675,7 +1754,9 @@ abstract contract ReplayEngine is BirthKit {
         returns (RpDecl memory w, RpRun memory r)
     {
         uint256 ctx = d.get(0, "ctx");
-        d.requireKeys(ctx, "action,context");
+        uint256 profile = d.find(ctx, "profile");
+        d.requireKeys(ctx, profile == J.NONE ? "action,context" : "action,context,profile");
+        if (profile != J.NONE) d.enumAt(profile, "spec");
         uint256 pre = d.get(0, "pre");
         d.requireKeys(pre, "world");
         w = _declare(d, d.get(pre, "world"));

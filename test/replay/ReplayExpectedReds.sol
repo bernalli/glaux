@@ -43,6 +43,9 @@ library ReplayExpectedReds {
     bytes32 private constant V040_IMPLEMENTATION = 0x1e307d65e7fa0bc05ab34dbecd1697609d39d00ebd858631a27a438c4d1b7604;
     /// @dev The corpus digest of the v0.4.0-profile corpus.
     bytes32 private constant V040_CORPUS = 0xa1cffda4819aec5097ebc41b0db0c6b5764eb2c058fb59432d72050c5c146aa5;
+    // Pin both hashes to select the empty list for the v0.5.0 replay base.
+    bytes32 private constant V050_IMPLEMENTATION = 0xc6401ee6887542e541e87783c1e21b884dac49e24debb19100ea37f8b3665083;
+    bytes32 private constant V050_CORPUS = 0x7f5d48662be92c70db321f1f5b581508454c1cff9779853facfacb0062ca193d;
 
     function text(bytes32 implementationHash, bytes32 corpusHash) external pure returns (string memory, uint256) {
         if (implementationHash == INITIAL_IMPLEMENTATION && corpusHash == INITIAL_CORPUS) {
@@ -57,7 +60,7 @@ library ReplayExpectedReds {
         if (implementationHash == PQ_BIRTH_IMPLEMENTATION && corpusHash == BUDGET_CORPUS) {
             return (ReplayPqBirthReds.text(), 108);
         }
-        if (_v040(implementationHash, corpusHash)) {
+        if (_v040(implementationHash, corpusHash) || _v050(implementationHash, corpusHash)) {
             return ("", 0);
         }
         revert UnknownReplayBase(implementationHash, corpusHash);
@@ -67,6 +70,11 @@ library ReplayExpectedReds {
     function _v040(bytes32 implementationHash, bytes32 corpusHash) private pure returns (bool) {
         if (V040_IMPLEMENTATION == bytes32(0) || V040_CORPUS == bytes32(0)) return false;
         return implementationHash == V040_IMPLEMENTATION && corpusHash == V040_CORPUS;
+    }
+
+    function _v050(bytes32 implementationHash, bytes32 corpusHash) private pure returns (bool) {
+        if (V050_IMPLEMENTATION == bytes32(0) || V050_CORPUS == bytes32(0)) return false;
+        return implementationHash == V050_IMPLEMENTATION && corpusHash == V050_CORPUS;
     }
 }
 
