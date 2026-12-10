@@ -2,7 +2,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/glaux-hero-dark.svg" />
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/glaux-hero-light.svg" />
-    <img alt="glaux: personal 2-of-3/4 EVM smart account" src="docs/assets/glaux-hero-light.svg" width="640" />
+    <img alt="glaux: personal 2-of-3/4 EVM smart account" src="docs/assets/glaux-hero-light.svg" width="780" />
   </picture>
 </p>
 
