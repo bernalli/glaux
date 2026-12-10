@@ -31,8 +31,10 @@ Node.js 20 or later. The package is dual ESM + CommonJS with TypeScript declarat
 | Migration from an EOA | `planEoaSweep` plans the ERC-20, ERC-721, ERC-1155 and native transfers from an externally owned account to its new account, and refuses EIP-7702-delegated code. |
 | Safety rails | Per-call gas budgets (`estimateSignedCallGas`, and `callGasThreshold(minCallGas, { newAccount })`, which takes `CALL_OVERHEAD_NEW_ACCOUNT` in place of `CALL_OVERHEAD` for a value transfer to an account with no balance and no code) and a write-before-sign anti-equivocation journal (`guardBeforeSign`). |
 | Recovery | Recovery Descriptors (`parseRecoveryDescriptor`, `serializeRecoveryDescriptor`, `validateRecoveryDescriptor`, `mergeRecoveryDescriptors`) whose reserve changes (`PqChangeRecord`) carry their signed `certificate`, checked on replay (`parseChangeCertificate`, `encodePqCertificate`, `decodePqCertificate`), strict account event decoders, history reconstruction from the chain at one pinned block (`reconstructChainState`, `reconstructWithDescriptor`), and authenticated account discovery (`discoverAccountsByTopic0`, `discoverAccountsBySlotHash`, `discoverAccount`). |
-
-Not in this release: a recovery planner is in progress. Until it ships, the Python reference tooling in [scripts/recovery](https://github.com/glaux-eth/glaux/tree/main/scripts/recovery) covers that ground.
+| Encrypted recovery | `verifyEip4444Completeness` checks signed history offline. `encryptRecoveryBackup` and `decryptRecoveryBackup` protect a descriptor with AES-256-GCM using a raw key or passphrase. |
+| Multichain catch-up | `planMultichainFanout` derives ordered initialization, configuration and certificate calldata for each reported copy. Divergent copies receive a reason and an empty action list. |
+| Passkey independence | `auditPasskeyRpIds` groups slots sharing a relying-party hash from a hostname or WebAuthn authenticator data. `assertNoCorrelatedRpIds` enforces the result. |
+| Independent clear signing | `inspectAccountCalldata` displays operation details, amounts, spenders and risks. `verifyClearSigningIntent` compares the selector and digest against independent expectations using the signing context supplied by the caller. |
 
 ## Quickstart
 

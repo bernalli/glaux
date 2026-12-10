@@ -42,6 +42,7 @@ import {
   type PqCertificate,
   type UpdateBlock,
   decodeBirthSegment,
+  decodeMigraCalldata,
   decodePqCertificate,
   decodeUpdateBlock,
 } from "../codec/operations.js";
@@ -55,6 +56,7 @@ import {
 import { commitC, commitX, create2Address, initHash, keyId, pqRoot, slotHash } from "../commitment.js";
 import {
   EPOCH_MAX,
+  EMPTY_CODE_HASH,
   KIND_P256_RAW,
   KIND_P256_WEBAUTHN,
   KIND_SECP256K1_EIP712,
@@ -75,6 +77,7 @@ import {
   configDigest,
   configStructHash,
   configVoteStructHash,
+  migraDigest,
   pqcertDigest,
   pqcertkeyDigest,
   pqreservekeyDigest,
@@ -183,6 +186,8 @@ export interface NetworkSnapshot {
   readonly commitment: Hex32;
   readonly pq_root: Hex32;
   readonly mode_pq: boolean;
+  /** Optional signed MIGRA calldata preserved with this network copy. */
+  readonly migra?: Hex;
 }
 
 /** A complete v1 Recovery Descriptor. */
@@ -196,6 +201,8 @@ export interface RecoveryDescriptor {
   /** The certificates of the history in order. Empty for an account that never ran one. */
   readonly pq_changes: readonly PqChangeRecord[];
   readonly snapshots: readonly NetworkSnapshot[];
+  /** Optional signed MIGRA calldata for offline recovery. */
+  readonly migra?: Hex;
 }
 
 /**
@@ -242,7 +249,7 @@ export interface MergeDescriptorOptions {
 
 const TOP_KEYS = ["schema", "protocol_version", "account", "deployment", "birth", "updates", "snapshots"] as const;
 // A descriptor without certificates omits `pq_changes`: documents written before the field existed stay valid.
-const OPTIONAL_TOP_KEYS = ["pq_changes"] as const;
+const OPTIONAL_TOP_KEYS = ["pq_changes", "migra"] as const;
 const DEPLOYMENT_ADDRESS_KEYS = [
   "deployer",
   "implementation",
@@ -332,7 +339,7 @@ function isDigitCode(code: number): boolean {
  * an unsigned integer written with digits only and becomes a `bigint`: a sign, a fraction, an exponent and a leading
  * zero are refused. Strings, `true`, `false` and `null` are read as JSON defines them.
  */
-class JsonScanner {
+export class JsonScanner {
   readonly #text: string;
   #position = 0;
 
@@ -687,7 +694,7 @@ function readPqChange(value: unknown, name: string): PqChangeRecord {
 }
 
 function readSnapshot(value: unknown, name: string): NetworkSnapshot {
-  const source = readRecord(value, name, SNAPSHOT_KEYS);
+  const source = readRecord(value, name, SNAPSHOT_KEYS, ["migra"]);
   return {
     chain_id: readUint(member(source, "chain_id"), `${name}.chain_id`, 256, 1n),
     block_number: readUint(member(source, "block_number"), `${name}.block_number`, 64),
@@ -697,7 +704,13 @@ function readSnapshot(value: unknown, name: string): NetworkSnapshot {
     commitment: readWord(member(source, "commitment"), `${name}.commitment`),
     pq_root: readWord(member(source, "pq_root"), `${name}.pq_root`),
     mode_pq: readBoolean(member(source, "mode_pq"), `${name}.mode_pq`),
+    ...readOptionalMigra(source, name),
   };
+}
+
+function readOptionalMigra(source: JsonRecord, name: string): { migra?: Hex } {
+  const value = member(source, "migra");
+  return value === undefined ? {} : { migra: readPayload(value, `${name}.migra`) };
 }
 
 function readEach<T>(value: unknown, name: string, read: (item: unknown, itemName: string) => T): T[] {
@@ -713,8 +726,8 @@ function readEach<T>(value: unknown, name: string, read: (item: unknown, itemNam
  * The strict, frozen form of a descriptor: every field present, of its type, of its length and in its range.
  *
  * Nothing is coerced. Hex text is lowercase with an even number of digits, an integer is a `bigint` or a safe
- * integer, and an unknown or a missing field is refused. Only `pq_changes` may be absent, and is then empty, and so
- * may the `certificate` of a change, which then carries none.
+ * integer, and an unknown or a missing required field is refused. Absent `pq_changes` denotes an empty list.
+ * Signed certificate and migration payloads are optional fields.
  */
 export function readRecoveryDescriptor(value: unknown, name: string): RecoveryDescriptor {
   const source = readRecord(value, name, TOP_KEYS, OPTIONAL_TOP_KEYS);
@@ -732,6 +745,7 @@ export function readRecoveryDescriptor(value: unknown, name: string): RecoveryDe
     updates: readEach(member(source, "updates"), `${name}.updates`, readUpdate),
     pq_changes: changes === undefined ? [] : readEach(changes, `${name}.pq_changes`, readPqChange),
     snapshots: readEach(member(source, "snapshots"), `${name}.snapshots`, readSnapshot),
+    ...readOptionalMigra(source, name),
   };
   return deepFreeze(descriptor);
 }
@@ -748,8 +762,8 @@ export function readRecoveryDescriptor(value: unknown, name: string): RecoveryDe
  *   a leading zero are refused, and so is `-0`;
  * - anything after the document but whitespace is refused.
  *
- * Every field must be present and no other field may be: only `pq_changes` is optional and is empty when absent,
- * and only the `certificate` of a change is optional within it. Hex text is `0x` followed by an even number of
+ * Optional fields are `pq_changes` (empty when absent), `certificate` on a change and `migra` on the descriptor
+ * or a snapshot. Hex text is `0x` followed by an even number of
  * lowercase digits, of exactly 20 bytes for an address and 32 bytes for a hash, a root or a fingerprint, and of at
  * least one byte for a certificate. Every failure is a `CodecError`.
  */
@@ -867,8 +881,8 @@ function emitAnchor(anchor: TxAnchor): EmitObject {
  * The text is ASCII, indented by two spaces, and ends with one newline. Its keys are in the order of the schema and
  * every integer is an unquoted JSON integer, whatever its size. `pq_changes` is written only when the descriptor
  * holds at least one certificate, so a descriptor without any serializes as it did before the field existed, and
- * the `certificate` of a change only when the change carries one. The text is byte for byte the one the reference
- * recovery client writes for the same descriptor.
+ * the `certificate` of a change only when the change carries one. Optional MIGRA calldata is the last field
+ * on its descriptor or snapshot.
  *
  * The descriptor is checked first as `parseRecoveryDescriptor` checks a text, and a malformed one is refused with
  * `CodecError`: nothing is coerced. The history is not validated here: see `validateRecoveryDescriptor`.
@@ -946,10 +960,12 @@ export function serializeRecoveryDescriptor(descriptor: RecoveryDescriptor): str
           ["commitment", snapshot.commitment],
           ["pq_root", snapshot.pq_root],
           ["mode_pq", snapshot.mode_pq],
+          ...(snapshot.migra === undefined ? [] : [["migra", snapshot.migra] as const]),
         ]),
       ),
     ),
   ]);
+  if (source.migra !== undefined) members.push(["migra", source.migra]);
   return `${emit(object(members), "")}\n`;
 }
 
@@ -1731,6 +1747,48 @@ function checkSnapshotPair(left: NetworkSnapshot, right: NetworkSnapshot): void 
 /** The states the account went through at one `update_nonce`, by `pq_epoch`: a certificate moves the epoch alone. */
 type StateHistory = Map<number, Map<number, DerivedHistoryState>>;
 
+/** A preserved migration can start at any signed reserve in the history. Check its certificate prefix and tail. */
+function checkMigrations(descriptor: RecoveryDescriptor, history: StateHistory, signatures: boolean): void {
+  const payloads = new Set<Hex>();
+  if (descriptor.migra !== undefined) payloads.add(descriptor.migra);
+  for (const snapshot of descriptor.snapshots) {
+    if (snapshot.migra !== undefined) payloads.add(snapshot.migra);
+  }
+  if (payloads.size === 0) return;
+  const reserves = new Map<number, DerivedHistoryState>();
+  for (const states of history.values()) {
+    for (const [epoch, state] of states) reserves.set(epoch, state);
+  }
+  for (const payload of payloads) {
+    const migration = decodeMigraCalldata(payload);
+    let epoch = migration.opening.pqEpoch - migration.certificates.length;
+    for (const certificate of migration.certificates) {
+      const current = reserves.get(epoch);
+      const next = reserves.get(++epoch);
+      if (!current || !next) throw new CommitmentError("MIGRA certificate is outside the descriptor history");
+      checkCertificateBinding(current, certificate, next.keyIds, "MIGRA");
+      if (signatures) verifyCertificateSignatures(descriptor.account, current.pqRoot, next.pqRoot, certificate, "MIGRA");
+    }
+    const state = reserves.get(epoch);
+    if (!state || !sameWords(state.keyIds, migration.opening.keyIds)) {
+      throw new CommitmentError("MIGRA opens an unknown reserve");
+    }
+    const { module, moduleCodeHash, pair } = migration;
+    if ((module === ZERO_ADDRESS) !== (moduleCodeHash === ZERO_WORD) || moduleCodeHash === EMPTY_CODE_HASH) {
+      throw new CommitmentError("MIGRA module and code hash disagree");
+    }
+    if (pair.a.index >= pair.b.index) throw new CommitmentError("MIGRA requires two ordered reserve keys");
+    const digest = migraDigest(descriptor.account, state.pqRoot, module, moduleCodeHash);
+    for (const leg of [pair.a, pair.b]) {
+      const held = state.keyIds[leg.index];
+      if (held === undefined || held === ZERO_WORD || keyId(leg.pk) !== held) {
+        throw new CommitmentError("MIGRA key is outside the reserve");
+      }
+      if (signatures) requirePqSig(digest, held, leg, "MIGRA signature");
+    }
+  }
+}
+
 function checkSnapshots(
   snapshots: readonly NetworkSnapshot[],
   history: StateHistory,
@@ -1778,12 +1836,17 @@ function checkSnapshots(
 }
 
 /** Replay a strict descriptor from its birth and check every network copy against the states of the history. */
-function replayDescriptor(descriptor: RecoveryDescriptor, options: CheckedOptions): DerivedHistoryState {
+function replayDescriptor(
+  descriptor: RecoveryDescriptor,
+  options: CheckedOptions,
+  visit?: (state: DerivedHistoryState, record: UpdateRecord | PqChangeRecord | null) => void,
+): DerivedHistoryState {
   checkDeployment(descriptor.deployment, options.trustedManifest, options.pinned);
   const changes = descriptor.pq_changes;
   checkPqChangePositions(changes, descriptor.updates.length);
 
   let state = replayBirth(descriptor, options.verifySignatures);
+  visit?.(state, null);
   const history: StateHistory = new Map();
   let nextChange = 0;
   const settle = (updateNonce: number): void => {
@@ -1801,6 +1864,7 @@ function replayDescriptor(descriptor: RecoveryDescriptor, options: CheckedOption
         options.verifySignatures,
       );
       states.set(state.pqEpoch, state);
+      visit?.(state, change);
       nextChange++;
     }
   };
@@ -1829,11 +1893,22 @@ function replayDescriptor(descriptor: RecoveryDescriptor, options: CheckedOption
       chains.add(anchor.chain_id);
     }
     state = applyUpdate(state, record, options.verifySignatures);
+    visit?.(state, record);
     settle(expected);
   });
 
   checkSnapshots(descriptor.snapshots, history, state);
+  checkMigrations(descriptor, history, options.verifySignatures);
   return state;
+}
+
+/** @internal Collect each signed transition and its resulting state in replay order for fan-out. */
+export function validatedRecoveryTimeline(descriptor: RecoveryDescriptor, trustedManifest?: DeploymentManifest) {
+  const checked = readRecoveryDescriptor(descriptor, "descriptor");
+  const timeline: { state: DerivedHistoryState; record: UpdateRecord | PqChangeRecord | null }[] = [];
+  replayDescriptor(checked, { trustedManifest, pinned: trustedManifest !== undefined, verifySignatures: true },
+    (state, record) => timeline.push({ state, record }));
+  return { descriptor: checked, timeline };
 }
 
 /**
@@ -2096,6 +2171,10 @@ export function mergeRecoveryDescriptors(
       blocks.set(snapshot.block_number, snapshot);
     } else {
       checkSnapshotPair(known, snapshot);
+      if (known.migra !== undefined && snapshot.migra !== undefined && known.migra !== snapshot.migra) {
+        throw new CommitmentError("conflicting MIGRA payloads at the same snapshot");
+      }
+      if (snapshot.migra !== undefined) blocks.set(snapshot.block_number, snapshot);
     }
   }
   const snapshots: NetworkSnapshot[] = [];
@@ -2106,6 +2185,10 @@ export function mergeRecoveryDescriptors(
     }
   }
 
+  if (left.migra !== undefined && right.migra !== undefined && left.migra !== right.migra) {
+    throw new CommitmentError("conflicting descriptor MIGRA payloads");
+  }
+  const migra = left.migra ?? right.migra;
   const skeleton: RecoveryDescriptor = {
     schema: left.schema,
     protocol_version: left.protocol_version,
@@ -2119,6 +2202,7 @@ export function mergeRecoveryDescriptors(
     updates: [],
     pq_changes: pqChanges,
     snapshots,
+    ...(migra === undefined ? {} : { migra }),
   };
   const chosen = chooseVariants(skeleton, mergedUpdates, nonces);
   const updates = nonces.map((nonce): UpdateRecord => {

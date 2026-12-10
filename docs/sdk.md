@@ -193,9 +193,43 @@ A `PqChangeRecord` holds `after_update_nonce`, `pq_epoch`, `key_ids`, and an opt
 
 The discovery functions take `DiscoverOptions`, and every options object refuses unknown keys. A candidate whose event or code does not authenticate is only counted in `metrics.rejectedCount`, while a provider failure is rethrown. Malformed input raises `CodecError`, a history the account rules reject raises `CommitmentError`, and two records for one position raise `EquivocationError`. The following raise the base `GlauxError`: an inconsistent or incomplete provider answer (a pending transaction that emitted logs, a missing transaction or receipt, a log outside the request), an anchored account whose birth is outside the scanned blocks, `reconstructWithDescriptor` on a chain that shows no birth, and a `discoverAccount` search that finds no account or a tie.
 
-## Not yet in the SDK
+## Encrypted recovery after history pruning
 
-A recovery planner is in progress and is not exported by `0.1.0-alpha.0`. Until it ships, the Python reference tooling, with its command-line entry point `scripts/recovery/cli.py`, covers that ground.
+`verifyEip4444Completeness(descriptor)` checks the birth segment, signed update blocks and signed reserve changes through the highest counters evidenced by the descriptor or its snapshots. Birth and `INIT_RESERVE` can establish a reserve epoch without a certificate. An optional `migra` member on the descriptor or a snapshot preserves full migration calldata, including any certificate prefix and the signatures authorizing the module. Validation binds these authorizations to the account and its historical reserve.
+
+The report contains `hasBirthSegment`, `missingUpdateNonces`, `missingPqEpochs`, `headUpdateNonce`, `headPqEpoch` and `headPqRoot`. A `complete` result requires successful offline signature verification. An incomplete report gives the claimed head and identifies gaps. More than one million missing positions in either list raises `CodecError`. A newer update absent from both history and snapshots requires independent evidence to discover.
+
+`encryptRecoveryBackup(descriptor, secret)` serializes and validates the descriptor and returns a JSON-safe `glaux.encrypted-backup.v1` envelope. Its account is public and bound to the AES-256-GCM authentication tag. Each encryption uses a fresh 12-byte IV. Supply a 32-byte `Uint8Array` for a raw key or a nonempty string for a passphrase. Passphrases use PBKDF2-SHA256 with a fresh 16-byte salt and 600,000 iterations by default. The `kdfIterations` option accepts integers from 100,000 through 10,000,000. The upper bound limits work requested by an unauthenticated envelope.
+
+`decryptRecoveryBackup(envelopeOrJson, secret, options?)` authenticates, strictly parses and validates the descriptor. A wrong secret or modified ciphertext fails authentication. Supply `trustedManifest` to pin the deployment and `allowNonCanonical: true` to opt into a test manifest. On either operation, `validate: false` skips signed-history replay. The envelope uses built-in WebCrypto in Node.js 20+ or a browser secure context.
+
+## Multichain catch-up
+
+`planMultichainFanout(descriptor, targets, options?)` verifies the signed descriptor once and returns a plan for each target in input order. Supply the observed `chainId`, `anchored`, `updateNonce`, `pqEpoch`, `modePq`, and optionally `currentRoot` (the PQ root at that epoch). The planner accepts the same manifest pinning options as backup decryption.
+
+| Target status | Meaning |
+| --- | --- |
+| `catch_up` | Send the listed actions in order. Each has a `kind`, an account address in `to` and compact `calldata`. An unanchored copy starts with `initialize`; the caller supplies the clone on that chain. |
+| `synced` | The copy has all applicable updates and certificates. A migrated copy retains its classical update nonce. |
+| `diverged` | The reported root, counters or mode conflict with the history. The plan includes a reason and zero actions. |
+
+Each ordinary configuration update retains its signed fields. Its transport opening changes when the target received certificates in a different order. `INIT_RESERVE` advances the update nonce and reserve epoch together. Each `pq_cert` action carries at most four consecutive certificates. Classical copies need current slot hashes and salt in the opening, while migrated copies use the reserve opening stored in the descriptor. The planner performs no RPC reads, sends no transactions and never schedules a migration.
+
+## Passkey relying-party audit
+
+Pass one record per classical slot to `auditPasskeyRpIds`. A slot may supply an ASCII DNS hostname in `rpId`, WebAuthn `authenticatorData`, or both. `normalizeRpId` lowercases the name and strips one trailing dot. Schemes, ports, paths, wildcards, IP address literals (an all-numeric final label), invalid labels and surrounding whitespace raise `CodecError`. Authenticator data must contain at least 37 bytes. Its first 32 bytes must match SHA-256 of the normalized hostname when both are supplied.
+
+`slotHashes` lists the observed hashes by slot index. `correlatedGroups` identifies distinct indices sharing one hash. `assertNoCorrelatedRpIds` throws `CommitmentError` on a collision. Slots without evidence contribute no hash. The audit measures relying-party reuse only.
+
+## Independent clear signing
+
+`inspectAccountCalldata(calldata, options?)` decodes the account selector and consumes the complete compact payload. Its `calls` expose the target, value in wei, minimum call gas and raw data. Recognized ABI methods expose their arguments. The display includes the amount in base units and, when `tokenLabels` supplies the contract's symbol and decimals, a formatted token amount. Labels come from the caller. A familiar selector describes a call's encoding and carries no guarantee about the target's implementation.
+
+The display recognizes native transfers, ERC-20 transfers and allowances, NFT operator approval and Permit2 approval. For ERC-20 approval and allowance increases, an amount of at least `2^255` triggers `UNLIMITED_APPROVAL`, as does a Permit2 amount of `2^160 - 1`. Unknown selectors and malformed ABI arguments produce `BLIND_CALLDATA`. Self-calls, configuration changes, migration and module changes carry explicit risk flags.
+
+`verifyClearSigningIntent({ calldata, account, chainId, expectedSelector, expectedDigest, ...context })` recomputes digests with the SDK's signing primitives. Supply trusted current state from the independent signing device. A spend needs its current `nonce`, a configuration block needs the pre-update `updateNonce`, and a module change needs the pre-change `moduleEpoch`. ERC-4337 signing needs the full `userOperation` and its signed expiry (or `validUntil` for an unsigned operation). For a certificate batch, `modePq` selects the expected opening grammar.
+
+The result includes `displayLines`, `risks`, the ordered `digests`, and `callsHash` for operations carrying calls. `missingContext` identifies inputs needed for digest reconstruction. A supplied `expectedDigest` requires a matching primary digest. For an update-and-spend or a migration carrying certificates, that primary digest covers the final spend or migration. Review each preceding authorization separately. A multi-certificate batch has one digest per certificate. As on chain, each certificate must open the PQ root left by the previous one (outside PQ mode, also the same slots and salt), and a migration's opening must open the root left by its certificates; otherwise `CommitmentError` is raised.
 
 ## Multi-testnet example
 

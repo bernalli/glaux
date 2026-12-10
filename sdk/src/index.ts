@@ -678,3 +678,8 @@ export {
   validateRecoveryDescriptor,
   verifyCloneAtBlock,
 } from "./recovery/index.js";
+
+export * from "./recovery/backup.js";
+export * from "./recovery/fanout.js";
+export * from "./guards/rpId.js";
+export * from "./intent/verifier.js";

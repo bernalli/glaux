@@ -68,3 +68,8 @@ export {
   reconstructChainState,
   reconstructWithDescriptor,
 } from "./chain.js";
+
+export * from "./backup.js";
+export * from "./fanout.js";
+export * from "../guards/rpId.js";
+export * from "../intent/verifier.js";
