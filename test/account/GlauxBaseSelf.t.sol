@@ -214,8 +214,8 @@ contract GlauxBaseWorldSelfTest is GlauxTestBase {
         assertEq(ENTRY_ADDR, address(0xA002));
         assertEq(P256_SOFT_ADDR, 0xA8Aa7d6525aB427D1A4a51cE2a4b2ad7D97d6EF3);
         assertEq(SLH_VERIFIER_ADDR, 0x8E54Ce06A80620061bf0c54251F5F888b800CAf9);
-        assertEq(CHECKS_ADDR, 0xe57C6AD3eAac7bf64b8D423aE6B80accD467D8C4);
-        assertEq(COLD_ADDR, 0xa334c6ca01C9747e2c831fc7eB2fEEB47dF23997);
+        assertEq(CHECKS_ADDR, 0x7eeb55A568A267465A1744B24c2B7C78c388bE7C);
+        assertEq(COLD_ADDR, 0xF787C1aA21a75352B7F72Dba97bDbD3811db4a80);
         assertEq(ORIGIN, address(0xB001));
         assertEq(COINBASE, address(0xB002));
         assertEq(RECIPIENT, address(0xB003));
