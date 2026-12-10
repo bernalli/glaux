@@ -59,13 +59,33 @@ LINK_RE = re.compile(r"(?<!!)\[[^\]]+\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
 SPEC_REF_RE = re.compile(r"§\d+(?:\.\d+)?(?:-bis)?")
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.*)$")
 CHANGELOG_VERSION_RE = re.compile(r"^##\s+\[(\d+\.\d+\.\d+)\]")
+STATUS_VERSION = r"\d+\.\d+\.\d+(?:-[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)?(?:\+[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)?"
 STATUS_PHRASE_VERSION_RE = re.compile(
-    r"(?:Release\s+`?v(\d+\.\d+\.\d+)`?(?:\s*\([^)]*\))?"
+    rf"(?:Release\s+`?v({STATUS_VERSION})`?(?:\s*\([^)]*\))?"
     r"\s+(?:is\s+unaudited\s+and\s+)?runs\s+in\s+the\s+local\s+test\s+bench\s+only"
-    r"|at\s+release\s+`?v(\d+\.\d+\.\d+)`?"
-    r"|glaux\s+`?v(\d+\.\d+\.\d+)`?\s+is\s+an\s+\*\*unaudited"
-    r"|`?v(\d+\.\d+\.\d+)`?,\s+local\s+test\s+bench\s+only)",
+    rf"|at\s+release\s+`?v({STATUS_VERSION})`?"
+    rf"|glaux\s+`?v({STATUS_VERSION})`?\s+is\s+an\s+\*\*unaudited"
+    rf"|`?v({STATUS_VERSION})`?,\s+local\s+test\s+bench\s+only)",
     re.IGNORECASE,
+)
+# Section titles and scope statements that describe a release as current; historical lineage such as
+# "included since v0.1.0", "+510 B vs v0.3.0", or "the v0.3.0 tag build" deliberately does not match.
+STATUS_SECTION_VERSION_RE = re.compile(
+    rf"\bWhat\s+`?v({STATUS_VERSION})`?\s+(?:contains|includes)\b"
+    rf"|\bWhat\s+is\s+not\s+in\s+`?v({STATUS_VERSION})`?"
+    rf"|\bStatus\s+at\s+(?:tag\s+)?`?v({STATUS_VERSION})`?"
+    rf"|\bcurrent\s+(?:pre-)?release(?:\s+tag)?\s+`?v({STATUS_VERSION})`?"
+    rf"|\b(?:inactive|(?<![A-Za-z0-9-])off|not\s+(?:yet\s+)?implemented|reserved-zero)\s+(?:in|through)\s+`?v({STATUS_VERSION})`?"
+    rf"|\babsent\s+from\s+`?v({STATUS_VERSION})`?"
+    rf"|\b(?:compact\s+selectors|implemented\s+ports)\s+in\s+`?v({STATUS_VERSION})`?",
+    re.IGNORECASE,
+)
+# Match release labels and predicates, including Markdown table cells.
+UNRELEASED_VERSION_TEMPLATE = (
+    r"(?:\bunreleased\b[\s*_`,:|(\[–—-]*(?:(?:release|version|candidate|tree|build|tag)\s+[*_`]*)?"
+    r"\bv{version}(?![\w+-]|\.\d)"
+    r"|\bv{version}(?![\w+-]|\.\d)[\s*_`:|(\[–—-]*(?:(?:tree|build|release|candidate)\s+[*_`]*)?"
+    r"(?:(?:is|remains)\s+[*_`]*)?(?:(?:still|currently|as yet)\s+[*_`]*)?(?:an\s+[*_`]*)?\bunreleased\b)"
 )
 AUTHOR_VOICE_RE = re.compile(r"\b(?:we|our|ours|ourselves)\b", re.IGNORECASE)
 URL_RE = re.compile(r"https?://\S+")
@@ -82,8 +102,9 @@ STALE_CLAIMS: tuple[tuple[str, re.Pattern[str], frozenset[str], re.Pattern[str] 
     (
         "stale claim that ERC-6492 is not tested end to end",
         re.compile(
-            r"ERC-6492[^\n.]*(?:not yet tested end to end|end-to-end testing (?:remains )?pending)"
-            r"|End-to-end ERC-6492 testing (?:remains )?pending",
+            r"\bERC-6492\b(?:(?!\b(?:ERC-6492|external|third-party|public-network)\b)[^\n.;])*?"
+            r"(?:not yet tested end to end|end-to-end test(?:ing|s)?\s+(?:(?:remains?|is|are)\s+)?pending)"
+            r"|End-to-end ERC-6492 test(?:ing|s)?\s+(?:(?:remains?|is|are)\s+)?pending",
             re.IGNORECASE,
         ),
         frozenset(),
@@ -112,6 +133,26 @@ STALE_CLAIMS: tuple[tuple[str, re.Pattern[str], frozenset[str], re.Pattern[str] 
         re.compile(r"(?:initcode\s+|/\s*`)18,403\s*B", re.IGNORECASE),
         frozenset({"CHANGELOG.md", "docs/evidence.md"}),
         re.compile(r"18,428\s*B"),
+    ),
+)
+
+# Retired client-kit negations, enforced only once the TypeScript SDK package exists (sdk/package.json).
+SDK_PACKAGE_PATH = "sdk/package.json"
+SDK_PAST_RELEASE_RE = re.compile(r"\s+shipped\s+in\s+`?v(\d+\.\d+\.\d+)\b", re.IGNORECASE)
+SDK_STALE_CLAIMS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "stale claim that no public client kit exists (the TypeScript SDK ships in sdk/)",
+        re.compile(
+            r"\bno (?:public )?client (?:kit|SDK)\b(?!\s+(?:(?:is |has been )?published )?(?:on|to) npm\b)"
+            r"|\bclient (?:kit|SDK) does not ship\b(?!\s+(?:on|to|via) npm\b)"
+            r"|\bwithout a (?:public )?client (?:kit|SDK)\b"
+            r"|\bexcludes? a (?:public )?client (?:kit|SDK)\b"
+            r"|\b(?:public )?client (?:kit|SDK) is outside\b"
+            r"|\b(?:public )?client (?:kit|SDK) sits in\s+(?:the\s+roadmap|(?:\[?`?(?:docs/)?milestones))\b"
+            r"|\b(?:public )?client (?:kit|SDK) remains open\b"
+            r"|\bclient (?:kit|SDK) (?:is )?on (?:the )?(?:public )?roadmap\b",
+            re.IGNORECASE,
+        ),
     ),
 )
 
@@ -239,6 +280,9 @@ def _markdown_files(repo_root: Path) -> list[Path]:
     docs_dir = repo_root / "docs"
     if docs_dir.is_dir():
         files.extend(sorted(p for p in docs_dir.rglob("*.md") if p.is_file()))
+    sdk_readme = repo_root / "sdk" / "README.md"
+    if sdk_readme.is_file():
+        files.append(sdk_readme)
     return files
 
 
@@ -272,6 +316,10 @@ def _check_status_blocks(
         return findings
 
     version_tag = f"v{latest_version}"
+    unreleased_re = re.compile(
+        UNRELEASED_VERSION_TEMPLATE.format(version=re.escape(latest_version)),
+        re.IGNORECASE,
+    )
     for rel in _status_doc_paths(repo_root):
         path = repo_root / rel
         if not path.is_file():
@@ -289,7 +337,7 @@ def _check_status_blocks(
         )
         end = next((i for i in range(status_idx, len(lines)) if not lines[i].strip()), len(lines))
         head_block = " ".join(lines[status_idx - 1 : end])
-        version = re.search(r"\bv\d+\.\d+\.\d+\b", head_block)
+        version = re.search(rf"\bv{STATUS_VERSION}", head_block)
         if not version or version[0] != version_tag:
             findings.append(
                 Finding(
@@ -333,18 +381,29 @@ def _check_status_blocks(
         rel = path.relative_to(repo_root).as_posix()
         if rel == "CHANGELOG.md":
             continue
-        for idx, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
-            for match in STATUS_PHRASE_VERSION_RE.finditer(line):
-                found_version = next(group for group in match.groups() if group is not None)
-                if found_version != latest_version:
-                    findings.append(
-                        Finding(
-                            "STATUS_VERSION_DRIFT",
-                            rel,
-                            idx,
-                            f"stale v{found_version} status statement found (expected {version_tag})",
-                        ),
-                    )
+        lines = path.read_text(encoding="utf-8").splitlines()
+        for idx, line in _strip_fences(lines):
+            for pattern in (STATUS_PHRASE_VERSION_RE, STATUS_SECTION_VERSION_RE):
+                for match in pattern.finditer(line):
+                    found_version = next(group for group in match.groups() if group is not None)
+                    if found_version != latest_version:
+                        findings.append(
+                            Finding(
+                                "STATUS_VERSION_DRIFT",
+                                rel,
+                                idx,
+                                f"stale v{found_version} status statement found (expected {version_tag})",
+                            ),
+                        )
+            if unreleased_re.search(line):
+                findings.append(
+                    Finding(
+                        "UNRELEASED_CURRENT_VERSION",
+                        rel,
+                        idx,
+                        f"latest release {version_tag} is described as unreleased",
+                    ),
+                )
 
     return findings
 
@@ -629,9 +688,10 @@ def _check_author_voice(repo_root: Path, md_files: list[Path]) -> list[Finding]:
     return findings
 
 
-def _check_stale_claims(repo_root: Path, md_files: list[Path]) -> list[Finding]:
+def _check_stale_claims(repo_root: Path, md_files: list[Path], latest_version: str | None) -> list[Finding]:
     """Fail closed on retired claims that contradict the current tree, outside fenced code blocks."""
     findings: list[Finding] = []
+    sdk_claims = SDK_STALE_CLAIMS if (repo_root / SDK_PACKAGE_PATH).is_file() else ()
     for path in md_files:
         rel = path.relative_to(repo_root).as_posix()
         lines = path.read_text(encoding="utf-8").splitlines()
@@ -642,6 +702,16 @@ def _check_stale_claims(repo_root: Path, md_files: list[Path]) -> list[Finding]:
                 if allowance is not None and allowance.search(line):
                     continue
                 findings.append(Finding("STALE_CLAIM", rel, line_no, desc))
+            if rel == "CHANGELOG.md" or not sdk_claims:
+                continue
+            prose = MARKDOWN_LINK_TEXT_RE.sub(r"\1", line) if "](" in line else line
+            for desc, pattern in sdk_claims:
+                for match in pattern.finditer(prose):
+                    history = SDK_PAST_RELEASE_RE.match(prose, match.end())
+                    if history and history[1] != latest_version:
+                        continue
+                    findings.append(Finding("STALE_CLAIM", rel, line_no, desc))
+                    break
     return findings
 
 
@@ -658,6 +728,8 @@ def _check_code_paths(repo_root: Path, md_files: list[Path]) -> list[Finding]:
                 for match in CODE_PATH_RE.finditer(token):
                     target_rel = match.group(1)
                     target = (repo_root / target_rel).resolve()
+                    if rel == "sdk/README.md" and not target.is_file():
+                        target = (path.parent / target_rel).resolve()
                     try:
                         target.relative_to(root_resolved)
                     except ValueError:
@@ -744,7 +816,7 @@ def check_repo(repo_root: Path) -> list[Finding]:
     findings.extend(_check_leaks(root, md_files))
     findings.extend(_check_author_voice(root, md_files))
     findings.extend(_check_factual_regressions(root))
-    findings.extend(_check_stale_claims(root, md_files))
+    findings.extend(_check_stale_claims(root, md_files, latest_version))
     return findings
 
 

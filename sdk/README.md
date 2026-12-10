@@ -8,8 +8,12 @@ The full technical reference is in [docs/sdk.md](../docs/sdk.md).
 
 ## Installation
 
+> Not yet published on npm (`@glaux-eth/sdk` `0.1.0-alpha.0`). Build and test directly from the `sdk/` directory in this repository until registry publication:
+
 ```bash
-npm install @glaux-eth/sdk
+cd sdk
+npm ci --ignore-scripts
+npm run build
 ```
 
 Node.js 20 or later. The package is dual ESM + CommonJS with TypeScript declarations, has no side effects on import, and depends only on `@noble/hashes` and `@noble/curves`.
@@ -34,7 +38,7 @@ Not in this release: a recovery planner is in progress. Until it ships, the Pyth
 
 ## Quickstart
 
-Derive the counterfactual address of a fresh 2-of-3 account on the testnet candidate. It is the same on every network the graph is deployed to. The candidate is not broadcast yet, so no network holds its contracts and the address is offline only.
+Derive the counterfactual address of a fresh 2-of-3 account on the testnet candidate. It is the same on every network the graph is deployed to. The current implementation and entry contract are unbroadcast, so the account address in this example is offline only.
 
 ```ts
 import {

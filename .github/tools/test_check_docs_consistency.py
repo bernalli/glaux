@@ -583,6 +583,187 @@ class DocsConsistencyGateTests(unittest.TestCase):
             )
             self.assertEqual([(f.code, f.path) for f in gate.check_repo(root)], [("STALE_CLAIM", "CHANGELOG.md")])
 
+    def test_rejects_stale_status_sections_but_allows_historical_lineage(self) -> None:
+        stale_lines = (
+            "- **What v0.3.0 contains:** the core contracts.",
+            "- **What `v0.3.0` contains:** the core contracts.",
+            "- **What is not in v0.3.0:** canonical deployments.",
+            "- **What is not in `v0.3.0`:** canonical deployments.",
+            "- **Status at `v0.3.0`.** Included since `v0.1.0`.",
+            "Its status at tag `v0.3.0` is recorded below.",
+            "The code-update channel is inactive in `v0.3.0`.",
+            "- **Limits.** Inactive in v0.3.0; future modules run via `DELEGATECALL`.",
+            "Activation is off in `v0.3.0`.",
+            "Activation is off through `v0.3.0`.",
+            "The channel is not implemented in `v0.3.0` bytecode.",
+            "The feature is not yet implemented in `v0.3.0`.",
+            "`UPGRADED` stays reserved-zero in `v0.3.0`.",
+            "Current pre-release tag `v0.3.0` runs locally.",
+            "Current pre-release tag `v0.1.1-rc.1` runs locally.",
+            "The channel is absent from `v0.3.0`.",
+            "Ships 10 compact selectors in `v0.3.0`.",
+            "Includes 8 implemented ports in `v0.3.0`.",
+            "- **What `v0.3.0` includes:** core contracts.",
+        )
+        for line in stale_lines:
+            with self.subTest(line=line):
+                with tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    _write_clean_fixture(root)
+                    page = root / "docs/whitepaper.md"
+                    page.write_text(page.read_text(encoding="utf-8") + "\n" + line + "\n", encoding="utf-8")
+                    findings = gate.check_repo(root)
+                    self.assertEqual(
+                        [(f.code, f.path) for f in findings], [("STATUS_VERSION_DRIFT", "docs/whitepaper.md")]
+                    )
+                    self.assertIn("v0.1.1-rc.1" if "-rc.1" in line else "v0.3.0", findings[0].message)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_clean_fixture(root)
+            page = root / "docs/whitepaper.md"
+            page.write_text(
+                page.read_text(encoding="utf-8")
+                + "\n- **What `v0.1.1` contains:** the core contracts, included since v0.1.0.\n"
+                + "- **What is not in `v0.1.1`:** canonical deployments.\n"
+                + "- **Status at `v0.1.1`.** Included since `v0.1.0`; inactive in `v0.1.1`.\n"
+                + "`GlauxAccount` is `+510 B` vs `v0.3.0`; this is not the `v0.3.0` tag build.\n"
+                + "There is one trade-off in v0.3.0 documented in history.\n"
+                + "```markdown\n## Status at v0.3.0\n```\n"
+                + "The earlier DAG predates the v0.3.0 tag build and was off before `v0.1.0`.\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(gate.check_repo(root), [])
+
+    def test_rejects_unreleased_latest_version_but_allows_unbroadcast_candidate(self) -> None:
+        allowed = (
+            "The `deploy/glaux-k1-testnet-candidate.json` candidate of `v0.1.1` is unbroadcast "
+            "(`chains` empty until broadcast).\n"
+            "Release `v0.1.1` holds an unbroadcast `canonical: false` candidate DAG.\n"
+            "Unreleased changes since `v0.1.1` go to the changelog.\n"
+            "Since `v0.1.1`, unreleased changes are tracked separately.\n"
+            "`v0.1.1` is released, but the wallet is unreleased.\n"
+            "The unreleased v0.1.1-rc.2 candidate has different pins.\n"
+            "The unreleased `v0.1.2` line is not described here.\n"
+            "```text\nunreleased v0.1.1 inside a code fence\n```\n"
+        )
+        rejected = (
+            "On the current unreleased v0.1.1 tree, the pins bind a candidate.",
+            "On the current unreleased `v0.1.1` tree, the pins bind a candidate.",
+            "Unreleased, `v0.1.1` adds pins.",
+            "| Unreleased `v0.1.1` candidate | none |",
+            "`v0.1.1` (unreleased) candidate pins.",
+            "`v0.1.1` is unreleased today.",
+            "`v0.1.1` is an unreleased version.",
+            "| `v0.1.1` | Unreleased |",
+            "The **unreleased** release `v0.1.1` adds pins.",
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_clean_fixture(root)
+            page = root / "docs/evidence.md"
+            clean = page.read_text(encoding="utf-8") + "\n" + allowed
+            page.write_text(clean, encoding="utf-8")
+            changelog = root / "CHANGELOG.md"
+            changelog.write_text(
+                changelog.read_text(encoding="utf-8") + "\nNotes for the unreleased `v0.1.1` tree.\n", encoding="utf-8"
+            )
+            self.assertEqual(gate.check_repo(root), [])
+            for line in rejected:
+                with self.subTest(line=line):
+                    page.write_text(clean + "\n" + line + "\n", encoding="utf-8")
+                    self.assertEqual(
+                        [(f.code, f.path) for f in gate.check_repo(root)],
+                        [("UNRELEASED_CURRENT_VERSION", "docs/evidence.md")],
+                    )
+
+    def test_rejects_client_kit_negations_only_when_sdk_package_exists(self) -> None:
+        claims = (
+            "No public client kit ships in `v0.1.1`.",
+            "No client kit ships here.",
+            "No public client SDK ships in `v0.1.1`.",
+            "The TypeScript client SDK does not ship in this release.",
+            "No public client kit shipped in `v0.1.1`.",
+            "The release ships without a public client kit.",
+            "Release `v0.1.1` excludes a public client kit.",
+            "The public client kit is outside `v0.1.1`.",
+            "The [public client kit](https://github.com/bernalli/glaux) is outside this release.",
+            "The public client kit sits in the roadmap.",
+            "The client kit sits in `docs/milestones.md`.",
+            "The client kit remains open.",
+            "Client kit on roadmap.",
+        )
+        for claim in claims:
+            with self.subTest(claim=claim):
+                with tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    _write_clean_fixture(root)
+                    page = root / "docs/milestones.md"
+                    page.write_text(page.read_text(encoding="utf-8") + "\n" + claim + "\n", encoding="utf-8")
+                    changelog = root / "CHANGELOG.md"
+                    changelog.write_text(
+                        changelog.read_text(encoding="utf-8") + "\n- " + claim + "\n", encoding="utf-8"
+                    )
+                    self.assertEqual(gate.check_repo(root), [])
+
+                    (root / "sdk").mkdir()
+                    (root / "sdk/package.json").write_text('{"name": "@glaux-eth/sdk"}\n', encoding="utf-8")
+                    self.assertEqual(
+                        [(f.code, f.path) for f in gate.check_repo(root)], [("STALE_CLAIM", "docs/milestones.md")]
+                    )
+
+    def test_rejects_compact_erc6492_pending_and_scans_sdk_readme(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_clean_fixture(root)
+            (root / "docs/primitives.md").write_text(
+                "# Primitives\n\n"
+                "Release `v0.1.1` runs in the local test bench only; do not use real funds.\n\n"
+                "| ERC-6492 designed, end-to-end test pending |\n",
+                encoding="utf-8",
+            )
+            (root / "sdk").mkdir()
+            (root / "sdk/package.json").write_text('{"name": "@glaux-eth/sdk"}\n', encoding="utf-8")
+            (root / "sdk/README.md").write_text(
+                "# SDK\n\nThe client kit sits in `sdk/`.\nNo public client SDK here.\n",
+                encoding="utf-8",
+            )
+            findings = {(f.code, f.path) for f in gate.check_repo(root)}
+            self.assertIn(("STALE_CLAIM", "docs/primitives.md"), findings)
+            self.assertIn(("STALE_CLAIM", "sdk/README.md"), findings)
+            (root / "sdk/README.md").write_text("# SDK\n\nThe client kit sits in `sdk/`.\n", encoding="utf-8")
+            self.assertNotIn(("STALE_CLAIM", "sdk/README.md"), {(f.code, f.path) for f in gate.check_repo(root)})
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_clean_fixture(root)
+            (root / "sdk").mkdir()
+            (root / "sdk/package.json").write_text('{"name": "@glaux-eth/sdk"}\n', encoding="utf-8")
+            page = root / "docs/milestones.md"
+            page.write_text(
+                page.read_text(encoding="utf-8")
+                + "\n`@glaux-eth/sdk` ships in `sdk/`; npm publication and a full end-user wallet remain open.\n"
+                + "No public client SDK is published on npm yet.\n"
+                + "No public client kit shipped in `v0.1.0`.\n"
+                + "ERC-6492 passes locally; the hardware end-to-end test is pending.\n"
+                + "ERC-6492 third-party end-to-end tests are pending.\n"
+                + "```text\nno public client kit inside a code fence\n```\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(gate.check_repo(root), [])
+
+    def test_sdk_readme_resolves_package_relative_code_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_clean_fixture(root)
+            sdk = root / "sdk"
+            (sdk / "src").mkdir(parents=True)
+            (sdk / "src/index.ts").touch()
+            (sdk / "README.md").write_text("See `src/index.ts` and `src/missing.ts`.\n", encoding="utf-8")
+            findings = gate.check_repo(root)
+            self.assertEqual([(f.code, f.path) for f in findings], [("BROKEN_CODE_PATH", "sdk/README.md")])
+            self.assertIn("src/missing.ts", findings[0].message)
+
     def test_live_repository_passes_docs_consistency_gate(self) -> None:
         findings = gate.check_repo(REPO_ROOT)
         self.assertEqual(findings, [], "\n".join(f.format() for f in findings))

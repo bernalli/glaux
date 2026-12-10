@@ -1,14 +1,15 @@
 # Security Policy
 
-**glaux is an unaudited reference implementation. Release `v0.3.0` (pre-canonical hardening with a new contract tree) runs in the local test bench only (on the current unreleased `v0.4.0` tree, the constructor code-hash pins, including `COLD_HASH` / `CHECKS_HASH`, bind the deterministic NICK CREATE2 addresses of an unbroadcast, unaudited testnet-qualification candidate, `deploy/glaux-k1-testnet-candidate.json` with `canonical: false` and `chains` empty until broadcast; this is not a canonical deployment, and no canonical salts or qualified networks exist yet); do not deploy with real funds.**
+**glaux is an unaudited reference implementation. Release `v0.4.0` (core contract hardening and a TypeScript client SDK alpha, with a new contract tree) runs in the local test bench only (the constructor code-hash pins, including `COLD_HASH` / `CHECKS_HASH`, bind the deterministic NICK CREATE2 addresses of an unbroadcast, unaudited testnet-qualification candidate, `deploy/glaux-k1-testnet-candidate.json` with `canonical: false` and `chains` empty until broadcast; this is not a canonical deployment, and no canonical salts or qualified networks exist yet); do not deploy with real funds.**
 
 ## Supported versions
 
 | Version | Status | Supported for security reports |
 |---|---|---|
-| `v0.3.0` | Unaudited reference implementation, local test bench only (`O(1)` update memory + linearity gate, dead `ROTATED`/`UPGRADED` branch removal + `100%` LCOV Solidity `src/` branch coverage gate outside inline `assembly`, ERC-4337 recovery unwrapping & offline signature verification, local ERC-6492 E2E, bundler probe, testnet manifest/qualifier, pre-audit assurance suite) | Yes |
-| `v0.2.0` | Superseded pre-canonical reference build (`Discover` event, readable `kind = 4` typed data, `MODE_PQ` ERC-4337/ERC-1271 module forwarding, EIP-7702 module guard, `P256_SOFT_HASH` constructor pin) | No (superseded by `v0.3.0`) |
-| `v0.1.0`–`v0.1.2` | Superseded initial reference builds (local test bench only) | No (superseded by `v0.3.0`) |
+| `v0.4.0` | Unaudited reference implementation, local test bench only (`CALL_OVERHEAD_NEW_ACCOUNT`, `GlauxEntry` constructor check of `GlauxAccount.initHash()`, `MODE_PQ` and module-frame guard hardening, `SLH_VERIFIER_HASH` pin with an unbroadcast `canonical: false` testnet candidate, recovery certificate authentication and reorg hardening, `@glaux-eth/sdk` `0.1.0-alpha.0` TypeScript SDK, `100%` (`307/307`) LCOV Solidity `src/` branch coverage outside inline `assembly`) | Yes |
+| `v0.3.0` | Superseded pre-canonical reference build (`O(1)` update memory + linearity gate, dead `ROTATED`/`UPGRADED` branch removal + branch coverage gate, ERC-4337 recovery unwrapping & offline signature verification, local ERC-6492 E2E, bundler probe, testnet manifest/qualifier, pre-audit assurance suite) | No (superseded by `v0.4.0`) |
+| `v0.2.0` | Superseded pre-canonical reference build (`Discover` event, readable `kind = 4` typed data, `MODE_PQ` ERC-4337/ERC-1271 module forwarding, EIP-7702 module guard, `P256_SOFT_HASH` constructor pin) | No (superseded by `v0.4.0`) |
+| `v0.1.0`–`v0.1.2` | Superseded initial reference builds (local test bench only) | No (superseded by `v0.4.0`) |
 | Earlier snapshots or branches | Pre-release development | No |
 
 ## Reporting a vulnerability
@@ -48,7 +49,7 @@ The following items are known declared limits or outside the scope of this repos
 - Hostile or pruned RPC nodes, loss of off-chain creation artifacts or undelivered signed changes, faulty network P-256 precompiles, or replay across distinct networks that reuse the same chain ID.
 - Open assurance work already tracked in [docs/milestones.md](docs/milestones.md), including formal post-quantum proofs (QROM analysis) and the open quorum-independence question for correlated or third-party-supplied keys.
 - External wallet applications, hardware devices, relayers, bundlers, and paymasters. Specific device compatibility and runtime ERC-4337 bundler acceptance are not yet verified.
-- The code-update channel, which is specified as future design and not implemented in `v0.3.0` bytecode.
+- The code-update channel, which is specified as future design and not implemented in `v0.4.0` bytecode.
 
 ## Response process
 
