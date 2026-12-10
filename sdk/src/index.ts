@@ -426,6 +426,21 @@ export {
 } from "./codec/index.js";
 
 export {
+  type PqCustodyBinding,
+  type PqFactorKind,
+  type PqReserveCustodySlot,
+  type PqSeedEnvelope,
+  type PqWrappingKey,
+  PQ_HEALTHCHECK_CONTEXT,
+  createPqHealthcheckChallenge,
+  openCustodiedSlhSigner,
+  rekeyPqSeedEnvelope,
+  sealPqSeed,
+  signPqHealthcheck,
+  unsealPqSeed,
+  validatePqReserveCustody,
+  validatePqSeedEnvelope,
+  verifyPqHealthcheck,
   type BrowserWebAuthnSignerOptions,
   type CurveSigner,
   type Eip1193Provider,
@@ -551,6 +566,7 @@ export {
   type PqSetModuleJournalRecord,
   type UpdateJournalRecord,
   InMemoryJournalStore,
+  SlhAuthorizationJournal,
   guardBeforeSign,
   journalPositionKey,
 } from "./journal.js";
