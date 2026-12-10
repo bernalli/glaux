@@ -57,7 +57,7 @@ import { type StateWord, create2Address, decodeStateWord } from "./commitment.js
 import { ABI_STATE, ENTRYPOINT, ZERO_ADDRESS, ZERO_WORD } from "./constants.js";
 import { type Call, type Eip712Request, useropBallot } from "./digests.js";
 import { CodecError, CommitmentError } from "./errors.js";
-import { batchCallGasFloor } from "./gas.js";
+import { type CallGasThresholdOptions, batchCallGasFloor } from "./gas.js";
 import type { CurveSigner, Eip1193Provider } from "./signers/types.js";
 import {
   type Mutable,
@@ -369,7 +369,8 @@ export interface BuildUserOperationParams {
   readonly expectedConfig: BytesLike;
   /** The configuration nonce of the account, a `uint16`. */
   readonly expectedUpdateNonce: UintLike;
-  readonly calls: readonly Call[];
+  /** The calls. A `newAccount` flag on a call counts toward the gas floor as its entry in `newAccounts` does. */
+  readonly calls: readonly (Call & CallGasThresholdOptions)[];
   /** One flag per call, true for a positive-value call to an account with no balance or code. */
   readonly newAccounts?: readonly boolean[];
   readonly verificationGasLimit: UintLike;
@@ -483,8 +484,14 @@ export function buildUserOperation(params: BuildUserOperationParams): BuiltUserO
       calls: fields["calls"] as readonly Call[],
     }),
   );
+  // The encoding drops a per-call `newAccount` flag: it is carried over to the decoded call, index for index, so
+  // the floor never falls back to `CALL_OVERHEAD` for a call the caller marked as creating an account.
+  const givenCalls = fields["calls"] as readonly object[];
   const callGasFloor = batchCallGasFloor(
-    decodeExecute4337Calldata(callData).calls,
+    decodeExecute4337Calldata(callData).calls.map((call, index) => {
+      const given = givenCalls[index] as Record<string, unknown> | undefined;
+      return given !== undefined && "newAccount" in given ? { ...call, newAccount: given["newAccount"] as boolean } : call;
+    }),
     fields["perCallAccountOverhead"] as UintLike | undefined,
     fields["baseAccountOverhead"] as UintLike | undefined,
     fields["newAccounts"] === undefined ? undefined : { newAccounts: fields["newAccounts"] as readonly boolean[] },

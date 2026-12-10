@@ -542,7 +542,7 @@ export async function verifyErc6492Offchain(
   }
 
   if (pinnedEntry === undefined) {
-    return verdict(false, false, true, "local", "ENTRY_REQUIRED");
+    return verdict(false, deployed, true, "local", "ENTRY_REQUIRED");
   }
   if (initHashValue === undefined) {
     return verdict(false, deployed, true, "local", "INIT_HASH_REQUIRED");

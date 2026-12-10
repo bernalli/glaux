@@ -507,6 +507,20 @@ describe("ERC-4337 operations and AA10 recovery", () => {
       () => buildUserOperation({ ...params, newAccounts: [true], callGasLimit: built.callGasFloor }),
       CommitmentError,
     );
+    // A per-call newAccount flag is not lost when the calls are encoded: it raises the floor as newAccounts does.
+    const markedCalls = calls.map((call) => ({ ...call, newAccount: true }));
+    const withMarkedCall = buildUserOperation({ ...params, calls: markedCalls });
+    assert.equal(withMarkedCall.callGasFloor, withNewAccount.callGasFloor);
+    assert.equal(withMarkedCall.callGasFloor, batchCallGasFloor(markedCalls));
+    assert.equal(withMarkedCall.userOp.callData, built.userOp.callData);
+    assert.throws(
+      () => buildUserOperation({ ...params, calls: markedCalls, callGasLimit: built.callGasFloor }),
+      CommitmentError,
+    );
+    assert.throws(
+      () => buildUserOperation({ ...params, calls: [{ ...calls[0]!, newAccount: 1 as unknown as boolean }] }),
+      CodecError,
+    );
     const decodedCd = decodeExecute4337Calldata(built.userOp.callData);
     assert.equal(decodedCd.expectedConfig, fixture.commitment);
     assert.equal(decodedCd.expectedUpdateNonce, 0);
@@ -960,6 +974,14 @@ describe("ERC-6492 and ERC-1271", () => {
       assert.equal(verified.deployed, true);
       assert.equal(verified.method, "impl" in options ? "local" : "validator");
     }
+    // Without options.entry the local path of a deployed, uninitialized clone is refused, and still reports its code.
+    const uninitializedNoEntry = await verifyErc6492Offchain(uninitializedProvider, fixture.account, msgHash, sig6492, {
+      impl: IMPL_ADDR,
+    });
+    assert.equal(uninitializedNoEntry.valid, false);
+    assert.equal(uninitializedNoEntry.reason, "ENTRY_REQUIRED");
+    assert.equal(uninitializedNoEntry.method, "local");
+    assert.equal(uninitializedNoEntry.deployed, true);
   });
 
   it("signErc1271Message refuses a field that its parameters do not have", async () => {
