@@ -752,7 +752,7 @@ def build_report(
         )
         for name in names
     }
-    qualified = all(entry["qualified"] for entry in networks.values())
+    qualified = bool(networks) and all(entry["qualified"] for entry in networks.values())
     return {"schema": SCHEMA, "qualified": qualified, "networks": networks}
 
 

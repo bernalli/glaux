@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import dataclasses
+import errno
 import json
 import os
+import stat
+import sys
 from pathlib import Path
 
 import pytest
@@ -350,6 +353,74 @@ def test_unreadable_or_malformed_journal_fails_closed(
     assert "--journal was given an empty path" in capsys.readouterr().err
 
 
+def test_missing_fcntl_fails_closed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(sys.modules, "fcntl", None)
+    with pytest.raises(journal.JournalError, match="sign journal locking requires POSIX fcntl"):
+        with journal._locked(tmp_path / "journal.json"):
+            pytest.fail("the journal was opened without a lock")
+
+
+@pytest.mark.parametrize("operation", ["open", "fsync"])
+@pytest.mark.parametrize("error_number", [errno.EINVAL, errno.EIO])
+def test_directory_sync_only_ignores_unsupported_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, operation: str, error_number: int
+) -> None:
+    def fail(*args: object) -> None:
+        raise OSError(error_number, os.strerror(error_number))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(journal.os, operation, fail)
+        if error_number == errno.EINVAL:
+            journal._fsync_directory(tmp_path)
+        else:
+            with pytest.raises(journal.JournalError, match="failed syncing sign journal directory") as exc:
+                journal._fsync_directory(tmp_path)
+            assert isinstance(exc.value.__cause__, OSError)
+            assert exc.value.__cause__.errno == errno.EIO
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "error_field"),
+    [
+        ("account", "0x" + "12" * 19, "account"),
+        ("subject", "0x" + "zz" * 32, "subject"),
+        ("new_salt", "12" * 32, "new_salt"),
+        ("base_commitment", "0x" + "12" * 31, "base_commitment"),
+        ("pq_root", "0x" + "12" * 33, "pq_root"),
+        ("old_salt", "0x" + "12 " * 32, "old_salt"),
+        ("config_digest", "0x" + "12" * 31, "config_digest"),
+        ("update_identity", "0x" + "g1" * 32, "update_identity"),
+        ("update_identity", "0x" + "00" * 32, "update_identity"),
+        ("new_salt", "0x" + "12" * 32, "update_identity"),
+        ("op", "UNKNOWN", "op"),
+        ("update_nonce", 1 << 256, "update_nonce"),
+        ("index", 256, "index"),
+    ],
+)
+def test_load_rejects_malformed_or_tampered_records(
+    tmp_path: Path, field: str, value: object, error_field: str
+) -> None:
+    intent = signers.UpdateIntent(
+        account=b"\x11" * 20,
+        update_nonce=1,
+        op=crypto.OP_REPLACE,
+        index=0,
+        subject=b"\x22" * 32,
+        new_salt=SALT_1,
+        base_commitment=b"\x33" * 32,
+        pq_root=crypto.ZERO_WORD,
+        old_salt=crypto.ZERO_WORD,
+        config_digest=b"\x44" * 32,
+    )
+    path = tmp_path / "journal.json"
+    record = journal.intent_record(intent)
+    record[field] = value
+    path.write_text(json.dumps({"schema": journal.JOURNAL_SCHEMA, "entries": [record]}), encoding="utf-8")
+
+    with pytest.raises(journal.JournalError, match=rf"entries\[0\]\.{error_field}\b"):
+        journal.load_journal(path)
+
+
 def test_failed_atomic_replace_keeps_previous_journal_and_signs_nothing(
     birth_descriptor: tuple[Path, bytes],
     tmp_path: Path,
@@ -379,6 +450,43 @@ def test_failed_atomic_replace_keeps_previous_journal_and_signs_nothing(
     assert signatures == []
     assert not journal_path.exists()
     assert not [p for p in tmp_path.iterdir() if p.name.endswith(".tmp")]
+
+
+def test_identical_retry_requires_successful_journal_directory_sync(
+    birth_descriptor: tuple[Path, bytes],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    desc_path, _ = birth_descriptor
+    journal_path = _default_journal(desc_path)
+    out = tmp_path / "out.json"
+    signatures = _count_signatures(monkeypatch)
+    real_fsync = os.fsync
+
+    def failing_directory_fsync(fd: int) -> None:
+        if stat.S_ISDIR(os.fstat(fd).st_mode):
+            raise OSError(errno.EIO, os.strerror(errno.EIO))
+        real_fsync(fd)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(journal.os, "fsync", failing_directory_fsync)
+        assert _sign(desc_path, out) == 2
+        assert "failed syncing sign journal directory" in capsys.readouterr().err
+        before = journal_path.read_bytes()
+        inode = journal_path.stat().st_ino
+
+        assert _sign(desc_path, out) == 2
+        assert "failed syncing sign journal directory" in capsys.readouterr().err
+        assert not out.exists()
+        assert signatures == []
+
+    assert _sign(desc_path, out) == 0
+    assert json.loads(capsys.readouterr().out)["journal_entry"] == journal.STATUS_ALREADY_RECORDED
+    assert len(signatures) == 3
+    assert out.exists()
+    assert journal_path.read_bytes() == before
+    assert journal_path.stat().st_ino == inode
 
 
 def test_build_update_block_calls_before_sign_with_the_digest_and_aborts_on_error() -> None:

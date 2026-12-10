@@ -14,7 +14,7 @@ from . import codec, crypto, signatures
 
 DESCRIPTOR_SCHEMA: Final = "glaux.recovery-descriptor.v1"
 # Protocol version written into a descriptor that is built without an explicit one.
-DEFAULT_PROTOCOL_VERSION: Final = "0.3.0"
+DEFAULT_PROTOCOL_VERSION: Final = "0.4.0"
 # Schema of the deployment manifest a release publishes: the CREATE2 addresses and runtime code hashes of its
 # components.
 RELEASE_MANIFEST_SCHEMA: Final = "create2-dag-manifest/1"

@@ -8,7 +8,9 @@ The full technical reference is in [docs/sdk.md](../docs/sdk.md).
 
 ## Installation
 
-The MIT-licensed SDK is published on npm under the `alpha` tag.
+The MIT-licensed SDK is packaged for npm under the alpha tag (until the first npm publish is live, build locally from sdk/ as shown under Development below).
+
+Use this command once the first npm release is live.
 
 ```bash
 npm install @glaux-eth/sdk@0.1.0-alpha.0

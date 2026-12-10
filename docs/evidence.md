@@ -101,6 +101,8 @@ The [deployment manifest](../deploy/glaux-k1-testnet-candidate.json) records the
 
 On 2026-12-10, the manifest check reported `6/6` DAG nodes `deployed` on each network. Each live `GlauxAccount.initHash()` matched `0xe69d9c52a1a0b2399091e19a04441cd563c78e1dba278dd28cebdb5b5e428952`. Both `call_overhead` and `p256_precompile` passed on all three networks.
 
+This read-only command verifies all six deployed DAG nodes and `GlauxAccount.initHash()` against the live networks without sending transactions.
+
 ```sh
 python3 -m scripts.testnet.qualify_network --networks arbitrum-sepolia,base-sepolia,ethereum-sepolia --manifest deploy/glaux-k1-testnet-candidate.json
 ```
