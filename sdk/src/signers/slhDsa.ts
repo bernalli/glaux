@@ -34,6 +34,7 @@ import {
   toBytes,
   toHex,
   toUint,
+  utf8ToBytes,
 } from "../bytes.js";
 import { type Encodable, type PqPair, type PqSig, SLH_SIG_LEN } from "../codec/primitives.js";
 import { keyId as keyIdOf } from "../commitment.js";
@@ -567,7 +568,8 @@ function forsAddress(idxTree: bigint, idxLeaf: number): Uint8Array {
 }
 
 /** Algorithm 18 slh_keygen_internal: the secret key of the seed `SK.seed || SK.prf || PK.seed`. */
-function keygenInternal(seed: Uint8Array): Uint8Array {
+export function deriveSlhSecretKey(seed: Uint8Array): Uint8Array {
+  toBytes(seed, "seed", SLH_SEED_LEN);
   const skSeed = seed.subarray(0, N);
   const pkSeed = seed.subarray(2 * N, 3 * N);
   const adrs = new Uint8Array(ADRS_LEN);
@@ -646,9 +648,17 @@ function randomBytes(length: number): Uint8Array {
 export function slhKeygen(seed?: BytesLike): { readonly sk: Hex; readonly pk: Hex32; readonly keyId: Hex32 } {
   const material =
     seed === undefined ? randomBytes(SLH_SEED_LEN) : new Uint8Array(toBytes(seed, "seed", SLH_SEED_LEN));
-  const sk = keygenInternal(material);
-  const pk = sk.subarray(SLH_SK_LEN - SLH_PK_LEN);
-  return { sk: bytesToHex(sk), pk: bytesToHex(pk), keyId: keyIdOf(pk) };
+  try {
+    const sk = deriveSlhSecretKey(material);
+    try {
+      const pk = sk.subarray(SLH_SK_LEN - SLH_PK_LEN);
+      return { sk: bytesToHex(sk), pk: bytesToHex(pk), keyId: keyIdOf(pk) };
+    } finally {
+      sk.fill(0);
+    }
+  } finally {
+    material.fill(0);
+  }
 }
 
 /**
@@ -705,9 +715,17 @@ export function signSlhDsaSha2_128sInternal(
 ): Uint8Array {
   // `new Uint8Array` copies: `slice` of a Node `Buffer` is a view of the same memory.
   const secret = new Uint8Array(toBytes(sk, "sk", SLH_SK_LEN));
-  const message = toBytes(mPrime, "mPrime");
-  const optRand = resolveOptRand(options, secret.subarray(2 * N, 3 * N));
-  return signInternal(secret, message, optRand);
+  try {
+    const message = toBytes(mPrime, "mPrime");
+    const optRand = resolveOptRand(options, secret.subarray(2 * N, 3 * N));
+    try {
+      return signInternal(secret, message, optRand);
+    } finally {
+      optRand.fill(0);
+    }
+  } finally {
+    secret.fill(0);
+  }
 }
 
 /**
@@ -888,6 +906,8 @@ export function verifyPqPair(digest: BytesLike, keyIds: readonly BytesLike[], pa
 // Signer.
 // ---------------------------------------------------------------------------------------------------------------
 
+export const PQ_HEALTHCHECK_CONTEXT = "glaux.healthcheck.v1";
+
 /** How a `LocalSlhSigner` counts and randomizes its signatures. */
 export interface LocalSlhSignerOptions {
   /** Where the count of the signatures of the key is kept. An `InMemorySlhCounterStore` when omitted. */
@@ -948,6 +968,15 @@ export class LocalSlhSigner implements SlhSigner {
    * returns anything but a count of at least one is treated as a store that failed.
    */
   async signDigest(digest: BytesLike): Promise<Hex> {
+    return this.#sign(digest, EMPTY);
+  }
+
+  /** Sign a challenge in the fixed off-chain health-check context. */
+  async signHealthcheck(challenge: BytesLike): Promise<Hex> {
+    return this.#sign(challenge, utf8ToBytes(PQ_HEALTHCHECK_CONTEXT));
+  }
+
+  async #sign(digest: BytesLike, context: Uint8Array): Promise<Hex> {
     const message = new Uint8Array(toBytes(digest, "digest", WORD_LENGTH));
     let count: unknown;
     try {
@@ -961,7 +990,7 @@ export class LocalSlhSigner implements SlhSigner {
     if (typeof count !== "bigint" || count < 1n) {
       throw new SignerError("the signature counter returned no count: nothing was signed");
     }
-    const options: SlhSignOptions | undefined = this.#deterministic ? { deterministic: true } : undefined;
+    const options = { context, deterministic: this.#deterministic };
     return bytesToHex(signSlhDsaSha2_128s(this.#sk, message, options));
   }
 

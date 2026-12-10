@@ -24,6 +24,7 @@
 import {
   type Address,
   type BytesLike,
+  type Hex,
   type Hex32,
   type UintLike,
   ADDRESS_LENGTH,
@@ -32,6 +33,7 @@ import {
   toUint,
 } from "./bytes.js";
 import { CodecError, EquivocationError, GlauxError, isGlauxErrorLike } from "./errors.js";
+import type { SlhSigner } from "./signers/types.js";
 import { type Fields, requireKnownFields, requireRecord } from "./support.js";
 
 /** Width of `updateNonce`: it is at most `UPDATE_NONCE_MAX`. */
@@ -310,4 +312,18 @@ export async function guardBeforeSign<T>(
   }
   checkReservation(answer, canonical.position);
   return await signFn();
+}
+
+/** Sign the exact digest reserved for an operational journal position. */
+export class SlhAuthorizationJournal {
+  readonly #store: JournalStore;
+
+  constructor(store: JournalStore) {
+    this.#store = requireStore(store);
+  }
+
+  sign(record: JournalEntryRecord, signer: SlhSigner): Promise<Hex> {
+    const canonical = canonicalRecord(record);
+    return guardBeforeSign(this.#store, canonical.record, () => signer.signDigest(canonical.position.payloadHash));
+  }
 }
