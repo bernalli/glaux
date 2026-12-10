@@ -2,7 +2,7 @@
 
 This page tracks what is specified, what has been exercised in the local test bench, and which real-world demonstrations and measurements are still required before claiming production readiness.
 
-> **Status:** glaux is an unaudited reference implementation. Release `v0.4.0` runs in the local test bench only; do not use it to hold real funds. In `v0.4.0`, the constructor code-hash pins bind the deterministic NICK CREATE2 addresses of an unbroadcast, unaudited testnet-qualification candidate (`deploy/glaux-k1-testnet-candidate.json`; `codehash.lock` records `canonical: false`; `chains` is empty until broadcast, superseding the earlier pre-`v0.4.0` Sepolia candidate DAG broadcast on `2026-12-08`, see the [deployment record](#public-testnet-candidate-deployment-canonical-false)); this is not a canonical deployment, and no network is qualified yet. A green CI check on the local test bench is not proof of real-device compatibility, independent recovery, or mainnet security.
+> **Status:** glaux is an unaudited reference implementation. For release `v0.4.0`, `codehash.lock` marks its literals `canonical: false` for the local test bench only. The `chains` entries in `deploy/glaux-k1-testnet-candidate.json` (`canonical: false`) record the 2026-12-10 testnet candidate broadcast on Arbitrum Sepolia, Base Sepolia, and Ethereum Sepolia. Do not use the candidate to hold real funds. No network is qualified yet. See the [deployment record](#public-testnet-candidate-deployment-canonical-false) for the live checks and open qualification work.
 
 ## Evidence levels
 
@@ -34,7 +34,7 @@ Every acceptance item below states a core protocol or ownership claim, the test 
 
 ## Release `v0.4.0` local measurements
 
-Provenance for every figure in this section: Foundry `1.7.1`; `solc 0.8.28+commit.7893614a` with the legacy pipeline (`via_ir = false`) for account contracts and `solc 0.8.21` for `P256Verifier`; `foundry.toml` (Prague) and `foundry.osaka.toml` (Osaka), with `isolate = true` in the Osaka profile; `src/` bytecode locked in `codehash.lock` (`canonical: false`). These are local test-bench results on the `v0.4.0` tree with constructor pins bound to the deterministic NICK CREATE2 addresses of the unbroadcast testnet-qualification candidate (`canonical: false`), not results from a canonical deployment or a public network. Compared to `v0.3.0`, `GlauxAccount` increases by `510 B` to `20,876 B` runtime (`21,458 B` unlinked initcode), `GlauxEntry` unlinked initcode increases by `63 B` to `5,773 B` (`5,428 B` runtime unchanged), and `GlauxChecks` initcode is `18,428 B` (`+25 B` vs the `v0.3.0` tag to embed `SLH_VERIFIER_HASH`; runtime `18,121 B` unchanged) (see [contract sizes](#contract-sizes-n28)). Items that need physical devices, external RPC history, or external forks stay `pending` until measured; no figure below is extrapolated.
+Provenance for every figure in this section: Foundry `1.7.1`; `solc 0.8.28+commit.7893614a` with the legacy pipeline (`via_ir = false`) for account contracts and `solc 0.8.21` for `P256Verifier`; `foundry.toml` (Prague) and `foundry.osaka.toml` (Osaka), with `isolate = true` in the Osaka profile; `src/` bytecode locked in `codehash.lock` (`canonical: false`). These are local test-bench results on the `v0.4.0` tree with constructor pins bound to the deterministic NICK CREATE2 addresses of the testnet-qualification candidate (`canonical: false`), not results from a canonical deployment or a public network. Compared to `v0.3.0`, `GlauxAccount` increases by `510 B` to `20,876 B` runtime (`21,458 B` unlinked initcode), `GlauxEntry` unlinked initcode increases by `63 B` to `5,773 B` (`5,428 B` runtime unchanged), and `GlauxChecks` initcode is `18,428 B` (`+25 B` vs the `v0.3.0` tag to embed `SLH_VERIFIER_HASH`; runtime `18,121 B` unchanged) (see [contract sizes](#contract-sizes-n28)). Items that need physical devices, external RPC history, or external forks stay `pending` until measured; no figure below is extrapolated.
 
 | ID | Item | Live result at `v0.4.0` | Status |
 |---|---|---|---|
@@ -63,7 +63,7 @@ Provenance for every figure in this section: Foundry `1.7.1`; `solc 0.8.28+commi
 
 Testnet-candidate constructor pins (`canonical: false`): `COLD_HASH = 0xe0ebef9d923004d78916b34db712c86f331fd6ba08d011dd73beb104024ba36d`, `CHECKS_HASH = 0x429d0a301bce2e1fb56a79a0f4e7f4f43694ba066136867cae52eaba40bf806b`, `SLH_VERIFIER_HASH = 0xe12f569992d5fe0c2c122e12f661ee1af45c14df882f3c4f37258f42b4207039`, `P256_SOFT_HASH = 0x861fcab33b8882c3e9d109fdeaf29d2c8b62a06079561b1c0b106c1ce04575f4`. Canonical deployment literals do not exist yet.
 
-The pins bind the deterministic NICK CREATE2 addresses recorded in `deploy/glaux-k1-testnet-candidate.json` (`canonical: false`), with `NICK = 0x4e59b44847b379578588920cA78FbF26c0B4956C` and `SALT_X = keccak256("glaux/deploy/v1/" || X)` for each role `X`. In `v0.4.0`, `deploy/glaux-k1-testnet-candidate.json` holds the current **unbroadcast** candidate (`chains` omitted/empty until a `v0.4.0` broadcast is recorded), with `GlauxAccount.initHash() = 0xe69d9c52a1a0b2399091e19a04441cd563c78e1dba278dd28cebdb5b5e428952`. These testnet-qualification candidate addresses are for public testnet qualification only and are not a canonical deployment:
+The pins bind the deterministic NICK CREATE2 addresses recorded in `deploy/glaux-k1-testnet-candidate.json` (`canonical: false`), with `NICK = 0x4e59b44847b379578588920cA78FbF26c0B4956C` and `SALT_X = keccak256("glaux/deploy/v1/" || X)` for each role `X`. The three Sepolia entries record the same `GlauxAccount.initHash()` and the candidate addresses below. These addresses are for testing only.
 
 | Role | Contract | Testnet-candidate address |
 |---|---|---|
@@ -78,15 +78,42 @@ The pins bind the deterministic NICK CREATE2 addresses recorded in `deploy/glaux
 
 On 2026-12-08 an **earlier pre-`v0.4.0` testnet-candidate** six-node DAG (`F..E`, with `I = 0x1A999bA7D65EB904F8ff6769dBaB16c02Bcb27b7` and `E = 0x8075ec877039BA54ae3931C98c6f2014E0E18edE`) was broadcast deterministically through `NICK` on three public testnets and verified on-chain. Its `F`, `V`, `C`, and `R` nodes are the ones of the current candidate (same addresses, so same initcode); only `I` and `E` differ, since the `GlauxAccount` of that DAG predates the `v0.4.0` changes (`20,366 B` runtime). It is not the `v0.3.0` tag build either: its `GlauxChecks` at `C` already embeds `SLH_VERIFIER_HASH` (`18,428 B` initcode, against `18,403 B` at the `v0.3.0` tag). The two candidates compare as follows:
 
-| | Earlier pre-`v0.4.0` DAG (`2026-12-08`) | Unbroadcast `v0.4.0` candidate |
+| | Earlier pre-`v0.4.0` DAG (`2026-12-08`) | `v0.4.0` candidate (`2026-12-10`) |
 |---|---|---|
 | `F`, `V`, `C`, `R` | addresses in the table above | addresses in the table above |
 | `I` (`GlauxAccount`) | `0x1A999bA7D65EB904F8ff6769dBaB16c02Bcb27b7` (`20,366 B`) | `0x196FEA1AB1653a28e51f38Ce4cC0d2EAbC3b9689` (`20,876 B`) |
 | `E` (`GlauxEntry`) | `0x8075ec877039BA54ae3931C98c6f2014E0E18edE` | `0x54FF4E4c6AB4556A9dC7525948299c2E2BaD40f6` |
 | `GlauxAccount.initHash()` | `0x8447dabf3bee9808548b9786b3c393767b54c849979d11fe8a23300f36d0efe9` | `0xe69d9c52a1a0b2399091e19a04441cd563c78e1dba278dd28cebdb5b5e428952` |
-| Broadcast | Arbitrum Sepolia, Base Sepolia, Ethereum Sepolia | none (`chains` empty) |
+| Broadcast | Arbitrum Sepolia, Base Sepolia, Ethereum Sepolia | Arbitrum Sepolia, Base Sepolia, and Ethereum Sepolia |
 
-The earlier DAG is superseded in `v0.4.0`, where `deploy/glaux-k1-testnet-candidate.json` holds the unbroadcast candidate above (`chains` empty until a `v0.4.0` broadcast is recorded). The earlier broadcast was an unaudited testnet candidate (`canonical: false`) deployed for qualification testing only; neither candidate is a canonical deployment and neither must ever hold real funds.
+#### Current candidate receipts and checks (2026-12-10)
+
+The [deployment manifest](../deploy/glaux-k1-testnet-candidate.json) records the six transactions that completed the `v0.4.0` DAG on the three testnets. Each network reused its `F`, `V`, `C`, and `R` deployments from 2026-12-08.
+
+| Network (chain ID) | Role | Block | Gas used | Transaction hash |
+|---|---|---:|---:|---|
+| Arbitrum Sepolia (`421614`) | `I` | `336555367` | 4,559,121 | `0xc56acd4610aae4eb359e1e6e3a3c1727fc29d4459e01b1fa75cdedfb117bab30` |
+| Arbitrum Sepolia (`421614`) | `Entry` | `336555380` | 1,230,381 | `0xa30ab8c4693096c6bae77a771f67b208029d852f4c526f72eb3fb31decdb1f33` |
+| Base Sepolia (`84532`) | `I` | `69874641` | 4,559,121 | `0x4f17e629614afbf1f26a862e64ad74ddf025e5a63a5c1533cdb2ddcd85706a2a` |
+| Base Sepolia (`84532`) | `Entry` | `69874649` | 1,230,381 | `0x520131b743aa9679e79450d5f146fd5e9c478c69e55945303c7f0b73bbfe5e9c` |
+| Ethereum Sepolia (`11155111`) | `I` | `12308255` | 32,486,919 | `0xd0e1b31c3766e0421f096f279607ee30e330d1e1da663d69a4d32d21c4433e03` |
+| Ethereum Sepolia (`11155111`) | `Entry` | `12308277` | 8,608,641 | `0x6a0937dcc518d0e45350e45b41835cd207b0eb7dbe35d128e19f811b0ade7d04` |
+
+On 2026-12-10, the manifest check reported `6/6` DAG nodes `deployed` on each network. Each live `GlauxAccount.initHash()` matched `0xe69d9c52a1a0b2399091e19a04441cd563c78e1dba278dd28cebdb5b5e428952`. Both `call_overhead` and `p256_precompile` passed on all three networks.
+
+This read-only command verifies all six deployed DAG nodes and `GlauxAccount.initHash()` against the live networks without sending transactions.
+
+```sh
+python3 -m scripts.testnet.qualify_network --networks arbitrum-sepolia,base-sepolia,ethereum-sepolia --manifest deploy/glaux-k1-testnet-candidate.json
+```
+
+With live RPCs, the [SDK multi-testnet demo](../sdk/examples/multi-testnet-demo.ts) matched `18/18` runtime code hashes. Its read-only ERC-6492 counterfactual signature probe returned `valid` on `3/3` networks using the deployed `GlauxEntry` address, live chain data, and local signature verification. The SDK adapter reported `supported` for EIP-5792 `wallet_getCapabilities` on `3/3` networks.
+
+The candidate is unaudited, `canonical: false`, and for testing only. Do not use it to hold real funds. No network is declared qualified. Per-network qualification (`E2`–`E10`), live ERC-4337 bundler acceptance, real-device tests, and an external security audit remain open.
+
+#### Earlier candidate measurements (2026-12-08)
+
+The following costs and probes apply to the earlier six-node DAG.
 
 - **Arbitrum Sepolia (`421614`):** blocks `336075610..336075669`; `14,302,904` gas total across `F..E` (`GlauxAccount` `4,449,459` gas); `0.000286 ETH` total cost.
 - **Base Sepolia (`84532`):** blocks `69138390..69138427`; `14,302,904` gas total across `F..E` (`GlauxAccount` `4,449,459` gas); `0.000086 ETH` total cost.
@@ -95,8 +122,6 @@ The earlier DAG is superseded in `v0.4.0`, where `deploy/glaux-k1-testnet-candid
 On all three networks for that earlier pre-`v0.4.0` DAG, the six deployed addresses (`F` `0xA8Aa7d6525aB427D1A4a51cE2a4b2ad7D97d6EF3`, `V` `0x8E54Ce06A80620061bf0c54251F5F888b800CAf9`, `C` `0xe57C6AD3eAac7bf64b8D423aE6B80accD467D8C4`, `R` `0xa334c6ca01C9747e2c831fc7eB2fEEB47dF23997`, `I` `0x1A999bA7D65EB904F8ff6769dBaB16c02Bcb27b7`, `E` `0x8075ec877039BA54ae3931C98c6f2014E0E18edE`), the six runtime byte lengths (`F` `3,470 B`, `V` `2,058 B`, `C` `18,121 B`, `R` `15,276 B`, `I` `20,366 B`, `E` `5,428 B`), the six `runtime_codehash` values, and `GlauxAccount.initHash()` (`0x8447dabf3bee9808548b9786b3c393767b54c849979d11fe8a23300f36d0efe9`) matched byte-for-byte.
 
 Read-only ERC-6492 counterfactual `eth_call` probes against the earlier pre-`v0.4.0` DAG's `GlauxEntry` (`0x8075ec877039BA54ae3931C98c6f2014E0E18edE`) and `GlauxAccount` (`0x1A999bA7D65EB904F8ff6769dBaB16c02Bcb27b7`) on all three networks (`Arbitrum Sepolia` head `336079979`, `Base Sepolia` head `69144394`, `Ethereum Sepolia` head `12296803`) passed 12/12 across all four classical key types (`P256_RAW`, `P256_WEBAUTHN`, `SECP256K1_RAW`, `SECP256K1_EIP712`: valid signature `0x01`, 1-bit-flipped digest `0x00`, and post-probe `eth_getCode == 0x`); external third-party public-network ERC-6492 verifiers remain unverified.
-
-This record establishes deterministic, byte-identical placement of the earlier pre-`v0.4.0` DAG only; it says nothing about the `I` and `E` of the `v0.4.0` candidate, which no network holds yet. It does not qualify any network: broadcasting the `v0.4.0` candidate, per-network qualification (`E2`–`E10`, live ERC-4337 bundler acceptance, and real-device tests), and an external security audit remain open, and no network is declared qualified yet.
 
 ## Current CI scope and exclusions
 

@@ -1348,6 +1348,10 @@ def test_an_rpc_override_is_used_and_kept_out_of_the_report() -> None:
     assert "rpc.invalid" not in json.dumps(entry)
 
 
+def test_build_report_does_not_qualify_an_empty_list() -> None:
+    assert qn.build_report([])["qualified"] is False
+
+
 def test_build_report_is_deterministic_and_qualifies_only_when_every_network_does() -> None:
     nodes = _healthy()
     names = list(qn.NETWORKS)

@@ -64,6 +64,7 @@ import {
   bytesToHex,
   bytesToUint,
   callGasThreshold,
+  cloneRuntime,
   commitX,
   computeUserOpHash,
   concatBytes,
@@ -277,6 +278,15 @@ describe("gas helpers", () => {
     ];
     const expected = callGasThreshold(64n) + 10n + callGasThreshold(127n) + 10n + 2_500n;
     assert.equal(batchCallGasFloor(calls, 10n, 2_500n), expected);
+    assert.equal(batchCallGasFloor(calls, 10n, 2_500n, { newAccounts: [false, true] }), expected + 210_544n);
+    const marked = [calls[0]!, { ...calls[1]!, newAccount: true }];
+    assert.equal(batchCallGasFloor(marked, 10n, 2_500n, { newAccounts: [false, false] }), expected + 210_544n);
+    for (const options of [null, [], new Date(), { extra: undefined }, { newAccounts: [true] },
+      { newAccounts: [false, 1] }, { newAccounts: Array(2) }]) {
+      assert.throws(() => batchCallGasFloor(calls, 0n, 0n, options as never), CodecError);
+    }
+    const invalid = [{ ...calls[1]!, newAccount: "true" }];
+    assert.throws(() => batchCallGasFloor(invalid as never), CodecError);
 
     const tooMany: Call[] = Array.from({ length: 256 }, () => calls[0] as Call);
     assert.throws(() => batchCallGasFloor(tooMany), CodecError);
@@ -469,11 +479,49 @@ describe("ERC-4337 operations and AA10 recovery", () => {
     assert.throws(() => buildGlauxInitCode(ENTRY_ADDR, badBirth), CommitmentError);
   });
 
+  it("uses the newAccount flag of the call that was encoded when calls are accessor-backed", () => {
+    const call: Call = { to: RECIPIENT_ADDR, value: 100n, minCallGas: 25_000n, data: "0x" };
+    const marked = { ...call, newAccount: true };
+    const params = {
+      sender: RECIPIENT_ADDR,
+      nonce: 0n,
+      expectedConfig: ZERO_WORD,
+      expectedUpdateNonce: 0n,
+      verificationGasLimit: 400_000n,
+      preVerificationGas: 50_000n,
+      maxPriorityFeePerGas: 1n,
+      maxFeePerGas: 2n,
+    };
+
+    let readCalls = false;
+    const accessorParams = {
+      ...params,
+      get calls() {
+        const calls = readCalls ? [call] : [marked];
+        readCalls = true;
+        return calls;
+      },
+    };
+    let readCall = false;
+    const accessorCalls = [marked];
+    Object.defineProperty(accessorCalls, 0, {
+      get() {
+        const result = readCall ? call : marked;
+        readCall = true;
+        return result;
+      },
+    });
+
+    // 250,000 + 25,000 + floor(24,999 / 63).
+    assert.equal(buildUserOperation(accessorParams).callGasFloor, 275_396n);
+    assert.equal(buildUserOperation({ ...params, calls: accessorCalls }).callGasFloor, 275_396n);
+  });
+
   it("builds and signs UserOperations across all four curve kinds", async () => {
     const fixture = await makeFixture();
     const calls: Call[] = [{ to: RECIPIENT_ADDR, value: 100n, minCallGas: 25_000n, data: "0xdeadbeef" }];
 
-    const built = buildUserOperation({
+    const params = {
       sender: fixture.account,
       nonce: 0n,
       expectedConfig: fixture.commitment,
@@ -487,9 +535,30 @@ describe("ERC-4337 operations and AA10 recovery", () => {
       birth: fixture.birth,
       initHash: IMPL_INIT_HASH,
       chainId: CHAIN_ID,
-    });
+    };
+    const built = buildUserOperation(params);
 
     assert.equal(built.callGasFloor, batchCallGasFloor(calls));
+    const withNewAccount = buildUserOperation({ ...params, newAccounts: [true] });
+    assert.equal(withNewAccount.callGasFloor - built.callGasFloor, 210_544n);
+    assert.throws(
+      () => buildUserOperation({ ...params, newAccounts: [true], callGasLimit: built.callGasFloor }),
+      CommitmentError,
+    );
+    // A per-call newAccount flag is not lost when the calls are encoded: it raises the floor as newAccounts does.
+    const markedCalls = calls.map((call) => ({ ...call, newAccount: true }));
+    const withMarkedCall = buildUserOperation({ ...params, calls: markedCalls });
+    assert.equal(withMarkedCall.callGasFloor, withNewAccount.callGasFloor);
+    assert.equal(withMarkedCall.callGasFloor, batchCallGasFloor(markedCalls));
+    assert.equal(withMarkedCall.userOp.callData, built.userOp.callData);
+    assert.throws(
+      () => buildUserOperation({ ...params, calls: markedCalls, callGasLimit: built.callGasFloor }),
+      CommitmentError,
+    );
+    assert.throws(
+      () => buildUserOperation({ ...params, calls: [{ ...calls[0]!, newAccount: 1 as unknown as boolean }] }),
+      CodecError,
+    );
     const decodedCd = decodeExecute4337Calldata(built.userOp.callData);
     assert.equal(decodedCd.expectedConfig, fixture.commitment);
     assert.equal(decodedCd.expectedUpdateNonce, 0);
@@ -841,11 +910,17 @@ describe("ERC-6492 and ERC-1271", () => {
     assert.equal(okLocal.deployed, false);
     assert.equal(okLocal.wrapped, true);
     assert.equal(okLocal.method, "local");
+    const noEntry = await verifyErc6492Offchain(counterfactualProvider, fixture.account, msgHash, sig6492, {
+      impl: IMPL_ADDR,
+    });
+    assert.equal(noEntry.valid, false);
+    assert.equal(noEntry.reason, "ENTRY_REQUIRED");
 
     // Expired signature at block timestamp
     chainTs = VALID_UNTIL;
     const expired = await verifyErc6492Offchain(counterfactualProvider, fixture.account, msgHash, sig6492, {
       initHash: IMPL_INIT_HASH,
+      entry: ENTRY_ADDR,
     });
     assert.equal(expired.valid, false);
     assert.equal(expired.reason, "EXPIRED");
@@ -855,6 +930,7 @@ describe("ERC-6492 and ERC-1271", () => {
     chainId = 1n;
     const wrongChain = await verifyErc6492Offchain(counterfactualProvider, fixture.account, msgHash, sig6492, {
       initHash: IMPL_INIT_HASH,
+      entry: ENTRY_ADDR,
     });
     assert.equal(wrongChain.valid, false);
     assert.equal(wrongChain.reason, "BAD_SIGNATURE");
@@ -916,6 +992,34 @@ describe("ERC-6492 and ERC-1271", () => {
     assert.equal(okDeployed.method, "erc1271");
     assert.ok(!callsSeen.includes(ENTRY_ADDR));
     assert.equal(okDeployed.erc1271?.state?.rotated, true);
+
+    const uninitializedProvider: Eip1193Provider = {
+      async request(req) {
+        if (req.method === "eth_getCode" && req.params?.[0] === fixture.account) {
+          return bytesToHex(cloneRuntime(IMPL_ADDR));
+        }
+        if (req.method === "eth_call") {
+          const [tx] = req.params as readonly [{ to: Address; data: Hex }];
+          if (tx.to === VALIDATOR_ADDR) return abiWordBool(true);
+          return ZERO_WORD;
+        }
+        return counterfactualProvider.request(req);
+      },
+    };
+    for (const options of [{ impl: IMPL_ADDR, entry: ENTRY_ADDR }, { validatorAddress: VALIDATOR_ADDR }]) {
+      const verified = await verifyErc6492Offchain(uninitializedProvider, fixture.account, msgHash, sig6492, options);
+      assert.equal(verified.valid, true);
+      assert.equal(verified.deployed, true);
+      assert.equal(verified.method, "impl" in options ? "local" : "validator");
+    }
+    // Without options.entry the local path of a deployed, uninitialized clone is refused, and still reports its code.
+    const uninitializedNoEntry = await verifyErc6492Offchain(uninitializedProvider, fixture.account, msgHash, sig6492, {
+      impl: IMPL_ADDR,
+    });
+    assert.equal(uninitializedNoEntry.valid, false);
+    assert.equal(uninitializedNoEntry.reason, "ENTRY_REQUIRED");
+    assert.equal(uninitializedNoEntry.method, "local");
+    assert.equal(uninitializedNoEntry.deployed, true);
   });
 
   it("signErc1271Message refuses a field that its parameters do not have", async () => {

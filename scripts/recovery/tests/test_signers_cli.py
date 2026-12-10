@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -600,7 +601,7 @@ def test_cli_validate_inspect_export_discover_plan_and_sign_update(
     assert exported_summary["update_nonce"] == 1
     assert desc_out.exists()
     # Without --protocol-version the descriptor carries the current protocol version.
-    assert descriptor.load_descriptor_json(desc_out.read_text(encoding="utf-8")).protocol_version == "0.3.0"
+    assert descriptor.load_descriptor_json(desc_out.read_text(encoding="utf-8")).protocol_version == "0.4.0"
 
     # 2) validate-descriptor
     rc = cli.main(["validate-descriptor", "--descriptor", str(desc_out)], rpc_factory=rpc_factory)
@@ -782,9 +783,9 @@ def test_export_descriptor_after_certificate_snapshots_the_live_pq_epoch() -> No
 
     exported = signers.export_descriptor_from_view(view, deployment=dep)
     # The default protocol version is the current one; an explicit version is kept as given.
-    assert exported.protocol_version == "0.3.0"
-    explicit = signers.export_descriptor_from_view(view, deployment=dep, protocol_version="0.1.1")
-    assert explicit.protocol_version == "0.1.1"
+    assert exported.protocol_version == "0.4.0"
+    explicit = signers.export_descriptor_from_view(view, deployment=dep, protocol_version="0.3.0")
+    assert descriptor.load_descriptor_json(descriptor.dump_descriptor_json(explicit)).protocol_version == "0.3.0"
     (snap,) = exported.snapshots
     assert (snap.update_nonce, snap.pq_epoch, snap.pq_root, snap.mode_pq) == (0, 2, certified.pq_root, False)
     assert snap.commitment == certified.commitment
@@ -920,6 +921,50 @@ def _deployment_json(dep: descriptor.DeploymentRef, *extra: tuple[str, object]) 
     items: list[tuple[str, object]] = [(name, "0x" + getattr(dep, name).hex()) for name in cli._DEPLOYMENT_FIELDS]
     items.extend(extra)
     return "{" + ", ".join(f"{json.dumps(key)}: {json.dumps(value)}" for key, value in items) + "}"
+
+
+@pytest.mark.parametrize("replace_fails", [False, True])
+def test_cli_export_descriptor_replaces_atomically_and_cleans_up(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], replace_fails: bool
+) -> None:
+    account, *_ = _signed_certified_history()
+    rpc = FakeRpcClient(head_block=45)
+    _seed_certified_rpc(rpc, with_replace=False)
+    dep_path = tmp_path / "deployment.json"
+    dep_path.write_text(_deployment_json(_deployment()), encoding="utf-8")
+    out = tmp_path / "descriptor.json"
+    out.write_text("previous descriptor", encoding="utf-8")
+    replaced: list[Path] = []
+    real_replace = os.replace
+
+    def check_replace(src: Path, dst: Path) -> None:
+        assert src.parent == dst.parent == tmp_path
+        assert src.suffix == ".tmp"
+        assert dst.read_text(encoding="utf-8") == "previous descriptor"
+        assert descriptor.load_descriptor_json(src.read_text(encoding="utf-8")).account == account
+        replaced.append(src)
+        if replace_fails:
+            raise OSError("replacement failed")
+        real_replace(src, dst)
+
+    monkeypatch.setattr(cli.os, "replace", check_replace)
+    rc = cli.main(
+        [
+            "export-descriptor", "--rpc", "http://chain", "--account", "0x" + account.hex(),
+            "--deployment", str(dep_path), "--out", str(out),
+        ],
+        rpc_factory=lambda _: rpc,
+    )
+
+    assert len(replaced) == 1
+    assert not list(tmp_path.glob("*.tmp"))
+    if replace_fails:
+        assert rc == 2
+        assert "failed writing descriptor" in capsys.readouterr().err
+        assert out.read_text(encoding="utf-8") == "previous descriptor"
+    else:
+        assert rc == 0
+        assert descriptor.load_descriptor_json(out.read_text(encoding="utf-8")).account == account
 
 
 def test_cli_rejects_ambiguous_deployment_files_and_conflicting_flags(

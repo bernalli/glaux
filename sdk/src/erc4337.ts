@@ -48,16 +48,18 @@ import {
   encodeUserOpSignature,
 } from "./codec/operations.js";
 import {
+  CALLS_MAX,
   type CurveOpening,
   type Encodable,
   curveOpeningCommitment,
   hashOpeningCommitment,
+  requireArray,
 } from "./codec/primitives.js";
 import { type StateWord, create2Address, decodeStateWord } from "./commitment.js";
 import { ABI_STATE, ENTRYPOINT, ZERO_ADDRESS, ZERO_WORD } from "./constants.js";
 import { type Call, type Eip712Request, useropBallot } from "./digests.js";
 import { CodecError, CommitmentError } from "./errors.js";
-import { batchCallGasFloor } from "./gas.js";
+import { type CallGasThresholdOptions, batchCallGasFloor } from "./gas.js";
 import type { CurveSigner, Eip1193Provider } from "./signers/types.js";
 import {
   type Mutable,
@@ -369,7 +371,10 @@ export interface BuildUserOperationParams {
   readonly expectedConfig: BytesLike;
   /** The configuration nonce of the account, a `uint16`. */
   readonly expectedUpdateNonce: UintLike;
-  readonly calls: readonly Call[];
+  /** The calls. A `newAccount` flag on a call counts toward the gas floor as its entry in `newAccounts` does. */
+  readonly calls: readonly (Call & CallGasThresholdOptions)[];
+  /** One flag per call, true for a positive-value call to an account with no balance or code. */
+  readonly newAccounts?: readonly boolean[];
   readonly verificationGasLimit: UintLike;
   readonly preVerificationGas: UintLike;
   readonly maxPriorityFeePerGas: UintLike;
@@ -417,6 +422,7 @@ const BUILD_FIELDS = [
   "expectedConfig",
   "expectedUpdateNonce",
   "calls",
+  "newAccounts",
   "verificationGasLimit",
   "preVerificationGas",
   "maxPriorityFeePerGas",
@@ -439,8 +445,10 @@ const BUILD_FIELDS = [
  * Assemble an unsigned user operation whose `callData` runs `calls` through the ERC-4337 port of the account.
  *
  * The gas of the execution is never below what the calls are signed to receive. `callGasFloor` is
- * `batchCallGasFloor(calls, perCallAccountOverhead, baseAccountOverhead)`: the account requires
- * `CALL_OVERHEAD + m + floor((m - 1) / 63)` gas before each call whose signed budget is `m`. A `callGasLimit` below
+ * `batchCallGasFloor(calls, perCallAccountOverhead, baseAccountOverhead, { newAccounts })`. Before each call whose
+ * signed budget is `m`, the account requires `m + floor((m - 1) / 63)` gas plus `CALL_OVERHEAD` (39,456).
+ * Mark positive-value calls to empty accounts in `newAccounts` to use `CALL_OVERHEAD_NEW_ACCOUNT` (250,000).
+ * A `callGasLimit` below
  * the floor is refused with `CommitmentError`; when it is omitted, it is the floor plus `callGasBuffer`. With both
  * overheads at their default of zero the floor covers the calls only, not what the account spends around them:
  * pass measured overheads, a buffer or an estimated `callGasLimit` to cover that.
@@ -470,18 +478,31 @@ export function buildUserOperation(params: BuildUserOperationParams): BuiltUserO
   const chainId = fields["chainId"] === undefined ? undefined : requireChainId(fields["chainId"], "params.chainId");
   const initHashValue = resolveInitHash(fields["initHash"], fields["impl"], "params");
 
-  // The calls are held in their encoded form from here on: the floor is computed from the bytes that are signed.
+  const calls = fields["calls"] as readonly (Call & CallGasThresholdOptions)[];
+  requireArray(calls, "execute4337.calls");
+  const callCount = calls.length;
+  if (callCount > CALLS_MAX) {
+    throw new CodecError(`execute4337.calls must have at most ${CALLS_MAX} entries, got ${callCount}`);
+  }
+  // Capture the call objects once so encoding and gas calculation use the same entries even with accessors.
+  const givenCalls = Array.from({ length: callCount }, (_, index) => calls[index]!);
   const callData = bytesToHex(
     encodeExecute4337Calldata({
       expectedConfig,
       expectedUpdateNonce,
-      calls: fields["calls"] as readonly Call[],
+      calls: givenCalls,
     }),
   );
+  // The encoding drops a per-call `newAccount` flag: it is carried over to the decoded call, index for index, so
+  // the floor never falls back to `CALL_OVERHEAD` for a call the caller marked as creating an account.
   const callGasFloor = batchCallGasFloor(
-    decodeExecute4337Calldata(callData).calls,
+    decodeExecute4337Calldata(callData).calls.map((call, index) => {
+      const given = givenCalls[index];
+      return given !== undefined && "newAccount" in given ? { ...call, newAccount: given.newAccount } : call;
+    }),
     fields["perCallAccountOverhead"] as UintLike | undefined,
     fields["baseAccountOverhead"] as UintLike | undefined,
+    fields["newAccounts"] === undefined ? undefined : { newAccounts: fields["newAccounts"] as readonly boolean[] },
   );
   const callGasBuffer =
     fields["callGasBuffer"] === undefined ? 0n : toUint(fields["callGasBuffer"], HALF_BITS, "params.callGasBuffer");

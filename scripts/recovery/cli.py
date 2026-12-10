@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import sys
+import tempfile
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
@@ -242,7 +243,23 @@ def _cmd_export_descriptor(args: argparse.Namespace, rpc_factory: RpcFactory) ->
         view, deployment=dep, protocol_version=args.protocol_version, allow_mode_pq=args.allow_mode_pq
     )
     out_path = Path(args.out)
-    out_path.write_text(descriptor.dump_descriptor_json(desc), encoding="utf-8")
+    data = descriptor.dump_descriptor_json(desc)
+    tmp_path: Path | None = None
+    try:
+        try:
+            with tempfile.NamedTemporaryFile(
+                "w", encoding="utf-8", dir=out_path.parent, prefix=f".{out_path.name}.", suffix=".tmp", delete=False
+            ) as handle:
+                tmp_path = Path(handle.name)
+                handle.write(data)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(tmp_path, out_path)
+        finally:
+            if tmp_path is not None:
+                tmp_path.unlink(missing_ok=True)
+    except OSError as exc:
+        raise descriptor.DescriptorError(f"failed writing descriptor {out_path}: {exc}") from exc
     _emit_json(
         {
             "written": str(out_path),

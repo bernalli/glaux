@@ -43,7 +43,7 @@ import {
   encodeGlauxEntryCalldata,
 } from "./codec/operations.js";
 import { type Encodable, curveOpeningCommitment, hashOpeningCommitment } from "./codec/primitives.js";
-import { create2Address } from "./commitment.js";
+import { CLONE_RUNTIME_LENGTH, cloneRuntime, create2Address, initHash } from "./commitment.js";
 import { ZERO_WORD } from "./constants.js";
 import { messageBallot } from "./digests.js";
 import { type Erc1271Verification, verifyErc1271Onchain } from "./erc1271.js";
@@ -286,8 +286,7 @@ export interface VerifyErc6492Options {
   /** The account implementation, from which the creation hash is computed. */
   readonly impl?: BytesLike;
   /**
-   * The entry contract. When given, a counterfactual signature with any other factory is refused, before the
-   * validator is asked and before the local verification.
+   * The trusted entry contract, required for local verification. When given, both paths refuse other factories.
    */
   readonly entry?: BytesLike;
   /** The block that is read. It defaults to `latest`. */
@@ -300,7 +299,7 @@ export type Erc6492Method = "erc1271" | "validator" | "local" | "none";
 /** The verdict of `verifyErc6492Offchain`. */
 export interface Erc6492Verification {
   readonly valid: boolean;
-  /** True when the signer has code: the factory is not involved. */
+  /** True when the signer has code. */
   readonly deployed: boolean;
   /** True when the signature ends with `ERC6492_MAGIC`. */
   readonly wrapped: boolean;
@@ -419,11 +418,23 @@ function encodeValidatorCalldata(signer: Address, hash: Hex32, signature: Hex): 
   );
 }
 
+/** Match the Glaux clone runtime and, when available, bind its implementation to the trusted creation hash. */
+function matchesClone(code: Hex, initHashValue: Hex32 | undefined): boolean {
+  const runtime = hexToBytes(code);
+  if (runtime.length !== CLONE_RUNTIME_LENGTH) {
+    return false;
+  }
+  const implementationOffset = 15; // Immediately after the clone's PUSH20 opcode.
+  const implementation = runtime.subarray(implementationOffset, implementationOffset + ADDRESS_LENGTH);
+  return code === bytesToHex(cloneRuntime(implementation)) &&
+    (initHashValue === undefined || initHash(implementation) === initHashValue);
+}
+
 /**
  * Verify a signature of `hash` by the account `signer`, deployed or not, without sending a transaction.
  *
- * When `signer` has code, the wrapper is removed if there is one, the factory is not called and the account is
- * asked through `verifyErc1271Onchain`.
+ * When `signer` has code, the account is first asked through `verifyErc1271Onchain` with the inner signature.
+ * An uninitialized Glaux clone that rejects a wrapped signature can use the validator or local birth path.
  *
  * When `signer` has no code, the signature must carry an ERC-6492 wrapper. With `options.entry`, its factory must
  * be that entry contract, or the answer is `FACTORY_MISMATCH` on either path below. Then:
@@ -437,7 +448,7 @@ function encodeValidatorCalldata(signer: Address, hash: Hex32, signature: Hex): 
  *     must be two votes of two distinct keys of that birth on `GlauxMessage(chainId, hash, validUntil)`, for the
  *     chain id the provider reports and a `validUntil` later than the timestamp of the block that is read.
  *
- * The local verification answers `INIT_HASH_REQUIRED` without `options.initHash` or `options.impl`. The creation
+ * Local verification requires `options.entry` and either `options.initHash` or `options.impl`. The creation
  * hash is what binds the keys of the birth to the address: without it, anyone could present a birth of their own
  * keys as the birth of any address. The account itself accepts a `validUntil` equal to the block timestamp; the
  * local verification does not, since such a signature expires with that block.
@@ -488,13 +499,18 @@ export async function verifyErc6492Offchain(
   }
 
   const code = await readCode(rpc, account, blockTag);
-  if (code !== "0x") {
+  const deployed = code !== "0x";
+  if (deployed) {
     if (malformed) {
       return verdict(false, true, wrapped, "none", "MALFORMED_ERC6492_WRAPPER");
     }
     const inner = fields === undefined ? full : fields.innerSignature;
     const answer = await verifyErc1271Onchain(rpc, account, message, inner, { blockTag });
-    return verdict(answer.valid, true, wrapped, "erc1271", answer.valid ? undefined : answer.reason, answer);
+    const state = answer.state;
+    const zeroState = state !== undefined && Object.values(state).every((value) => value === 0n || value === 0 || value === false);
+    if (answer.valid || fields === undefined || !zeroState || !matchesClone(code, initHashValue)) {
+      return verdict(answer.valid, true, wrapped, "erc1271", answer.valid ? undefined : answer.reason, answer);
+    }
   }
 
   if (!wrapped) {
@@ -506,30 +522,33 @@ export async function verifyErc6492Offchain(
 
   // The pinned entry contract holds on both paths: a validator would run whatever factory the signature names.
   if (pinnedEntry !== undefined && fields.factory !== pinnedEntry) {
-    return verdict(false, false, true, validator !== undefined ? "validator" : "local", "FACTORY_MISMATCH");
+    return verdict(false, deployed, true, validator !== undefined ? "validator" : "local", "FACTORY_MISMATCH");
   }
 
   if (validator !== undefined) {
     const data = encodeValidatorCalldata(account, message, full);
     const answer = await tryEthCall(rpc, { to: validator, value: "0x0", data }, blockTag);
     if (!answer.ok) {
-      return verdict(false, false, true, "validator", "VALIDATOR_CALL_FAILED");
+      return verdict(false, deployed, true, "validator", "VALIDATOR_CALL_FAILED");
     }
     if (answer.data.length !== WORD_HEX_LENGTH) {
-      return verdict(false, false, true, "validator", "VALIDATOR_BAD_RETURN");
+      return verdict(false, deployed, true, "validator", "VALIDATOR_BAD_RETURN");
     }
     const word = bytesToUint(hexToBytes(answer.data));
     if (word === 1n) {
-      return verdict(true, false, true, "validator");
+      return verdict(true, deployed, true, "validator");
     }
-    return verdict(false, false, true, "validator", word === 0n ? "VALIDATOR_REJECTED" : "VALIDATOR_BAD_RETURN");
+    return verdict(false, deployed, true, "validator", word === 0n ? "VALIDATOR_REJECTED" : "VALIDATOR_BAD_RETURN");
   }
 
+  if (pinnedEntry === undefined) {
+    return verdict(false, deployed, true, "local", "ENTRY_REQUIRED");
+  }
   if (initHashValue === undefined) {
-    return verdict(false, false, true, "local", "INIT_HASH_REQUIRED");
+    return verdict(false, deployed, true, "local", "INIT_HASH_REQUIRED");
   }
   if ((await readCode(rpc, fields.factory, blockTag)) === "0x") {
-    return verdict(false, false, true, "local", "FACTORY_NOT_DEPLOYED");
+    return verdict(false, deployed, true, "local", "FACTORY_NOT_DEPLOYED");
   }
   const chainId = rpcQuantity(await rpcRead(rpc, "eth_chainId", []), "eth_chainId");
   const block = await rpcRead(rpc, "eth_getBlockByNumber", [blockTag, false]);
@@ -539,5 +558,5 @@ export async function verifyErc6492Offchain(
   const timestamp = rpcQuantity(requireRecord(block, "block")["timestamp"], "eth_getBlockByNumber timestamp");
 
   const reason = localRejection(account, message, fields, initHashValue, { chainId, timestamp });
-  return verdict(reason === undefined, false, true, "local", reason);
+  return verdict(reason === undefined, deployed, true, "local", reason);
 }

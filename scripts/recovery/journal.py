@@ -17,8 +17,10 @@ taken: a retry with different parameters is refused rather than producing a conf
 
 from __future__ import annotations
 
+import errno
 import json
 import os
+import re
 import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -105,20 +107,44 @@ def _reject_duplicate_keys(pairs: list[tuple[str, object]]) -> dict[str, object]
     return obj
 
 
+def _record_uint(value: object, label: str, bits: int) -> int:
+    if type(value) is not int or not 0 <= value < (1 << bits):
+        raise JournalError(f"{label} must be an unsigned {bits}-bit integer")
+    return value
+
+
+def _record_hex(value: object, label: str, length: int) -> bytes:
+    if type(value) is not str or len(value) != 2 + 2 * length or re.fullmatch(r"0x[0-9a-fA-F]+", value) is None:
+        raise JournalError(f"{label} must be a {length}-byte 0x-prefixed hex string")
+    return bytes.fromhex(value[2:])
+
+
 def _check_record(raw: object, position: int) -> dict[str, object]:
     label = f"sign journal entries[{position}]"
     if type(raw) is not dict:
         raise JournalError(f"{label} must be an object")
     if set(raw) != set(_RECORD_FIELDS):
         raise JournalError(f"{label} must have exactly the fields {list(_RECORD_FIELDS)}")
-    for name in _RECORD_FIELDS:
-        value = raw[name]
-        if name in ("update_nonce", "index"):
-            if type(value) is not int or value < 0:
-                raise JournalError(f"{label}.{name} must be a non-negative integer")
-        elif type(value) is not str:
-            raise JournalError(f"{label}.{name} must be a string")
-    return raw
+    op = raw["op"]
+    if type(op) is not str or op not in crypto.NAME_TO_OP:
+        raise JournalError(f"{label}.op must be one of {list(crypto.NAME_TO_OP)}")
+    intent = signers.UpdateIntent(
+        account=_record_hex(raw["account"], f"{label}.account", crypto.ADDRESS_LEN),
+        update_nonce=_record_uint(raw["update_nonce"], f"{label}.update_nonce", 256),
+        op=crypto.NAME_TO_OP[op],
+        index=_record_uint(raw["index"], f"{label}.index", 8),
+        subject=_record_hex(raw["subject"], f"{label}.subject", crypto.WORD_LEN),
+        new_salt=_record_hex(raw["new_salt"], f"{label}.new_salt", crypto.WORD_LEN),
+        base_commitment=_record_hex(raw["base_commitment"], f"{label}.base_commitment", crypto.WORD_LEN),
+        pq_root=_record_hex(raw["pq_root"], f"{label}.pq_root", crypto.WORD_LEN),
+        old_salt=_record_hex(raw["old_salt"], f"{label}.old_salt", crypto.WORD_LEN),
+        config_digest=_record_hex(raw["config_digest"], f"{label}.config_digest", crypto.WORD_LEN),
+    )
+    saved_identity = _record_hex(raw["update_identity"], f"{label}.update_identity", crypto.WORD_LEN)
+    record = intent_record(intent)
+    if record["update_identity"] != "0x" + saved_identity.hex():
+        raise JournalError(f"{label}.update_identity does not match the recorded update")
+    return record
 
 
 def load_journal(path: Path) -> list[dict[str, object]]:
@@ -179,30 +205,25 @@ def write_journal_atomic(path: Path, records: list[dict[str, object]]) -> None:
 
 
 def _fsync_directory(directory: Path) -> None:
-    """Persist the directory entry `os.replace` changed, where the platform allows opening a directory."""
-    flags = getattr(os, "O_DIRECTORY", None)
-    if flags is None:
-        return
+    """Persist the directory entry changed by `os.replace` if directory sync is supported."""
     try:
-        fd = os.open(directory, os.O_RDONLY | flags)
-    except OSError:
-        return
-    try:
-        os.fsync(fd)
-    except OSError:
-        pass
-    finally:
-        os.close(fd)
+        fd = os.open(directory, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    except OSError as exc:
+        if exc.errno not in (errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EBADF):
+            raise JournalError(f"failed syncing sign journal directory {directory}: {exc}") from exc
 
 
 @contextmanager
 def _locked(path: Path) -> Iterator[None]:
-    """Hold an exclusive advisory lock on `<journal>.lock` across load, check and write, where `fcntl` exists."""
+    """Hold an exclusive POSIX advisory lock on `<journal>.lock` across load, check and write."""
     try:
         import fcntl
-    except ImportError:  # pragma: no cover - platforms without fcntl
-        yield
-        return
+    except ImportError as exc:
+        raise JournalError("sign journal locking requires POSIX fcntl") from exc
     lock_path = path.with_name(path.name + ".lock")
     try:
         fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
@@ -228,6 +249,8 @@ def record_intent(path: Path, intent: signers.UpdateIntent) -> str:
             if _slot_key(existing) != key:
                 continue
             if existing == record:
+                # A previous replace can be visible even when syncing the directory failed.
+                _fsync_directory(path.parent)
                 return STATUS_ALREADY_RECORDED
             differing = [name for name in _RECORD_FIELDS if existing[name] != record[name]]
             raise EquivocationError(

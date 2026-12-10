@@ -46,6 +46,7 @@ import {
   DEFAULT_PROTOCOL_VERSION,
   DESCRIPTOR_SCHEMA,
   mergeRecoveryDescriptors,
+  readRecoveryDescriptor,
   validateDeployment,
   validateRecoveryDescriptor,
 } from "./descriptor.js";
@@ -180,6 +181,7 @@ interface Scan {
   readonly deployment: DeploymentRef;
   readonly trustedManifest: DeploymentManifest | undefined;
   readonly fromBlock: bigint;
+  readonly toBlock: bigint | undefined;
   readonly chunkSize: bigint;
   readonly pinned: PinnedBlock;
   readonly blockTag: string;
@@ -217,7 +219,8 @@ async function openScan(record: Fields, name: string): Promise<Scan> {
       ? undefined
       : (requireRecord(record.trustedManifest, `${name}.trustedManifest`) as unknown as DeploymentManifest);
   const fromBlock = record.fromBlock === undefined ? 0n : toUint(record.fromBlock, 64, `${name}.fromBlock`);
-  const toBlock = record.toBlock === undefined ? undefined : toUint(record.toBlock, 64, `${name}.toBlock`);
+  const requestedBlock = record.toBlock;
+  const toBlock = requestedBlock === undefined ? undefined : toUint(requestedBlock, 64, `${name}.toBlock`);
   const chunkSize =
     record.chunkSize === undefined ? DEFAULT_CHUNK_SIZE : positiveInteger(record.chunkSize, `${name}.chunkSize`);
   const blockHash = record.blockHash === undefined ? undefined : word(record.blockHash, `${name}.blockHash`);
@@ -228,6 +231,7 @@ async function openScan(record: Fields, name: string): Promise<Scan> {
     deployment,
     trustedManifest,
     fromBlock,
+    toBlock,
     chunkSize: BigInt(chunkSize),
     pinned,
     blockTag: toQuantity(pinned.blockNumber),
@@ -536,15 +540,22 @@ async function openTx(
 async function reconstruct(record: Fields): Promise<ChainAccountView> {
   const account = address(record.account, "options.account");
   const scan = await openScan(record, "options");
-  const view = await readHistory(scan, account);
+  const { view } = await readHistory(scan, account);
   await confirmPinned(scan);
   return view;
 }
 
 /** The history of `account` at the block `scan` is pinned to, checked against the clone there. */
-async function readHistory(scan: Scan, account: Address): Promise<ChainAccountView> {
+async function readHistory(
+  scan: Scan,
+  account: Address,
+  classicalOnly = false,
+): Promise<{ view: ChainAccountView; slotHashes: readonly Hex32[] }> {
   const { provider, deployment, pinned } = scan;
   const liveState = await verifyCloneAtBlock(provider, account, deployment, scan.trustedManifest, scan.blockTag);
+  if (classicalOnly && (!liveState.anchored || liveState.modePq)) {
+    throw new CommitmentError("discovery requires an anchored account in classical mode");
+  }
   const topics = [[TOPIC_CONFIGURED, TOPIC_KEY_CHANGED, TOPIC_PQ_CHANGED]];
   const { logs, hashByBlock } = await scanLogs(scan, account, topics);
 
@@ -600,6 +611,9 @@ async function readHistory(scan: Scan, account: Address): Promise<ChainAccountVi
 
   const at = { account, chainId: pinned.chainId, blockNumber: pinned.blockNumber, blockHash: pinned.blockHash };
   if (birth === undefined) {
+    if (classicalOnly) {
+      throw new CommitmentError("the account's birth is not in the scanned blocks");
+    }
     if (liveState.anchored) {
       throw new GlauxError("the account is anchored and its birth is not in the scanned blocks");
     }
@@ -614,7 +628,10 @@ async function readHistory(scan: Scan, account: Address): Promise<ChainAccountVi
       throw new CommitmentError("the account is not anchored, yet its logs or its state show a history");
     }
     const keyIds = [ZERO_WORD, ZERO_WORD, ZERO_WORD, ZERO_WORD] as const;
-    return { ...at, state: liveState, keyIds, pqEpoch: 0, commitment: ZERO_WORD, updates: [], pqChanges: [] };
+    return {
+      view: { ...at, state: liveState, keyIds, pqEpoch: 0, commitment: ZERO_WORD, updates: [], pqChanges: [] },
+      slotHashes: [],
+    };
   }
 
   // Every `KeyChanged` claims the next update block of its transaction, and the nonces run 1, 2, 3, ... with no
@@ -692,7 +709,8 @@ async function readHistory(scan: Scan, account: Address): Promise<ChainAccountVi
           );
         }
         if (certificate === undefined) {
-          throw new GlauxError(
+          const HistoryError = classicalOnly ? CommitmentError : GlauxError;
+          throw new HistoryError(
             `PqChanged pqEpoch=${pq.pqEpoch} in transaction ${tx.anchor.tx_hash} has no certificate in its ` +
               "calldata: the change was delivered through a call path the reader does not parse, and its signed " +
               "certificate has to come from a descriptor",
@@ -771,7 +789,10 @@ async function readHistory(scan: Scan, account: Address): Promise<ChainAccountVi
   const descriptor: RecoveryDescriptor = { ...history, snapshots: [snapshot] };
   validateRecoveryDescriptor(descriptor, { ...validation, verifySignatures: false });
   const view = { ...at, state: liveState, keyIds: [k0, k1, k2, k3] as const, pqEpoch: derived.pqEpoch };
-  return { ...view, commitment: derived.commitment, birth, updates, pqChanges, descriptor };
+  return {
+    view: { ...view, commitment: derived.commitment, birth, updates, pqChanges, descriptor },
+    slotHashes: derived.slotHashes.slice(0, derived.n),
+  };
 }
 
 /** Rebuild the history of `options.account` from its logs and check it against the clone at the pinned block. */
@@ -787,30 +808,45 @@ export async function reconstructWithDescriptor(
 ): Promise<ChainAccountView> {
   const record = requireRecord(options, "options");
   requireKnownFields(record, [...RECONSTRUCT_KEYS, "descriptor"], "options", "the options");
-  const view = await reconstruct(record);
+  const account = address(record.account, "options.account");
+  const scan = await openScan(record, "options");
+  const { view } = await readHistory(scan, account);
   if (view.descriptor === undefined) {
     throw new GlauxError("the chain shows no birth of the account: there is nothing to merge the descriptor with");
   }
-  const incoming = record.descriptor as RecoveryDescriptor;
-  const validation = options.trustedManifest === undefined ? undefined : { trustedManifest: options.trustedManifest };
+  const incoming = readRecoveryDescriptor(record.descriptor, "descriptor");
+  const validation = scan.trustedManifest === undefined ? undefined : { trustedManifest: scan.trustedManifest };
   validateRecoveryDescriptor(incoming, validation);
   for (const snapshot of incoming.snapshots) {
     if (snapshot.chain_id !== view.chainId) {
       continue;
     }
-    if (snapshot.block_number === view.blockNumber && snapshot.block_hash !== view.blockHash) {
+    if (snapshot.block_number === view.blockNumber && !sameWord(snapshot.block_hash, view.blockHash)) {
       throw new EquivocationError("the descriptor holds another hash for the pinned block");
     }
     // The nonce, the PQ epoch and MODE_PQ never go back, and the latest block never precedes a block already seen.
     if (
-      snapshot.update_nonce > view.state.updateNonce ||
-      snapshot.pq_epoch > view.pqEpoch ||
-      (snapshot.mode_pq && !view.state.modePq) ||
-      (record.toBlock === undefined && snapshot.block_number > view.blockNumber)
+      (view.blockNumber >= snapshot.block_number &&
+        (snapshot.update_nonce > view.state.updateNonce ||
+          snapshot.pq_epoch > view.pqEpoch ||
+          (snapshot.mode_pq && !view.state.modePq))) ||
+      (scan.toBlock === undefined && snapshot.block_number > view.blockNumber)
     ) {
       throw new CommitmentError("the descriptor holds a snapshot ahead of the chain: the provider rolled back");
     }
+    if (view.blockNumber > snapshot.block_number) {
+      const block = await rpcRead(scan.provider, "eth_getBlockByNumber", [toQuantity(snapshot.block_number), false]);
+      const fields = block == null ? undefined : requireRecord(block, "snapshot block");
+      const hash = fields === undefined ? undefined : own(fields, "hash");
+      if (typeof hash !== "string" || !sameWord(hash, snapshot.block_hash)) {
+        throw new EquivocationError("the descriptor holds an orphaned block hash for an earlier block");
+      }
+      if (fields !== undefined && rpcQuantity(own(fields, "number"), "snapshot block number") !== snapshot.block_number) {
+        throw new EquivocationError("the provider answered with another block number for an earlier snapshot");
+      }
+    }
   }
+  await confirmPinned(scan);
   return { ...view, descriptor: mergeRecoveryDescriptors(view.descriptor, incoming, validation) };
 }
 
@@ -870,9 +906,9 @@ export async function discoverAccountsByTopic0(options: DiscoverOptions): Promis
         if (log.removed === true || address(create2Address(c, scan.deployment.init_hash), "address") !== log.address) {
           throw new CommitmentError("the event does not open the address of its emitter");
         }
-        // The address is the one of an account: its code decides once, whatever else it emits.
+        // Once the event opens the address, verify the account and its history once at the scan's pinned block.
         settled.add(log.address);
-        await verifyCloneAtBlock(scan.provider, log.address, scan.deployment, scan.trustedManifest, scan.blockTag);
+        await readHistory(scan, log.address, true);
         candidates.push({ account: log.address, configured });
       } catch (error) {
         rejected(error);
@@ -896,7 +932,7 @@ export async function discoverAccountsByTopic0(options: DiscoverOptions): Promis
   return { chainId, blockNumber, blockHash, candidates, metrics };
 }
 
-/** Every verified clone that emitted `Discover` for one of `options.slotHashes`. */
+/** Every verified classical clone that emitted `Discover` for a requested slot hash it still holds. */
 export async function discoverAccountsBySlotHash(options: DiscoverOptions): Promise<SlotHashDiscoveryResult> {
   const { scan, record, max } = await openDiscovery(options);
   if (!Array.isArray(record.slotHashes) || record.slotHashes.length === 0) {
@@ -905,7 +941,7 @@ export async function discoverAccountsBySlotHash(options: DiscoverOptions): Prom
   const given = record.slotHashes.map((value: unknown, index: number) => word(value, `options.slotHashes[${index}]`));
   const wanted = [...new Set(given)];
   const candidates: SlotHashCandidate[] = [];
-  const verdicts = new Map<Address, boolean>();
+  const verdicts = new Map<Address, ReadonlySet<Hex32> | null>();
   const pairs = new Set<string>();
   let logsMatched = 0;
   let rejectedCount = 0;
@@ -931,15 +967,15 @@ export async function discoverAccountsBySlotHash(options: DiscoverOptions): Prom
       let verdict = verdicts.get(log.address);
       if (verdict === undefined) {
         try {
-          await verifyCloneAtBlock(scan.provider, log.address, scan.deployment, scan.trustedManifest, scan.blockTag);
-          verdict = true;
+          const { slotHashes } = await readHistory(scan, log.address, true);
+          verdict = new Set(slotHashes);
         } catch (error) {
           rejected(error);
-          verdict = false;
+          verdict = null;
         }
         verdicts.set(log.address, verdict);
       }
-      if (!verdict) {
+      if (!verdict?.has(slotHash)) {
         rejectedCount += 1;
       } else if (!pairs.has(`${log.address}:${slotHash}`)) {
         pairs.add(`${log.address}:${slotHash}`);

@@ -479,6 +479,7 @@ export {
 } from "./signers/index.js";
 
 export {
+  type BatchCallGasFloorOptions,
   type CallGasThresholdOptions,
   type EstimateSignedCallGasOptions,
   type SimulatedCall,

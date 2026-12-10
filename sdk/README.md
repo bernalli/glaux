@@ -1,6 +1,6 @@
 # `@glaux-eth/sdk`
 
-> **Unaudited, non-production alpha (`0.1.0-alpha.0`).** Do not use it to hold real funds. The only deployment the SDK ships, `TESTNET_CANDIDATE_K1_MANIFEST`, is an unbroadcast testnet candidate with `canonical: false`: it records no deployed network yet, so its `chains` is empty. No canonical deployment exists yet, and `loadDeploymentManifest` refuses a non-canonical manifest unless you opt in with `{ allowNonCanonical: true }`.
+> **Unaudited, non-production alpha (`0.1.0-alpha.0`). Do not use it to hold real funds.** The embedded `TESTNET_CANDIDATE_K1_MANIFEST` (`canonical: false`) records the live `v0.4.0` candidate on Arbitrum Sepolia (`421614`), Base Sepolia (`84532`), and Ethereum Sepolia (`11155111`). No network is qualified. Loading the candidate with `loadDeploymentManifest` requires `{ allowNonCanonical: true }`.
 
 TypeScript client SDK for [glaux](../README.md), a 2-of-3 / 2-of-4 EVM smart account with a dormant post-quantum reserve. The SDK computes everything a wallet needs off chain: the account address, the signing digests, the compact calldata and the ERC-4337, ERC-1271, ERC-6492 and EIP-5792 wire formats. It holds no keys of its own and sends nothing unless you hand it a provider and a sender.
 
@@ -8,12 +8,12 @@ The full technical reference is in [docs/sdk.md](../docs/sdk.md).
 
 ## Installation
 
-> Not yet published on npm (`@glaux-eth/sdk` `0.1.0-alpha.0`). Build and test directly from the `sdk/` directory in this repository until registry publication:
+The MIT-licensed SDK is packaged for npm under the alpha tag (until the first npm publish is live, build locally from sdk/ as shown under Development below).
+
+Use this command once the first npm release is live.
 
 ```bash
-cd sdk
-npm ci --ignore-scripts
-npm run build
+npm install @glaux-eth/sdk@0.1.0-alpha.0
 ```
 
 Node.js 20 or later. The package is dual ESM + CommonJS with TypeScript declarations, has no side effects on import, and depends only on `@noble/hashes` and `@noble/curves`.
@@ -23,7 +23,7 @@ Node.js 20 or later. The package is dual ESM + CommonJS with TypeScript declarat
 | Area | What the SDK provides |
 | --- | --- |
 | Commitments and addresses | Configuration commitments (`hashOpeningCommitment`, `commitC`, `commitX`), EIP-1167 clone code and `initHash`, `create2Address`, `STATE_SLOT` decoding (`decodeStateWord`). |
-| Deployment manifests | `loadDeploymentManifest` re-derives every CREATE2 address, pin and init hash, and refuses self-inconsistent or non-canonical manifests. `TESTNET_CANDIDATE_K1_MANIFEST` is embedded: `I = 0x196FEA1AB1653a28e51f38Ce4cC0d2EAbC3b9689`, `Entry = 0x54FF4E4c6AB4556A9dC7525948299c2E2BaD40f6`, clone init hash `initHash(I)` = `0xe69d9c52a1a0b2399091e19a04441cd563c78e1dba278dd28cebdb5b5e428952` (`deploymentInitHash(manifest)`), and an empty `chains` until a broadcast is recorded. |
+| Deployment manifests | `loadDeploymentManifest` checks every CREATE2 address, pin, and init hash. Loading a non-canonical manifest requires explicit opt-in. `TESTNET_CANDIDATE_K1_MANIFEST` is embedded: `I = 0x196FEA1AB1653a28e51f38Ce4cC0d2EAbC3b9689`, `Entry = 0x54FF4E4c6AB4556A9dC7525948299c2E2BaD40f6`, clone init hash `initHash(I)` = `0xe69d9c52a1a0b2399091e19a04441cd563c78e1dba278dd28cebdb5b5e428952` (`deploymentInitHash(manifest)`), with all three Sepolia deployments recorded in `chains`. |
 | Signing digests | Vote digests for key kinds 1 to 3, readable EIP-712 typed data for kind 4, and the creation-proof, configuration, spend, user-operation, message and post-quantum digests. |
 | Binary codecs | Strict readers and writers with exact end-of-input checks for every entry point (`GlauxEntry`, spend, `updateAndSpend`, configuration, ERC-4337, ERC-1271, post-quantum certificate, MIGRA, post-quantum spend and module change) and lagging-network transport rebuilding. |
 | Signers | Raw P-256, WebAuthn P-256 (software and browser), raw secp256k1, readable EIP-712 secp256k1 (local or through an EIP-1193 wallet), and SLH-DSA-SHA2-128s with a persisted signature counter. |
@@ -38,7 +38,7 @@ Not in this release: a recovery planner is in progress. Until it ships, the Pyth
 
 ## Quickstart
 
-Derive the counterfactual address of a fresh 2-of-3 account on the testnet candidate. It is the same on every network the graph is deployed to. The current implementation and entry contract are unbroadcast, so the account address in this example is offline only.
+Derive the counterfactual address of a fresh 2-of-3 account offline. The same opening yields the same address on all three recorded networks because they share the implementation, clone init hash, and deployment proxy.
 
 ```ts
 import {
@@ -86,16 +86,18 @@ const initCode = buildGlauxInitCode(manifest.addresses.Entry, birth, account);
 
 With CommonJS, use `const { loadDeploymentManifest } = require("@glaux-eth/sdk");`.
 
-A complete offline walkthrough covers ERC-6492 signatures on each network, codec inspection, an EOA sweep plan and EIP-5792 capabilities. It also has optional read-only checks against live testnet RPC endpoints, for the networks the manifest records. While `chains` is empty, it previews Arbitrum Sepolia (`421614`), Base Sepolia (`84532`) and Ethereum Sepolia (`11155111`) offline only, through an in-memory manifest copy for the EIP-5792 adapter, and skips live inspection. See [examples/multi-testnet-demo.ts](examples/multi-testnet-demo.ts):
+From the repository’s `sdk/` directory, install the development dependencies and build the package to run [examples/multi-testnet-demo.ts](examples/multi-testnet-demo.ts). By default it exercises ERC-6492 signatures, codecs, sweep planning, and EIP-5792 capabilities offline on the networks in `manifest.chains`. Set `GLAUX_RPC_<chainId>` or a comma-separated `GLAUX_TESTNET_RPCS` list of `chainId=url` pairs to add read-only inspection of those endpoints.
 
 ```bash
-node --import tsx examples/multi-testnet-demo.ts                          # offline, no network access
-GLAUX_RPC_84532=https://<endpoint> node --import tsx examples/multi-testnet-demo.ts   # plus read-only checks once recorded
+npm ci --ignore-scripts
+npm run build
+node --import tsx examples/multi-testnet-demo.ts  # offline
+GLAUX_RPC_84532="https://base-sepolia.example" node --import tsx examples/multi-testnet-demo.ts  # replace with a Base Sepolia RPC
 ```
 
 ## Security and status
 
-- **Not for production.** The contracts and this SDK are unaudited. The testnet candidate exists for qualification testing and is not broadcast yet. Never present its addresses as canonical, and do not fund accounts you need to keep.
+- **Not for production.** The contracts and SDK are unaudited. The three Sepolia deployments are for qualification testing only. Do not use them to hold real funds.
 - **SLH-DSA counter uniqueness.** `LocalSlhSigner` counts every signature in a `SlhCounterStore` and persists the new count before it uses the key. Never copy an SLH-DSA secret key or its counter state to a second device, process or backup that can sign on its own. Never restore an older copy of the counter store. Treat the key and its count like one-time-signature (OTS/WOTS+) state: two copies that sign independently lose track of the key's cumulative use. `InMemorySlhCounterStore` is for tests only.
 - **Journal before signing.** Route every configuration change, post-quantum certificate, MIGRA and post-quantum module change through `guardBeforeSign` with a durable `JournalStore`. Two different authorizations for the same counter or root fork the account across networks.
 - **Message signatures are authorizations.** An ERC-1271 or ERC-6492 signature leaves no nonce on chain and stays valid until its `validUntil`. Keep expiries short and show the user what they sign.

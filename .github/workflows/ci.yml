@@ -338,6 +338,74 @@ jobs:
       - name: Run the multi-testnet example offline
         run: node --import tsx examples/multi-testnet-demo.ts
 
+      - name: Verify packed npm tarball in an external consumer directory
+        run: |
+          rm -rf -- dist
+          pack_dir=$(mktemp -d "${RUNNER_TEMP}/sdk-pack.XXXXXX")
+          trap 'rm -rf -- "$pack_dir"' EXIT
+          consumer_dir=$(mktemp -d "$pack_dir/consumer.XXXXXX")
+          # prepack rebuilds dist/ from the clean tree. Its lifecycle banners are written to stdout, so a
+          # `npm pack --json` report is not parseable as is: the file list is read from the tarball itself.
+          npm pack --offline --pack-destination "$pack_dir" >&2
+          shopt -s nullglob
+          tarballs=("$pack_dir"/*.tgz)
+          shopt -u nullglob
+          if [ "${#tarballs[@]}" -ne 1 ]; then
+            echo "::error::expected exactly one packed tarball, found ${#tarballs[@]}" >&2
+            exit 1
+          fi
+          tarball=${tarballs[0]}
+          tar -tzf "$tarball" > "$pack_dir/files.txt"
+
+          node --input-type=commonjs - "$pack_dir/files.txt" <<'NODE'
+          const assert = require("node:assert/strict");
+          const fs = require("node:fs");
+          const entries = fs.readFileSync(process.argv[2], "utf8").split("\n").filter((line) => line !== "");
+          assert.ok(entries.length > 0, "the packed tarball is empty");
+          const paths = new Set(
+            entries.map((entry) => {
+              assert.ok(entry.startsWith("package/"), `unexpected tarball entry ${entry}`);
+              return entry.slice("package/".length);
+            }),
+          );
+          // The SDK marks dist/cjs as CommonJS with its own package.json.
+          for (const path of [
+            "package.json", "LICENSE", "README.md", "dist/esm/index.js",
+            "dist/cjs/index.js", "dist/cjs/package.json", "dist/cjs/index.d.ts", "dist/types/index.d.ts",
+          ]) {
+            assert.ok(paths.has(path), `missing packed file ${path}`);
+          }
+          for (const path of paths) {
+            assert.ok(!/(^|\/)src\//.test(path) && !path.endsWith(".d.ts.map"), `unexpected packed file ${path}`);
+          }
+          NODE
+
+          mkdir -p "$consumer_dir/node_modules/@glaux-eth"
+          tar -xzf "$tarball" -C "$consumer_dir"
+          mv "$consumer_dir/package" "$consumer_dir/node_modules/@glaux-eth/sdk"
+          cp -R node_modules/@noble "$consumer_dir/node_modules/"
+          cd "$consumer_dir"
+
+          node --input-type=module <<'NODE'
+          import assert from "node:assert/strict";
+          import {
+            checksumAddress, loadDeploymentManifest, TESTNET_CANDIDATE_K1_MANIFEST, deploymentInitHash,
+          } from "@glaux-eth/sdk";
+          const manifest = loadDeploymentManifest(TESTNET_CANDIDATE_K1_MANIFEST, { allowNonCanonical: true });
+          assert.equal(checksumAddress(manifest.addresses.Entry), "0x54FF4E4c6AB4556A9dC7525948299c2E2BaD40f6");
+          assert.equal(deploymentInitHash(manifest), "0xe69d9c52a1a0b2399091e19a04441cd563c78e1dba278dd28cebdb5b5e428952");
+          NODE
+
+          node -e '
+            const assert = require("node:assert/strict");
+            const {
+              checksumAddress, loadDeploymentManifest, TESTNET_CANDIDATE_K1_MANIFEST, deploymentInitHash,
+            } = require("@glaux-eth/sdk");
+            const manifest = loadDeploymentManifest(TESTNET_CANDIDATE_K1_MANIFEST, { allowNonCanonical: true });
+            assert.equal(checksumAddress(manifest.addresses.Entry), "0x54FF4E4c6AB4556A9dC7525948299c2E2BaD40f6");
+            assert.equal(deploymentInitHash(manifest), "0xe69d9c52a1a0b2399091e19a04441cd563c78e1dba278dd28cebdb5b5e428952");
+          '
+
   checks:
     runs-on: ubuntu-24.04
     timeout-minutes: 5

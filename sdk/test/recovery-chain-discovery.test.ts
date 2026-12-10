@@ -91,6 +91,8 @@ import {
   DESCRIPTOR_SCHEMA,
   type DeploymentRef,
   type RecoveryDescriptor,
+  parseRecoveryDescriptor,
+  serializeRecoveryDescriptor,
   validateRecoveryDescriptor,
 } from "../src/recovery/descriptor.js";
 import {
@@ -112,7 +114,17 @@ import {
   reconstructWithDescriptor,
 } from "../src/recovery/chain.js";
 
-const TRUSTED_MANIFEST = loadDeploymentManifest(TESTNET_CANDIDATE_K1_MANIFEST, { allowNonCanonical: true });
+const IMPLEMENTATION_CODE = "0x6001";
+const TEST_MANIFEST = loadDeploymentManifest(TESTNET_CANDIDATE_K1_MANIFEST, { allowNonCanonical: true });
+const TRUSTED_MANIFEST = {
+  ...TEST_MANIFEST,
+  nick_dag: {
+    ...TEST_MANIFEST.nick_dag,
+    nodes: TEST_MANIFEST.nick_dag.nodes.map((node) => node.role === "I"
+      ? { ...node, runtime_codehash: bytesToHex(keccak_256(hexToBytes(IMPLEMENTATION_CODE))) }
+      : node),
+  },
+};
 const CHAIN_ID = 84532n;
 
 function seed(tag: number): Uint8Array {
@@ -480,7 +492,6 @@ describe("Recovery events and Multicall3 extraction", () => {
   it("resolves pinned blocks, rejects pruned/equivocating blocks, and verifies clone runtime/7702", async () => {
     const { deployment, account, c2, pqRoot1 } = await buildSignedChainFixture();
     const blockHash = bytesToHex(seed(0xaa));
-    const implCode = "0x60016001";
     const cloneCode = bytesToHex(cloneRuntime(deployment.implementation));
     const stateWord = bytesToHex(uintToBytes((BigInt(c2) & ~((1n << 64n) - 1n)) | ANCHORED | ROTATED | (2n << 40n), 32)) as Hex32;
 
@@ -504,7 +515,7 @@ describe("Recovery events and Multicall3 extraction", () => {
             return cloneCode;
           }
           if (addr.toLowerCase() === deployment.implementation.toLowerCase()) {
-            return implCode;
+            return IMPLEMENTATION_CODE;
           }
           return "0x";
         }
@@ -1077,6 +1088,13 @@ describe("Recovery chain reconstruction and authenticated discovery", () => {
       transactionHash: txBirth,
       logIndex: "0x1",
     };
+    const discoverReplacementLog = {
+      ...discoverMineLog,
+      topics: [TOPIC_DISCOVER, f.candRep.slotHash],
+      blockNumber: "0xb",
+      transactionHash: txUpd1,
+      logIndex: "0x1",
+    };
     const discoverSpoofLog = {
       address: spooferAddr,
       topics: [TOPIC_DISCOVER, f.s0.slotHash],
@@ -1095,7 +1113,10 @@ describe("Recovery chain reconstruction and authenticated discovery", () => {
     };
 
     const liveStateWord = bytesToHex(uintToBytes((BigInt(f.c3) & ~((1n << 64n) - 1n)) | ANCHORED | ROTATED | (2n << 40n), 32)) as Hex32;
+    const historicalState = bytesToHex(uintToBytes((BigInt(f.c1) & ~((1n << 64n) - 1n)) | ANCHORED | ROTATED | (1n << 40n), 32));
+    const historicalHash = bytesToHex(seed(0xaa));
     let failRpcOnAccount = false;
+    let historyScans = 0;
 
     const provider: Eip1193Provider = {
       async request({ method, params }) {
@@ -1103,6 +1124,7 @@ describe("Recovery chain reconstruction and authenticated discovery", () => {
           return `0x${CHAIN_ID.toString(16)}`;
         }
         if (method === "eth_getBlockByNumber") {
+          if (params?.[0] === "0xb") return { number: "0xb", hash: historicalHash, timestamp: "0x6553f100" };
           return { number: "0x14", hash: pinnedHash, timestamp: "0x6553f100" };
         }
         if (method === "eth_getCode") {
@@ -1114,7 +1136,7 @@ describe("Recovery chain reconstruction and authenticated discovery", () => {
             return cloneCode;
           }
           if (addr.toLowerCase() === deployment.implementation.toLowerCase()) {
-            return "0x6001";
+            return IMPLEMENTATION_CODE;
           }
           if (addr.toLowerCase() === spooferAddr.toLowerCase()) {
             return "0x60006000";
@@ -1125,27 +1147,30 @@ describe("Recovery chain reconstruction and authenticated discovery", () => {
           return "0x";
         }
         if (method === "eth_call") {
-          const [tx] = params as readonly [{ to: Address; data: Hex }];
+          const [tx, block] = params as readonly [{ to: Address; data: Hex }, string];
           if (tx.data === ABI_STATE) {
-            return liveStateWord;
+            return block === "0xb" ? historicalState : liveStateWord;
           }
           if (tx.data === ABI_PQ_ROOT) {
-            return f.pqRoot2;
+            return block === "0xb" ? ZERO_WORD : f.pqRoot2;
           }
           if (tx.data === ABI_MODULE) {
             return bytesToHex(new Uint8Array(96));
           }
         }
         if (method === "eth_getLogs") {
-          const [filter] = params as readonly [{ address?: Address; topics?: readonly unknown[] }];
+          const [filter] = params as readonly [{ address?: Address; topics?: readonly unknown[]; toBlock: string }];
           const topic0 = filter.topics?.[0];
           if (topic0 === TOPIC_DISCOVER) {
-            return [discoverMineLog, discoverSpoofLog];
+            const wanted = filter.topics?.[1] as readonly Hex32[];
+            return [discoverMineLog, discoverSpoofLog, discoverReplacementLog].filter((log) => wanted.includes(log.topics[1]!));
           }
           if (topic0 === TOPIC_CONFIGURED && filter.address === undefined) {
             return [configuredBirthLog, spoofConfiguredLog];
           }
-          return [configuredBirthLog, key1Log, key2Log, pq1FromInitResLog, pq2Log];
+          historyScans += 1;
+          return [configuredBirthLog, key1Log, key2Log, pq1FromInitResLog, pq2Log]
+            .filter((log) => BigInt(log.blockNumber) <= BigInt(filter.toBlock));
         }
         if (method === "eth_getTransactionByHash") {
           const [h] = params as readonly [Hex32];
@@ -1231,6 +1256,57 @@ describe("Recovery chain reconstruction and authenticated discovery", () => {
       descriptor: view.descriptor,
     });
     assert.equal(mergedView.descriptor?.snapshots[0]?.pq_epoch, 2);
+    assert.equal(view.descriptor.protocol_version, "0.4.0");
+    const legacy = { ...view.descriptor, protocol_version: "0.3.0" };
+    assert.equal(parseRecoveryDescriptor(serializeRecoveryDescriptor(legacy)).protocol_version, "0.3.0");
+    const historicalOptions = { provider, account, deployment, trustedManifest: TRUSTED_MANIFEST, toBlock: 11n };
+    const historicalView = await reconstructWithDescriptor({ ...historicalOptions, descriptor: view.descriptor });
+    assert.equal(historicalView.blockHash, historicalHash);
+    assert.equal(historicalView.state.updateNonce, 1);
+    assert.equal(historicalView.pqEpoch, 0);
+    const mutableHistoricalOptions = { ...historicalOptions, descriptor: view.descriptor };
+    mutableHistoricalOptions.provider = {
+      async request(req) {
+        if (req.method === "eth_chainId") {
+          Reflect.deleteProperty(mutableHistoricalOptions, "toBlock");
+        }
+        return provider.request(req);
+      },
+    };
+    assert.equal((await reconstructWithDescriptor(mutableHistoricalOptions)).blockNumber, 11n);
+    const earlierSnapshot = historicalView.descriptor?.snapshots.find((snapshot) => snapshot.block_number === 11n);
+    assert.ok(earlierSnapshot);
+    for (const chainId of [earlierSnapshot.chain_id, Number(earlierSnapshot.chain_id)]) {
+      // The descriptor reader accepts safe JavaScript integers as well as bigint.
+      const orphaned = { ...earlierSnapshot, chain_id: chainId, block_hash: ZERO_WORD } as typeof earlierSnapshot;
+      await assert.rejects(
+        () => reconstructWithDescriptor({
+          provider, account, deployment, trustedManifest: TRUSTED_MANIFEST, toBlock: 20n,
+          descriptor: { ...view.descriptor!, snapshots: [orphaned] },
+        }),
+        EquivocationError,
+      );
+    }
+
+    const mutableSnapshot = { ...earlierSnapshot };
+    let mutableSnapshotChecked = false;
+    const changingProvider: Eip1193Provider = {
+      async request(req) {
+        if (req.method === "eth_getBlockByNumber" && req.params?.[0] === "0x14" && mutableSnapshotChecked) {
+          mutableSnapshot.block_hash = ZERO_WORD;
+        }
+        if (req.method === "eth_getBlockByNumber" && req.params?.[0] === "0xb") {
+          mutableSnapshotChecked = true;
+        }
+        return provider.request(req);
+      },
+    };
+    const stableView = await reconstructWithDescriptor({
+      provider: changingProvider, account, deployment, trustedManifest: TRUSTED_MANIFEST, toBlock: 20n,
+      descriptor: { ...view.descriptor, snapshots: [mutableSnapshot] },
+    });
+    assert.equal(mutableSnapshot.block_hash, ZERO_WORD);
+    assert.equal(stableView.descriptor?.snapshots[0]?.block_hash, historicalHash);
 
     const aheadDescriptor: RecoveryDescriptor = {
       schema: DESCRIPTOR_SCHEMA,
@@ -1276,24 +1352,32 @@ describe("Recovery chain reconstruction and authenticated discovery", () => {
     assert.equal(byTopic.candidates[0]?.account, account);
     assert.equal(byTopic.metrics.rejectedCount, 1);
 
+    const discoveryOptions = { provider, deployment, trustedManifest: TRUSTED_MANIFEST, toBlock: 20n };
+    const retired = await discoverAccountsBySlotHash({ ...discoveryOptions, slotHashes: [f.s0.slotHash] });
+    assert.equal(retired.candidates.length, 0);
+    assert.equal(retired.metrics.rejectedCount, 2);
+    await assert.rejects(() => discoverAccount({ ...discoveryOptions, slotHashes: [f.s0.slotHash] }), /no account/);
+    historyScans = 0;
     const bySlot = await discoverAccountsBySlotHash({
       provider,
       deployment,
       trustedManifest: TRUSTED_MANIFEST,
       toBlock: 20n,
-      slotHashes: [f.s0.slotHash],
+      slotHashes: [f.s0.slotHash, f.candRep.slotHash],
     });
     assert.equal(bySlot.candidates.length, 1);
     assert.equal(bySlot.candidates[0]?.account, account);
-    assert.equal(bySlot.metrics.rejectedCount, 1);
+    assert.equal(bySlot.candidates[0]?.slotHash, f.candRep.slotHash);
+    assert.equal(bySlot.metrics.rejectedCount, 2);
+    assert.equal(historyScans, 1);
 
-    // High-level discoverAccount succeeds directly or via slotHashes
+    // High-level discovery returns the pinned view for the replacement key.
     const discovered = await discoverAccount({
       provider,
       deployment,
       trustedManifest: TRUSTED_MANIFEST,
       toBlock: 20n,
-      slotHashes: [f.s0.slotHash],
+      slotHashes: [f.candRep.slotHash],
     });
     assert.equal(discovered.account, account);
     assert.equal(discovered.pqEpoch, 2);
@@ -1358,19 +1442,21 @@ describe("Recovery chain reconstruction and authenticated discovery", () => {
     );
     overridePqRoot = undefined;
 
-    // Equal slotHash match count across two valid clones must fail discovery selection
+    // A migrated clone is ineligible for classical discovery even when both addresses report matching logs.
     const tieProvider: Eip1193Provider = {
       async request(req) {
+        if (req.method === "eth_call") {
+          const [tx] = req.params as readonly [{ to: Address; data: Hex }];
+          if (tx.to === tieAddr && tx.data === ABI_STATE) return modePqWord;
+        }
         if (req.method === "eth_getLogs") {
           const [filter] = req.params as readonly [{ address?: Address; topics?: readonly unknown[] }];
           if (filter.topics?.[0] === TOPIC_DISCOVER) {
             return [
-              discoverMineLog,
+              discoverReplacementLog,
               {
+                ...discoverReplacementLog,
                 address: tieAddr,
-                topics: [TOPIC_DISCOVER, f.s0.slotHash],
-                data: "0x",
-                blockNumber: "0xb",
                 transactionHash: txUpd1,
                 logIndex: "0x2",
               },
@@ -1380,16 +1466,35 @@ describe("Recovery chain reconstruction and authenticated discovery", () => {
         return provider.request(req);
       },
     };
+    const slotOptions = { ...discoveryOptions, provider: tieProvider, slotHashes: [f.candRep.slotHash] };
+    const competing = await discoverAccountsBySlotHash(slotOptions);
+    assert.deepEqual(competing.candidates.map((candidate) => candidate.account), [account]);
+    assert.equal(competing.metrics.rejectedCount, 1);
+    assert.equal((await discoverAccount(slotOptions)).account, account);
+    const migratedTopic = await discoverAccountsByTopic0({ ...discoveryOptions, provider: pqProvider });
+    assert.equal(migratedTopic.candidates.length, 0);
+    assert.equal(migratedTopic.metrics.rejectedCount, 2);
+    const inconsistentTopic = await discoverAccountsByTopic0({
+      ...discoveryOptions,
+      provider: {
+        async request(req) {
+          const tx = req.params?.[0] as { data?: Hex } | undefined;
+          if (req.method === "eth_call" && tx?.data === ABI_PQ_ROOT) return f.pqRoot1;
+          return provider.request(req);
+        },
+      },
+    });
+    assert.equal(inconsistentTopic.candidates.length, 0);
+    assert.equal(inconsistentTopic.metrics.rejectedCount, 2);
+
+    const untrustedBytecode = await discoverAccountsBySlotHash({
+      ...discoveryOptions, trustedManifest: TEST_MANIFEST, slotHashes: [f.candRep.slotHash],
+    });
+    assert.equal(untrustedBytecode.candidates.length, 0);
+    assert.equal(untrustedBytecode.metrics.rejectedCount, 1);
     await assert.rejects(
-      () =>
-        discoverAccount({
-          provider: tieProvider,
-          deployment,
-          trustedManifest: TRUSTED_MANIFEST,
-          toBlock: 20n,
-          slotHashes: [f.s0.slotHash],
-        }),
-      (err: unknown) => err instanceof GlauxError && !(err instanceof CommitmentError),
+      () => verifyCloneAtBlock(provider, account, deployment, TEST_MANIFEST, "0x14"),
+      { name: "CommitmentError", message: "the implementation code hash does not match the trusted manifest" },
     );
   });
 
@@ -1630,7 +1735,7 @@ describe("Recovery chain reconstruction and authenticated discovery", () => {
       CommitmentError,
     );
 
-    // discoverAccountsBySlotHash ignores malformed Discover logs, skips tx lookup, and stops at maxCandidates
+    // Discovery skips malformed logs and stops scanning candidates at maxCandidates after verifying the birth.
     let txCalls = 0;
     let logChunks = 0;
     const chunkedDiscoveryProvider: Eip1193Provider = {
@@ -1643,11 +1748,20 @@ describe("Recovery chain reconstruction and authenticated discovery", () => {
         }
         if (method === "eth_call") {
           const [tx] = params as readonly [{ data: Hex }];
-          if (tx.data === ABI_STATE) return bytesToHex(uintToBytes(ANCHORED, 32));
+          if (tx.data === ABI_STATE) return bytesToHex(uintToBytes((BigInt(f.c0) & ~((1n << 64n) - 1n)) | ANCHORED, 32));
           if (tx.data === ABI_PQ_ROOT) return ZERO_WORD;
           if (tx.data === ABI_MODULE) return bytesToHex(new Uint8Array(96));
         }
         if (method === "eth_getLogs") {
+          const [filter] = params as readonly [{ address?: Address; fromBlock: string }];
+          if (filter.address !== undefined) {
+            if (filter.fromBlock !== "0x0") return [];
+            return [{
+              address: account, topics: [TOPIC_CONFIGURED],
+              data: configuredData(f.slots0, 0n, [ZERO_WORD, ZERO_WORD, ZERO_WORD, ZERO_WORD], ZERO_WORD),
+              blockNumber: "0x2", transactionHash: txBirth, logIndex: "0x1",
+            }];
+          }
           logChunks += 1;
           return [
             // Malformed Discover log (non-empty data): skipped without RPC tx call
@@ -1657,7 +1771,11 @@ describe("Recovery chain reconstruction and authenticated discovery", () => {
         }
         if (method === "eth_getTransactionByHash") {
           txCalls += 1;
-          return null;
+          assert.deepEqual(params, [txBirth]);
+          return {
+            to: deployment.entry,
+            input: bytesToHex(encodeGlauxEntryCalldata({ c: f.c0, birth: f.birthSegment, accountCallData: "0x" })),
+          };
         }
         throw new Error(`unexpected ${method}`);
       },
@@ -1676,7 +1794,7 @@ describe("Recovery chain reconstruction and authenticated discovery", () => {
     assert.equal(slotRes.metrics.rejectedCount, 1);
     assert.equal(slotRes.metrics.chunksQueried, 1);
     assert.equal(slotRes.metrics.blocksScanned, 10);
-    assert.equal(txCalls, 0);
+    assert.equal(txCalls, 1);
     assert.equal(logChunks, 1);
 
     // Equivocation on blockHash across logs and conflicting snapshot block_hash / update_nonce rollback

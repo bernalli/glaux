@@ -58,6 +58,11 @@ export interface CallGasThresholdOptions {
 
 const CALL_GAS_THRESHOLD_OPTIONS = ["newAccount"] as const;
 
+/** Index-aligned flags for calls that transfer value to an empty account. */
+export interface BatchCallGasFloorOptions {
+  readonly newAccounts?: readonly boolean[];
+}
+
 /**
  * The gas the account requires before a call whose signed budget is `minCallGas`:
  * `CALL_OVERHEAD + m + floor((m - 1) / 63)`, or `CALL_OVERHEAD_NEW_ACCOUNT + m + floor((m - 1) / 63)` when
@@ -81,6 +86,7 @@ export function callGasThreshold(minCallGas: UintLike, options?: CallGasThreshol
 /**
  * A lower bound of the gas a batch of calls needs: the threshold of each call plus `perCallAccountOverhead`, summed,
  * plus `baseAccountOverhead`.
+ * A call uses the new-account threshold when its `newAccount` flag or its entry in `options.newAccounts` is true.
  *
  * Both overheads default to zero, and with them the result covers the calls only: the account also spends gas to
  * read its state, parse the calldata and check the commitment before the first call, and that gas is not part of
@@ -88,9 +94,10 @@ export function callGasThreshold(minCallGas: UintLike, options?: CallGasThreshol
  * with `CodecError`, and so is a batch of more than 255 calls.
  */
 export function batchCallGasFloor(
-  calls: readonly Call[],
+  calls: readonly (Call & CallGasThresholdOptions)[],
   perCallAccountOverhead: UintLike = 0n,
   baseAccountOverhead: UintLike = 0n,
+  options?: BatchCallGasFloorOptions,
 ): bigint {
   if (!Array.isArray(calls)) {
     throw new CodecError("calls must be an array");
@@ -98,11 +105,29 @@ export function batchCallGasFloor(
   if (calls.length > CALLS_MAX) {
     throw new CodecError(`calls must have at most ${CALLS_MAX} entries, got ${calls.length}`);
   }
+  const settings = optionalRecord(options, "options", ["newAccounts"]);
+  const prototype = Object.getPrototypeOf(settings);
+  if ((prototype !== Object.prototype && prototype !== null) || Reflect.ownKeys(settings).some((key) => key !== "newAccounts")) {
+    throw new CodecError("options must be a plain object containing only newAccounts");
+  }
+  const newAccounts = settings["newAccounts"];
+  if (Object.hasOwn(settings, "newAccounts") &&
+    (!Array.isArray(newAccounts) || newAccounts.length !== calls.length ||
+      Array.from(newAccounts).some((value) => typeof value !== "boolean"))) {
+    throw new CodecError("options.newAccounts must contain one boolean per call");
+  }
+  const flags = newAccounts as readonly boolean[] | undefined;
   const perCall = toUint(perCallAccountOverhead, OVERHEAD_BITS, "perCallAccountOverhead");
   let total = toUint(baseAccountOverhead, OVERHEAD_BITS, "baseAccountOverhead");
   for (const [index, call] of calls.entries()) {
     const fields = requireRecord(call, `calls[${index}]`);
-    total += callGasThreshold(requireMinCallGas(fields["minCallGas"], `calls[${index}].minCallGas`)) + perCall;
+    const newAccount = fields["newAccount"];
+    if ("newAccount" in fields && typeof newAccount !== "boolean") {
+      throw new CodecError(`calls[${index}].newAccount must be a boolean`);
+    }
+    const isNew = newAccount === true || flags?.[index] === true;
+    const minCallGas = requireMinCallGas(fields["minCallGas"], `calls[${index}].minCallGas`);
+    total += callGasThreshold(minCallGas, isNew ? { newAccount: true } : undefined) + perCall;
   }
   return total;
 }

@@ -1,6 +1,6 @@
 # ERC-4337 bundler qualification and ERC-6492 verification
 
-> **Status.** glaux is an unaudited reference implementation. Release `v0.4.0` runs in the local test bench only (the constructor code-hash pins bind the deterministic NICK CREATE2 addresses of an unbroadcast, unaudited testnet-qualification candidate, `deploy/glaux-k1-testnet-candidate.json` with `canonical: false` and `chains` empty until broadcast; this is not a canonical deployment, and no canonical salts or qualified networks exist yet). Do not hold real funds in it.
+> **Status.** glaux is an unaudited reference implementation. For release `v0.4.0`, `codehash.lock` marks its literals `canonical: false` for the local test bench only. The `chains` entries in `deploy/glaux-k1-testnet-candidate.json` (`canonical: false`) record the 2026-12-10 testnet candidate broadcast on Arbitrum Sepolia, Base Sepolia, and Ethereum Sepolia. Do not use the candidate to hold real funds. No network is qualified yet.
 
 This page describes three pieces of evidence for the ERC-4337 and ERC-6492 paths of the account, and the limits of each:
 
@@ -8,7 +8,7 @@ This page describes three pieces of evidence for the ERC-4337 and ERC-6492 paths
 2. A local validation matrix that runs `validateUserOp` and `execute4337WithCallGas` against the EntryPoint v0.7 runtime in the test bench.
 3. An end-to-end ERC-6492 suite that verifies signatures of counterfactual, deployed, rotated, and migrated accounts.
 
-None of them is a bundler admission result for a deployed account. The client-side rules for choosing a creation path are in [client guidance](client-guidance.md#submitting-creation-native-path-erc-4337-and-erc-6492).
+On 2026-12-10 the SDK’s read-only ERC-6492 probe also verified a counterfactual signature against the live `GlauxEntry` address on each of the three Sepolia networks. Live ERC-4337 bundler acceptance and verification by third-party ERC-6492 services remain open. See the [deployment record](evidence.md#public-testnet-candidate-deployment-canonical-false). The client-side rules for choosing a creation path are in [client guidance](client-guidance.md#submitting-creation-native-path-erc-4337-and-erc-6492).
 
 ## Runtime bundler qualification probe
 
