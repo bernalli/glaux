@@ -95,6 +95,25 @@ node --import tsx examples/multi-testnet-demo.ts  # offline
 GLAUX_RPC_84532="https://base-sepolia.example" node --import tsx examples/multi-testnet-demo.ts  # replace with a Base Sepolia RPC
 ```
 
+## Post-quantum reserve custody
+
+A wallet can encrypt each 48-byte SLH-DSA seed on the client and persist the returned JSON envelope. Supply a 32-byte wrapping key from the device, encrypted cloud service or recovery factor, or supply a passphrase. The wallet controls factor access and when to run a health check.
+
+```ts
+import {
+  createPqHealthcheckChallenge, openCustodiedSlhSigner, sealPqSeed,
+  signPqHealthcheck, verifyPqHealthcheck,
+} from "@glaux-eth/sdk";
+
+const envelope = await sealPqSeed(seed, { account, slotIndex: 0, factorKind: "device-enclave" }, kek);
+const signer = await openCustodiedSlhSigner(envelope, kek, counterStore);
+const challenge = createPqHealthcheckChallenge();
+const signature = await signPqHealthcheck(signer, challenge);
+const healthy = verifyPqHealthcheck(signer.pk, challenge, signature);
+```
+
+Use `validatePqSeedEnvelope` to parse a stored envelope, `unsealPqSeed` to recover a caller-owned seed, and `rekeyPqSeedEnvelope` to rotate its wrapping factor. Before activating a reserve, call `validatePqReserveCustody(slots, 2)` with a stable provider or location identifier for each active slot. At least two independent providers must be accessible in everyday use.
+
 ## Security and status
 
 - **Not for production.** The contracts and SDK are unaudited. The three Sepolia deployments are for qualification testing only. Do not use them to hold real funds.

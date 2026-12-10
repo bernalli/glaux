@@ -133,3 +133,21 @@ export function verifyCurveSig(
     return false;
   }
 }
+
+export {
+  type PqCustodyBinding,
+  type PqFactorKind,
+  type PqReserveCustodySlot,
+  type PqSeedEnvelope,
+  type PqWrappingKey,
+  PQ_HEALTHCHECK_CONTEXT,
+  createPqHealthcheckChallenge,
+  openCustodiedSlhSigner,
+  rekeyPqSeedEnvelope,
+  sealPqSeed,
+  signPqHealthcheck,
+  unsealPqSeed,
+  validatePqReserveCustody,
+  validatePqSeedEnvelope,
+  verifyPqHealthcheck,
+} from "./pqCustody.js";
