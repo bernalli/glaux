@@ -14,7 +14,7 @@
 | `GlauxEntry` | Atomic account creation inside the first operation; ERC-4337 and ERC-6492 factory | `CREATE2` via the deterministic deployment factory at `NICK` | Stateless, permissionless ([§5.8](#58-atomic-creation-with-full-proofs)). |
 | Clone (the account) | Immediate-return EIP-1167 minimal proxy, 52 B | `CREATE2` via the deterministic deployment factory at `NICK`, salt = `c` | Minimal proxy creation bytecode targeting `GlauxAccount`. |
 | `P256SoftVerifier` | Software P-256 verifier where precompile `0x100` is absent | `CREATE2` via the deterministic deployment factory at `NICK` | Vendored Daimo verifier (MIT); matches the 160 B input format of RIP-7212. |
-| `GlauxSlhVerifier` | Pure SLH-DSA-SHA2-128s (FIPS 205), empty context on all glaux paths | `CREATE2` via the deterministic deployment factory at `NICK` | Reference pure verifier implementation (unqualified reference benchmark, not production-qualified code). `verifyPure` observed in corpus benchmarks at 812,127–822,187 gas (sample 817,132 gas); this is not a full transaction cost. Before any use beyond the reference probe, formal cryptographic qualification, branch profiling, full transaction cost measurement, and comparison with Safe are required (NIST FIPS 205 ACVP `sigVer` vectors are verified on the integrated `v0.3.0` build). Required tests in [§11.2](spec-part-04.md#112-signature-validators), [§11.3-bis](spec-part-04.md#113-bis-reserve-and-wrapper-qualification), and [§11.5](spec-part-04.md#115-gas). |
+| `GlauxSlhVerifier` | Pure SLH-DSA-SHA2-128s (FIPS 205), empty context on all glaux paths | `CREATE2` via the deterministic deployment factory at `NICK` | Reference pure verifier implementation (unqualified reference benchmark, not production-qualified code). `verifyPure` observed in corpus benchmarks at 812,127–822,187 gas (sample 817,132 gas); this is not a full transaction cost. Before any use beyond the reference probe, formal cryptographic qualification, branch profiling, full transaction cost measurement, and comparison with Safe are required (NIST FIPS 205 ACVP `sigVer` vectors are verified on the integrated `v0.4.0` build). Required tests in [§11.2](spec-part-04.md#112-signature-validators), [§11.3-bis](spec-part-04.md#113-bis-reserve-and-wrapper-qualification), and [§11.5](spec-part-04.md#115-gas). |
 
 Deployment and build rules:
 
@@ -124,7 +124,7 @@ Boundary between `I` and `R` (MUST):
 
 An address without code returns zero bytes, which fails the format check and reverts with `BadState()` without side effects.
 
-`I` invokes the cold helper only at the six closed entry points below in `v0.3.0` (the two `SEL_UPGRADE` rows represent the future [§8](spec-part-03.md#8-code-upgrades) code-update channel and are not implemented in `v0.3.0` bytecode), exactly once when the listed operation reaches the indicated point:
+`I` invokes the cold helper only at the six closed entry points below in `v0.4.0` (the two `SEL_UPGRADE` rows represent the future [§8](spec-part-03.md#8-code-upgrades) code-update channel and are not implemented in `v0.4.0` bytecode), exactly once when the listed operation reaches the indicated point:
 
 | Entry | Point in `I` | `R` executes | `r1, r2, r3` | Next, in `I` |
 |---|---|---|---|---|
@@ -134,8 +134,8 @@ An address without code returns zero bytes, which fails the format check and rev
 | `SEL_PQ_MODULE` | at dispatch | `pqSetModule` ([§7.8](spec-part-03.md#78-migra-spending-and-module-replacement)), including writes | `0, 0, 0` | done |
 | `SEL_UPDATE_SPEND` | at dispatch | `k` update blocks in staged state, without writing | `st, root, p` | final spend |
 | `SEL_INIT` with `m >= 1` | at step 7 of [§5.8](#58-atomic-creation-with-full-proofs) | port 9 (`checkBirthProofs`) | `0, 0, 0` | step 8 |
-| `SEL_UPGRADE`, tag `0x00` *(future [§8](spec-part-03.md#8-code-upgrades), absent in `v0.3.0`)* | after tag match | [§8.1](spec-part-03.md#81-upgrade-requirements) point 5, including writes | `0, 0, 0` | done |
-| `SEL_UPGRADE`, tag `0x01` *(future [§8](spec-part-03.md#8-code-upgrades), absent in `v0.3.0`)* | before value and state | `classify`, port 6 | `0, 0, 0` | [§8.1](spec-part-03.md#81-upgrade-requirements) point 4(a) and delegate to `B` |
+| `SEL_UPGRADE`, tag `0x00` *(future [§8](spec-part-03.md#8-code-upgrades), absent in `v0.4.0`)* | after tag match | [§8.1](spec-part-03.md#81-upgrade-requirements) point 5, including writes | `0, 0, 0` | done |
+| `SEL_UPGRADE`, tag `0x01` *(future [§8](spec-part-03.md#8-code-upgrades), absent in `v0.4.0`)* | before value and state | `classify`, port 6 | `0, 0, 0` | [§8.1](spec-part-03.md#81-upgrade-requirements) point 4(a) and delegate to `B` |
 
 "At dispatch" means after matching the selector and after choosing between the base body and forwarding to `A` where [§8](spec-part-03.md#8-code-upgrades) requires forwarding. `I` does not apply the body's state guards; `R` applies them. Outside these six implemented points (eight in the full [§8](spec-part-03.md#8-code-upgrades) design), `I` never accesses `R`. Unused return words are zero and ignored by `I`. `SEL_PQ_SPEND` is not in this list: `I` serves it directly without jumping to `R`. If `R` receives `SEL_PQ_SPEND` or any unlisted selector via `DELEGATECALL`, `R` MUST revert with `BadState()`.
 
@@ -147,7 +147,7 @@ Staged state and spending (MUST):
 
 Limits on `R` (MUST):
 
-- `R` has only a `payable` `fallback` (no ABI functions or selectors of its own). It reads the first four bytes of the received `calldata` (the account's calldata) and serves only the six implemented entries above in `v0.3.0` (eight in the full [§8](spec-part-03.md#8-code-upgrades) design); every other input, including `SEL_PQ_SPEND` and unimplemented `SEL_UPGRADE`, reverts with `BadState()`.
+- `R` has only a `payable` `fallback` (no ABI functions or selectors of its own). It reads the first four bytes of the received `calldata` (the account's calldata) and serves only the six implemented entries above in `v0.4.0` (eight in the full [§8](spec-part-03.md#8-code-upgrades) design); every other input, including `SEL_PQ_SPEND` and unimplemented `SEL_UPGRADE`, reverts with `BadState()`.
 - `R` executes only via `DELEGATECALL`. It stores its own address in immutable `SELF` and requires `address(this) != SELF` as its first check, otherwise reverting with `BadState()`. Called directly, `R` reads and writes nothing.
 - Excluding data sections and `PUSH` immediates, `R`'s runtime bytecode MUST NOT contain `CALL`, `CALLCODE`, `DELEGATECALL`, `SELFDESTRUCT`, `CREATE`, `CREATE2`, `TLOAD`, `TSTORE`, `BALANCE`, `SELFBALANCE`, or `ORIGIN`. `R` never transfers value, never executes signed `Calls`, and never delegates.
 - `R`'s only outbound calls are `STATICCALL` to a closed list: `C` (immutable `CHECKS`); `F` (immutable `P256_SOFT`) and precompiles `0x01`, `0x02`, `0x100` for the curve pair in `INIT_RESERVE`; and `address(this)` to read `initHash()`. No target comes from calldata or storage.
@@ -369,11 +369,11 @@ In the `0x00` upgrade body:
 
 Selector uniqueness (MUST):
 
-All 10 compiled compact selectors in `v0.3.0` (11 in the full [§8](spec-part-03.md#8-code-upgrades) design including `SEL_UPGRADE`, which is absent in `v0.3.0`) MUST be pairwise distinct and distinct from all 12 exposed ABI selectors ([§5.10](#510-dispatch-and-standard-interfaces)), including ERC-165, ERC-721/1155/777 receiver hooks, ERC-1271, ERC-4337, and `decodeValidation(uint8,bytes,bytes,bytes32)`.
+All 10 compiled compact selectors in `v0.4.0` (11 in the full [§8](spec-part-03.md#8-code-upgrades) design including `SEL_UPGRADE`, which is absent in `v0.4.0`) MUST be pairwise distinct and distinct from all 12 exposed ABI selectors ([§5.10](#510-dispatch-and-standard-interfaces)), including ERC-165, ERC-721/1155/777 receiver hooks, ERC-1271, ERC-4337, and `decodeValidation(uint8,bytes,bytes,bytes32)`.
 
 #### ABI between the account and GlauxChecks
 
-In `v0.3.0`, `C` (`GlauxChecks`) exposes the **8** non-upgrade ports below (`checkUpgrade` and `classify` are future [§8](spec-part-03.md#8-code-upgrades) design absent from `v0.3.0`, bringing the full specified table to 10 ports). The account retains its 12 ABI selectors and 10 compact selectors in `v0.3.0` (11 with future `SEL_UPGRADE`); `GlauxCold` exposes no selectors of its own ([§5.1](#51-components-and-addresses)).
+In `v0.4.0`, `C` (`GlauxChecks`) exposes the **8** non-upgrade ports below (`checkUpgrade` and `classify` are future [§8](spec-part-03.md#8-code-upgrades) design absent from `v0.4.0`, bringing the full specified table to 10 ports). The account retains its 12 ABI selectors and 10 compact selectors in `v0.4.0` (11 with future `SEL_UPGRADE`); `GlauxCold` exposes no selectors of its own ([§5.1](#51-components-and-addresses)).
 
 Every port has the identical external `view` signature `(uint256 w0, bytes32 w1, bytes32 w2, bytes body)`. Request layout is `selector || abi.encode(w0, w1, w2, body)`: four head words (the fourth equal to `0x80`), followed by `body.length`, `body` bytes, and zero padding to a 32 B boundary. The account constructs only canonical requests; any unused head word is set to `0` and ignored by `C`.
 
@@ -383,14 +383,14 @@ Every port has the identical external `view` signature `(uint256 w0, bytes32 w1,
 | `checkMigra(uint256,bytes32,bytes32,bytes)` | `0xe1d5d0b5` | 800 B |
 | `checkPqSpend(uint256,bytes32,bytes32,bytes)` | `0xf54f2be0` | 32 B |
 | `checkPqModule(uint256,bytes32,bytes32,bytes)` | `0x5904dbe9` | 96 B |
-| `checkUpgrade(uint256,bytes32,bytes32,bytes)` *(future [§8](spec-part-03.md#8-code-upgrades), absent in `v0.3.0`)* | `0x94e68094` | 64 B |
-| `classify(uint256,bytes32,bytes32,bytes)` *(future [§8](spec-part-03.md#8-code-upgrades), absent in `v0.3.0`)* | `0x565a9174` | 32 B |
+| `checkUpgrade(uint256,bytes32,bytes32,bytes)` *(future [§8](spec-part-03.md#8-code-upgrades), absent in `v0.4.0`)* | `0x94e68094` | 64 B |
+| `classify(uint256,bytes32,bytes32,bytes)` *(future [§8](spec-part-03.md#8-code-upgrades), absent in `v0.4.0`)* | `0x565a9174` | 32 B |
 | `checkReserve(uint256,bytes32,bytes32,bytes)` | `0xd9dcd5b0` | 224 B |
 | `checkReserveProofs(uint256,bytes32,bytes32,bytes)` | `0x6b6be6fa` | 32 B |
 | `checkBirthProofs(uint256,bytes32,bytes32,bytes)` | `0xa095c6d6` | 32 B |
 | `checkChange(uint256,bytes32,bytes32,bytes)` | `0x9c9de7a8` | 224 B |
 
-These selectors (8 compiled in `v0.3.0`, 10 in the full [§8](spec-part-03.md#8-code-upgrades) design) are pairwise distinct and distinct from all 22 selectors of the `v0.3.0` account (23 with `SEL_UPGRADE`, [§5.10](#510-dispatch-and-standard-interfaces)). None is an entry point on the account.
+These selectors (8 compiled in `v0.4.0`, 10 in the full [§8](spec-part-03.md#8-code-upgrades) design) are pairwise distinct and distinct from all 22 selectors of the `v0.4.0` account (23 with `SEL_UPGRADE`, [§5.10](#510-dispatch-and-standard-interfaces)). None is an entry point on the account.
 
 Bridge helper, one per calling runtime (MUST):
 

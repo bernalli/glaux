@@ -1,6 +1,6 @@
 # ERC-4337 bundler qualification and ERC-6492 verification
 
-> **Status.** glaux is an unaudited reference implementation. Release `v0.3.0` runs in the local test bench only (on the current unreleased `v0.4.0` tree, the constructor code-hash pins bind the deterministic NICK CREATE2 addresses of an unbroadcast, unaudited testnet-qualification candidate, `deploy/glaux-k1-testnet-candidate.json` with `canonical: false` and `chains` empty until broadcast; this is not a canonical deployment, and no canonical salts or qualified networks exist yet). Do not hold real funds in it.
+> **Status.** glaux is an unaudited reference implementation. Release `v0.4.0` runs in the local test bench only (the constructor code-hash pins bind the deterministic NICK CREATE2 addresses of an unbroadcast, unaudited testnet-qualification candidate, `deploy/glaux-k1-testnet-candidate.json` with `canonical: false` and `chains` empty until broadcast; this is not a canonical deployment, and no canonical salts or qualified networks exist yet). Do not hold real funds in it.
 
 This page describes three pieces of evidence for the ERC-4337 and ERC-6492 paths of the account, and the limits of each:
 

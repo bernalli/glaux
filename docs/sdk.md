@@ -1,6 +1,6 @@
 # TypeScript SDK
 
-> **Status.** glaux is an unaudited reference implementation. Release `v0.3.0` runs in the local test bench only (the TypeScript SDK `@glaux-eth/sdk` is an alpha at `0.1.0-alpha.0`, and the only deployment it embeds is the unaudited testnet-qualification candidate `deploy/glaux-k1-testnet-candidate.json` with `canonical: false`, not broadcast yet, so it records no deployed network; this is not a canonical deployment, and no canonical salts or qualified networks exist yet); do not use it to hold real funds.
+> **Status.** glaux is an unaudited reference implementation. Release `v0.4.0` runs in the local test bench only (the TypeScript SDK `@glaux-eth/sdk` ships in `v0.4.0` as an alpha at `0.1.0-alpha.0` and is not published to npm yet, and the only deployment it embeds is the unaudited testnet-qualification candidate `deploy/glaux-k1-testnet-candidate.json` with `canonical: false`, not broadcast yet, so it records no deployed network; this is not a canonical deployment, and no canonical salts or qualified networks exist yet); do not use it to hold real funds.
 
 This page is the technical reference for `@glaux-eth/sdk`, the TypeScript client library in [sdk/](../sdk/README.md). It covers the public interface exported from `sdk/src/index.ts`, the embedded testnet candidate manifest, the runnable multi-network example, and the CI job that guards the package. For the operational rules every wallet must follow, read [client guidance](client-guidance.md) first. This page describes the tools, and that page defines how to use them safely.
 

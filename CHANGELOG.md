@@ -6,7 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
-Unaudited; release `v0.3.0` still runs in the local test bench only, and the testnet-qualification candidate below is not a canonical deployment; do not use with real funds.
+### Planned (public roadmap)
+
+- See the [cost comparison](docs/comparison.md#cost-comparison) for comparable-operation measurements (pending publication) and the [public roadmap](docs/milestones.md#open-items-after-v010) for planned work.
+
+## [0.4.0] - 2026-12-10
+
+Core contract hardening, TypeScript client SDK, and recovery tooling pre-release with a new `src/` bytecode tree and `codehash.lock` (`canonical: false`). **Unaudited; release `v0.4.0` runs in the local test bench only, and the testnet-qualification candidate below (`deploy/glaux-k1-testnet-candidate.json`, `canonical: false`, `chains` omitted/empty) is not broadcast yet and is not a canonical deployment; do not use with real funds.**
 
 ### Added
 
@@ -16,18 +22,15 @@ Unaudited; release `v0.3.0` still runs in the local test bench only, and the tes
 - **Write-before-sign journal for `sign-update`.** [`scripts/recovery/journal.py`](scripts/recovery/journal.py) and the `sign-update --journal` option of [`scripts/recovery/cli.py`](scripts/recovery/cli.py) record each update intent before any signer runs. An intent is keyed by account and `updateNonce` because the configuration digest carries no chain id. By default the journal is `<descriptor stem>.sign-journal.json`, beside the descriptor. The record is written atomically (temporary file in the same directory, `fsync`, `os.replace`) under an advisory lock. An identical intent re-signs idempotently, and a different intent at the same account and `updateNonce` is refused before signing, leaving the journal unchanged.
 - **`call_overhead` qualification gate.** [`scripts/testnet/qualify_network.py`](scripts/testnet/qualify_network.py) (report schema `testnet-qualification/2`) holds the projected overhead of a value call to an empty account against `CALL_OVERHEAD_NEW_ACCOUNT` (`250,000`) and a call to an existing account against `CALL_OVERHEAD` (`39,456`). A network fails qualification when either projection exceeds its bound or the probe is unavailable.
 - **Osaka return-guard trace step in CI.** [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs the two `UpgradedDispatchMatrixTest.test_returnGuard_*` trace tests at `-vvv` under the Osaka profile as well as Prague, matching [`BUILDING.md`](BUILDING.md#run-the-tests).
+- **`UNRELEASED_CURRENT_VERSION` and stale-status docs gates.** [`.github/tools/check_docs_consistency.py`](.github/tools/check_docs_consistency.py) rejects stale `What vX.Y.Z contains`, `What is not in vX.Y.Z`, `Status at vX.Y.Z`, and `inactive`/`off`/`not implemented`/`reserved-zero in vX.Y.Z` statements for any version other than the latest release, any non-changelog page that calls the latest release unreleased, and, once `sdk/package.json` exists, retired claims that no public client kit ships.
 
 ### Changed
 
 - **`v0.4.0` core contract hardening and bytecode sizes.** [`src/GlauxAccount.sol`](src/GlauxAccount.sol) and [`src/GlauxEntry.sol`](src/GlauxEntry.sol) enforce `CALL_OVERHEAD_NEW_ACCOUNT` (`250,000` gas for value transfers to empty accounts), harden `MODE_PQ` execution and module-frame state-word guards, accept value on unknown-selector calls with no state mutation, and verify `GlauxAccount.initHash()` in the `GlauxEntry` constructor. `GlauxAccount` is now `20,876 B` runtime (`+510 B` vs `v0.3.0`; unlinked initcode `21,458 B`) and `GlauxEntry` is `5,428 B` runtime (unlinked initcode `5,773 B`, `+63 B` vs `v0.3.0`), while `GlauxChecks` (`18,121 B` / `18,428 B` initcode), `GlauxCold` (`15,276 B` / `15,596 B`), `GlauxSlhVerifier` (`2,058 B` / `2,086 B`), and `P256Verifier` (`3,470 B` / `3,497 B`) retain their sizes.
 - **Recovery, oracle, `E8`/`E9`, and tooling alignment.** [`scripts/recovery/`](scripts/recovery/) authenticates `pqCert`/`MIGRA` certificates, handles indirect and Multicall3-wrapped deliveries, and hardens reorg-safe anchoring; [`scripts/oracle/`](scripts/oracle/) models `CALL_OVERHEAD_NEW_ACCOUNT` and missing verifiers, removes dead `SEL_UPGRADE`, splits `SPEC`/`V04` profiles, and regenerates machine and parity vectors; [`scripts/e8/`](scripts/e8/) and [docs/e8-comparative-fixtures.md](docs/e8-comparative-fixtures.md) align with the `v0.4.0` NICK CREATE2 DAG (`glaux.e8-manifest.v2`, `glaux.e8-report.v2`); [docs/replay-cost-curve.md](docs/replay-cost-curve.md) updates the `E9` replay curves on `v0.4.0`; [`scripts/bundler/probe_bundler.py`](scripts/bundler/probe_bundler.py) hardens error classification and RPC URL redaction.
-- **Coverage, expected-reds, local `PqbProps`, and status banners.** `100%` `src/` Solidity branch coverage now covers `307/307` branches across `11` files (`3,472/3,472` coverage tests); [`test/tools/glaux_expected_reds.txt`](test/tools/glaux_expected_reds.txt) tracks `65` closed keys; `SignedCallGas` is calibrated for Osaka isolation; all `136/136` `PqbProps` tests (`3,262` VS-9 mutation cases) pass locally once the untracked PQB corpus is generated (CI still excludes `PqbPropsTest` because the corpus is untracked); documentation status banners describe the unbroadcast `v0.4.0` `canonical: false` candidate in `deploy/glaux-k1-testnet-candidate.json` (`chains` empty until broadcast), and [docs/evidence.md](docs/evidence.md#public-testnet-candidate-deployment-canonical-false) labels the `2026-12-08` Sepolia broadcast as an earlier pre-`v0.4.0` candidate DAG, distinct from both the `v0.3.0` tag build and the unbroadcast `v0.4.0` candidate.
+- **Coverage, expected-reds, local `PqbProps`, and status banners.** `100%` `src/` Solidity branch coverage now covers `307/307` branches across `11` files (`3,472/3,472` coverage tests); [`test/tools/glaux_expected_reds.txt`](test/tools/glaux_expected_reds.txt) tracks `65` closed keys; `SignedCallGas` is calibrated for Osaka isolation; all `136/136` `PqbProps` tests (`3,262` VS-9 mutation cases) pass locally once the untracked PQB corpus is generated (CI still excludes `PqbPropsTest` because the corpus is untracked); documentation status banners and supported-version notices reference `v0.4.0` and describe the unbroadcast `v0.4.0` `canonical: false` candidate in `deploy/glaux-k1-testnet-candidate.json` (`chains` empty until broadcast), and [docs/evidence.md](docs/evidence.md#public-testnet-candidate-deployment-canonical-false) labels the `2026-12-08` Sepolia broadcast as an earlier pre-`v0.4.0` candidate DAG, distinct from both the `v0.3.0` tag build and the unbroadcast `v0.4.0` candidate.
 - **Fail-closed checks.** [`scripts/recovery/chain.py`](scripts/recovery/chain.py) re-reads the pinned block after reconstructing a chain view and raises `ReorgError` when its hash changed during the read; `--accept-reorg` does not lift this check. [`.github/tools/check_checks_hash.py`](.github/tools/check_checks_hash.py) `--manifest` rejects a manifest without a boolean `canonical` field or without root `steps`, instead of skipping the DAG checks.
 - **Build and test documentation.** [`BUILDING.md`](BUILDING.md) documents the live Anvil recovery run in the Solidity CI job, limits `test/tools/glaux_gas_margin.py` to unfiltered default-profile bench logs, and documents the local-only `pqb-modlock`, `pqb-migra`, and `pqb-pqspend` sweeps and their per-directory expected reds ([PQB test instructions](test/pq/README.md#local-pqb-directory-sweeps)). [docs/bundler-and-erc6492.md](docs/bundler-and-erc6492.md#call-gas-of-signed-operations-existing-vs-empty-recipients) and [docs/replay-cost-curve.md](docs/replay-cost-curve.md#warm-and-cold-state-and-the-eip-7623-floor) separate existing and empty recipients, warm and cold state, and the EIP-7623 floor on Osaka.
-
-### Planned (public roadmap)
-
-- See the [cost comparison](docs/comparison.md#cost-comparison) for comparable-operation measurements (pending publication) and the [public roadmap](docs/milestones.md#open-items-after-v010) for planned work.
 
 ## [0.3.0] - 2026-12-08
 
@@ -150,7 +153,8 @@ First pre-release of the glaux reference implementation. **Unaudited; runs in th
 - Specific device compatibility, runtime ERC-4337 bundler acceptance of P-256 validation, and end-to-end ERC-6492 checks are not yet verified.
 - Formal post-quantum proofs and quorum-independence proof obligations for correlated or third-party keys remain declared work in [docs/milestones.md](docs/milestones.md).
 
-[Unreleased]: https://github.com/bernalli/glaux/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/bernalli/glaux/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/bernalli/glaux/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/bernalli/glaux/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/bernalli/glaux/compare/v0.1.2...v0.2.0
 [0.1.2]: https://github.com/bernalli/glaux/compare/v0.1.1...v0.1.2

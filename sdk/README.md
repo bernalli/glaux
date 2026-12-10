@@ -8,6 +8,8 @@ The full technical reference is in [docs/sdk.md](../docs/sdk.md).
 
 ## Installation
 
+> Not yet published on npm; build from `sdk/` in this repository until registry publication.
+
 ```bash
 npm install @glaux-eth/sdk
 ```

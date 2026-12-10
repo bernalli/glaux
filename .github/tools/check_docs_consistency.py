@@ -67,6 +67,19 @@ STATUS_PHRASE_VERSION_RE = re.compile(
     r"|`?v(\d+\.\d+\.\d+)`?,\s+local\s+test\s+bench\s+only)",
     re.IGNORECASE,
 )
+# Section titles and scope statements that describe a release as current; historical lineage such as
+# "included since v0.1.0", "+510 B vs v0.3.0", or "the v0.3.0 tag build" deliberately does not match.
+STATUS_SECTION_VERSION_RE = re.compile(
+    r"\bWhat\s+`?v(\d+\.\d+\.\d+)`?\s+contains\b"
+    r"|\bWhat\s+is\s+not\s+in\s+`?v(\d+\.\d+\.\d+)`?"
+    r"|\bStatus\s+at\s+(?:tag\s+)?`?v(\d+\.\d+\.\d+)`?"
+    r"|\b(?:inactive|off|not\s+implemented|reserved-zero)\s+in\s+`?v(\d+\.\d+\.\d+)`?",
+    re.IGNORECASE,
+)
+# "unreleased ... v<latest>" within one clause; "unreleased changes since v<latest>" is not a claim about latest.
+UNRELEASED_VERSION_TEMPLATE = (
+    r"\bunreleased\b(?:(?!\b(?:since|after|beyond|than|vs|over)\b)[^.!?;\n]){{0,40}}?\bv{version}(?!\w|\.\d)"
+)
 AUTHOR_VOICE_RE = re.compile(r"\b(?:we|our|ours|ourselves)\b", re.IGNORECASE)
 URL_RE = re.compile(r"https?://\S+")
 MARKDOWN_LINK_TEXT_RE = re.compile(r"\[([^\]]*)\]\([^)]*\)")
@@ -112,6 +125,24 @@ STALE_CLAIMS: tuple[tuple[str, re.Pattern[str], frozenset[str], re.Pattern[str] 
         re.compile(r"(?:initcode\s+|/\s*`)18,403\s*B", re.IGNORECASE),
         frozenset({"CHANGELOG.md", "docs/evidence.md"}),
         re.compile(r"18,428\s*B"),
+    ),
+)
+
+# Retired client-kit negations, enforced only once the TypeScript SDK package exists (sdk/package.json).
+SDK_PACKAGE_PATH = "sdk/package.json"
+SDK_STALE_CLAIMS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "stale claim that no public client kit exists (the TypeScript SDK ships in sdk/)",
+        re.compile(
+            r"\bno public client kit\b"
+            r"|\bwithout a public client kit\b"
+            r"|\bexcludes? a public client kit\b"
+            r"|\bpublic client kit is outside\b"
+            r"|\b(?:public )?client kit sits in\b"
+            r"|\b(?:public )?client kit remains open\b"
+            r"|\bclient kit (?:is )?on (?:the )?(?:public )?roadmap\b",
+            re.IGNORECASE,
+        ),
     ),
 )
 
@@ -272,6 +303,10 @@ def _check_status_blocks(
         return findings
 
     version_tag = f"v{latest_version}"
+    unreleased_re = re.compile(
+        UNRELEASED_VERSION_TEMPLATE.format(version=re.escape(latest_version)),
+        re.IGNORECASE,
+    )
     for rel in _status_doc_paths(repo_root):
         path = repo_root / rel
         if not path.is_file():
@@ -333,18 +368,30 @@ def _check_status_blocks(
         rel = path.relative_to(repo_root).as_posix()
         if rel == "CHANGELOG.md":
             continue
-        for idx, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
-            for match in STATUS_PHRASE_VERSION_RE.finditer(line):
-                found_version = next(group for group in match.groups() if group is not None)
-                if found_version != latest_version:
-                    findings.append(
-                        Finding(
-                            "STATUS_VERSION_DRIFT",
-                            rel,
-                            idx,
-                            f"stale v{found_version} status statement found (expected {version_tag})",
-                        ),
-                    )
+        lines = path.read_text(encoding="utf-8").splitlines()
+        for idx, line in enumerate(lines, start=1):
+            for pattern in (STATUS_PHRASE_VERSION_RE, STATUS_SECTION_VERSION_RE):
+                for match in pattern.finditer(line):
+                    found_version = next(group for group in match.groups() if group is not None)
+                    if found_version != latest_version:
+                        findings.append(
+                            Finding(
+                                "STATUS_VERSION_DRIFT",
+                                rel,
+                                idx,
+                                f"stale v{found_version} status statement found (expected {version_tag})",
+                            ),
+                        )
+        for idx, line in _strip_fences(lines):
+            if unreleased_re.search(line):
+                findings.append(
+                    Finding(
+                        "UNRELEASED_CURRENT_VERSION",
+                        rel,
+                        idx,
+                        f"latest release {version_tag} is described as unreleased",
+                    ),
+                )
 
     return findings
 
@@ -632,6 +679,7 @@ def _check_author_voice(repo_root: Path, md_files: list[Path]) -> list[Finding]:
 def _check_stale_claims(repo_root: Path, md_files: list[Path]) -> list[Finding]:
     """Fail closed on retired claims that contradict the current tree, outside fenced code blocks."""
     findings: list[Finding] = []
+    sdk_claims = SDK_STALE_CLAIMS if (repo_root / SDK_PACKAGE_PATH).is_file() else ()
     for path in md_files:
         rel = path.relative_to(repo_root).as_posix()
         lines = path.read_text(encoding="utf-8").splitlines()
@@ -642,6 +690,11 @@ def _check_stale_claims(repo_root: Path, md_files: list[Path]) -> list[Finding]:
                 if allowance is not None and allowance.search(line):
                     continue
                 findings.append(Finding("STALE_CLAIM", rel, line_no, desc))
+            if rel == "CHANGELOG.md":
+                continue
+            for desc, pattern in sdk_claims:
+                if pattern.search(line):
+                    findings.append(Finding("STALE_CLAIM", rel, line_no, desc))
     return findings
 
 
