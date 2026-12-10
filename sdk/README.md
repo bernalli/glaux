@@ -2,15 +2,13 @@
 
 > **Unaudited, non-production alpha (`0.1.0-alpha.0`). Do not use it to hold real funds.** The embedded `TESTNET_CANDIDATE_K1_MANIFEST` (`canonical: false`) records the live `v0.4.0` candidate on Arbitrum Sepolia (`421614`), Base Sepolia (`84532`), and Ethereum Sepolia (`11155111`). No network is qualified. Loading the candidate with `loadDeploymentManifest` requires `{ allowNonCanonical: true }`.
 
-TypeScript client SDK for [glaux](../README.md), a 2-of-3 / 2-of-4 EVM smart account with a dormant post-quantum reserve. The SDK computes everything a wallet needs off chain: the account address, the signing digests, the compact calldata and the ERC-4337, ERC-1271, ERC-6492 and EIP-5792 wire formats. It holds no keys of its own and sends nothing unless you hand it a provider and a sender.
+TypeScript client SDK for [glaux](https://github.com/glaux-eth/glaux), a 2-of-3 / 2-of-4 EVM smart account with a dormant post-quantum reserve. The SDK computes everything a wallet needs off chain: the account address, the signing digests, the compact calldata and the ERC-4337, ERC-1271, ERC-6492 and EIP-5792 wire formats. It holds no keys of its own and sends nothing unless you hand it a provider and a sender.
 
-The full technical reference is in [docs/sdk.md](../docs/sdk.md).
+The full technical reference is in [docs/sdk.md](https://github.com/glaux-eth/glaux/blob/main/docs/sdk.md).
 
 ## Installation
 
-The MIT-licensed SDK is packaged for npm under the alpha tag (until the first npm publish is live, build locally from sdk/ as shown under Development below).
-
-Use this command once the first npm release is live.
+The MIT-licensed SDK is published on npm under the alpha tag.
 
 ```bash
 npm install @glaux-eth/sdk@0.1.0-alpha.0
@@ -34,7 +32,7 @@ Node.js 20 or later. The package is dual ESM + CommonJS with TypeScript declarat
 | Safety rails | Per-call gas budgets (`estimateSignedCallGas`, and `callGasThreshold(minCallGas, { newAccount })`, which takes `CALL_OVERHEAD_NEW_ACCOUNT` in place of `CALL_OVERHEAD` for a value transfer to an account with no balance and no code) and a write-before-sign anti-equivocation journal (`guardBeforeSign`). |
 | Recovery | Recovery Descriptors (`parseRecoveryDescriptor`, `serializeRecoveryDescriptor`, `validateRecoveryDescriptor`, `mergeRecoveryDescriptors`) whose reserve changes (`PqChangeRecord`) carry their signed `certificate`, checked on replay (`parseChangeCertificate`, `encodePqCertificate`, `decodePqCertificate`), strict account event decoders, history reconstruction from the chain at one pinned block (`reconstructChainState`, `reconstructWithDescriptor`), and authenticated account discovery (`discoverAccountsByTopic0`, `discoverAccountsBySlotHash`, `discoverAccount`). |
 
-Not in this release: a recovery planner is in progress. Until it ships, the Python reference tooling in [scripts/recovery](../scripts/recovery/) covers that ground.
+Not in this release: a recovery planner is in progress. Until it ships, the Python reference tooling in [scripts/recovery](https://github.com/glaux-eth/glaux/tree/main/scripts/recovery) covers that ground.
 
 ## Quickstart
 
@@ -86,7 +84,7 @@ const initCode = buildGlauxInitCode(manifest.addresses.Entry, birth, account);
 
 With CommonJS, use `const { loadDeploymentManifest } = require("@glaux-eth/sdk");`.
 
-From the repository’s `sdk/` directory, install the development dependencies and build the package to run [examples/multi-testnet-demo.ts](examples/multi-testnet-demo.ts). By default it exercises ERC-6492 signatures, codecs, sweep planning, and EIP-5792 capabilities offline on the networks in `manifest.chains`. Set `GLAUX_RPC_<chainId>` or a comma-separated `GLAUX_TESTNET_RPCS` list of `chainId=url` pairs to add read-only inspection of those endpoints.
+From the repository’s `sdk/` directory, install the development dependencies and build the package to run [examples/multi-testnet-demo.ts](https://github.com/glaux-eth/glaux/blob/main/sdk/examples/multi-testnet-demo.ts). By default it exercises ERC-6492 signatures, codecs, sweep planning, and EIP-5792 capabilities offline on the networks in `manifest.chains`. Set `GLAUX_RPC_<chainId>` or a comma-separated `GLAUX_TESTNET_RPCS` list of `chainId=url` pairs to add read-only inspection of those endpoints.
 
 ```bash
 npm ci --ignore-scripts
@@ -103,7 +101,7 @@ GLAUX_RPC_84532="https://base-sepolia.example" node --import tsx examples/multi-
 - **Message signatures are authorizations.** An ERC-1271 or ERC-6492 signature leaves no nonce on chain and stays valid until its `validUntil`. Keep expiries short and show the user what they sign.
 - **Untrusted inputs.** Decoders and the manifest loader are strict and fail closed. Providers are treated as untrusted: read state from independent endpoints before signing.
 
-See the [client guidance](../docs/client-guidance.md) for the full list of client obligations, and [SECURITY.md](../SECURITY.md) to report a vulnerability.
+See the [client guidance](https://github.com/glaux-eth/glaux/blob/main/docs/client-guidance.md) for the full list of client obligations, and [SECURITY.md](https://github.com/glaux-eth/glaux/blob/main/SECURITY.md) to report a vulnerability.
 
 ## Development
 
@@ -118,4 +116,4 @@ The cross-language parity test runs the Python reference codecs. It looks for `G
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](https://github.com/glaux-eth/glaux/blob/main/sdk/LICENSE).

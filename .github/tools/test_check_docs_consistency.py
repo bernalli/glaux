@@ -687,7 +687,7 @@ class DocsConsistencyGateTests(unittest.TestCase):
             "The release ships without a public client kit.",
             "Release `v0.1.1` excludes a public client kit.",
             "The public client kit is outside `v0.1.1`.",
-            "The [public client kit](https://github.com/bernalli/glaux) is outside this release.",
+            "The [public client kit](https://github.com/glaux-eth/glaux) is outside this release.",
             "The public client kit sits in the roadmap.",
             "The client kit sits in `docs/milestones.md`.",
             "The client kit remains open.",

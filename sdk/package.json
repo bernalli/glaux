@@ -3,6 +3,15 @@
   "version": "0.1.0-alpha.0",
   "description": "TypeScript SDK for Glaux accounts: constants, commitments, signing digests, compact calldata codec, and deployment manifests.",
   "license": "MIT",
+  "homepage": "https://github.com/glaux-eth/glaux/tree/main/sdk#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/glaux-eth/glaux.git",
+    "directory": "sdk"
+  },
+  "bugs": {
+    "url": "https://github.com/glaux-eth/glaux/issues"
+  },
   "type": "module",
   "sideEffects": false,
   "main": "./dist/cjs/index.js",

@@ -18,7 +18,7 @@ Do not open a public GitHub issue, discussion, or pull request for an undisclose
 
 Report security issues through one of these channels:
 
-1. **GitHub private vulnerability reporting (preferred):** [github.com/bernalli/glaux/security/advisories/new](https://github.com/bernalli/glaux/security/advisories/new)
+1. **GitHub private vulnerability reporting (preferred):** [github.com/glaux-eth/glaux/security/advisories/new](https://github.com/glaux-eth/glaux/security/advisories/new)
 2. **Email:** [bernalli@proton.me](mailto:bernalli@proton.me)
 
 ## What to include

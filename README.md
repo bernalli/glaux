@@ -8,7 +8,7 @@
 
 # glaux
 
-[![ci](https://github.com/bernalli/glaux/actions/workflows/ci.yml/badge.svg)](https://github.com/bernalli/glaux/actions/workflows/ci.yml)
+[![ci](https://github.com/glaux-eth/glaux/actions/workflows/ci.yml/badge.svg)](https://github.com/glaux-eth/glaux/actions/workflows/ci.yml)
 [![Licence: MIT](https://img.shields.io/badge/Licence-MIT-blue.svg)](docs/licences.md)
 
 glaux is a personal two-of-three or two-of-four smart account for people who want to use convenient everyday wallets without making ownership permanent to any single app, phone, or cloud provider. You hold no seed phrase, choose supported keys for your own devices, and keep the same account address on every eligible EVM network even when you replace your phone, cloud account, or wallet software ([Specification §1.1](docs/spec/spec-part-01.md#11-intent), [§1.2](docs/spec/spec-part-01.md#12-requirements), [§5.1](docs/spec/spec-part-02.md#51-components-and-addresses)–[§5.3](docs/spec/spec-part-02.md#53-configuration-commitment), [§7.4](docs/spec/spec-part-03.md#74-key-replacement-and-deferred-delivery)).
@@ -152,7 +152,7 @@ No patent review has been performed; this is not legal advice.
 
 ## Contributing
 
-The repository is [`github.com/bernalli/glaux`](https://github.com/bernalli/glaux), with initial release tag `v0.1.0` and current pre-release tag `v0.4.0`. Contributions are welcome through [issues](https://github.com/bernalli/glaux/issues) and [pull requests](https://github.com/bernalli/glaux/pulls); pull requests are reviewed and merged by the repository owner. See [CONTRIBUTING.md](CONTRIBUTING.md) for repository constraints and [SECURITY.md](SECURITY.md) for vulnerability reporting.
+The repository is [`github.com/glaux-eth/glaux`](https://github.com/glaux-eth/glaux), with initial release tag `v0.1.0` and current pre-release tag `v0.4.0`. Contributions are welcome through [issues](https://github.com/glaux-eth/glaux/issues) and [pull requests](https://github.com/glaux-eth/glaux/pulls); pull requests are reviewed and merged by the repository owner. See [CONTRIBUTING.md](CONTRIBUTING.md) for repository constraints and [SECURITY.md](SECURITY.md) for vulnerability reporting.
 
 ## Contact
 

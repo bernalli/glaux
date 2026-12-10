@@ -1,6 +1,6 @@
 # Contributing to glaux
 
-Contributions to glaux are welcome through [GitHub issues](https://github.com/bernalli/glaux/issues) and [pull requests](https://github.com/bernalli/glaux/pulls).
+Contributions to glaux are welcome through [GitHub issues](https://github.com/glaux-eth/glaux/issues) and [pull requests](https://github.com/glaux-eth/glaux/pulls).
 
 ## Before you start
 

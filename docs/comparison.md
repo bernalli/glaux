@@ -145,7 +145,7 @@ Post-quantum threshold authorization already exists outside EVM smart accounts:
 
 ## Cost comparison
 
-Measurements pending publication ([CHANGELOG](https://github.com/bernalli/glaux/blob/main/CHANGELOG.md)).
+Measurements pending publication ([CHANGELOG](https://github.com/glaux-eth/glaux/blob/main/CHANGELOG.md)).
 
 For a holder moving from an ordinary single-key externally owned account (EOA), that account is the primary fee baseline. Compare the full transactions needed to achieve the same result on the same network. For example, count both approval and swap when the EOA needs two transactions. An ordinary EOA cannot replace its signing key in place, so report asset transfer to a different address as a different operation. The table below provides a separate control for the cost of equivalent multisig operations ([Specification §4.1](spec/spec-part-01.md#41-measurement-method)–[§4.4](spec/spec-part-01.md#44-network-and-release-qualification)).
 

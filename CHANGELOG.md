@@ -102,7 +102,7 @@ Documentation, independent recovery tooling, comparative evidence, and CI mainte
 - Added an independent recovery CLI prototype (`E2`–`E4`) and v1 recovery descriptor tooling in [`scripts/recovery/`](scripts/recovery/) (#15).
 - Added theme-aware flared vector GLAUX wordmark and hero assets in [`docs/assets/`](docs/assets/) (#16, #18).
 - Added long-history replay cost curve benchmarks (`E9`) in [`test/E9ReplayCurve.t.sol`](test/E9ReplayCurve.t.sol) and [docs/replay-cost-curve.md](docs/replay-cost-curve.md) (#17).
-- Added reproducible out-of-tree comparative untouched-network recovery fixtures (`E8`, [Issue #14](https://github.com/bernalli/glaux/issues/14)) in [`scripts/e8/`](scripts/e8/) and live two-chain local Anvil results in [docs/e8-comparative-fixtures.md](docs/e8-comparative-fixtures.md) across pinned Glaux `v0.1.1`, Sequence v3 (`e20df65d`), Safe `v1.5.0`, and Coinbase Smart Wallet `v1.1.0` (#19).
+- Added reproducible out-of-tree comparative untouched-network recovery fixtures (`E8`, [Issue #14](https://github.com/glaux-eth/glaux/issues/14)) in [`scripts/e8/`](scripts/e8/) and live two-chain local Anvil results in [docs/e8-comparative-fixtures.md](docs/e8-comparative-fixtures.md) across pinned Glaux `v0.1.1`, Sequence v3 (`e20df65d`), Safe `v1.5.0`, and Coinbase Smart Wallet `v1.1.0` (#19).
 - Added [`.github/tools/check_docs_consistency.py`](.github/tools/check_docs_consistency.py) and its unit/negative test suite in [`.github/tools/test_check_docs_consistency.py`](.github/tools/test_check_docs_consistency.py), wired into [`.github/workflows/ci.yml`](.github/workflows/ci.yml), to enforce single-source status versions (`CHANGELOG.md`), local test-bench disclosures, markdown link and anchor integrity, hyperlinked specification references, zero internal leaks, and factual regression guards (#13).
 - Extended [`.github/tools/check_docs_consistency.py`](.github/tools/check_docs_consistency.py) and [`.github/tools/test_check_docs_consistency.py`](.github/tools/test_check_docs_consistency.py) with impersonal third-person documentation voice enforcement (`AUTHOR_VOICE`) and dynamic stale-version detection across body and table status disclosures (`STATUS_PHRASE_VERSION_RE`).
 
@@ -127,7 +127,7 @@ Documentation, specification errata, and CI maintenance pre-release (`src/` byte
 
 ### Changed
 
-- Clarified configurable eager vs lazy delivery policy, the `updateAndSpend` `255`-update cap, and the four-certificate `MIGRA` limit across docs and normative [§7.4](docs/spec/spec-part-03.md#74-key-replacement-and-deferred-delivery) / [Issue #5](https://github.com/bernalli/glaux/issues/5) (#9).
+- Clarified configurable eager vs lazy delivery policy, the `updateAndSpend` `255`-update cap, and the four-certificate `MIGRA` limit across docs and normative [§7.4](docs/spec/spec-part-03.md#74-key-replacement-and-deferred-delivery) / [Issue #5](https://github.com/glaux-eth/glaux/issues/5) (#9).
 - Hyperlinked all specification references in [`README.md`](README.md) directly to their normative sections in [docs/spec/](docs/spec/README.md) (#10).
 
 ### Fixed
@@ -157,10 +157,10 @@ First pre-release of the glaux reference implementation. **Unaudited; runs in th
 - Specific device compatibility, runtime ERC-4337 bundler acceptance of P-256 validation, and end-to-end ERC-6492 checks are not yet verified.
 - Formal post-quantum proofs and quorum-independence proof obligations for correlated or third-party keys remain declared work in [docs/milestones.md](docs/milestones.md).
 
-[Unreleased]: https://github.com/bernalli/glaux/compare/v0.4.0...HEAD
-[0.4.0]: https://github.com/bernalli/glaux/compare/v0.3.0...v0.4.0
-[0.3.0]: https://github.com/bernalli/glaux/compare/v0.2.0...v0.3.0
-[0.2.0]: https://github.com/bernalli/glaux/compare/v0.1.2...v0.2.0
-[0.1.2]: https://github.com/bernalli/glaux/compare/v0.1.1...v0.1.2
-[0.1.1]: https://github.com/bernalli/glaux/compare/v0.1.0...v0.1.1
-[0.1.0]: https://github.com/bernalli/glaux/releases/tag/v0.1.0
+[Unreleased]: https://github.com/glaux-eth/glaux/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/glaux-eth/glaux/compare/v0.3.0...v0.4.0
+[0.3.0]: https://github.com/glaux-eth/glaux/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/glaux-eth/glaux/compare/v0.1.2...v0.2.0
+[0.1.2]: https://github.com/glaux-eth/glaux/compare/v0.1.1...v0.1.2
+[0.1.1]: https://github.com/glaux-eth/glaux/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/glaux-eth/glaux/releases/tag/v0.1.0
