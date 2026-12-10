@@ -6,7 +6,8 @@ import {
   type Hex, type PqSeedEnvelope, CodecError, EquivocationError, InMemoryJournalStore, InMemorySlhCounterStore,
   PQ_HEALTHCHECK_CONTEXT, SignerError, SlhAuthorizationJournal, ZERO_WORD, bytesToHex, createPqHealthcheckChallenge,
   hexToBytes, keyId, openCustodiedSlhSigner, rekeyPqSeedEnvelope, sealPqSeed, signPqHealthcheck, unsealPqSeed,
-  utf8ToBytes, validatePqReserveCustody, validatePqSeedEnvelope, verifyPqHealthcheck, verifySlhDsaSha2_128s,
+  utf8ToBytes, validatePqReserveCustody, validatePqSeedEnvelope, verifyPqHealthcheck, verifyPqSig,
+  verifySlhDsaSha2_128s,
 } from "../src/index.js";
 
 const seed = crypto.getRandomValues(new Uint8Array(48));
@@ -52,6 +53,68 @@ describe("encrypted PQ custody", () => {
       await assert.rejects(unsealPqSeed({ ...envelope, ...change }, kek), /custody|envelope/);
     }
     await assert.rejects(sealPqSeed(seed, { ...binding, factorKind: "passphrase" }, kek), SignerError);
+  });
+
+  it("rejects a ciphertext transplanted from another slot under the same key", async () => {
+    const other = await sealPqSeed(seed, { ...binding, slotIndex: 2 }, kek);
+    assert.deepEqual(await unsealPqSeed(other, kek), seed);
+    for (const target of [envelope, await sealPqSeed(seed, { ...binding, factorKind: "cloud-e2e" }, kek)]) {
+      await assert.rejects(unsealPqSeed({ ...target, iv: other.iv, ciphertext: other.ciphertext }, kek), SignerError);
+    }
+  });
+
+  it("rejects malformed wrapping parameters and non-canonical encodings", () => {
+    // Same value in uppercase when it has a letter, otherwise a forced uppercase digit pair.
+    const upper = (hex: Hex) => {
+      const text = `0x${hex.slice(2).toUpperCase()}`;
+      return text !== hex ? text : `0xAB${hex.slice(4)}`;
+    };
+    const pbkdf2 = { mode: "pbkdf2-sha256", iterations: 600_000, salt: bytesToHex(new Uint8Array(16)) };
+    for (const change of [
+      { factorKind: "passphrase" },
+      { wrapping: { mode: "raw", salt: pbkdf2.salt } },
+      { wrapping: { mode: "aes-kw" } },
+      { wrapping: { ...pbkdf2, salt: bytesToHex(new Uint8Array(15)) } },
+      { wrapping: { ...pbkdf2, iterations: "600000" } },
+      { wrapping: { ...pbkdf2, extra: 1 } },
+      { account: upper(envelope.account) }, { pk: upper(envelope.pk) }, { iv: upper(envelope.iv) },
+      { iv: bytesToHex(new Uint8Array(16)) }, { ciphertext: envelope.ciphertext.slice(0, -2) },
+      { ciphertext: `${envelope.ciphertext}00` }, { slotIndex: 4 }, { slotIndex: 1.5 }, { slotIndex: "1" },
+      { version: "1" }, { factorKind: "hardware" }, { fingerprint: ZERO_WORD },
+    ]) {
+      assert.throws(() => validatePqSeedEnvelope({ ...envelope, ...change }), CodecError, JSON.stringify(change));
+    }
+    for (const value of [null, [], "envelope", hexToBytes(envelope.iv)]) {
+      assert.throws(() => validatePqSeedEnvelope(value), CodecError);
+    }
+  });
+
+  it("rekeys only to a usable replacement and preserves the binding", async () => {
+    const wrong = new Uint8Array(32).fill(7);
+    await assert.rejects(rekeyPqSeedEnvelope(envelope, wrong, "passphrase", kek), /passphrase required/);
+    await assert.rejects(rekeyPqSeedEnvelope(envelope, wrong, "cloud-e2e", ""), /nonempty passphrase/);
+    await assert.rejects(rekeyPqSeedEnvelope(envelope, kek, "cloud-e2e", new Uint8Array(31)), CodecError);
+    await assert.rejects(rekeyPqSeedEnvelope(envelope, wrong, "cloud-e2e", kek), /could not open custody seed/);
+    await assert.rejects(rekeyPqSeedEnvelope(envelope, kek, "hardware" as "cloud-e2e", kek), CodecError);
+    const fresh = crypto.getRandomValues(new Uint8Array(32));
+    const next = await rekeyPqSeedEnvelope(envelope, kek, "recovery-factor", fresh);
+    assert.deepEqual(
+      [next.account, next.slotIndex, next.pk, next.fingerprint, next.factorKind],
+      [envelope.account, envelope.slotIndex, envelope.pk, envelope.fingerprint, "recovery-factor"],
+    );
+    assert.notEqual(next.iv, envelope.iv);
+    assert.ok(fresh.some(byte => byte !== 0), "the caller's replacement key is not cleared");
+    assert.deepEqual(await unsealPqSeed(next, fresh), seed);
+    await assert.rejects(unsealPqSeed(next, kek), SignerError);
+  });
+
+  it("refuses to open a signer without a persistent counter store or with the wrong key", async () => {
+    for (const store of [undefined, null, {}, { incrementAndPersist: 1 }]) {
+      await assert.rejects(openCustodiedSlhSigner(envelope, kek, store as never), SignerError);
+    }
+    await assert.rejects(
+      openCustodiedSlhSigner(envelope, new Uint8Array(32), new InMemorySlhCounterStore()), /could not open custody seed/,
+    );
   });
 
   it("checks the derived key after successful authentication", async () => {
@@ -100,10 +163,12 @@ describe("encrypted PQ custody", () => {
     assert.ok(verifyPqHealthcheck(signer.pk, challenge, health));
     assert.equal(verifyPqHealthcheck(signer.pk, createPqHealthcheckChallenge(), health), false);
     assert.equal(verifySlhDsaSha2_128s(signer.pk, challenge, health, new Uint8Array()), false);
+    assert.equal(verifyPqSig(challenge, signer.keyId, { index: 1, pk: signer.pk, sig: health }), false);
 
     const record = { kind: "update", account, updateNonce: 0, payloadHash: challenge } as const;
     const operational = await journal.sign(record, signer);
     assert.ok(verifySlhDsaSha2_128s(signer.pk, challenge, operational));
+    assert.ok(verifyPqSig(challenge, signer.keyId, { index: 1, pk: signer.pk, sig: operational }));
     assert.equal(verifyPqHealthcheck(signer.pk, challenge, operational), false);
     await assert.rejects(journal.sign({ ...record, payloadHash: word(3) }, signer), EquivocationError);
     assert.equal(store.size, 1);
@@ -141,5 +206,22 @@ describe("reserve custody diversity", () => {
     assert.throws(() => validatePqReserveCustody([first], 2));
     assert.throws(() => validatePqReserveCustody([...slots, first], 2));
     assert.throws(() => validatePqReserveCustody(slots, 3));
+  });
+
+  it("rejects malformed policy input", () => {
+    const first = slots[0]!;
+    const second = slots[1]!;
+    for (const patch of [
+      { provider: "Provider-1" }, { provider: first.provider.toUpperCase() }, { provider: "-lead" },
+      { provider: 7 }, { everyday: "yes" }, { factorKind: "hardware" }, { slotIndex: -1 }, { slotIndex: 1.5 },
+      { extra: true },
+    ]) {
+      assert.throws(() => validatePqReserveCustody([first, { ...second, ...patch } as never], 2), JSON.stringify(patch));
+    }
+    for (const threshold of [1, 2n, "2", 4]) {
+      assert.throws(() => validatePqReserveCustody([first, second], threshold as never));
+    }
+    assert.throws(() => validatePqReserveCustody({ length: 2, 0: first, 1: second } as never, 2));
+    assert.throws(() => validatePqReserveCustody([first, null as never], 2));
   });
 });

@@ -163,8 +163,12 @@ export async function sealPqSeed(
   }
 }
 
+/**
+ * Decrypt and authenticate the seed, then run `use`. `use` is awaited inside the `try`, so the seed and secret key
+ * stay valid until it settles, are cleared afterwards, and every failure leaves as one generic `SignerError`.
+ */
 async function withOpenSeed<T>(
-  envelope: PqSeedEnvelope, key: PqWrappingKey, use: (seed: Uint8Array, sk: Uint8Array) => T,
+  envelope: PqSeedEnvelope, key: PqWrappingKey, use: (seed: Uint8Array, sk: Uint8Array) => T | Promise<T>,
 ): Promise<T> {
   let seed: Uint8Array | undefined;
   let sk: Uint8Array | undefined;
@@ -176,7 +180,7 @@ async function withOpenSeed<T>(
     sk = deriveSlhSecretKey(seed);
     const pk = slhPublicKeyFromSecret(sk);
     if (pk !== envelope.pk || keyId(pk) !== envelope.fingerprint) throw new SignerError("custody key mismatch");
-    return use(seed, sk);
+    return await use(seed, sk);
   } catch {
     throw new SignerError("could not open custody seed");
   } finally {
@@ -195,9 +199,18 @@ export async function rekeyPqSeedEnvelope(
 ): Promise<PqSeedEnvelope> {
   const e = validatePqSeedEnvelope(envelope);
   const binding = { account: e.account, slotIndex: e.slotIndex, factorKind: factor(newFactor) };
+  // Refuse an unusable replacement before the old credential decrypts anything.
+  if (binding.factorKind === "passphrase" && typeof newKey !== "string") throw new SignerError("passphrase required");
+  if (typeof newKey === "string" && !newKey.length) throw new SignerError("a nonempty passphrase is required");
   const replacement = typeof newKey === "string" ? newKey : new Uint8Array(assertBytes(newKey, "wrapping key", 32));
   try {
-    return await withOpenSeed(e, oldKey, seed => sealPqSeed(seed, binding, replacement));
+    return await withOpenSeed(e, oldKey, async seed => {
+      const next = await sealPqSeed(seed, binding, replacement);
+      if (next.pk !== e.pk || next.fingerprint !== e.fingerprint || next.iv === e.iv) {
+        throw new SignerError("custody rekey mismatch");
+      }
+      return next;
+    });
   } finally {
     if (typeof replacement !== "string") replacement.fill(0);
   }
