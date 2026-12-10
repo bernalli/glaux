@@ -344,15 +344,30 @@ jobs:
           pack_dir=$(mktemp -d "${RUNNER_TEMP}/sdk-pack.XXXXXX")
           trap 'rm -rf -- "$pack_dir"' EXIT
           consumer_dir=$(mktemp -d "$pack_dir/consumer.XXXXXX")
-          npm pack --offline --json --pack-destination "$pack_dir" > "$pack_dir/pack.json"
+          # prepack rebuilds dist/ from the clean tree. Its lifecycle banners are written to stdout, so a
+          # `npm pack --json` report is not parseable as is: the file list is read from the tarball itself.
+          npm pack --offline --pack-destination "$pack_dir" >&2
+          shopt -s nullglob
+          tarballs=("$pack_dir"/*.tgz)
+          shopt -u nullglob
+          if [ "${#tarballs[@]}" -ne 1 ]; then
+            echo "::error::expected exactly one packed tarball, found ${#tarballs[@]}" >&2
+            exit 1
+          fi
+          tarball=${tarballs[0]}
+          tar -tzf "$tarball" > "$pack_dir/files.txt"
 
-          tarball=$(node --input-type=commonjs - "$pack_dir/pack.json" <<'NODE'
+          node --input-type=commonjs - "$pack_dir/files.txt" <<'NODE'
           const assert = require("node:assert/strict");
           const fs = require("node:fs");
-          const packs = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
-          assert.equal(packs.length, 1, "expected exactly one packed package");
-          const [{ filename, files }] = packs;
-          const paths = new Set(files.map(({ path }) => path));
+          const entries = fs.readFileSync(process.argv[2], "utf8").split("\n").filter((line) => line !== "");
+          assert.ok(entries.length > 0, "the packed tarball is empty");
+          const paths = new Set(
+            entries.map((entry) => {
+              assert.ok(entry.startsWith("package/"), `unexpected tarball entry ${entry}`);
+              return entry.slice("package/".length);
+            }),
+          );
           // The SDK marks dist/cjs as CommonJS with its own package.json.
           for (const path of [
             "package.json", "LICENSE", "README.md", "dist/esm/index.js",
@@ -363,12 +378,10 @@ jobs:
           for (const path of paths) {
             assert.ok(!/(^|\/)src\//.test(path) && !path.endsWith(".d.ts.map"), `unexpected packed file ${path}`);
           }
-          process.stdout.write(filename);
           NODE
-          )
 
           mkdir -p "$consumer_dir/node_modules/@glaux-eth"
-          tar -xzf "$pack_dir/$tarball" -C "$consumer_dir"
+          tar -xzf "$tarball" -C "$consumer_dir"
           mv "$consumer_dir/package" "$consumer_dir/node_modules/@glaux-eth/sdk"
           cp -R node_modules/@noble "$consumer_dir/node_modules/"
           cd "$consumer_dir"
