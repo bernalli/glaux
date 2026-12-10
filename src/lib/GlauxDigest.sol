@@ -9,6 +9,7 @@ import {
     CONFIG_TYPEHASH,
     PQCERT_TYPEHASH,
     MIGRA_TYPEHASH,
+    UPGRADE_TYPEHASH,
     PQSPEND_TYPEHASH,
     PQMODULE_TYPEHASH,
     PQRESERVEKEY_TYPEHASH,
@@ -96,6 +97,14 @@ library GlauxDigest {
             wrapFor(
                 account, keccak256(abi.encode(PQSPEND_TYPEHASH, pqRoot, block.chainid, nonce, validUntil, callsHash))
             );
+    }
+
+    function upgradeDigestFor(address account, address target, bytes32 codeHash, uint32 n, uint40 expiry, bytes32 root)
+        internal
+        pure
+        returns (bytes32)
+    {
+        return wrapFor(account, keccak256(abi.encode(UPGRADE_TYPEHASH, target, codeHash, n, expiry, root, bytes32(0))));
     }
 
     function pqModuleDigest(bytes32 pqRoot, uint32 moduleEpoch, address module, bytes32 moduleCodeHash)
