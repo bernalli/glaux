@@ -85,28 +85,6 @@ const IMPL_INIT_HASH = initHash(IMPL_ADDR);
 const CHAIN_BASE_SEPOLIA = 84532n;
 const CHAIN_ARB_SEPOLIA = 421614n;
 const CHAIN_ETH_SEPOLIA = 11155111n;
-/**
- * The candidate is not broadcast yet and records no network, so the adapter refuses it on every chain. The adapter
- * tests use a copy that records the candidate on the three public test networks, validated by the same loader.
- */
-const MANIFEST_WITH_CHAINS = loadDeploymentManifest(
-  {
-    ...TESTNET_CANDIDATE_K1_MANIFEST,
-    chains: Object.fromEntries(
-      (
-        [
-          ["arbitrum-sepolia", CHAIN_ARB_SEPOLIA],
-          ["base-sepolia", CHAIN_BASE_SEPOLIA],
-          ["ethereum-sepolia", CHAIN_ETH_SEPOLIA],
-        ] as const
-      ).map(([name, chainId]) => [
-        name,
-        { chain_id: Number(chainId), date: "2026-12-09", init_hash: IMPL_INIT_HASH, nick: MANIFEST.deployer },
-      ]),
-    ),
-  },
-  { allowNonCanonical: true },
-);
 const EOA_ADDR: Address = "0x9999999999999999999999999999999999999999";
 const SUBMITTER_ADDR: Address = "0x8888888888888888888888888888888888888888";
 const TOKEN_20: Address = "0x5555555555555555555555555555555555555555";
@@ -200,7 +178,7 @@ describe("EIP-5792 adapter", () => {
             {
               chainId: CHAIN_BASE_SEPOLIA,
               provider: makeChainProvider(CHAIN_BASE_SEPOLIA),
-              manifest: MANIFEST_WITH_CHAINS,
+              manifest: MANIFEST,
             },
           ],
           getAccountStatus: () => ({ anchored: true, birthPqFingerprints: 0 }),
@@ -213,13 +191,13 @@ describe("EIP-5792 adapter", () => {
   });
 
   it("refuses a manifest that records no deployment on the network", () => {
-    const build = (chainId: bigint, manifest: unknown): GlauxEip5792Adapter =>
+    const build = (chainId: bigint, manifest: typeof MANIFEST): GlauxEip5792Adapter =>
       new GlauxEip5792Adapter({
         chains: [
           {
             chainId,
             provider: makeChainProvider(chainId),
-            manifest: manifest as typeof MANIFEST_WITH_CHAINS,
+            manifest,
             allowNonCanonical: true,
           },
         ],
@@ -228,19 +206,18 @@ describe("EIP-5792 adapter", () => {
           throw new Error("unused");
         },
       });
-    // The unbroadcast candidate records no network: it is refused on every chain id, including the test networks.
-    assert.deepEqual(TESTNET_CANDIDATE_K1_MANIFEST.chains, {});
+    const emptyManifest = { ...MANIFEST, chains: {} };
     for (const chainId of [CHAIN_BASE_SEPOLIA, CHAIN_ARB_SEPOLIA, CHAIN_ETH_SEPOLIA, 1n, 10n]) {
-      assert.throws(() => build(chainId, TESTNET_CANDIDATE_K1_MANIFEST), (error: unknown) => {
+      assert.throws(() => build(chainId, emptyManifest), (error: unknown) => {
         assert.ok(error instanceof CodecError);
         assert.match(error.message, /records no deployment on the network/);
         return true;
       });
     }
     // A manifest with networks is refused on a chain id it does not record, and accepted on one it records.
-    assert.throws(() => build(10n, MANIFEST_WITH_CHAINS), /records no deployment on the network 10/);
+    assert.throws(() => build(10n, MANIFEST), /records no deployment on the network 10/);
     for (const chainId of [CHAIN_BASE_SEPOLIA, CHAIN_ARB_SEPOLIA, CHAIN_ETH_SEPOLIA]) {
-      assert.ok(build(chainId, MANIFEST_WITH_CHAINS) instanceof GlauxEip5792Adapter);
+      assert.ok(build(chainId, MANIFEST) instanceof GlauxEip5792Adapter);
     }
   });
 
@@ -253,14 +230,14 @@ describe("EIP-5792 adapter", () => {
         {
           chainId: CHAIN_BASE_SEPOLIA,
           provider: makeChainProvider(CHAIN_BASE_SEPOLIA),
-          manifest: MANIFEST_WITH_CHAINS,
+          manifest: MANIFEST,
           allowNonCanonical: true,
           paymasterUrl: "https://paymaster.example.invalid",
         },
         {
           chainId: CHAIN_ARB_SEPOLIA,
           provider: makeChainProvider(CHAIN_ARB_SEPOLIA),
-          manifest: MANIFEST_WITH_CHAINS,
+          manifest: MANIFEST,
           allowNonCanonical: true,
         },
       ],
@@ -325,7 +302,7 @@ describe("EIP-5792 adapter", () => {
         {
           chainId: CHAIN_BASE_SEPOLIA,
           provider: dynamicProvider,
-          manifest: MANIFEST_WITH_CHAINS,
+          manifest: MANIFEST,
           allowNonCanonical: true,
           paymasterUrl: "https://paymaster.example.invalid",
         },
@@ -1017,7 +994,7 @@ describe("EIP-5792 adapter edge cases, race handling, and estimateGasOptions gua
         {
           chainId: CHAIN_BASE_SEPOLIA,
           provider: makeChainProvider(CHAIN_BASE_SEPOLIA),
-          manifest: MANIFEST_WITH_CHAINS,
+          manifest: MANIFEST,
           allowNonCanonical: true,
         },
       ],
@@ -1145,7 +1122,7 @@ describe("EIP-5792 adapter edge cases, race handling, and estimateGasOptions gua
         {
           chainId: CHAIN_BASE_SEPOLIA,
           provider,
-          manifest: MANIFEST_WITH_CHAINS,
+          manifest: MANIFEST,
           allowNonCanonical: true,
           paymasterUrl: "https://pm.example.invalid",
         },
@@ -1490,7 +1467,7 @@ describe("EIP-5792 native lane: Executed(digest) lookup after a replacement or a
       },
     };
     const adapter = new GlauxEip5792Adapter({
-      chains: [{ chainId: CHAIN_BASE_SEPOLIA, provider, manifest: MANIFEST_WITH_CHAINS, allowNonCanonical: true }],
+      chains: [{ chainId: CHAIN_BASE_SEPOLIA, provider, manifest: MANIFEST, allowNonCanonical: true }],
       getAccountStatus: () => ({ anchored: true, birthPqFingerprints: 0 }),
       sendNativeSpend: async () => {
         const txHash = submitted[sent]!;
@@ -1649,7 +1626,7 @@ describe("EIP-5792 native lane: Executed(digest) lookup after a replacement or a
       },
     };
     const adapter = new GlauxEip5792Adapter({
-      chains: [{ chainId: CHAIN_BASE_SEPOLIA, provider, manifest: MANIFEST_WITH_CHAINS, allowNonCanonical: true }],
+      chains: [{ chainId: CHAIN_BASE_SEPOLIA, provider, manifest: MANIFEST, allowNonCanonical: true }],
       getAccountStatus: () => ({ anchored: true, birthPqFingerprints: 0 }),
       sendNativeSpend: async () => {
         const txHash = submitted[sent]!;

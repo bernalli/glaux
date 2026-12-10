@@ -589,6 +589,7 @@ const CANDIDATE_C: Address = "0xe57c6ad3eaac7bf64b8d423ae6b80accd467d8c4";
 const CANDIDATE_R: Address = "0xa334c6ca01c9747e2c831fc7eb2feeb47df23997";
 const CANDIDATE_I: Address = "0x196fea1ab1653a28e51f38ce4cc0d2eabc3b9689";
 const CANDIDATE_ENTRY: Address = "0x54ff4e4c6ab4556a9dc7525948299c2e2bad40f6";
+const CANDIDATE_INIT_HASH: Hex32 = "0xe69d9c52a1a0b2399091e19a04441cd563c78e1dba278dd28cebdb5b5e428952";
 
 const CANDIDATE_F_CODEHASH: Hex32 = "0x861fcab33b8882c3e9d109fdeaf29d2c8b62a06079561b1c0b106c1ce04575f4";
 const CANDIDATE_V_CODEHASH: Hex32 = "0xe12f569992d5fe0c2c122e12f661ee1af45c14df882f3c4f37258f42b4207039";
@@ -678,15 +679,18 @@ const CANDIDATE: NonCanonicalDeploymentManifest = {
     },
     SLH_VERIFIER_HASH: { value: CANDIDATE_V_CODEHASH, embedded_in: { GlauxChecks: true } },
   },
-  chains: {},
+  chains: {
+    "arbitrum-sepolia": { chain_id: 421614, date: "2026-12-10", init_hash: CANDIDATE_INIT_HASH, nick: NICK },
+    "base-sepolia": { chain_id: 84532, date: "2026-12-10", init_hash: CANDIDATE_INIT_HASH, nick: NICK },
+    "ethereum-sepolia": { chain_id: 11155111, date: "2026-12-10", init_hash: CANDIDATE_INIT_HASH, nick: NICK },
+  },
 };
 
 /**
  * The test deployment candidate recorded in `deploy/glaux-k1-testnet-candidate.json`.
  *
- * It is an unbroadcast testnet candidate: the file records no deployed network yet, so `chains` is empty until the
- * graph is broadcast to a test network and the file records it. It is not canonical: `canonical` is `false`, in the
- * value and in its type. Its addresses serve testing only and are not the addresses of a production deployment. The
- * creation calldata of the file is not repeated here.
+ * The complete graph is deployed on Arbitrum Sepolia, Base Sepolia and Ethereum Sepolia. Its addresses serve
+ * testing only, and `canonical` is `false` in both the value and its type. The JSON file also contains the
+ * creation calldata and per-network transaction receipts.
  */
 export const TESTNET_CANDIDATE_K1_MANIFEST: NonCanonicalDeploymentManifest = deepFreeze(CANDIDATE);

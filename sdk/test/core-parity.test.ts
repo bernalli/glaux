@@ -468,34 +468,6 @@ describe("deployment manifest", () => {
   const optIn = { allowNonCanonical: true } as const;
   const roles = ["F", "V", "C", "R", "I", "Entry"] as const;
   const pinnedInitHash = initHash("0x196fea1ab1653a28e51f38ce4cc0d2eabc3b9689");
-  // The candidate is not broadcast yet and records no network. The validation of `chains` is exercised on synthetic
-  // records: the three public test networks of the walkthrough, each with the clone creation hash and the steps a
-  // broadcast of this graph would record.
-  const syntheticNetworks = [
-    ["arbitrum-sepolia", 421614],
-    ["base-sepolia", 84532],
-    ["ethereum-sepolia", 11155111],
-  ] as const;
-  const syntheticDate = "2026-12-09";
-  const withChains = (source: Record<string, any>): Record<string, any> => {
-    source.chains = Object.fromEntries(
-      syntheticNetworks.map(([name, chainId]) => [
-        name,
-        {
-          chain_id: chainId,
-          date: syntheticDate,
-          init_hash: initHash(source.addresses.I.toLowerCase()),
-          nick: source.deployer,
-          steps: source.steps.map((step: Record<string, any>) => ({
-            role: step.role,
-            address: step.address,
-            runtime_codehash: step.runtime_codehash,
-          })),
-        },
-      ]),
-    );
-    return source;
-  };
   /** Flip the case of the first hex letter of an EIP-55 address: the checksum no longer holds. */
   const breakChecksum = (address: string): string => {
     const index = address.slice(2).search(/[a-fA-F]/) + 2;
@@ -557,7 +529,7 @@ describe("deployment manifest", () => {
       assert.equal(create2Address(node.salt, node.initcode_keccak, manifest.deployer), node.address, role);
       assert.equal(node.initcode_keccak, source.nick_dag.nodes[index].initcode_keccak, role);
       assert.equal(node.runtime_codehash, source.nick_dag.nodes[index].runtime_codehash, role);
-      for (const chain of Object.values<Record<string, any>>(source.chains ?? {})) {
+      for (const chain of Object.values<Record<string, any>>(source.chains)) {
         assert.equal(chain.steps[index].address.toLowerCase(), node.address, role);
         assert.equal(chain.steps[index].runtime_codehash, node.runtime_codehash, role);
       }
@@ -583,41 +555,42 @@ describe("deployment manifest", () => {
     }
   });
 
-  it("pins the clone creation hash and records no network for the unbroadcast candidate", () => {
+  it("matches the live Sepolia chain records and clone creation hash in the committed manifest", () => {
     const source = file();
     const manifest = TESTNET_CANDIDATE_K1_MANIFEST;
     assert.equal(initHash(manifest.addresses.I), pinnedInitHash);
     assert.equal(deploymentInitHash(manifest), pinnedInitHash);
     assert.equal(keccak(cloneInitCode(manifest.addresses.I)), pinnedInitHash);
-    // The candidate is not broadcast: the file omits `chains` and the constant records no network.
-    assert.equal(source.chains, undefined);
-    assert.deepEqual(manifest.chains, source.chains ?? {});
-    assert.equal(Object.keys(manifest.chains).length, 0);
+    const chainIds = { "arbitrum-sepolia": 421614, "base-sepolia": 84532, "ethereum-sepolia": 11155111 };
+    assert.deepEqual(Object.keys(source.chains).sort(), Object.keys(chainIds).sort());
+    assert.deepEqual(Object.keys(manifest.chains).sort(), Object.keys(chainIds).sort());
+    for (const [name, chainId] of Object.entries(chainIds)) {
+      const chain = source.chains[name];
+      assert.equal(chain.chain_id, chainId, name);
+      assert.equal(chain.init_hash, deploymentInitHash(manifest), name);
+      assert.deepEqual(
+        manifest.chains[name],
+        { chain_id: chain.chain_id, date: chain.date, init_hash: chain.init_hash, nick: chain.nick.toLowerCase() },
+        name,
+      );
+    }
     assert.ok(Object.isFrozen(manifest.chains));
   });
 
+  it("accepts manifests with omitted or empty network records", () => {
+    const source = file();
+    delete source.chains;
+    assert.deepEqual(loadDeploymentManifest(source, optIn).chains, {});
+    assert.deepEqual(loadDeploymentManifest({ ...source, chains: {} }, optIn).chains, {});
+  });
+
   it("validates the networks a broadcast records against the clone creation hash and the steps", () => {
-    const loaded = loadDeploymentManifest(withChains(file()), optIn);
-    assert.equal(loaded.canonical, false);
-    assert.deepEqual(Object.keys(loaded.chains), syntheticNetworks.map(([name]) => name));
-    for (const [name, chainId] of syntheticNetworks) {
-      assert.deepEqual(loaded.chains[name], {
-        chain_id: chainId,
-        date: syntheticDate,
-        init_hash: pinnedInitHash,
-        nick: NICK,
-      });
-    }
-    const { chains: _chains, ...rest } = loaded;
-    const { chains: _expected, ...expected } = TESTNET_CANDIDATE_K1_MANIFEST;
-    assert.deepEqual(rest, expected);
-    assert.deepEqual(loadDeploymentManifest({ ...file(), chains: {} }, optIn), TESTNET_CANDIDATE_K1_MANIFEST);
-    const withoutSteps = withChains(file());
+    const withoutSteps = file();
     delete withoutSteps.chains["base-sepolia"].steps;
     assert.equal(loadDeploymentManifest(withoutSteps, optIn).chains["base-sepolia"]?.init_hash, pinnedInitHash);
 
     const tampered = (change: (source: Record<string, any>) => void): Record<string, any> => {
-      const source = withChains(file());
+      const source = file();
       change(source);
       return source;
     };
