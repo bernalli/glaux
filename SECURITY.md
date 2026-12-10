@@ -1,12 +1,12 @@
 # Security Policy
 
-**glaux is an unaudited reference implementation. Release `v0.4.0` (core contract hardening and a TypeScript client SDK alpha, with a new contract tree) runs in the local test bench only (the constructor code-hash pins, including `COLD_HASH` / `CHECKS_HASH`, bind the deterministic NICK CREATE2 addresses of an unbroadcast, unaudited testnet-qualification candidate, `deploy/glaux-k1-testnet-candidate.json` with `canonical: false` and `chains` empty until broadcast; this is not a canonical deployment, and no canonical salts or qualified networks exist yet); do not deploy with real funds.**
+**glaux is an unaudited reference implementation. For release `v0.4.0`, `codehash.lock` marks its literals `canonical: false` for the local test bench only. The `chains` entries in `deploy/glaux-k1-testnet-candidate.json` (`canonical: false`) record the 2026-12-10 testnet candidate broadcast on Arbitrum Sepolia, Base Sepolia, and Ethereum Sepolia. Do not use the candidate to hold real funds. No network is qualified yet.**
 
 ## Supported versions
 
 | Version | Status | Supported for security reports |
 |---|---|---|
-| `v0.4.0` | Unaudited reference implementation, local test bench only (`CALL_OVERHEAD_NEW_ACCOUNT`, `GlauxEntry` constructor check of `GlauxAccount.initHash()`, `MODE_PQ` and module-frame guard hardening, `SLH_VERIFIER_HASH` pin with an unbroadcast `canonical: false` testnet candidate, recovery certificate authentication and reorg hardening, `@glaux-eth/sdk` `0.1.0-alpha.0` TypeScript SDK, `100%` (`307/307`) LCOV Solidity `src/` branch coverage outside inline `assembly`) | Yes |
+| `v0.4.0` | Unaudited reference implementation (`CALL_OVERHEAD_NEW_ACCOUNT`, `GlauxEntry` constructor check of `GlauxAccount.initHash()`, `MODE_PQ` and module-frame guard hardening, `SLH_VERIFIER_HASH` pin for the `canonical: false` candidate deployed on three Sepolia testnets, recovery certificate authentication and reorg hardening, `@glaux-eth/sdk` `0.1.0-alpha.0` TypeScript SDK, `100%` (`307/307`) LCOV Solidity `src/` branch coverage outside inline `assembly`) | Yes |
 | `v0.3.0` | Superseded pre-canonical reference build (`O(1)` update memory + linearity gate, dead `ROTATED`/`UPGRADED` branch removal + branch coverage gate, ERC-4337 recovery unwrapping & offline signature verification, local ERC-6492 E2E, bundler probe, testnet manifest/qualifier, pre-audit assurance suite) | No (superseded by `v0.4.0`) |
 | `v0.2.0` | Superseded pre-canonical reference build (`Discover` event, readable `kind = 4` typed data, `MODE_PQ` ERC-4337/ERC-1271 module forwarding, EIP-7702 module guard, `P256_SOFT_HASH` constructor pin) | No (superseded by `v0.4.0`) |
 | `v0.1.0`–`v0.1.2` | Superseded initial reference builds (local test bench only) | No (superseded by `v0.4.0`) |
@@ -59,6 +59,6 @@ When a report arrives, the maintainer reviews the reproduction against the speci
 
 ## Audit status and bug bounty
 
-- **External audit and red-team review:** Not performed. An external audit, red-team review, and a demonstration on several test networks are planned, seeking funding, with no fixed dates.
+- **External audit and red-team review:** Not performed. An external audit, red-team review, and an end-to-end multi-testnet recovery demonstration are planned, seeking funding, with no fixed dates.
 - **Bug bounty:** No bug bounty program exists.
 - **Mainnet policy:** Do not use glaux with real funds. Mainnet use is excluded until the assurance and qualification milestones in [docs/milestones.md](docs/milestones.md) are completed.

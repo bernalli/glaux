@@ -1,6 +1,6 @@
 # Licences
 
-This page lists the licence of the glaux contract source, its vendored Solidity dependencies, its test-only material and exceptions, and its Python and compiler tooling. glaux is an unaudited reference implementation running in the local test bench only at release `v0.4.0`, which retains the `v0.1.0` Solidity and Python dependencies listed below; the MIT-licensed TypeScript SDK in [`sdk/`](../sdk/README.md) depends at runtime only on the MIT-licensed `@noble/hashes` and `@noble/curves`. Do not use real funds.
+This page lists the licence of the glaux contract source, its vendored Solidity dependencies, its test-only material and exceptions, and its Python and compiler tooling. For release `v0.4.0`, the unaudited literals in `codehash.lock` are for the local test bench only. The `canonical: false` candidate is live on three Sepolia testnets for testing only. The release retains the `v0.1.0` Solidity and Python dependencies listed below; the MIT-licensed TypeScript SDK in [`sdk/`](../sdk/README.md) depends at runtime only on the MIT-licensed `@noble/hashes` and `@noble/curves`. Do not use real funds.
 
 ## Contract source
 

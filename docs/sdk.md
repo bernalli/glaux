@@ -1,10 +1,16 @@
 # TypeScript SDK
 
-> **Status.** glaux is an unaudited reference implementation. Release `v0.4.0` runs in the local test bench only (the TypeScript SDK `@glaux-eth/sdk` ships in `v0.4.0` as an alpha at `0.1.0-alpha.0` and is not published to npm yet, and the only deployment it embeds is the unaudited testnet-qualification candidate `deploy/glaux-k1-testnet-candidate.json` with `canonical: false`, not broadcast yet, so it records no deployed network; this is not a canonical deployment, and no canonical salts or qualified networks exist yet); do not use it to hold real funds.
+> **Status.** glaux is an unaudited reference implementation. For release `v0.4.0`, `codehash.lock` marks its literals `canonical: false` for the local test bench only. The `chains` entries in `deploy/glaux-k1-testnet-candidate.json` (`canonical: false`) record the 2026-12-10 testnet candidate broadcast on Arbitrum Sepolia, Base Sepolia, and Ethereum Sepolia. Do not use the candidate to hold real funds. No network is qualified yet.
 
 This page is the technical reference for `@glaux-eth/sdk`, the TypeScript client library in [sdk/](../sdk/README.md). It covers the public interface exported from `sdk/src/index.ts`, the embedded testnet candidate manifest, the runnable multi-network example, and the CI job that guards the package. For the operational rules every wallet must follow, read [client guidance](client-guidance.md) first. This page describes the tools, and that page defines how to use them safely.
 
 ## Package
+
+Install the MIT-licensed, non-production SDK alpha from npm (dist-tag `alpha`).
+
+```bash
+npm install @glaux-eth/sdk@0.1.0-alpha.0
+```
 
 | Property | Value |
 | --- | --- |
@@ -49,7 +55,7 @@ The two outcomes have distinct static types. A call without options returns `Can
 
 `TESTNET_CANDIDATE_K1_MANIFEST` embeds the candidate recorded in [deploy/glaux-k1-testnet-candidate.json](../deploy/glaux-k1-testnet-candidate.json), without the deployment steps and creation calldata of the file. Its type is `NonCanonicalDeploymentManifest`, so it cannot be passed where the canonical manifest is required.
 
-The candidate is an unbroadcast testnet candidate: the file records no deployed network yet, so `TESTNET_CANDIDATE_K1_MANIFEST.chains` is the empty object `{}`. A broadcast adds one `chains` entry per network (`chain_id`, `date`, `init_hash`, `nick`), and the loader checks each against the manifest. Until then, the current implementation and entry addresses are unbroadcast. Four supporting contracts share the addresses of the [earlier testnet deployment](evidence.md#public-testnet-candidate-deployment-canonical-false), and the EIP-5792 adapter refuses the manifest on every network.
+`TESTNET_CANDIDATE_K1_MANIFEST.chains` records Arbitrum Sepolia (`421614`), Base Sepolia (`84532`), and Ethereum Sepolia (`11155111`). Each entry contains `chain_id`, `date`, `init_hash`, and `nick`. All three deployments reuse the four supporting contracts from 2026-12-08. The `v0.4.0` implementation and entry contract were deployed on 2026-12-10. See the [deployment receipts and live checks](evidence.md#public-testnet-candidate-deployment-canonical-false).
 
 The clone creation hash of every account is `initHash(I)`, the keccak-256 of the EIP-1167 creation code for `I = 0x196FEA1AB1653a28e51f38Ce4cC0d2EAbC3b9689` (`0xe69d9c52a1a0b2399091e19a04441cd563c78e1dba278dd28cebdb5b5e428952`). `deploymentInitHash(manifest)` returns it, and `checksumAddress` formats an address for display.
 
@@ -140,7 +146,7 @@ Two different authorizations for the same `updateNonce`, post-quantum root, or m
 
 `GlauxEip5792Adapter` implements `wallet_getCapabilities`, `wallet_sendCalls`, and `wallet_getCallsStatus` at `EIP5792_VERSION` `2.0.0` for the accounts of one integrator. Every option is explicit:
 
-- `chains`: per network, a `chainId`, an EIP-1193 `provider` (its `eth_chainId` is checked before each use), a `manifest` that records a deployment on that network (`allowNonCanonical: true` is required for a non-canonical manifest), and optionally a paymaster. A manifest whose `chains` does not name the `chainId` is refused with `CodecError`; the unbroadcast testnet candidate records no network, so it is refused on every network until a broadcast is recorded.
+- `chains`: per network, a `chainId`, an EIP-1193 `provider` (its `eth_chainId` is checked before each use), a `manifest` that records a deployment on that network (`allowNonCanonical: true` is required for a non-canonical manifest), and optionally a paymaster. A manifest whose `chains` does not name the `chainId` is refused with `CodecError`. The candidate records chain IDs `421614`, `84532`, and `11155111`.
 - `getAccountStatus(account, chainId)`: whether the account is anchored, how many post-quantum fingerprints its birth holds, and whether the network lags the signing configuration. It returns `undefined` for accounts the adapter does not act for.
 - `sendNativeSpend`, `sendUpdateAndSpend`, `sendUserOperation`: integrator callbacks that sign and submit. At least one is required. The adapter itself holds no key and sends nothing.
 
@@ -195,12 +201,12 @@ A recovery planner is in progress and is not exported by `0.1.0-alpha.0`. Until 
 
 [sdk/examples/multi-testnet-demo.ts](../sdk/examples/multi-testnet-demo.ts) runs from `sdk/` with `node --import tsx examples/multi-testnet-demo.ts`. By default it is fully offline and read-only:
 
-1. It loads `TESTNET_CANDIDATE_K1_MANIFEST` with an explicit non-canonical opt-in and prints the six contracts, the init hash, and the networks the manifest records. While `chains` is empty, it prints a note and previews `421614`, `84532`, and `11155111` offline only.
+1. It loads `TESTNET_CANDIDATE_K1_MANIFEST` with an explicit non-canonical opt-in and prints the six contracts, the init hash, and the networks the manifest records. The offline steps use those three recorded networks.
 2. It creates three throwaway keys from fresh random bytes (raw P-256, raw secp256k1, software WebAuthn). The keys are never printed or stored. It builds a 2-of-3 birth with proofs of possession and derives the counterfactual address, which is identical on `421614`, `84532`, and `11155111`. It round-trips the `BirthSegment` through the codec and builds the ERC-4337 `initCode`.
 3. For each network, it signs a fixed message hash with two keys, wraps it as ERC-6492, decodes the wrapper, entry calldata, and inner signature, and verifies it locally against a simulated provider. It then shows that the signature for one network is refused on another.
-4. It prints an EOA sweep plan without a provider, and it prints `wallet_getCapabilities` from an adapter whose senders always refuse. The adapter refuses a manifest that records no deployment on its network, so while `chains` is empty this preview runs on an in-memory copy of the manifest that names the three networks. The copy is never written anywhere and states nothing about what is deployed.
+4. It prints an EOA sweep plan without a provider, and it prints `wallet_getCapabilities` from an adapter whose senders always refuse. The adapter uses the recorded candidate manifest with simulated providers.
 
-Once the manifest records networks, setting `GLAUX_RPC_421614`, `GLAUX_RPC_84532`, or `GLAUX_RPC_11155111` (or `GLAUX_TESTNET_RPCS="421614=https://…,84532=https://…"`, where a per-network variable wins) adds read-only checks for the recorded networks. While `chains` is empty, live inspection is skipped and these variables are ignored. The checks confirm the endpoint's chain id, compare the runtime code hash of every manifest contract with its pin, run the sweep planner's on-chain clone inspection, check the live entry contract's deployed code, chain id, and block timestamp over RPC before running the local ERC-6492 cryptographic check (`{ initHash, entry }`), and query `wallet_getCapabilities` through live providers. The example sends no transaction and asks for no signature. Endpoint URLs are never echoed, only their host. A failed live check sets a non-zero exit code.
+Setting `GLAUX_RPC_421614`, `GLAUX_RPC_84532`, or `GLAUX_RPC_11155111` (or `GLAUX_TESTNET_RPCS="421614=https://…,84532=https://…"`, where a per-network variable wins) adds read-only checks for the recorded networks. The checks confirm the endpoint's chain id, compare the runtime code hash of every manifest contract with its pin, run the sweep planner's on-chain clone inspection, check the live entry contract's deployed code, chain id, and block timestamp over RPC before running the local ERC-6492 cryptographic check (`{ initHash, entry }`), and query `wallet_getCapabilities` through live providers. The example uses throwaway keys and sends no transactions. Endpoint URLs are never echoed, only their host. A failed live check sets a non-zero exit code.
 
 ## Continuous integration
 

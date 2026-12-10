@@ -2,7 +2,7 @@
 
 Short answers to the questions people ask when learning how glaux works. For fuller explanations, follow the section link at the end of each answer or read the [overview](overview.md), [concepts](concepts.md), and [glossary](glossary.md).
 
-> **Status:** glaux is an unaudited reference implementation. Release `v0.4.0` runs in the local test bench only (the constructor code-hash pins bind the deterministic NICK CREATE2 addresses of an unbroadcast, unaudited testnet-qualification candidate, `deploy/glaux-k1-testnet-candidate.json` with `canonical: false` and `chains` empty until broadcast; this is not a canonical deployment, and no canonical salts or qualified networks exist yet). Do not use it to hold real funds.
+> **Status:** glaux is an unaudited reference implementation. For release `v0.4.0`, `codehash.lock` marks its literals `canonical: false` for the local test bench only. The `chains` entries in `deploy/glaux-k1-testnet-candidate.json` (`canonical: false`) record the 2026-12-10 testnet candidate broadcast on Arbitrum Sepolia, Base Sepolia, and Ethereum Sepolia. Do not use the candidate to hold real funds. No network is qualified yet.
 
 ## Purpose and ownership
 
@@ -252,7 +252,7 @@ The specified route uses a different address. The glaux address derives from the
 
 ### Is glaux audited? Can I use it with real funds?
 
-No. glaux is an unaudited reference implementation, and release `v0.4.0` runs in the local test bench only (no canonical deployments or published salts yet)—do not use it to hold real funds. An external security audit and a public demonstration on several test networks are planned, seeking funding, with no fixed dates, and no bug bounty exists. Before any mainnet use, the project requires closing open assurance items (including correlated-key quorum assurance), network qualification, canonical deployment, red-team review, and an external audit. Vulnerability reporting instructions live in `SECURITY.md` in the repository (`https://github.com/bernalli/glaux`). See [Open items after v0.1.0](milestones.md#open-items-after-v010) and [Open questions and proof obligations](threat-model.md#open-questions-and-proof-obligations).
+No. The `v0.4.0` candidate deployed on the three Sepolia testnets is unaudited and for testing only. Do not use it to hold real funds. An external security audit and an end-to-end multi-testnet recovery demonstration are planned, seeking funding, with no fixed dates, and no bug bounty exists. Before any mainnet use, the project requires closing open assurance items (including correlated-key quorum assurance), network qualification, canonical deployment, red-team review, and an external audit. Vulnerability reporting instructions live in `SECURITY.md` in the repository (`https://github.com/bernalli/glaux`). See [Open items after v0.1.0](milestones.md#open-items-after-v010) and [Open questions and proof obligations](threat-model.md#open-questions-and-proof-obligations).
 
 ### What does glaux intentionally leave out?
 
