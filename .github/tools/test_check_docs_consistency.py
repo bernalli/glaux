@@ -594,8 +594,15 @@ class DocsConsistencyGateTests(unittest.TestCase):
             "The code-update channel is inactive in `v0.3.0`.",
             "- **Limits.** Inactive in v0.3.0; future modules run via `DELEGATECALL`.",
             "Activation is off in `v0.3.0`.",
+            "Activation is off through `v0.3.0`.",
             "The channel is not implemented in `v0.3.0` bytecode.",
+            "The feature is not yet implemented in `v0.3.0`.",
             "`UPGRADED` stays reserved-zero in `v0.3.0`.",
+            "Current pre-release tag `v0.3.0` runs locally.",
+            "The channel is absent from `v0.3.0`.",
+            "Ships 10 compact selectors in `v0.3.0`.",
+            "Includes 8 implemented ports in `v0.3.0`.",
+            "- **What `v0.3.0` includes:** core contracts.",
         )
         for line in stale_lines:
             with self.subTest(line=line):
@@ -620,6 +627,7 @@ class DocsConsistencyGateTests(unittest.TestCase):
                 + "- **What is not in `v0.1.1`:** canonical deployments.\n"
                 + "- **Status at `v0.1.1`.** Included since `v0.1.0`; inactive in `v0.1.1`.\n"
                 + "`GlauxAccount` is `+510 B` vs `v0.3.0`; this is not the `v0.3.0` tag build.\n"
+                + "There is one trade-off in v0.3.0 documented in history.\n"
                 + "The earlier DAG predates the v0.3.0 tag build and was off before `v0.1.0`.\n",
                 encoding="utf-8",
             )
@@ -639,6 +647,9 @@ class DocsConsistencyGateTests(unittest.TestCase):
             "On the current unreleased `v0.1.1` tree, the pins bind a candidate.",
             "Unreleased, `v0.1.1` adds pins.",
             "| Unreleased `v0.1.1` candidate | none |",
+            "`v0.1.1` (unreleased) candidate pins.",
+            "`v0.1.1` is unreleased today.",
+            "| `v0.1.1` | Unreleased |",
         )
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -662,10 +673,13 @@ class DocsConsistencyGateTests(unittest.TestCase):
     def test_rejects_client_kit_negations_only_when_sdk_package_exists(self) -> None:
         claims = (
             "No public client kit ships in `v0.1.1`.",
+            "No client kit ships here.",
+            "No public client SDK ships in `v0.1.1`.",
             "The release ships without a public client kit.",
             "Release `v0.1.1` excludes a public client kit.",
             "The public client kit is outside `v0.1.1`.",
             "The public client kit sits in the roadmap.",
+            "The client kit sits in `docs/milestones.md`.",
             "The client kit remains open.",
             "Client kit on roadmap.",
         )
@@ -687,6 +701,28 @@ class DocsConsistencyGateTests(unittest.TestCase):
                     self.assertEqual(
                         [(f.code, f.path) for f in gate.check_repo(root)], [("STALE_CLAIM", "docs/milestones.md")]
                     )
+
+    def test_rejects_compact_erc6492_pending_and_scans_sdk_readme(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_clean_fixture(root)
+            (root / "docs/primitives.md").write_text(
+                "# Primitives\n\n"
+                "Release `v0.1.1` runs in the local test bench only; do not use real funds.\n\n"
+                "| ERC-6492 designed, end-to-end test pending |\n",
+                encoding="utf-8",
+            )
+            (root / "sdk").mkdir()
+            (root / "sdk/package.json").write_text('{"name": "@glaux-eth/sdk"}\n', encoding="utf-8")
+            (root / "sdk/README.md").write_text(
+                "# SDK\n\nThe client kit sits in `sdk/`.\nNo public client SDK here.\n",
+                encoding="utf-8",
+            )
+            findings = {(f.code, f.path) for f in gate.check_repo(root)}
+            self.assertIn(("STALE_CLAIM", "docs/primitives.md"), findings)
+            self.assertIn(("STALE_CLAIM", "sdk/README.md"), findings)
+            (root / "sdk/README.md").write_text("# SDK\n\nThe client kit sits in `sdk/`.\n", encoding="utf-8")
+            self.assertNotIn(("STALE_CLAIM", "sdk/README.md"), {(f.code, f.path) for f in gate.check_repo(root)})
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

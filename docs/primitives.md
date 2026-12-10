@@ -34,7 +34,7 @@ glaux is an **unaudited reference implementation**. Release `v0.4.0` (core contr
 | 14 | [Votes bound to their slot](#14-votes-bound-to-their-slot) | Implemented since `v0.1.0`; formal cryptographic qualification pending | Not assessed |
 | 15 | [Signed batches with a per-call gas minimum](#15-signed-batches-with-a-per-call-gas-minimum) | Implemented since `v0.1.0`; per-network gas bound qualification pending | Not assessed |
 | 16 | [ERC-4337 support](#16-erc-4337-support) | Implemented since `v0.1.0`; runtime bundler acceptance on roadmap | Published standard: glaux implements it |
-| 17 | [Message signatures and sign-in (ERC-1271, ERC-6492)](#17-message-signatures-and-sign-in-erc-1271-erc-6492) | ERC-1271 implemented in `v0.1.0`; ERC-6492 designed, end-to-end test pending | Published standard: glaux implements it |
+| 17 | [Message signatures and sign-in (ERC-1271, ERC-6492)](#17-message-signatures-and-sign-in-erc-1271-erc-6492) | ERC-1271 implemented since `v0.1.0`; ERC-6492 verified locally end to end since `v0.3.0` (third-party public-network verifiers pending) | Published standard: glaux implements it |
 | 18 | [Receiving is always possible](#18-receiving-is-always-possible) | Implemented since `v0.1.0`; formal audit pending | Not assessed |
 | 19 | [An immutable core with no administrator](#19-an-immutable-core-with-no-administrator) | Implemented across three immutable core contracts; formal audit pending | Not assessed |
 | 20 | [P-256 on any EVM network: precompile first, software fallback](#20-p-256-on-any-evm-network-precompile-first-software-fallback) | Implemented since `v0.1.0`; non-precompile network qualification on roadmap | Not assessed (standard precompile interface) |

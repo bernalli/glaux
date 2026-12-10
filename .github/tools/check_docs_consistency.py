@@ -70,15 +70,19 @@ STATUS_PHRASE_VERSION_RE = re.compile(
 # Section titles and scope statements that describe a release as current; historical lineage such as
 # "included since v0.1.0", "+510 B vs v0.3.0", or "the v0.3.0 tag build" deliberately does not match.
 STATUS_SECTION_VERSION_RE = re.compile(
-    r"\bWhat\s+`?v(\d+\.\d+\.\d+)`?\s+contains\b"
+    r"\bWhat\s+`?v(\d+\.\d+\.\d+)`?\s+(?:contains|includes)\b"
     r"|\bWhat\s+is\s+not\s+in\s+`?v(\d+\.\d+\.\d+)`?"
     r"|\bStatus\s+at\s+(?:tag\s+)?`?v(\d+\.\d+\.\d+)`?"
-    r"|\b(?:inactive|off|not\s+implemented|reserved-zero)\s+in\s+`?v(\d+\.\d+\.\d+)`?",
+    r"|\bcurrent\s+(?:pre-)?release(?:\s+tag)?\s+`?v(\d+\.\d+\.\d+)`?"
+    r"|\b(?:inactive|(?<![A-Za-z0-9-])off|not\s+(?:yet\s+)?implemented|reserved-zero)\s+(?:in|through)\s+`?v(\d+\.\d+\.\d+)`?"
+    r"|\babsent\s+from\s+`?v(\d+\.\d+\.\d+)`?"
+    r"|\b(?:compact\s+selectors|implemented\s+ports)\s+in\s+`?v(\d+\.\d+\.\d+)`?",
     re.IGNORECASE,
 )
-# "unreleased ... v<latest>" within one clause; "unreleased changes since v<latest>" is not a claim about latest.
+# "unreleased ... v<latest>" or "v<latest> ... unreleased" within one clause.
 UNRELEASED_VERSION_TEMPLATE = (
-    r"\bunreleased\b(?:(?!\b(?:since|after|beyond|than|vs|over)\b)[^.!?;\n]){{0,40}}?\bv{version}(?!\w|\.\d)"
+    r"(?:\bunreleased\b(?:(?!\b(?:since|after|beyond|than|vs|over)\b)[^.!?;\n]){{0,60}}?\bv{version}(?!\w|\.\d)"
+    r"|\bv{version}(?!\w|\.\d)(?:(?!\b(?:since|after|beyond|than|vs|over)\b)[^.!?;\n]){{0,40}}?\bunreleased\b)"
 )
 AUTHOR_VOICE_RE = re.compile(r"\b(?:we|our|ours|ourselves)\b", re.IGNORECASE)
 URL_RE = re.compile(r"https?://\S+")
@@ -95,8 +99,8 @@ STALE_CLAIMS: tuple[tuple[str, re.Pattern[str], frozenset[str], re.Pattern[str] 
     (
         "stale claim that ERC-6492 is not tested end to end",
         re.compile(
-            r"ERC-6492[^\n.]*(?:not yet tested end to end|end-to-end testing (?:remains )?pending)"
-            r"|End-to-end ERC-6492 testing (?:remains )?pending",
+            r"ERC-6492[^\n.]*(?:not yet tested end to end|end-to-end test(?:ing|s)?\s+(?:remains?\s+|is\s+)?pending)"
+            r"|End-to-end ERC-6492 test(?:ing|s)?\s+(?:remains?\s+|is\s+)?pending",
             re.IGNORECASE,
         ),
         frozenset(),
@@ -134,13 +138,13 @@ SDK_STALE_CLAIMS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "stale claim that no public client kit exists (the TypeScript SDK ships in sdk/)",
         re.compile(
-            r"\bno public client kit\b"
-            r"|\bwithout a public client kit\b"
-            r"|\bexcludes? a public client kit\b"
-            r"|\bpublic client kit is outside\b"
-            r"|\b(?:public )?client kit sits in\b"
-            r"|\b(?:public )?client kit remains open\b"
-            r"|\bclient kit (?:is )?on (?:the )?(?:public )?roadmap\b",
+            r"\bno (?:public )?client (?:kit|SDK)\b"
+            r"|\bwithout a (?:public )?client (?:kit|SDK)\b"
+            r"|\bexcludes? a (?:public )?client (?:kit|SDK)\b"
+            r"|\b(?:public )?client (?:kit|SDK) is outside\b"
+            r"|\b(?:public )?client (?:kit|SDK) sits in\s+(?:the\s+roadmap|(?:\[?`?(?:docs/)?milestones))\b"
+            r"|\b(?:public )?client (?:kit|SDK) remains open\b"
+            r"|\bclient (?:kit|SDK) (?:is )?on (?:the )?(?:public )?roadmap\b",
             re.IGNORECASE,
         ),
     ),
@@ -270,6 +274,9 @@ def _markdown_files(repo_root: Path) -> list[Path]:
     docs_dir = repo_root / "docs"
     if docs_dir.is_dir():
         files.extend(sorted(p for p in docs_dir.rglob("*.md") if p.is_file()))
+    sdk_readme = repo_root / "sdk" / "README.md"
+    if sdk_readme.is_file():
+        files.append(sdk_readme)
     return files
 
 

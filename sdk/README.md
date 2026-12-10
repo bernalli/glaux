@@ -8,10 +8,12 @@ The full technical reference is in [docs/sdk.md](../docs/sdk.md).
 
 ## Installation
 
-> Not yet published on npm; build from `sdk/` in this repository until registry publication.
+> Not yet published on npm (`@glaux-eth/sdk` `0.1.0-alpha.0`). Build and test directly from the `sdk/` directory in this repository until registry publication:
 
 ```bash
-npm install @glaux-eth/sdk
+cd sdk
+npm ci --ignore-scripts
+npm run build
 ```
 
 Node.js 20 or later. The package is dual ESM + CommonJS with TypeScript declarations, has no side effects on import, and depends only on `@noble/hashes` and `@noble/curves`.

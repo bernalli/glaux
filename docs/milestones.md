@@ -72,7 +72,8 @@ Release `v0.4.0` hardens the core contracts, adds the TypeScript client SDK, and
 
 - **Testnet broadcast and qualification.** Broadcasting the `v0.4.0` candidate in `deploy/glaux-k1-testnet-candidate.json` (`chains` empty until broadcast), per-network qualification records, and end-to-end multi-testnet demonstrations remain open, planned with no dates.
 - **Device and bundler qualification ([Issue #26](https://github.com/bernalli/glaux/issues/26)).** Qualification of commercial hardware wallets, FIDO2/WebAuthn passkeys, and ERC-4337 bundlers.
-- **Client SDK release.** npm publication of `@glaux-eth/sdk`, the recovery planner that `0.1.0-alpha.0` does not export yet, and a full end-user wallet application remain open, developed under the [glaux-eth](https://github.com/glaux-eth) GitHub organization.- **Audit.** Pre-audit red-team review and an independent external security audit, seeking funding with no dates.
+- **Client SDK release.** npm publication of `@glaux-eth/sdk`, the recovery planner that `0.1.0-alpha.0` does not export yet, and a full end-user wallet application remain open, developed under the [glaux-eth](https://github.com/glaux-eth) GitHub organization.
+- **Audit.** Pre-audit red-team review and an independent external security audit, seeking funding with no dates.
 - **Canonical deployment.** Only after per-network qualification and the audit: the post-audit canonical ceremony produces canonical `P256_SOFT_HASH`, `SLH_VERIFIER_HASH`, `CHECKS_HASH`, and `COLD_HASH` literals, canonical salts and manifests, and canonical addresses ([network qualification](#network-qualification)).
 
 ## Open items after v0.1.0
