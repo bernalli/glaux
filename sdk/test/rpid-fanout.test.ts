@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-import { sha256 } from "@noble/hashes/sha2.js";
+import { sha256 } from "@noble/hashes/sha2";
 import assert from "node:assert/strict";
 import { describe, it, test } from "node:test";
 import {
@@ -211,7 +211,8 @@ describe("passkey relying-party correlation", () => {
     assert.equal(normalizeRpId("xn--bcher-kva.example"), "xn--bcher-kva.example");
     for (const invalid of ["", ".", "a..", ".a", "a..b", " a", "a ", "a\n", "https://a",
       "a.example:443", "a/path", "a?b", "a#b", "*.example", "a@b", "a_b", "-a", "a-",
-      "K.example", "a".repeat(64), Array(5).fill("a".repeat(63)).join(".")]) {
+      "K.example", "a".repeat(64), Array(5).fill("a".repeat(63)).join("."),
+      "127.0.0.1", "10.0.0.1.", "example.123"]) {
       assert.throws(() => normalizeRpId(invalid), CodecError);
     }
   });

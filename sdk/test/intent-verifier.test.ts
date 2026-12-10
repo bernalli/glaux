@@ -100,6 +100,19 @@ it("requires the signed state to match and preserves the scope of each certifica
   const hashCert = { ...cert, opening: { ...pqOpening, n: 3, slotHashes: state.slotHashes, salt: id } };
   const hashBatch = encodePqCertCalldata({ modePq: false, certificates: [hashCert] });
   assert.equal(verifyClearSigningIntent({ account, calldata: hashBatch }).digest, inspected.digests[0]!.digest);
+  // The account requires each certificate, and the MIGRA tail, to open the root the previous certificate leaves.
+  const broken = encodePqCertCalldata({ modePq: true, certificates: [cert, { ...second, opening: pqOpening }] });
+  assert.throws(() => inspectAccountCalldata(broken, { modePq: true }), CommitmentError);
+  const hashSecond = { ...second, opening: { ...second.opening, n: 3, slotHashes: state.slotHashes, salt: id } };
+  assert.equal(inspectAccountCalldata(encodePqCertCalldata({ modePq: false, certificates: [hashCert, hashSecond] }),
+    { account, modePq: false }).digests.length, 2);
+  const otherSalt = { ...hashSecond, opening: { ...hashSecond.opening, salt: id2 } };
+  assert.throws(() => inspectAccountCalldata(encodePqCertCalldata({ modePq: false, certificates: [hashCert, otherSalt] }),
+    { modePq: false }), CommitmentError);
+  const migration = { ...module, certificates: [cert] };
+  assert.equal(inspectAccountCalldata(encodeMigraCalldata({ ...migration, opening: second.opening }), { account }).digest,
+    migraDigest(account, pqRoot(2, cert.newKeyIds), recipient, id2));
+  assert.throws(() => inspectAccountCalldata(encodeMigraCalldata(migration)), CommitmentError);
 });
 
 it("uses the new root and bumped update nonce for reserve initialization", () => {
@@ -140,6 +153,7 @@ it("renders native value, gas, token arguments and the risks attached to each ap
     assert.ok(line.includes(token) && line.includes("3 wei") && line.includes("minCallGas=25000"));
     assert.ok(line.includes("0.000000000000000003 ETH"));
     if (risks.length) assert.ok(result.displayLines.includes("Call 1 risks: " + risks.join(", ")));
+    assert.equal(result.displayLines.includes("Risks: " + risks.join(", ")), risks.length > 0);
     if (["transfer", "transferFrom", "permit2Approve"].includes(kind)) {
       assert.ok(line.includes(recipient) && line.includes("amount=120") && line.includes("1.20 TOK"));
     }

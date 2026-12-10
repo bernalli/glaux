@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-import { keccak_256 } from "@noble/hashes/sha3.js";
+import { keccak_256 } from "@noble/hashes/sha3";
 import {
   type Address, type BytesLike, type Hex, type Hex32, type UintLike,
   bytesToHex, toHex, toUint, utf8ToBytes,
@@ -251,15 +251,29 @@ function inspect(input: ClearSigningIntentInput): VerifiedClearSigningIntent {
     });
   }
 
-  function certificates(batch: readonly Certificate[]): void {
+  /** The account requires each certificate to open the root (and, outside PQ mode, the slots and salt) the previous
+   * one leaves. Returns the root after the last certificate. */
+  function certificates(batch: readonly Certificate[]): Hex32 | undefined {
     if (batch.length > 0) risks.add("DEFERRED_CONFIG_CHANGE");
+    let root: Hex32 | undefined;
+    const first = batch[0]?.opening;
     batch.forEach((cert, i) => {
       const before = pqOpeningRoot(cert.opening);
-      const after = pqRoot(cert.opening.pqEpoch + 1, cert.newKeyIds);
       const name = `PQ certificate ${i + 1}`;
+      if (root !== undefined && before !== root) {
+        throw new CommitmentError(`${name} does not open the PQ root left by the previous certificate`);
+      }
+      const { n, slotHashes, salt } = cert.opening;
+      if (first !== undefined && (n !== first.n || salt !== first.salt ||
+          (slotHashes ?? []).join() !== (first.slotHashes ?? []).join())) {
+        throw new CommitmentError(`${name} opens other slots or salt than the first certificate of the batch`);
+      }
+      const after = pqRoot(cert.opening.pqEpoch + 1, cert.newKeyIds);
       lines.push(`${name} epoch=${cert.opening.pqEpoch + 1} oldRoot=${before} newRoot=${after}`);
       if (account !== undefined) record(name, pqcertDigest(account, before, after), selector === SEL_PQ_CERT && batch.length === 1);
+      root = after;
     });
+    return root;
   }
 
   switch (selector) {
@@ -288,8 +302,11 @@ function inspect(input: ClearSigningIntentInput): VerifiedClearSigningIntent {
     case SEL_MIGRA: {
       const op = decodeMigraCalldata(calldata);
       risks.add("PQ_MIGRATION");
-      certificates(op.certificates);
+      const certified = certificates(op.certificates);
       const root = pqOpeningRoot(op.opening);
+      if (certified !== undefined && root !== certified) {
+        throw new CommitmentError("migration opening does not open the PQ root left by its certificates");
+      }
       lines.push(`PQ root ${root}, module ${op.module}, code hash ${op.moduleCodeHash}`);
       if (account !== undefined) record("Migration", migraDigest(account, root, op.module, op.moduleCodeHash), true);
       break;
@@ -346,8 +363,8 @@ function inspect(input: ClearSigningIntentInput): VerifiedClearSigningIntent {
   });
   if (hash !== undefined) lines.push(`Calls hash ${hash}`);
   if (missing.size > 0) lines.push(`Missing digest context: ${[...missing].join(", ")}`);
-  if (risks.size > 0) lines.push(`Risks: ${[...risks].join(", ")}`);
   for (const call of calls) for (const risk of call.risks) risks.add(risk);
+  if (risks.size > 0) lines.push(`Risks: ${[...risks].join(", ")}`);
   if (input.expectedDigest !== undefined && toHex(input.expectedDigest, "expectedDigest", 32) !== digest) {
     throw new CommitmentError(digest === undefined ? "no single digest available to verify" : "expected digest mismatch");
   }

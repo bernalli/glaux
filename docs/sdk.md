@@ -217,7 +217,7 @@ Each ordinary configuration update retains its signed fields. Its transport open
 
 ## Passkey relying-party audit
 
-Pass one record per classical slot to `auditPasskeyRpIds`. A slot may supply an ASCII DNS hostname in `rpId`, WebAuthn `authenticatorData`, or both. `normalizeRpId` lowercases the name and strips one trailing dot. Schemes, ports, paths, wildcards, invalid labels and surrounding whitespace raise `CodecError`. Authenticator data must contain at least 37 bytes. Its first 32 bytes must match SHA-256 of the normalized hostname when both are supplied.
+Pass one record per classical slot to `auditPasskeyRpIds`. A slot may supply an ASCII DNS hostname in `rpId`, WebAuthn `authenticatorData`, or both. `normalizeRpId` lowercases the name and strips one trailing dot. Schemes, ports, paths, wildcards, IP address literals (an all-numeric final label), invalid labels and surrounding whitespace raise `CodecError`. Authenticator data must contain at least 37 bytes. Its first 32 bytes must match SHA-256 of the normalized hostname when both are supplied.
 
 `slotHashes` lists the observed hashes by slot index. `correlatedGroups` identifies distinct indices sharing one hash. `assertNoCorrelatedRpIds` throws `CommitmentError` on a collision. Slots without evidence contribute no hash. The audit measures relying-party reuse only.
 
@@ -225,11 +225,11 @@ Pass one record per classical slot to `auditPasskeyRpIds`. A slot may supply an 
 
 `inspectAccountCalldata(calldata, options?)` decodes the account selector and consumes the complete compact payload. Its `calls` expose the target, value in wei, minimum call gas and raw data. Recognized ABI methods expose their arguments. The display includes the amount in base units and, when `tokenLabels` supplies the contract's symbol and decimals, a formatted token amount. Labels come from the caller. A familiar selector describes a call's encoding and carries no guarantee about the target's implementation.
 
-The display recognizes native transfers, ERC-20 transfers and allowances, NFT operator approval and Permit2 approval. For ERC-20 approval and allowance increases, an amount of at least `2^255` triggers `UNLIMITED_APPROVAL`. Unknown selectors and malformed ABI arguments produce `BLIND_CALLDATA`. Self-calls, configuration changes, migration and module changes carry explicit risk flags.
+The display recognizes native transfers, ERC-20 transfers and allowances, NFT operator approval and Permit2 approval. For ERC-20 approval and allowance increases, an amount of at least `2^255` triggers `UNLIMITED_APPROVAL`, as does a Permit2 amount of `2^160 - 1`. Unknown selectors and malformed ABI arguments produce `BLIND_CALLDATA`. Self-calls, configuration changes, migration and module changes carry explicit risk flags.
 
 `verifyClearSigningIntent({ calldata, account, chainId, expectedSelector, expectedDigest, ...context })` recomputes digests with the SDK's signing primitives. Supply trusted current state from the independent signing device. A spend needs its current `nonce`, a configuration block needs the pre-update `updateNonce`, and a module change needs the pre-change `moduleEpoch`. ERC-4337 signing needs the full `userOperation` and its signed expiry (or `validUntil` for an unsigned operation). For a certificate batch, `modePq` selects the expected opening grammar.
 
-The result includes `displayLines`, `risks`, the ordered `digests`, and `callsHash` for operations carrying calls. `missingContext` identifies inputs needed for digest reconstruction. A supplied `expectedDigest` requires a matching primary digest. For an update-and-spend or a migration carrying certificates, that primary digest covers the final spend or migration. Review each preceding authorization separately. A multi-certificate batch has one digest per certificate.
+The result includes `displayLines`, `risks`, the ordered `digests`, and `callsHash` for operations carrying calls. `missingContext` identifies inputs needed for digest reconstruction. A supplied `expectedDigest` requires a matching primary digest. For an update-and-spend or a migration carrying certificates, that primary digest covers the final spend or migration. Review each preceding authorization separately. A multi-certificate batch has one digest per certificate. As on chain, each certificate must open the PQ root left by the previous one (outside PQ mode, also the same slots and salt), and a migration's opening must open the root left by its certificates; otherwise `CommitmentError` is raised.
 
 ## Multi-testnet example
 

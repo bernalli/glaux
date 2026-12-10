@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-import { sha256 } from "@noble/hashes/sha2.js";
+import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex, toBytes, utf8ToBytes } from "../bytes.js";
 import type { BytesLike, Hex32 } from "../bytes.js";
 import { KIND_P256_RAW, KIND_SECP256K1_EIP712 } from "../constants.js";
@@ -31,15 +31,22 @@ export interface PasskeyRpIdAudit {
   readonly slotHashes: PasskeySlotHash[];
 }
 
-/** Canonical ASCII DNS hostname. International names must already use their ASCII encoding. */
+/**
+ * Canonical ASCII DNS hostname. International names must already use their ASCII encoding. An all-numeric final
+ * label (an IPv4 literal) is refused: WebAuthn requires a domain, never an IP address.
+ */
 export function normalizeRpId(rpId: string): string {
   if (typeof rpId !== "string" || rpId.trim() !== rpId) {
     throw new CodecError("rpId must be a hostname without surrounding whitespace");
   }
   const host = rpId.endsWith(".") ? rpId.slice(0, -1) : rpId;
   const validLabel = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/;
-  if (host.length > 253 || host.split(".").some(label => !validLabel.test(label))) {
+  const labels = host.split(".");
+  if (host.length > 253 || labels.some(label => !validLabel.test(label))) {
     throw new CodecError("rpId must contain valid ASCII hostname labels");
+  }
+  if (/^[0-9]+$/.test(labels[labels.length - 1] ?? "")) {
+    throw new CodecError("rpId must be a domain name, not an IP address literal");
   }
   return host.toLowerCase();
 }
