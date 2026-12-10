@@ -5,11 +5,11 @@
  * `TESTNET_CANDIDATE_K1_MANIFEST` (`canonical: false`): Arbitrum Sepolia (421614), Base Sepolia (84532) and
  * Ethereum Sepolia (11155111).
  *
- * The candidate is not broadcast yet: `manifest.chains` is empty, and no network records the contracts. Until a
- * broadcast is recorded, the demo previews the three public test networks above offline only. The EIP-5792 adapter
- * refuses a manifest that records no deployment on its network, so the preview hands it an in-memory copy of the
- * manifest that names the three networks; the copy is never written anywhere and says nothing about what is
- * deployed. Live inspection is skipped while `chains` is empty.
+ * The candidate is deployed on the three networks above, and `manifest.chains` records them: the demo runs its
+ * offline steps on the recorded networks. Should a manifest record no network (`chains` empty), the demo previews
+ * the three public test networks offline only: the EIP-5792 adapter refuses a manifest that records no deployment
+ * on its network, so the preview hands it an in-memory copy of the manifest that names the three networks; the copy
+ * is never written anywhere and says nothing about what is deployed. Live inspection is skipped in that case.
  *
  * Offline by default. The demo makes three throwaway curve keys in memory (fresh random bytes on every run, never
  * printed, never written to disk), derives the counterfactual account address, which is the same on every network
@@ -97,7 +97,7 @@ const SIMULATED_CODE: Hex = "0xfe";
 const RPC_TIMEOUT_MS = 15_000;
 const HEX_DATA = /^0x(?:[0-9a-fA-F]{2})*$/;
 const HEX_QUANTITY = /^0x[0-9a-fA-F]{1,64}$/;
-/** The networks previewed offline while the manifest records none. */
+/** The networks previewed offline when the manifest records none. */
 const PREVIEW_NETWORKS: readonly ChainTarget[] = [
   { name: "arbitrum-sepolia", chainId: 421614n },
   { name: "base-sepolia", chainId: 84532n },
@@ -471,7 +471,7 @@ async function main(): Promise<void> {
     name,
     chainId: BigInt(chain.chain_id),
   }));
-  // While the manifest records no network, the offline steps preview the public test networks.
+  // The offline steps run on the recorded networks; a manifest that records none previews the public test networks.
   const broadcast = recorded.length > 0;
   const targets: readonly ChainTarget[] = broadcast ? recorded : PREVIEW_NETWORKS;
 
