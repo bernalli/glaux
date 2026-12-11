@@ -143,6 +143,7 @@ where `structHash` is the hash of one of the following flat structs, signed dire
 | Creation proof for slot `index` | `GlauxBirth(bytes32 config,uint8 index,bytes32 subject)` |
 | Incoming key on `REPLACE` or `ADD` | `GlauxConfig(uint16 updateNonce,uint8 op,uint8 index,bytes32 subject,bytes32 newSalt)` |
 | Voter on `REPLACE`, `ADD`, or `REMOVE` | `GlauxConfigVote(uint16 updateNonce,uint8 op,uint8 index,bytes32 subject,bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)` |
+| Voter on `SET_MODULE` | `GlauxModuleConfigVote(uint16 updateNonce,address module,bytes32 moduleCodeHash,bytes32 initPolicyHash,bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)` |
 | Voter on `INIT_RESERVE` | `GlauxReserveConfigVote(uint16 updateNonce,bytes32 oldPqRoot,uint32 newPqEpoch,bytes32[4] newKeyIds,bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)` |
 | Voter on a native spend | `GlauxSpendVote(uint256 chainId,uint64 nonce,uint40 validUntil,bytes32 callsHash,uint8 voterIndex,bytes32 voterSlotHash)` |
 | Voter on an ERC-4337 user operation | `GlauxUserOpVote(bytes32 userOpHash,uint40 validUntil,uint8 voterIndex,bytes32 voterSlotHash)` |
@@ -207,20 +208,20 @@ By contrast, an incoming candidate key on `REPLACE` or `ADD` signs the bare base
 | `MESSAGE` (ERC-1271) | `(MESSAGE_TYPEHASH, chainId, hash, uint40 validUntil)` | Yes | Yes | 2 current classical keys (`vote_A`) |
 | `CONFIG` | `(CONFIG_TYPEHASH, uint16 updateNonce, uint8 op, uint8 index, bytes32 subject, bytes32 newSalt)` | No | No | 2 current classical keys (`vote_A`); candidate key on bare `d_CONFIG` (`REPLACE`/`ADD`); `PQRESERVEKEY` proofs (`INIT_RESERVE`) |
 | `PQCERT` | `(PQCERT_TYPEHASH, oldPqRoot, newPqRoot)` | No | No | 2 current post-quantum keys (`PqPair`); `PQCERTKEY` per new fingerprint |
-| `MIGRA` | `(MIGRA_TYPEHASH, pqRoot, module, moduleCodeHash)` | No | No | 2 current post-quantum keys (`PqPair`) |
+| `MIGRA` | `(MIGRA_TYPEHASH, pqRoot, module, moduleCodeHash, initPolicyHash)` | No | No | 2 current post-quantum keys (`PqPair`) |
 | `PQSPEND` | `(PQSPEND_TYPEHASH, pqRoot, chainId, uint64 nonce, uint40 validUntil, callsHash)` | Yes | Yes | 2 current post-quantum keys (`PqPair`) |
-| `PQMODULE` | `(PQMODULE_TYPEHASH, pqRoot, uint32 moduleEpoch, module, moduleCodeHash)` | No | No | 2 current post-quantum keys (`PqPair`) |
+| `PQMODULE` | `(PQMODULE_TYPEHASH, pqRoot, uint32 moduleEpoch, module, moduleCodeHash, initPolicyHash)` | No | No | 2 current post-quantum keys (`PqPair`) |
 | `UPGRADE` | `(UPGRADE_TYPEHASH, destination, codeHash, uint32 n, uint40 validUntil, pqRoot, bytes32(0))` | No | Yes | Two current SLH-DSA keys from the verified reserve |
 | `BIRTH` | `(BIRTH_TYPEHASH, config, uint8 index, bytes32 subject)` | No | No | Each classical slot `index` (`subject = slotHash[index]`) |
 | `BIRTHPQ` | `(BIRTHPQ_TYPEHASH, config, uint8 index, bytes32 subject)` | No | No | Each non-zero fingerprint `index` (`subject = keyId[index]`) |
 | `PQCERTKEY` | `(PQCERTKEY_TYPEHASH, oldPqRoot, newPqRoot, uint8 index, bytes32 subject)` | No | No | Each newly added fingerprint `index` (`subject = newKeyId[index]`) |
 | `PQRESERVEKEY` | `(PQRESERVEKEY_TYPEHASH, configDigest, oldPqRoot, newPqRoot, uint8 index, bytes32 keyId)` | No | No | Each added fingerprint `index` in `INIT_RESERVE` (`configDigest = d_CONFIG`) |
 
-The `vote_A` entries in the Signers column apply to kinds 1–3; a `kind = 4` voter signs the corresponding readable vote struct listed under [secp256k1 raw and readable EIP-712](#secp256k1-raw-secp256k1_raw-and-readable-eip-712-secp256k1_eip712). In `SPEND` and `PQSPEND`, each call in the batch is hashed with `callHash = keccak256(abi.encode(CALL_TYPEHASH, to, value, minCallGas, keccak256(data)))`, and `callsHash = keccak256(callHash_0 ‖ … ‖ callHash_{count-1})` ([Specification §5.7](spec/spec-part-02.md#57-signature-domains)). In `CONFIG`, `subject` is the new `slotHash` for `REPLACE` and `ADD`, `0` for `REMOVE`, and the new `pqRoot` for `INIT_RESERVE` ([Specification §5.7](spec/spec-part-02.md#57-signature-domains), [Specification §7.4](spec/spec-part-03.md#74-key-replacement-and-deferred-delivery)).
+The `vote_A` entries in the Signers column apply to kinds 1–3; a `kind = 4` voter signs the corresponding readable vote struct listed under [secp256k1 raw and readable EIP-712](#secp256k1-raw-secp256k1_raw-and-readable-eip-712-secp256k1_eip712). In `SPEND` and `PQSPEND`, each call in the batch is hashed with `callHash = keccak256(abi.encode(CALL_TYPEHASH, to, value, minCallGas, keccak256(data)))`, and `callsHash = keccak256(callHash_0 ‖ … ‖ callHash_{count-1})` ([Specification §5.7](spec/spec-part-02.md#57-signature-domains)). In `CONFIG`, `subject` is the new `slotHash` for `REPLACE` and `ADD`, `0` for `REMOVE`, the new `pqRoot` for `INIT_RESERVE`, and `keccak256(module ‖ moduleCodeHash ‖ initPolicyHash)` for `SET_MODULE` ([Specification §5.7](spec/spec-part-02.md#57-signature-domains), [Specification §7.4](spec/spec-part-03.md#74-key-replacement-and-deferred-delivery)).
 
 ### Typehashes
 
-The specification defines 20 exact operational typehash strings: 15 shared families and five vote typehashes used only by `kind = 4` voters ([Specification §5.7](spec/spec-part-02.md#57-signature-domains)). `AUTHORIZE_TYPEHASH` no longer exists. `UPGRADE_TYPEHASH` binds core upgrades authorized by two current PQ reserve keys. The 20 count excludes the EIP-712 domain type `EIP712Domain(string name,string version,address verifyingContract)`.
+The specification defines 21 exact operational typehash strings: 15 shared families and six vote typehashes used only by `kind = 4` voters ([Specification §5.7](spec/spec-part-02.md#57-signature-domains)). `AUTHORIZE_TYPEHASH` no longer exists. `UPGRADE_TYPEHASH` binds core upgrades authorized by two current PQ reserve keys. The 21 count excludes the EIP-712 domain type `EIP712Domain(string name,string version,address verifyingContract)`.
 
 ```solidity
 VOTE_TYPEHASH         = keccak256("GlauxVote(bytes32 operationDigest,uint8 voterIndex,bytes32 voterSlotHash)");
@@ -230,9 +231,9 @@ USEROP_TYPEHASH       = keccak256("GlauxUserOp(bytes32 userOpHash,uint40 validUn
 MESSAGE_TYPEHASH      = keccak256("GlauxMessage(uint256 chainId,bytes32 hash,uint40 validUntil)");
 CONFIG_TYPEHASH       = keccak256("GlauxConfig(uint16 updateNonce,uint8 op,uint8 index,bytes32 subject,bytes32 newSalt)");
 PQCERT_TYPEHASH       = keccak256("GlauxPqCert(bytes32 oldPqRoot,bytes32 newPqRoot)");
-MIGRA_TYPEHASH        = keccak256("GlauxMigra(bytes32 pqRoot,address module,bytes32 moduleCodeHash)");
+MIGRA_TYPEHASH        = keccak256("GlauxMigra(bytes32 pqRoot,address module,bytes32 moduleCodeHash,bytes32 initPolicyHash)");
 PQSPEND_TYPEHASH      = keccak256("GlauxPqSpend(bytes32 pqRoot,uint256 chainId,uint64 nonce,uint40 validUntil,bytes32 callsHash)");
-PQMODULE_TYPEHASH     = keccak256("GlauxPqModule(bytes32 pqRoot,uint32 moduleEpoch,address module,bytes32 moduleCodeHash)");
+PQMODULE_TYPEHASH     = keccak256("GlauxPqModule(bytes32 pqRoot,uint32 moduleEpoch,address module,bytes32 moduleCodeHash,bytes32 initPolicyHash)");
 UPGRADE_TYPEHASH      = keccak256("GlauxUpgrade(address destination,bytes32 codeHash,uint32 n,uint40 validUntil,bytes32 pqRoot,bytes32 curveConfig)");
 BIRTH_TYPEHASH        = keccak256("GlauxBirth(bytes32 config,uint8 index,bytes32 subject)");
 BIRTHPQ_TYPEHASH      = keccak256("GlauxBirthPq(bytes32 config,uint8 index,bytes32 subject)");
@@ -241,6 +242,7 @@ PQRESERVEKEY_TYPEHASH = keccak256("GlauxPqReserveKey(bytes32 configDigest,bytes3
 
 // kind = 4 voters only
 CONFIG_VOTE_TYPEHASH         = keccak256("GlauxConfigVote(uint16 updateNonce,uint8 op,uint8 index,bytes32 subject,bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)");
+MODULE_CONFIG_VOTE_TYPEHASH  = keccak256("GlauxModuleConfigVote(uint16 updateNonce,address module,bytes32 moduleCodeHash,bytes32 initPolicyHash,bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)");
 RESERVE_CONFIG_VOTE_TYPEHASH = keccak256("GlauxReserveConfigVote(uint16 updateNonce,bytes32 oldPqRoot,uint32 newPqEpoch,bytes32[4] newKeyIds,bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)");
 SPEND_VOTE_TYPEHASH          = keccak256("GlauxSpendVote(uint256 chainId,uint64 nonce,uint40 validUntil,bytes32 callsHash,uint8 voterIndex,bytes32 voterSlotHash)");
 USEROP_VOTE_TYPEHASH         = keccak256("GlauxUserOpVote(bytes32 userOpHash,uint40 validUntil,uint8 voterIndex,bytes32 voterSlotHash)");
