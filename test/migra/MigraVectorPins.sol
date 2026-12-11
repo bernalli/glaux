@@ -5,6 +5,6 @@ pragma solidity =0.8.28;
 /// test/migra/gen/gen_migra_vectors.py (do not edit); `gen_migra_vectors.py --check` fails when this file and
 /// the vectors disagree.
 library MigraVectorPins {
-    bytes32 internal constant VECTORS_SHA256 = 0x8685c97a5dfd133601652d4d4791dbcc34aeadf3730d607325da2dc5df7240ca;
+    bytes32 internal constant VECTORS_SHA256 = 0x1da1a270d096fbbb4c31fd002ced0ae1df7756edee09d2c223bef3f4d7fe7453;
     uint256 internal constant SIGNATURES = 11;
 }
