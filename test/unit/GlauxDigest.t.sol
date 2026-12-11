@@ -223,42 +223,50 @@ contract GlauxDigestTest is HarnessTest {
     function test_D4_chainlessFamilies_matchFormulaAndBindAccount() public view {
         Rng memory r = Rng(keccak256("seed.digest.families"));
         for (uint256 i = 0; i < 6; i++) {
-            bytes32 w1 = GlauxGen.word(r);
-            bytes32 w2 = GlauxGen.word(r);
-            bytes32 w3 = GlauxGen.word(r);
+            bytes32[3] memory w;
+            w[0] = GlauxGen.word(r);
+            w[1] = GlauxGen.word(r);
+            w[2] = GlauxGen.word(r);
             address mod = address(uint160(GlauxGen.next(r)));
             uint16 un = uint16(GlauxGen.next(r));
             uint8 op = uint8(GlauxGen.next(r));
             uint8 idx = uint8(GlauxGen.next(r));
             uint32 ep = uint32(GlauxGen.next(r));
             uint40 vu = uint40(GlauxGen.next(r));
-            assertEq(h.userOpDigest(w1, vu), GlauxRef.wrap(A, keccak256(abi.encode(USEROP_TH, w1, vu))));
-            assertEq(
-                h.configDigest(un, op, idx, w1, w2),
-                GlauxRef.wrap(A, keccak256(abi.encode(CONFIG_TH, un, op, idx, w1, w2)))
-            );
-            assertEq(h.pqCertDigest(w1, w2), GlauxRef.wrap(A, keccak256(abi.encode(PQCERT_TH, w1, w2))));
-            assertEq(
-                h.migraDigest(w1, mod, w2, w3), GlauxRef.wrap(A, keccak256(abi.encode(MIGRA_TH, w1, mod, w2, w3)))
-            );
-            assertEq(
-                h.pqModuleDigest(w1, ep, mod, w2, w3),
-                GlauxRef.wrap(A, keccak256(abi.encode(PQMODULE_TH, w1, ep, mod, w2, w3)))
-            );
-            assertEq(hb.pqCertDigest(w1, w2), GlauxRef.wrap(B, keccak256(abi.encode(PQCERT_TH, w1, w2))));
-            assertEq(hb.userOpDigest(w1, vu), GlauxRef.wrap(B, keccak256(abi.encode(USEROP_TH, w1, vu))));
-            assertEq(
-                hb.configDigest(un, op, idx, w1, w2),
-                GlauxRef.wrap(B, keccak256(abi.encode(CONFIG_TH, un, op, idx, w1, w2)))
-            );
-            assertEq(
-                hb.migraDigest(w1, mod, w2, w3), GlauxRef.wrap(B, keccak256(abi.encode(MIGRA_TH, w1, mod, w2, w3)))
-            );
-            assertEq(
-                hb.pqModuleDigest(w1, ep, mod, w2, w3),
-                GlauxRef.wrap(B, keccak256(abi.encode(PQMODULE_TH, w1, ep, mod, w2, w3)))
-            );
+            _assertChainlessCurve(w[0], w[1], un, op, idx, vu);
+            _assertChainlessPq(w, mod, ep);
         }
+    }
+
+    function _assertChainlessCurve(bytes32 w1, bytes32 w2, uint16 un, uint8 op, uint8 idx, uint40 vu) private view {
+        assertEq(h.userOpDigest(w1, vu), GlauxRef.wrap(A, keccak256(abi.encode(USEROP_TH, w1, vu))));
+        assertEq(
+            h.configDigest(un, op, idx, w1, w2),
+            GlauxRef.wrap(A, keccak256(abi.encode(CONFIG_TH, un, op, idx, w1, w2)))
+        );
+        assertEq(hb.userOpDigest(w1, vu), GlauxRef.wrap(B, keccak256(abi.encode(USEROP_TH, w1, vu))));
+        assertEq(
+            hb.configDigest(un, op, idx, w1, w2),
+            GlauxRef.wrap(B, keccak256(abi.encode(CONFIG_TH, un, op, idx, w1, w2)))
+        );
+    }
+
+    function _assertChainlessPq(bytes32[3] memory w, address mod, uint32 ep) private view {
+        bytes32 w1 = w[0];
+        bytes32 w2 = w[1];
+        bytes32 w3 = w[2];
+        assertEq(h.pqCertDigest(w1, w2), GlauxRef.wrap(A, keccak256(abi.encode(PQCERT_TH, w1, w2))));
+        assertEq(h.migraDigest(w1, mod, w2, w3), GlauxRef.wrap(A, keccak256(abi.encode(MIGRA_TH, w1, mod, w2, w3))));
+        assertEq(
+            h.pqModuleDigest(w1, ep, mod, w2, w3),
+            GlauxRef.wrap(A, keccak256(abi.encode(PQMODULE_TH, w1, ep, mod, w2, w3)))
+        );
+        assertEq(hb.pqCertDigest(w1, w2), GlauxRef.wrap(B, keccak256(abi.encode(PQCERT_TH, w1, w2))));
+        assertEq(hb.migraDigest(w1, mod, w2, w3), GlauxRef.wrap(B, keccak256(abi.encode(MIGRA_TH, w1, mod, w2, w3))));
+        assertEq(
+            hb.pqModuleDigest(w1, ep, mod, w2, w3),
+            GlauxRef.wrap(B, keccak256(abi.encode(PQMODULE_TH, w1, ep, mod, w2, w3)))
+        );
     }
 
     /// @dev V-05 at digest level: the same words under different families give different digests.
