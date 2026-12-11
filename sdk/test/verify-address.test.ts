@@ -10,7 +10,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
   NICK, TESTNET_CANDIDATE_MANIFESTS, ZERO_ADDRESS, ZERO_WORD, birthpqDigest, bytesToHex, computePqBirthCommitment,
-  create2Address, encodeBirthSegment, hexToBytes, initHash, keyId, signSlhDsaSha2_128s, slhKeygen, type Hex,
+  checksumAddress, create2Address, encodeBirthSegment, hexToBytes, initHash, keyId, signSlhDsaSha2_128s, slhKeygen, type Hex,
 } from "../src/index.js";
 import { KNOWN_TEST_INIT_HASHES, TEST_CANDIDATE_IDENTIFIERS } from "../src/deployments.js";
 import { verifyAddressClaim, AddressVerificationError } from "../src/verifyAddress.js";
@@ -273,6 +273,58 @@ function pyVerify(manifest: unknown, input: string, ...flags: string[]) {
     rmSync(dir, { recursive: true, force: true });
   }
 }
+
+test("Python and the SDK bind every chain and enforce full manifest encodings", { skip: missingPython }, () => {
+  const full = syntheticManifest(true, freshRuntime);
+  const init = initHash(full.addresses.I);
+  const segment = nativeBirth(undefined, init).birthSegment;
+  const verify = (manifest: unknown) => verifyAddressClaim(segment, { manifest, allowNonCanonical: true });
+  const python = (manifest: unknown) => pyVerify(manifest, segment, "--allow-non-canonical");
+  function reject(manifest: unknown, reason: string | RegExp) {
+    const py = python(manifest);
+    if (typeof reason === "string") {
+      assert.throws(() => verify(manifest), code(reason));
+      assert.equal(py.status, 1, py.stderr || py.stdout);
+      assert.equal(JSON.parse(py.stdout).error, reason);
+    } else {
+      assert.throws(() => verify(manifest), reason);
+      assert.equal(py.status, 2, py.stderr || py.stdout);
+      assert.match(JSON.parse(py.stdout).error, reason);
+    }
+  }
+
+  const first = { chain_id: 84532, date: "2026-12-10", nick: NICK, init_hash: init };
+  const second = { ...first, chain_id: 421614 };
+  for (const canonical of [true, false]) {
+    const base = { ...syntheticManifest(canonical, freshRuntime), chains: { first, second } };
+    for (const [field, value, reason] of [
+      ["implementation", ZERO_ADDRESS, "IMPLEMENTATION_MISMATCH"],
+      ["accountImpl", ZERO_ADDRESS, "IMPLEMENTATION_MISMATCH"],
+      ["deployer", ZERO_ADDRESS, "DEPLOYER_MISMATCH"],
+      ["initHash", ZERO_WORD, "INIT_HASH_MISMATCH"],
+    ] as const) {
+      reject({ ...base, chains: { first, second: { ...second, [field]: value } } }, reason);
+      reject({ ...base, [field === "deployer" ? "nick" : field]: value }, reason);
+    }
+  }
+
+  const withC = (C: string) => ({ ...full, addresses: { ...full.addresses, C } });
+  const checksum = checksumAddress(full.addresses.C);
+  for (const control of [full, withC(checksum)]) {
+    const py = python(control);
+    assert.equal(py.status, 0, py.stderr || py.stdout);
+    assert.equal(JSON.parse(py.stdout).status, verify(control).status);
+  }
+  reject(withC(checksum.replace(/[a-f]/, c => c.toUpperCase())), /addresses\.C has an invalid EIP-55 checksum/);
+  const pin = full.pins.COLD_HASH;
+  const digits = pin.value.slice(2);
+  for (const value of [digits, "0x" + digits.toUpperCase()]) {
+    reject({ ...full, pins: { ...full.pins, COLD_HASH: { ...pin, value } } }, /pins\.COLD_HASH\.value/);
+  }
+  const { canonical, ...missing } = full;
+  reject(missing, /canonical must be a boolean/);
+  reject({ implementation: full.addresses.I }, /canonical must be a boolean/);
+});
 
 test("the Python verifier rejects the same superseded test candidates as the SDK", { skip: missingPython }, () => {
   const refused = (py: ReturnType<typeof pyVerify>, name: string) => {

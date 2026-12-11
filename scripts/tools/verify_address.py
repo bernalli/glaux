@@ -567,6 +567,33 @@ def hex_bytes(value, size=None):
     return raw
 
 
+def checksum_address(raw: bytes) -> str:
+    digits = raw.hex()
+    digest = keccak256(digits.encode("ascii")).hex()
+    return "0x" + "".join(char.upper() if int(digest[i], 16) >= 8 else char for i, char in enumerate(digits))
+
+
+def manifest_address(value, label="address") -> bytes:
+    if not isinstance(value, str) or not re.fullmatch(r"0x[0-9a-fA-F]{40}", value):
+        raise ValueError(f"{label} must be a 0x-prefixed 20-byte hexadecimal address")
+    raw = bytes.fromhex(value[2:])
+    if value != value.lower() and value != checksum_address(raw):
+        raise ValueError(f"{label} has an invalid EIP-55 checksum")
+    return raw
+
+
+def manifest_hash(value, label="hash") -> bytes:
+    if not isinstance(value, str) or not re.fullmatch(r"0x[0-9a-f]{64}", value):
+        raise ValueError(f"{label} must be 0x followed by 64 lowercase hex digits")
+    return bytes.fromhex(value[2:])
+
+
+def manifest_calldata(value, label="calldata") -> bytes:
+    if not isinstance(value, str) or not re.fullmatch(r"0[xX](?:[0-9a-fA-F]{2})+", value):
+        raise ValueError(f"{label} must be a prefixed, even-length hexadecimal string")
+    return bytes.fromhex(value[2:])
+
+
 def unique_object(pairs):
     result = {}
     for key, value in pairs:
@@ -750,10 +777,10 @@ def read_dag(dag, deployer):
         node = obj(nodes[index], label)
         if node.get("role") != role or node.get("contract") != contract:
             raise ValueError(f"{label} must be node {role} of {contract}")
-        salt = hex_bytes(node.get("salt"), 32)
-        initcode_keccak = hex_bytes(node.get("initcode_keccak"), 32)
-        runtime_codehash = hex_bytes(node.get("runtime_codehash"), 32)
-        address = hex_bytes(node.get("address"), 20)
+        salt = manifest_hash(node.get("salt"), f"{label}.salt")
+        initcode_keccak = manifest_hash(node.get("initcode_keccak"), f"{label}.initcode_keccak")
+        runtime_codehash = manifest_hash(node.get("runtime_codehash"), f"{label}.runtime_codehash")
+        address = manifest_address(node.get("address"), f"{label}.address")
         require(
             address == keccak256(b"\xff" + deployer + salt + initcode_keccak)[12:],
             f"MANIFEST_CREATE2_MISMATCH[{role}]",
@@ -761,7 +788,10 @@ def read_dag(dag, deployer):
         arguments = array(node.get("args"), f"{label}.args")
         require(
             len(arguments) == len(dependencies)
-            and all(hex_bytes(arg, 20) == resolved[name] for arg, name in zip(arguments, dependencies, strict=True)),
+            and all(
+                manifest_address(arguments[i], f"{label}.args[{i}]") == resolved[name]
+                for i, name in enumerate(dependencies)
+            ),
             f"MANIFEST_ARGS_MISMATCH[{role}]",
         )
         resolved[role] = address
@@ -798,7 +828,7 @@ def read_pins(manifest, nodes):
         if name is None:
             continue
         pin = obj(section[name], f"pins.{name}")
-        value = hex_bytes(pin.get("value"), 32)
+        value = manifest_hash(pin.get("value"), f"pins.{name}.value")
         require(value == node["runtime_codehash"], f"MANIFEST_PIN_MISMATCH[{name}]")
         embedded = obj(pin.get("embedded_in"), f"pins.{name}.embedded_in")
         for contract, flag in embedded.items():
@@ -826,14 +856,15 @@ def check_mode(manifest, canonical, resolved, pin_values):
             if role not in listed and node_role not in PIN_OF_NODE:
                 continue
             # The four pinned roles are required. Every role that is present repeats the manifest.
-            address = hex_bytes(listed.get(role), 20)
+            address = manifest_address(listed.get(role), f"checks_hash.addresses.{role}")
             require(address == resolved[node_role], f"CHECKS_HASH_ADDRESS_MISMATCH[{role}]")
     if "pins" in section:
         listed = obj(section["pins"], "checks_hash.pins")
         if listed.keys() != PIN_NAMES:
             raise ValueError("checks_hash.pins must name exactly the four pins of the deployment")
         for name in sorted(PIN_NAMES):
-            require(hex_bytes(listed[name], 32) == pin_values[name], f"CHECKS_HASH_PIN_MISMATCH[{name}]")
+            value = manifest_hash(listed[name], f"checks_hash.pins.{name}")
+            require(value == pin_values[name], f"CHECKS_HASH_PIN_MISMATCH[{name}]")
 
 
 def check_steps(manifest, nodes, deployer):
@@ -844,16 +875,17 @@ def check_steps(manifest, nodes, deployer):
     if len(steps) != len(nodes):
         raise ValueError(f"steps must have {len(nodes)} entries")
     for index, node in enumerate(nodes):
-        step = obj(steps[index], f"steps[{index}]")
+        label = f"steps[{index}]"
+        step = obj(steps[index], label)
         code = f"[{index}]"
-        require(hex_bytes(step.get("to"), 20) == deployer, f"MANIFEST_STEP_MISMATCH{code}.to")
+        require(manifest_address(step.get("to"), f"{label}.to") == deployer, f"MANIFEST_STEP_MISMATCH{code}.to")
         require(step.get("role") == ADDRESS_ROLE[node["role"]], f"MANIFEST_STEP_MISMATCH{code}.role")
         require(step.get("contract") == node["contract"], f"MANIFEST_STEP_MISMATCH{code}.contract")
         for field in ("address", "salt", "initcode_keccak", "runtime_codehash"):
-            size = 20 if field == "address" else 32
-            require(hex_bytes(step.get(field), size) == node[field], f"MANIFEST_STEP_MISMATCH{code}.{field}")
+            parse = manifest_address if field == "address" else manifest_hash
+            require(parse(step.get(field), f"{label}.{field}") == node[field], f"MANIFEST_STEP_MISMATCH{code}.{field}")
         if "calldata" in step:
-            calldata = hex_bytes(step["calldata"])
+            calldata = manifest_calldata(step["calldata"], f"{label}.calldata")
             if len(calldata) <= 32:
                 raise ValueError(f"steps[{index}].calldata must be a salt followed by creation code")
             require(calldata[:32] == node["salt"], f"MANIFEST_STEP_MISMATCH{code}.calldata.salt")
@@ -861,7 +893,7 @@ def check_steps(manifest, nodes, deployer):
             require(keccak256(creation_code) == node["initcode_keccak"], f"MANIFEST_STEP_MISMATCH{code}.calldata.code")
 
 
-def check_chains(manifest, nodes, deployer, init_hash):
+def check_chains(manifest, nodes, deployer, init_hash, pins):
     """SDK `readChains`: every network repeats the clone creation hash and the deployer, and its steps the nodes."""
     seen = set()
     for name, value in obj(manifest.get("chains", {}), "chains").items():
@@ -877,53 +909,56 @@ def check_chains(manifest, nodes, deployer, init_hash):
         date = chain.get("date")
         if not isinstance(date, str) or not DATE.fullmatch(date):
             raise ValueError(f"chains.{name}.date must be YYYY-MM-DD")
-        require(hex_bytes(chain.get("init_hash"), 32) == init_hash, f"CHAIN_INIT_HASH_MISMATCH[{name}]")
-        require(hex_bytes(chain.get("nick"), 20) == deployer, f"CHAIN_NICK_MISMATCH[{name}]")
+        chain_hash = manifest_hash(chain.get("init_hash"), f"chains.{name}.init_hash")
+        nick = manifest_address(chain.get("nick"), f"chains.{name}.nick")
+        require(chain_hash == init_hash, f"CHAIN_INIT_HASH_MISMATCH[{name}]")
+        require(nick == deployer, f"CHAIN_NICK_MISMATCH[{name}]")
         if "steps" in chain:
             steps = array(chain["steps"], f"chains.{name}.steps")
             if len(steps) != len(nodes):
                 raise ValueError(f"chains.{name}.steps must have {len(nodes)} entries")
             for index, node in enumerate(nodes):
-                step = obj(steps[index], f"chains.{name}.steps[{index}]")
+                label = f"chains.{name}.steps[{index}]"
+                step = obj(steps[index], label)
                 code = f"[{name}][{index}]"
                 require(step.get("role") == ADDRESS_ROLE[node["role"]], f"CHAIN_STEP_MISMATCH{code}.role")
                 for field in ("address", "runtime_codehash"):
-                    size = 20 if field == "address" else 32
-                    require(hex_bytes(step.get(field), size) == node[field], f"CHAIN_STEP_MISMATCH{code}.{field}")
+                    parse = manifest_address if field == "address" else manifest_hash
+                    value = parse(step.get(field), f"{label}.{field}")
+                    require(value == node[field], f"CHAIN_STEP_MISMATCH{code}.{field}")
+        pins.deployment(chain)
 
 
 def read_manifest(raw, bindings, allow_noncanonical):
     manifest = document(raw)
-    canonical = manifest.get("canonical", False)
+    canonical = manifest.get("canonical")
     if type(canonical) is not bool:
         raise ValueError("manifest canonical must be a boolean")
     if not canonical and not allow_noncanonical:
         raise ValueError("NONCANONICAL_MANIFEST: pass --allow-non-canonical to inspect a candidate")
     # Resolve manifest identity independently. Pins present only in the claim can never acquire manifest authority.
     pins = Bindings()
-    pins.deployment(manifest)
     if "schema" in manifest or "nick_dag" in manifest:
         if manifest.get("schema") != "create2-dag-manifest/1":
             raise ValueError("unknown deployment manifest schema")
         if manifest.get("deployable") is not True:
             raise ValueError("manifest deployable must be true")
         # The manifest and its graph both name the deterministic deployment proxy, and nothing else.
-        deployer = hex_bytes(manifest.get("deployer"), 20)
+        deployer = manifest_address(manifest.get("deployer"), "manifest.deployer")
         if deployer != NICK:
             raise ValueError("manifest deployer is not the deterministic deployment proxy")
         dag = obj(manifest["nick_dag"], "nick_dag")
-        if hex_bytes(dag.get("deployer"), 20) != deployer:
+        if manifest_address(dag.get("deployer"), "nick_dag.deployer") != deployer:
             raise ValueError("nick_dag deployer is not the deployer of the manifest")
         if "salt_scheme" in dag and not isinstance(dag["salt_scheme"], str):
             raise ValueError("nick_dag.salt_scheme must be a string")
-        pins.bind_bytes("deployer", deployer)
         resolved, nodes = read_dag(dag, deployer)
-        pins.bind_bytes("implementation", resolved["I"])
         addresses = obj(manifest.get("addresses"), "addresses")
         if addresses.keys() != set(ADDRESS_ROLE.values()):
             raise ValueError("addresses must name exactly the roles F, V, C, R, I and Entry")
         for node_role, role in ADDRESS_ROLE.items():
-            require(hex_bytes(addresses[role], 20) == resolved[node_role], f"MANIFEST_ADDRESS_MISMATCH[{role}]")
+            address = manifest_address(addresses[role], f"addresses.{role}")
+            require(address == resolved[node_role], f"MANIFEST_ADDRESS_MISMATCH[{role}]")
             if role != "I":
                 pins.bind_bytes(role, resolved[node_role])
         pin_values = read_pins(manifest, nodes)
@@ -939,15 +974,21 @@ def read_manifest(raw, bindings, allow_noncanonical):
             raise ValueError("KNOWN_TEST_DEPLOYMENT: a test deployment cannot be loaded as canonical")
         check_mode(manifest, canonical, resolved, pin_values)
         check_steps(manifest, nodes, deployer)
-        check_chains(manifest, nodes, deployer, clone_hash(resolved["I"]))
+        init_hash = clone_hash(resolved["I"])
+        pins.bind_bytes("deployer", deployer)
+        pins.bind_bytes("implementation", resolved["I"])
+        pins.bind_bytes("init_hash", init_hash)
+        pins.deployment(manifest)
+        check_chains(manifest, nodes, deployer, init_hash, pins)
         # A descriptor that names the other contracts of its deployment must name the ones of the manifest.
         for role in DESCRIPTOR_ROLES.values():
             if role in bindings.values:
                 require(bindings.values[role] == pins.values[role], f"MANIFEST_ADDRESS_MISMATCH[{role}]")
     else:
         obj(manifest, "deployment manifest", ("canonical", "deployer", "implementation", "init_hash"))
-    if "implementation" in pins.values:
-        pins.bind_bytes("init_hash", clone_hash(pins.values["implementation"]))
+        pins.deployment(manifest)
+        if "implementation" in pins.values:
+            pins.bind_bytes("init_hash", clone_hash(pins.values["implementation"]))
     if "init_hash" not in pins.values:
         raise ValueError("manifest lacks an implementation or init hash")
     if canonical and pins.values["init_hash"] in KNOWN_TEST_INIT_HASHES:

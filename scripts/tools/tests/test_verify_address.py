@@ -11,7 +11,7 @@ from functools import lru_cache
 from pathlib import Path
 
 import pytest
-from eth_utils import keccak
+from eth_utils import keccak, to_checksum_address
 
 from scripts.oracle.gen_birthpq import ByteReader
 from scripts.oracle.tests.support import slh_case
@@ -726,7 +726,7 @@ FULL_MANIFEST_MUTATIONS = {
         "booleans",
     ),
     "embedded-flag": (lambda m: m["pins"]["COLD_HASH"]["embedded_in"].update(GlauxAccount=1), "booleans"),
-    "manifest-deployer": (lambda m: flip(m, "deployer"), "DEPLOYER_MISMATCH"),
+    "manifest-deployer": (lambda m: flip(m, "deployer"), "manifest deployer is not the deterministic deployment proxy"),
     "graph-deployer": (lambda m: flip(m["nick_dag"], "deployer"), "nick_dag deployer"),
     "step-count": (lambda m: m["steps"].pop(), "steps must have 6 entries"),
     "step-to": (lambda m: flip(m["steps"][1], "to"), "MANIFEST_STEP_MISMATCH[1].to"),
@@ -781,6 +781,61 @@ def chain_manifest(**chains):
     del manifest["steps"]  # the creation transactions are exercised above: keep the chain cases quick
     manifest["chains"] = {name: chain_record(manifest, **override) for name, override in chains.items()}
     return manifest
+
+
+@pytest.mark.parametrize("canonical", [True, False])
+@pytest.mark.parametrize(
+    "field,wrong,reason",
+    [
+        ("implementation", hx(ZERO_ADDR), "IMPLEMENTATION_MISMATCH"),
+        ("accountImpl", hx(ZERO_ADDR), "IMPLEMENTATION_MISMATCH"),
+        ("deployer", hx(ZERO_ADDR), "DEPLOYER_MISMATCH"),
+        ("initHash", hx(ZERO), "INIT_HASH_MISMATCH"),
+    ],
+)
+def test_full_manifest_binds_extra_deployment_fields(canonical, field, wrong, reason):
+    manifest = synthetic_manifest(canonical)
+    chain = chain_record(manifest, chain_id=421614)
+    manifest["chains"] = {"base-sepolia": chain_record(manifest), "arbitrum-sepolia": chain}
+    for source, key in ((chain, field), (manifest, "nick" if field == "deployer" else field)):
+        source[key] = wrong
+        with pytest.raises(verify_address.Finding, match=f"^{reason}$"):
+            verify_address.read_manifest(json.dumps(manifest), verify_address.Bindings(), True)
+        del source[key]
+
+
+def test_full_manifest_address_case(tmp_path):
+    manifest = synthetic_manifest(True)
+    addresses = manifest["addresses"]
+    checksum = to_checksum_address(addresses["C"])
+    assert run_synthetic(tmp_path, manifest).returncode == 0
+    addresses["C"] = checksum
+    assert run_synthetic(tmp_path, manifest).returncode == 0
+    addresses["C"] = re.sub("[a-f]", lambda m: m[0].upper(), checksum, count=1)
+    result = run_synthetic(tmp_path, manifest)
+    assert result.returncode == 2
+    assert "addresses.C has an invalid EIP-55 checksum" in result.stdout
+
+
+@pytest.mark.parametrize("field", ["deployer", "pins.COLD_HASH.value"])
+@pytest.mark.parametrize("mutation", ["bare", "uppercase"])
+def test_full_manifest_strict_hex(field, mutation, tmp_path):
+    manifest = synthetic_manifest(True)
+    source, key = (manifest, "deployer") if field == "deployer" else (manifest["pins"]["COLD_HASH"], "value")
+    digits = source[key][2:]
+    source[key] = digits if mutation == "bare" else "0x" + digits.upper()
+    result = run_synthetic(tmp_path, manifest)
+    assert result.returncode == 2
+    assert field in json.loads(result.stdout)["error"]
+
+
+@pytest.mark.parametrize("full", [True, False])
+def test_manifest_requires_canonical_even_with_opt_in(full, tmp_path):
+    manifest = synthetic_manifest(False) if full else {"implementation": hx(native().impl)}
+    manifest.pop("canonical", None)
+    result = run_synthetic(tmp_path, manifest, "--allow-non-canonical")
+    assert result.returncode == 2
+    assert json.loads(result.stdout)["error"] == "manifest canonical must be a boolean"
 
 
 def test_full_manifest_accepts_well_formed_chain_records(tmp_path):
