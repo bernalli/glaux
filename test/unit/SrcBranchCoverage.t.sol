@@ -25,6 +25,7 @@ import {
     SEL_INIT,
     SEL_PQ_CERT,
     SEL_PQ_MODULE,
+    SEL_UPGRADE,
     STATE_SLOT,
     VOTE_TYPEHASH
 } from "../../src/lib/GlauxConstants.sol";
@@ -128,8 +129,8 @@ contract SelfInitHashImpl {
 contract SrcBranchCoverageTest is Test {
     address internal constant P256_SOFT_ADDR = 0xA8Aa7d6525aB427D1A4a51cE2a4b2ad7D97d6EF3;
     address internal constant SLH_VERIFIER_ADDR = 0x8E54Ce06A80620061bf0c54251F5F888b800CAf9;
-    address internal constant CHECKS_ADDR = 0xe57C6AD3eAac7bf64b8D423aE6B80accD467D8C4;
-    address internal constant COLD_ADDR = 0xa334c6ca01C9747e2c831fc7eB2fEEB47dF23997;
+    address internal constant CHECKS_ADDR = 0x7eeb55A568A267465A1744B24c2B7C78c388bE7C;
+    address internal constant COLD_ADDR = 0xF787C1aA21a75352B7F72Dba97bDbD3811db4a80;
 
     uint256 internal constant RESERVE_BODY_MAX = PQ_OPENING_LEN + 128 + 4 * PQ_PROOF_LEN;
 
@@ -518,6 +519,38 @@ contract SrcBranchCoverageTest is Test {
         uint256 epoch1Word = GlauxState.packModule(address(0x1234), 1);
         vm.store(coldFrame, bytes32(MODULE_SLOT), bytes32(epoch1Word));
         _expectColdBadState(abi.encodePacked(SEL_PQ_MODULE, new bytes(10)));
+    }
+
+    function test_checks_v050_upgradeTrailingByte_and_relayBadSelector() public {
+        bytes32 pk0 = bytes32(uint256(0xA1));
+        bytes32 pk1 = bytes32(uint256(0xA2));
+        bytes32 id0 = GlauxCommit.keyId(pk0);
+        bytes32 id1 = GlauxCommit.keyId(pk1);
+        bytes32[4] memory ids = [id0, id1, bytes32(0), bytes32(0)];
+        bytes32 root = GlauxCommit.pqRoot(1, ids);
+        bytes memory head = abi.encodePacked(uint32(1), uint40(2000), address(0x1234), bytes32(uint256(1)));
+        bytes memory opening = abi.encodePacked(uint32(1), id0, id1, bytes32(0), bytes32(0));
+        bytes memory pair = _dummyPqPair(0, pk0, 1, pk1);
+        bytes memory body = bytes.concat(head, opening, pair);
+        vm.expectRevert(BadAuth.selector);
+        GlauxChecks(CHECKS_ADDR).checkUpgrade(0, root, 0, body);
+
+        bytes memory trailingBody = bytes.concat(body, hex"00");
+        vm.expectRevert(BadEncoding.selector);
+        GlauxChecks(CHECKS_ADDR).checkUpgrade(0, root, 0, trailingBody);
+
+        vm.expectRevert(BadEncoding.selector);
+        GlauxChecks(CHECKS_ADDR).relaySignature(hex"deadbeef");
+    }
+
+    function test_cold_v050_unknownUpgradeTag_and_classifyBadVerdict() public {
+        (bool ok, bytes memory ret) = coldFrame.call(abi.encodePacked(SEL_UPGRADE, uint8(2)));
+        assertFalse(ok, "expected BadEncoding for unknown upgrade tag");
+        assertEq(ret, abi.encodePacked(BadEncoding.selector), "expected BadEncoding");
+
+        ConfigurableChecksMock mock = _installChecksMock();
+        mock.setReply(GlauxChecks.classify.selector, abi.encode(uint256(2)));
+        _expectColdBadState(abi.encodePacked(SEL_UPGRADE, uint8(1), hex"deadbeef"));
     }
 
     // --------------------------------------------------------------------------- helpers

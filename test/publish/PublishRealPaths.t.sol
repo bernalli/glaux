@@ -3,7 +3,7 @@ pragma solidity =0.8.28;
 
 import {Vm, VmSafe} from "forge-std/Vm.sol";
 import {ECall, EHashOpening, GlauxEncoder} from "../lib/GlauxEncoder.sol";
-import {Acct, SpendOp, CurveRef, CurveOps} from "../spend/CurveFixture.sol";
+import {Acct, SpendOp, CurveOps} from "../spend/CurveFixture.sol";
 import {
     PublishPathKit,
     PublishStateRecorder,
@@ -13,10 +13,9 @@ import {
     BlockReq
 } from "./PublishPathKit.sol";
 
-/// @notice publishConfig nested in the calls of real operations (LIJ-02): a native spend with LOCK on (spec §7.1,
-/// §7.9 LOCK), a SEL_UPDATE_SPEND bundle whose calls see the final state and root (spec §7.4), and an execute4337
-/// batch (spec §7.2). Every account is born through a real initialize; every later state comes from real blocks,
-/// spends and publications, never from vm.store.
+/// @notice Real native spends and SEL_UPDATE_SPEND bundles reject nested publication under LOCK.
+/// An execute4337 batch runs unlocked and can publish. Every account is born through initialize and advances through
+/// signed operations and publications.
 /// @dev Expected outcomes come from spec §5.4 (publication slot and key), §5.5 (write whitelist), §7.1 (the spend
 /// writes (st + 1) | LOCK, runs its calls, then writes st + 1; a failing call reverts the spend with its own data),
 /// §7.9 steps 1-5 and §7.10. A rejection is checked on the exact revert data, the five slots and the balances. The
@@ -38,17 +37,13 @@ contract PublishRealPathsTest is PublishPathKit {
 
     // ===================================================================== publication inside a native spend
 
-    /// @notice LIJ-02, spec §7.1 and §7.9 LOCK: a real spend from the birth state whose calls are [a recorder that
-    /// reads state(), a CALL of the account to itself with SEL_PUBLISH || current HashOpening], with inner value 0
-    /// and > 0. The spend applies, the recorder saw LOCK on, STATE_SLOT = st + 1, PUBLISHED_SLOT = the birth key, the
-    /// committed writes are STATE_SLOT twice and PUBLISHED_SLOT once, the logs are Configured then Executed. A later
-    /// publication from a third party is Duplicate.
-    function test_PUBLISH_insideRealSpend_lockOn_publishesOnce() public {
+    /// @notice A recorder sees LOCK before nested publication returns BadState. The spend and recorder effects
+    /// roll back at either inner call value. A subsequent unlocked publication succeeds.
+    function test_PUBLISH_insideRealSpend_lockOn_revertsAndRollsBack() public {
         Acct memory a = bornReal(3, [uint8(3), 4, 1, 0], 0xB101);
-        uint256 snap = vm.snapshotState();
         _lockedPublish(a, 0);
-        assertTrue(vm.revertToState(snap), "snapshot not restored");
         _lockedPublish(a, PUB_VALUE);
+        publishDirectOk(a.addr, openingOf(a), CALLER, PUB_VALUE, KEY_BIRTH_LIT);
     }
 
     function _lockedPublish(Acct memory a, uint256 innerValue) private {
@@ -59,91 +54,74 @@ contract PublishRealPathsTest is PublishPathKit {
         ECall[] memory cs = new ECall[](2);
         cs[0] = ECall(address(recorder), 0, CALL_GAS, abi.encodeCall(PublishStateRecorder.observe, ()));
         cs[1] = ECall(a.addr, innerValue, CALL_GAS, publishData(h));
-        SpendOp memory sp = spendOn(a, cs, nonceAt(a.addr));
-        uint256[5] memory expected = snap5(a.addr);
-        expected[0] = CurveRef.stateAfterSpend(st);
-        expected[4] = KEY_BIRTH_LIT;
-        uint256 balance = a.addr.balance;
+        bytes memory data = CurveOps.encodeSpend(spendOn(a, cs, nonceAt(a.addr)));
+        uint256[5] memory before = snap5(a.addr);
 
         vm.recordLogs();
         startDiff();
-        callOkValue(a.addr, 0, CurveOps.encodeSpend(sp));
+        rejectExact(a.addr, address(this), 0, data, errBadState());
         VmSafe.AccountAccess[] memory d = stopDiff();
-        Vm.Log[] memory logs = logsFrom(vm.getRecordedLogs(), a.addr);
-
-        assertEq(recorder.calls(), 1, "recorder not called once");
-        assertTrue(recorder.seen() & LOCK != 0, "LOCK was off during the calls of the spend");
-        assertEq(recorder.seen(), (st + 1) | LOCK, "state word seen during the calls");
-        assertSnap5(a.addr, expected);
-        assertEq(a.addr.balance, balance, "the call of the account to itself changed its balance");
-        assertNoRevertedAccountFrame(d, a.addr);
-        _assertLockedSpendWrites(d, a.addr, st);
-        _assertSelfPublishCalls(d, a.addr, cs[1].data, innerValue, false, 1);
-        assertEq(logs.length, 2, "account logs of the spend");
-        assertConfigured(logs[0], a.addr, h);
-        assertExecuted(logs[1], a.addr, sp.digest);
-
-        publishDirectRejects(a.addr, h, CALLER, errDuplicate());
+        assertEq(vm.getRecordedLogs().length, 0, "rejected spend logged");
+        assertSnap5(a.addr, before);
+        _assertLockedSpendRollback(d, a.addr, st);
+        _assertSelfPublishCalls(d, a.addr, cs[1].data, innerValue, true, 1);
     }
 
-    /// @dev Committed writes on the account: STATE_SLOT (st -> (st + 1) | LOCK, then -> st + 1, in this order) and
-    /// PUBLISHED_SLOT once (0 -> the birth key). Nothing else.
-    function _assertLockedSpendWrites(VmSafe.AccountAccess[] memory d, address acct, uint256 st) private pure {
-        uint256[2] memory prevs;
-        uint256[2] memory news;
-        uint256 states;
-        uint256 published;
+    /// @dev Both the spend's lock write and the recorder's observation are present in the reverted trace.
+    function _assertLockedSpendRollback(VmSafe.AccountAccess[] memory d, address acct, uint256 st) private view {
+        uint256 stateWrites;
+        uint256 observations;
+        uint256 locked = (st + 1) | LOCK;
         for (uint256 i = 0; i < d.length; i++) {
             VmSafe.StorageAccess[] memory s = d[i].storageAccesses;
             for (uint256 k = 0; k < s.length; k++) {
-                if (s[k].account != acct || !s[k].isWrite || s[k].reverted) continue;
-                if (s[k].slot == bytes32(STATE_SLOT)) {
-                    assertLt(states, 2, "more than two committed writes of STATE_SLOT");
-                    prevs[states] = uint256(s[k].previousValue);
-                    news[states] = uint256(s[k].newValue);
-                    states++;
-                } else {
-                    assertEq(s[k].slot, bytes32(PUBLISHED_SLOT), "committed write outside STATE_SLOT, PUBLISHED_SLOT");
-                    assertEq(uint256(s[k].previousValue), 0, "PUBLISHED_SLOT: previous value");
-                    assertEq(uint256(s[k].newValue), KEY_BIRTH_LIT, "PUBLISHED_SLOT: new value");
-                    published++;
+                if (!s[k].isWrite) continue;
+                if (s[k].account == acct) {
+                    assertTrue(s[k].reverted, "spend write survived");
+                    assertEq(s[k].slot, bytes32(STATE_SLOT), "spend attempted a write outside STATE_SLOT");
+                    assertEq(uint256(s[k].previousValue), st, "previous state");
+                    assertEq(uint256(s[k].newValue), locked, "locked spend state");
+                    stateWrites++;
+                } else if (s[k].account == address(recorder) && s[k].slot == bytes32(0)) {
+                    assertTrue(s[k].reverted, "recorder write survived");
+                    assertEq(uint256(s[k].newValue), locked, "state observed before the nested publication");
+                    observations++;
                 }
             }
         }
-        assertEq(states, 2, "committed writes of STATE_SLOT");
-        assertEq(published, 1, "committed writes of PUBLISHED_SLOT");
-        assertEq(prevs[0], st, "first STATE_SLOT write: previous value");
-        assertEq(news[0], (st + 1) | LOCK, "first STATE_SLOT write: (st + 1) | LOCK");
-        assertEq(prevs[1], (st + 1) | LOCK, "second STATE_SLOT write: previous value");
-        assertEq(news[1], st + 1, "second STATE_SLOT write: st + 1");
+        assertTopFrameReverted(d, acct);
+        assertEq(stateWrites, 1, "writes of STATE_SLOT");
+        assertEq(observations, 1, "recorder observations");
+        assertEq(recorder.calls(), 0, "recorder call counter survived");
+        assertEq(recorder.seen(), 0, "recorder observation survived");
     }
 
-    // ================================================================== Duplicate bubbles out of a native spend
+    // ================================================================== LOCK precedes the duplicate marker
 
-    /// @notice Spec §7.1 and §7.9 step 4: on a published state, a real spend whose only call publishes the current
-    /// opening reverts with exactly the 4-byte Duplicate; nothing changes and nothing is logged. The same spend
-    /// without that call applies. Once at the birth state (n = 3), once after a real REPLACE (n = 4).
-    function test_PUBLISH_4_duplicateInsideRealSpend_bubblesAndUndoesTheSpend() public {
+    /// @notice An already published opening returns BadState inside a real spend and Duplicate when unlocked.
+    /// The spend without the nested call applies. Exercise birth and the state after a real REPLACE.
+    function test_PUBLISH_lockPrecedesDuplicateInsideRealSpend() public {
         Acct memory a = bornReal(3, [uint8(4), 3, 2, 0], 0xB201);
         publishDirectOk(a.addr, openingOf(a), CALLER, 0, KEY_BIRTH_LIT);
-        _duplicateInSpend(a);
+        _publishedStateInSpend(a);
 
         Acct memory b = bornReal(4, [uint8(3), 4, 1, 2], 0xB202);
         PubChain memory c = buildChain(b, 0, reqs1(reqReplace(2, 3)), keccak256("glaux.test.publish.duplicate"));
         applyConfig(b.addr, c.blocks[0], c.models[1]);
         publishDirectOk(b.addr, openingOf(c.models[1]), address(this), PUB_VALUE, KEY_U1_E0_LIT);
-        _duplicateInSpend(c.models[1]);
+        _publishedStateInSpend(c.models[1]);
     }
 
-    function _duplicateInSpend(Acct memory a) private {
-        bytes memory publication = publishData(openingOf(a));
+    function _publishedStateInSpend(Acct memory a) private {
+        EHashOpening memory h = openingOf(a);
+        bytes memory publication = publishData(h);
         uint64 nonce = nonceAt(a.addr);
         bytes memory data = CurveOps.encodeSpend(spendOn(a, CurveOps.oneCall(a.addr, 0, publication), nonce));
         uint256[5] memory before = snap5(a.addr);
         vm.recordLogs();
         startDiff();
-        rejectExact(a.addr, address(this), 0, data, errDuplicate());
-        rejectExact(a.addr, CALLER, PUB_VALUE, data, errDuplicate());
+        rejectExact(a.addr, address(this), 0, data, errBadState());
+        rejectExact(a.addr, CALLER, PUB_VALUE, data, errBadState());
         VmSafe.AccountAccess[] memory d = stopDiff();
         assertEq(vm.getRecordedLogs().length, 0, "a rejected spend logged");
         assertSnap5(a.addr, before);
@@ -151,7 +129,8 @@ contract PublishRealPathsTest is PublishPathKit {
         assertNoWrites(d, a.addr);
         _assertSelfPublishCalls(d, a.addr, publication, 0, true, 2);
         (uint256 tried,) = publishedWrites(d, a.addr);
-        assertEq(tried, 0, "a Duplicate publication tried to write PUBLISHED_SLOT");
+        assertEq(tried, 0, "a locked publication tried to write PUBLISHED_SLOT");
+        publishDirectRejects(a.addr, h, CALLER, errDuplicate());
 
         SpendOp memory control = spendOn(a, CurveOps.noCalls(), nonce);
         vm.recordLogs();
@@ -163,12 +142,9 @@ contract PublishRealPathsTest is PublishPathKit {
 
     // ============================================================== a later call reverts: the marker rolls back
 
-    /// @notice LIJ-02, spec §5.5 and §7.1: a real spend with calls [publish(current), a call that reverts with R]
-    /// reverts with exactly R; the publication write is rolled back with the spend: five slots unchanged, no committed
-    /// log. Then a direct publication of the same opening succeeds (the pair is still unpublished) and a second one
-    /// is Duplicate. PUBLISHED_SLOT starts at 0 (birth state) and at the key of an earlier state (after a publication
-    /// and a real REPLACE).
-    function test_PUBLISH_insideRealSpend_laterCallReverts_markerRolledBack() public {
+    /// @notice An unlocked execute4337 batch publishes before a later call reverts. The marker write and log roll
+    /// back at either call value. Exercise an empty marker at birth and an earlier key after REPLACE.
+    function test_PUBLISH_insideExecute4337_laterCallReverts_markerRolledBack() public {
         Acct memory a = bornReal(3, [uint8(2), 4, 3, 0], 0xB301);
         _rolledBack(a, 0, KEY_BIRTH_LIT);
 
@@ -185,7 +161,7 @@ contract PublishRealPathsTest is PublishPathKit {
         ECall[] memory cs = new ECall[](2);
         cs[0] = ECall(a.addr, 0, CALL_GAS, publishData(h));
         cs[1] = ECall(address(reverter), 0, CALL_GAS, abi.encodeCall(PublishRevertTarget.revertWith, (REVERT_REASON)));
-        bytes memory data = CurveOps.encodeSpend(spendOn(a, cs, nonceAt(a.addr)));
+        bytes memory data = GlauxEncoder.opExec4337(a.c, updateNonceAt(a.addr), cs);
         uint256[5] memory before = snap5(a.addr);
         _rolledBackOnce(a.addr, h, data, 0);
         _rolledBackOnce(a.addr, h, data, PUB_VALUE);
@@ -193,47 +169,44 @@ contract PublishRealPathsTest is PublishPathKit {
         publishDirectOk(a.addr, h, CALLER, PUB_VALUE, currentKey);
         before[4] = currentKey;
         vm.recordLogs();
-        rejectExact(a.addr, address(this), 0, data, errDuplicate());
-        assertEq(vm.getRecordedLogs().length, 0, "a spend with a duplicate publication logged");
+        rejectExact(a.addr, ENTRYPOINT, 0, data, errDuplicate());
+        assertEq(vm.getRecordedLogs().length, 0, "a batch with a duplicate publication logged");
         assertSnap5(a.addr, before);
         publishDirectRejects(a.addr, h, address(this), errDuplicate());
     }
 
     function _rolledBackOnce(address acct, EHashOpening memory h, bytes memory data, uint256 value) private {
         uint256 balance = acct.balance;
-        uint256 own = address(this).balance;
+        vm.deal(ENTRYPOINT, ENTRYPOINT.balance + value);
+        uint256 callerBalance = ENTRYPOINT.balance;
         vm.recordLogs();
         startDiff();
+        vm.prank(ENTRYPOINT);
         (bool ok, bytes memory ret) = acct.call{value: value}(data);
         _assertMarkerRolledBack(stopDiff(), acct);
-        assertFalse(ok, "the spend applied although a later call reverted");
+        assertFalse(ok, "the batch applied although a later call reverted");
         assertEq(ret, REVERT_REASON, "revert data of the failing call not propagated unchanged");
         // The only account log is the Configured of the nested publication, inside the reverted frame.
         Vm.Log[] memory logs = logsFrom(vm.getRecordedLogs(), acct);
         assertEq(logs.length, 1, "expected the rolled-back Configured log");
         assertConfigured(logs[0], acct, h);
-        assertEq(acct.balance, balance, "account balance changed by a rejected spend");
-        assertEq(address(this).balance, own, "presenter balance changed by a rejected spend");
+        assertEq(acct.balance, balance, "account balance changed by a rejected batch");
+        assertEq(ENTRYPOINT.balance, callerBalance, "EntryPoint balance changed by a rejected batch");
     }
 
-    /// @dev The call into the account reverted; the nested publication wrote PUBLISHED_SLOT once and the write was
-    /// rolled back; no write on the account survived.
-    function _assertMarkerRolledBack(VmSafe.AccountAccess[] memory d, address acct) private view {
-        assertTopFrameReverted(d, acct);
+    /// @dev The nested publication wrote PUBLISHED_SLOT once and the write rolled back with the batch.
+    function _assertMarkerRolledBack(VmSafe.AccountAccess[] memory d, address acct) private pure {
         (uint256 tried, uint256 kept) = publishedWrites(d, acct);
-        assertEq(tried, 1, "the publication inside the spend did not write PUBLISHED_SLOT");
+        assertEq(tried, 1, "the publication inside the batch did not write PUBLISHED_SLOT");
         assertEq(kept, 0, "the publication write survived the revert");
         assertNoWrites(d, acct);
     }
 
     // ============================================================ publication inside a SEL_UPDATE_SPEND bundle
 
-    /// @notice LIJ-02 and S-29, spec §7.4: inside a real bundle the calls see the final state and root, so only the
-    /// final opening passes step 3. Bundles from the birth state: k = 1 (REPLACE), k = 2 (REPLACE, INIT_RESERVE
-    /// 0 -> 1), k = 2 (INIT_RESERVE 0 -> 1, INIT_RESERVE 1 -> 2). With the call publish(final opening) the bundle
-    /// applies, PUBLISHED_SLOT is the key literal, the logs are the block events, Configured, Executed. With the call
-    /// publish(opening before the bundle), and for k = 2 publish(opening after block 1), the bundle is BadConfig.
-    function test_UPDSPEND_publishInsideCalls_onlyTheFinalOpeningPasses() public {
+    /// @notice LOCK rejects the initial, intermediate and final openings inside a signed bundle and rolls back
+    /// its effects. After applying the same blocks with no nested publication, only the final opening can publish.
+    function test_UPDSPEND_publishInsideCalls_lockRollsBackBundle() public {
         _bundleCase(reqs1(reqReplace(2, 3)), 0xB401, KEY_U1_E0_LIT);
         _bundleCase(reqs2(reqReplace(2, 4), reqReserve()), 0xB402, KEY_U2_E1_LIT);
         _bundleCase(reqs2(reqReserve(), reqReserve()), 0xB403, KEY_U2_E2_LIT);
@@ -244,83 +217,69 @@ contract PublishRealPathsTest is PublishPathKit {
         PubChain memory c = buildChain(a, 0, reqs, keccak256(abi.encode("glaux.test.publish.bundle", seed)));
         Acct memory fin = c.models[reqs.length];
         assertEq(pairKey(uint16(reqs.length), fin.pqEpoch), keyLit, "fixture: key literal of the final state");
-        uint256 snap = vm.snapshotState();
-        _bundleFinalOpening(a.addr, c, keyLit);
-        assertTrue(vm.revertToState(snap), "snapshot not restored");
-        _bundleStaleOpening(a.addr, c, openingOf(c.models[0]));
-        if (reqs.length == 2) _bundleStaleOpening(a.addr, c, openingOf(c.models[1]));
+        for (uint256 i = 0; i < c.models.length; i++) {
+            _bundleLockedOpening(a.addr, c, openingOf(c.models[i]));
+        }
         assertEq(publishedOf(a.addr), 0, "a rejected bundle left PUBLISHED_SLOT written");
+        _bundleThenPublish(a.addr, c, keyLit);
     }
 
-    function _bundleFinalOpening(address acct, PubChain memory c, uint256 key) private {
+    function _bundleThenPublish(address acct, PubChain memory c, uint256 key) private {
         Acct memory fin = c.models[c.models.length - 1];
-        EHashOpening memory h = openingOf(fin);
-        SpendOp memory sp = spendOn(fin, CurveOps.oneCall(acct, 0, publishData(h)), nonceAt(acct));
-        uint256[5] memory expected = snap5(acct);
-        expected[0] = CurveRef.stateAfterSpend(stateAfterBlocks(expected[0], c.blocks));
-        expected[1] = uint256(fin.pqRoot);
-        expected[4] = key;
+        SpendOp memory sp = spendOn(fin, CurveOps.noCalls(), nonceAt(acct));
 
         vm.recordLogs();
-        startDiff();
-        callOkValue(acct, 0, bundleData(c.blocks, sp));
-        VmSafe.AccountAccess[] memory d = stopDiff();
-
-        assertSnap5(acct, expected);
-        assertNoRevertedAccountFrame(d, acct);
-        (uint256 tried, uint256 kept) = publishedWrites(d, acct);
-        assertEq(tried, 1, "writes of PUBLISHED_SLOT");
-        assertEq(kept, 1, "committed writes of PUBLISHED_SLOT");
-        _assertBundleLogs(logsFrom(vm.getRecordedLogs(), acct), acct, c.blocks, h, sp.digest);
+        applyBundle(acct, c, sp);
+        Vm.Log[] memory logs = logsFrom(vm.getRecordedLogs(), acct);
+        uint256 at = _assertBundleBlockLogs(logs, acct, c.blocks);
+        assertEq(logs.length, at + 1, "account logs of the applied bundle");
+        assertExecuted(logs[at], acct, sp.digest);
+        for (uint256 i = 0; i < c.blocks.length; i++) {
+            publishDirectRejects(acct, openingOf(c.models[i]), CALLER, errBadConfig());
+        }
+        publishDirectOk(acct, openingOf(fin), CALLER, PUB_VALUE, key);
     }
 
-    /// @dev The events of every block in order, then Configured(final opening), then Executed(d).
-    function _assertBundleLogs(
-        Vm.Log[] memory logs,
-        address acct,
-        PubBlock[] memory blocks,
-        EHashOpening memory h,
-        bytes32 d
-    ) private pure {
-        uint256 count = 2;
-        for (uint256 b = 0; b < blocks.length; b++) {
-            bool emitsDiscover = !blocks[b].reserve && (blocks[b].op == 1 || blocks[b].op == 2);
-            count += (blocks[b].reserve || emitsDiscover) ? 2 : 1;
-        }
-        assertEq(logs.length, count, "account logs of the bundle");
-        uint256 at;
+    /// @dev The events of every block in order. Return the next log index.
+    function _assertBundleBlockLogs(Vm.Log[] memory logs, address acct, PubBlock[] memory blocks)
+        private
+        pure
+        returns (uint256 at)
+    {
         for (uint256 b = 0; b < blocks.length; b++) {
             at = assertBlockLogs(logs, at, acct, blocks[b]);
         }
-        assertConfigured(logs[at], acct, h);
-        assertExecuted(logs[at + 1], acct, d);
     }
 
-    function _bundleStaleOpening(address acct, PubChain memory c, EHashOpening memory stale) private {
+    function _bundleLockedOpening(address acct, PubChain memory c, EHashOpening memory h) private {
         Acct memory fin = c.models[c.models.length - 1];
-        bytes memory publication = publishData(stale);
+        bytes memory publication = publishData(h);
         SpendOp memory sp = spendOn(fin, CurveOps.oneCall(acct, 0, publication), nonceAt(acct));
         bytes memory data = bundleData(c.blocks, sp);
         uint256[5] memory before = snap5(acct);
-        _staleOnce(acct, data, 0, sp.digest, publication);
-        _staleOnce(acct, data, PUB_VALUE, sp.digest, publication);
+        _lockedBundleOnce(acct, data, 0, c.blocks, publication);
+        _lockedBundleOnce(acct, data, PUB_VALUE, c.blocks, publication);
         assertSnap5(acct, before);
     }
 
-    function _staleOnce(address acct, bytes memory data, uint256 value, bytes32 d, bytes memory publication) private {
-        uint256 balance = acct.balance;
-        uint256 own = address(this).balance;
+    function _lockedBundleOnce(
+        address acct,
+        bytes memory data,
+        uint256 value,
+        PubBlock[] memory blocks,
+        bytes memory publication
+    ) private {
         vm.recordLogs();
         startDiff();
-        (bool ok, bytes memory ret) = acct.call{value: value}(data);
+        rejectExact(acct, address(this), value, data, errBadState());
         VmSafe.AccountAccess[] memory diff = stopDiff();
-        _assertStaleDiff(diff, acct);
+        assertTopFrameReverted(diff, acct);
+        (uint256 tried,) = publishedWrites(diff, acct);
+        assertEq(tried, 0, "a locked publication tried to write PUBLISHED_SLOT");
+        assertNoWrites(diff, acct);
         _assertSelfPublishCalls(diff, acct, publication, 0, true, 1);
-        assertFalse(ok, "a bundle publishing a stale opening applied");
-        assertEq(ret, errBadConfig(), "revert data of the stale publication");
-        _assertOnlyBlockEvents(logsFrom(vm.getRecordedLogs(), acct), d);
-        assertEq(acct.balance, balance, "account balance changed by a rejected bundle");
-        assertEq(address(this).balance, own, "presenter balance changed by a rejected bundle");
+        Vm.Log[] memory logs = logsFrom(vm.getRecordedLogs(), acct);
+        assertEq(logs.length, _assertBundleBlockLogs(logs, acct, blocks), "logs other than reverted block events");
     }
 
     function _assertSelfPublishCalls(
@@ -343,27 +302,6 @@ contract PublishRealPathsTest is PublishPathKit {
             count++;
         }
         assertEq(count, expectedCount, "nested publication CALL count");
-    }
-
-    /// @dev The call into the account reverted, no write of PUBLISHED_SLOT was even tried (step 3 fails before step
-    /// 4), no write on the account survived.
-    function _assertStaleDiff(VmSafe.AccountAccess[] memory d, address acct) private view {
-        assertTopFrameReverted(d, acct);
-        (uint256 tried,) = publishedWrites(d, acct);
-        assertEq(tried, 0, "a BadConfig publication tried to write PUBLISHED_SLOT");
-        assertNoWrites(d, acct);
-    }
-
-    /// @dev Only block events, recorded inside the reverted frame: no Configured, no Executed.
-    function _assertOnlyBlockEvents(Vm.Log[] memory logs, bytes32 d) private pure {
-        for (uint256 i = 0; i < logs.length; i++) {
-            bytes32 t = logs[i].topics.length > 0 ? logs[i].topics[0] : bytes32(0);
-            assertTrue(
-                t == KEY_CHANGED_TOPIC || t == PQ_CHANGED_TOPIC || t == keccak256("Discover(bytes32)"),
-                "a log other than a block event"
-            );
-            assertTrue(t != d, "Executed logged by a rejected bundle");
-        }
     }
 
     // ====================================================================== publication inside execute4337

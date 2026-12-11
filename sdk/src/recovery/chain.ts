@@ -15,6 +15,7 @@ import { type BirthSegment, type UpdateBlock, encodePqCertificate, hashOpeningCo
 import { commitC, commitX, create2Address, pqRoot, slotHash } from "../commitment.js";
 import {
   ENTRYPOINT,
+  EVENT_UPGRADED,
   OP_REMOVE,
   TOPIC_CONFIGURED,
   TOPIC_DISCOVER,
@@ -22,7 +23,7 @@ import {
   TOPIC_PQ_CHANGED,
   ZERO_WORD,
 } from "../constants.js";
-import type { DeploymentManifest } from "../deployments.js";
+import { type DeploymentManifest, V040_CANDIDATE_INIT_HASH } from "../deployments.js";
 import { CodecError, CommitmentError, EquivocationError, GlauxError } from "../errors.js";
 import type { Eip1193Provider } from "../signers/types.js";
 import {
@@ -52,6 +53,7 @@ import {
 } from "./descriptor.js";
 import {
   type ConfiguredEvent,
+  type UpgradedEvent,
   type KeyChangedEvent,
   type OnChainState,
   type PinnedBlock,
@@ -60,6 +62,7 @@ import {
   type RpcTx,
   type TxArtifacts,
   decodeConfiguredLog,
+  decodeUpgradedLog,
   decodeKeyChangedLog,
   decodePqChangedLog,
   extractTxArtifacts,
@@ -556,7 +559,8 @@ async function readHistory(
   if (classicalOnly && (!liveState.anchored || liveState.modePq)) {
     throw new CommitmentError("discovery requires an anchored account in classical mode");
   }
-  const topics = [[TOPIC_CONFIGURED, TOPIC_KEY_CHANGED, TOPIC_PQ_CHANGED]];
+  const topics = [[TOPIC_CONFIGURED, TOPIC_KEY_CHANGED, TOPIC_PQ_CHANGED, EVENT_UPGRADED]];
+  let lastUpgrade: UpgradedEvent | undefined;
   const { logs, hashByBlock } = await scanLogs(scan, account, topics);
 
   // Each transaction is fetched once. An INIT_RESERVE update owns one `PqChanged` of its transaction.
@@ -569,6 +573,12 @@ async function readHistory(
     // Every log is decoded before its transaction is fetched: a removed or malformed one is a `CodecError`.
     let key: KeyChangedEvent | undefined;
     let pq: PqChangedEvent | undefined;
+    if (log.topics[0] === EVENT_UPGRADED) {
+      const upgrade = decodeUpgradedLog(log);
+      if (upgrade.epoch <= (lastUpgrade?.epoch ?? 0)) throw new CommitmentError("upgrade epochs must increase");
+      lastUpgrade = upgrade;
+      continue;
+    }
     if (log.topics[0] === TOPIC_CONFIGURED) {
       decodeConfiguredLog(log);
     } else if (log.topics[0] === TOPIC_KEY_CHANGED) {
@@ -595,6 +605,13 @@ async function readHistory(
     }
   }
 
+  if (lastUpgrade !== undefined && (!liveState.upgraded || lastUpgrade.epoch !== liveState.moduleEpoch ||
+      lastUpgrade.target !== liveState.moduleAddress || lastUpgrade.codeHash !== liveState.moduleCodeHash)) {
+    throw new CommitmentError("last Upgraded log disagrees with the pinned core record");
+  }
+  if (liveState.upgraded && scan.fromBlock === 0n && lastUpgrade === undefined) {
+    throw new CommitmentError("missing Upgraded event for the pinned core");
+  }
   let birth: ChainAccountView["birth"];
   let birthCommitment: Hex32 = ZERO_WORD;
   for (const tx of txs.values()) {
@@ -754,7 +771,8 @@ async function readHistory(
 
   const history = {
     schema: DESCRIPTOR_SCHEMA,
-    protocol_version: DEFAULT_PROTOCOL_VERSION,
+    protocol_version: deployment.init_hash === V040_CANDIDATE_INIT_HASH
+      ? "0.4.0" : DEFAULT_PROTOCOL_VERSION,
     account,
     deployment,
     birth: { commitment: birthCommitment, segment_bytes: birth.bytes, anchor: birth.anchor },
@@ -776,6 +794,15 @@ async function readHistory(
   ) {
     throw new CommitmentError("the history in the logs does not end in the state the account holds");
   }
+  const upgrade = liveState.publicationKey === undefined ? null : {
+    epoch: liveState.moduleEpoch,
+    target: liveState.moduleAddress,
+    code_hash: liveState.moduleCodeHash,
+    scheme: liveState.schemeAddress,
+    scheme_epoch: liveState.schemeEpoch,
+    scheme_code_hash: liveState.schemeCodeHash,
+    publication_key: liveState.publicationKey,
+  };
   const snapshot = {
     chain_id: pinned.chainId,
     block_number: pinned.blockNumber,
@@ -785,6 +812,7 @@ async function readHistory(
     commitment: derived.commitment,
     pq_root: derived.pqRoot,
     mode_pq: liveState.modePq,
+    ...(history.protocol_version === "0.4.0" ? {} : { upgrade }),
   };
   const descriptor: RecoveryDescriptor = { ...history, snapshots: [snapshot] };
   validateRecoveryDescriptor(descriptor, { ...validation, verifySignatures: false });
@@ -829,6 +857,7 @@ export async function reconstructWithDescriptor(
       (view.blockNumber >= snapshot.block_number &&
         (snapshot.update_nonce > view.state.updateNonce ||
           snapshot.pq_epoch > view.pqEpoch ||
+          (snapshot.upgrade && (!view.state.upgraded || snapshot.upgrade.epoch > view.state.moduleEpoch)) ||
           (snapshot.mode_pq && !view.state.modePq))) ||
       (scan.toBlock === undefined && snapshot.block_number > view.blockNumber)
     ) {
@@ -1000,7 +1029,7 @@ export async function discoverAccountsBySlotHash(options: DiscoverOptions): Prom
 
 /**
  * The view of one account: `options.account` when given, else the verified clone that matches the most of
- * `options.slotHashes`. Two accounts that match equally are refused: the caller must name one.
+ * `options.slotHashes`. Refuses a tie or a search with more authenticated matches than `maxCandidates`.
  */
 export async function discoverAccount(
   options: Omit<DiscoverOptions, "slotHashes"> & { readonly account?: Address; readonly slotHashes?: readonly BytesLike[] },
@@ -1014,7 +1043,13 @@ export async function discoverAccount(
   if (slotHashes === undefined) {
     throw new CodecError("options must name an account or the slot hashes to look for");
   }
-  const found = await discoverAccountsBySlotHash({ ...shared, slotHashes, maxCandidates } as unknown as DiscoverOptions);
+  const limit = maxCandidates === undefined ? Number.MAX_SAFE_INTEGER : positiveInteger(maxCandidates, "options.maxCandidates");
+  // Probe one match past the limit so an exactly full, complete result can still be ranked.
+  const probeLimit = limit === Number.MAX_SAFE_INTEGER ? undefined : limit + 1;
+  const found = await discoverAccountsBySlotHash({ ...shared, slotHashes, maxCandidates: probeLimit } as unknown as DiscoverOptions);
+  if (found.candidates.length > limit) {
+    throw new GlauxError("incomplete account search: raise maxCandidates or name the account");
+  }
   const matches = new Map<Address, number>();
   for (const candidate of found.candidates) {
     matches.set(candidate.account, (matches.get(candidate.account) ?? 0) + 1);

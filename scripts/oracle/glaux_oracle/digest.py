@@ -443,6 +443,24 @@ def pqspend_digest(
     return wrap(account, pqspend_struct_hash(pq_root, chain_id, nonce, valid_until, calls_hash_value))
 
 
+def upgrade_digest(
+    clone: bytes, destination: bytes, code_hash: bytes, n: int, valid_until: int, pq_root: bytes
+) -> bytes:
+    """The chain-independent PQ upgrade authorization (GlauxDigest.upgradeDigestFor)."""
+    return wrap(
+        clone,
+        keccak(
+            consts.UPGRADE_TYPEHASH
+            + _address_word("destination", destination)
+            + _word("code_hash", code_hash)
+            + _uint_word("n", n, 32)
+            + _uint_word("valid_until", valid_until, 40)
+            + _word("pq_root", pq_root)
+            + consts.ZERO_WORD
+        ),
+    )
+
+
 def pqmodule_struct_hash(pq_root: bytes, module_epoch: int, module: bytes, module_code_hash: bytes) -> bytes:
     """Struct hash of a module change: `(PQMODULE_TYPEHASH, pqRoot, uint32 moduleEpoch, module, moduleCodeHash)`."""
     return keccak(

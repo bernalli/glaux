@@ -24,6 +24,7 @@ contract GlauxReceiveTest is GlauxTestBase {
     uint256 private constant MAX_VALUE = 100 ether;
     uint256 private constant MAX_DATA = 300;
     uint256 private constant MAX_BATCH = 8;
+    bytes4 private constant PQ_DISCOVERY_ID = 0xc73bddda;
 
     /// @dev An address that never holds code: the implementation of a clone that must never enter it.
     address private constant IMPL_WITHOUT_CODE =
@@ -319,13 +320,12 @@ contract GlauxReceiveTest is GlauxTestBase {
     // ERC-165 (spec §5.9, lines 1379-1380; §5.10, lines 1404-1407)
     // =========================================================================================================
 
-    /// Spec §5.9, lines 1379-1380: supportsInterface is true for 0x01ffc9a7, 0x150b7a02 and 0x4e2312e0, by
-    /// STATICCALL and by CALL with value 0, in every state.
-    function test_ERC165_supportsInterface_trueForThree() public {
-        bytes4[3] memory ids = [IID_ERC165, IID_ERC721_RECEIVER, IID_ERC1155_RECEIVER];
+    /// The ERC-165, ERC-721 receiver, ERC-1155 receiver and PQ discovery IDs are supported in every state.
+    function test_ERC165_supportsInterface_trueForFour() public {
+        bytes4[4] memory ids = [IID_ERC165, IID_ERC721_RECEIVER, IID_ERC1155_RECEIVER, PQ_DISCOVERY_ID];
         for (uint8 k = 0; k < STATE_KINDS; k++) {
             address acct = _account(k);
-            for (uint256 i = 0; i < 3; i++) {
+            for (uint256 i = 0; i < ids.length; i++) {
                 assertTrue(_supports(acct, ids[i], true), _idMessage("STATICCALL: expected true for ", ids[i]));
                 assertTrue(_supports(acct, ids[i], false), _idMessage("CALL: expected true for ", ids[i]));
             }
@@ -334,7 +334,7 @@ contract GlauxReceiveTest is GlauxTestBase {
 
     /// Spec §5.9, lines 1379-1380: false for every other id. The list covers tokensReceived (present but not
     /// announced) and the ERC-777 recipient hash, 0xffffffff (which ERC-165 requires to be false), the token
-    /// interfaces, near misses of the three true ids and every selector the account knows.
+    /// interfaces, near misses of supported ids and every selector the account knows.
     function test_ERC165_supportsInterface_falseForErc777AndOthers() public {
         bytes4[] memory known = knownSelectors();
         bytes4[] memory extra = _falseIds();
@@ -350,8 +350,8 @@ contract GlauxReceiveTest is GlauxTestBase {
         }
     }
 
-    /// Spec §5.9, lines 1379-1380: false for any id outside the three, in any state.
-    function testFuzz_ERC165_supportsInterface_falseOutsideThree(bytes32 seed, uint8 kind, bytes4 id) public {
+    /// ERC-165 returns false for every id outside the four supported ids, in any state.
+    function testFuzz_ERC165_supportsInterface_falseOutsideSupportedIds(bytes32 seed, uint8 kind, bytes4 id) public {
         vm.assume(!_isTrueId(id));
         reseed(seed);
         address acct = _account(kind);
@@ -748,7 +748,7 @@ contract GlauxReceiveTest is GlauxTestBase {
     // ---------------------------------------------------------------------------------------------- ERC-165
 
     function _isTrueId(bytes4 id) private pure returns (bool) {
-        return id == IID_ERC165 || id == IID_ERC721_RECEIVER || id == IID_ERC1155_RECEIVER;
+        return id == IID_ERC165 || id == IID_ERC721_RECEIVER || id == IID_ERC1155_RECEIVER || id == PQ_DISCOVERY_ID;
     }
 
     function _falseIds() private pure returns (bytes4[] memory s) {

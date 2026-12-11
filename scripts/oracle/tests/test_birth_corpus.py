@@ -230,7 +230,7 @@ def test_generator_S5_patterns_kinds_offsets_modes(generated: dict[str, bytes]) 
     assert {x["pre"]["modePq"] for x in rows["codec.certificate"]} == {False, True}
 
 
-def test_generator_callvalue_matrix_has_twenty_four_entries() -> None:
+def test_generator_callvalue_matrix_has_twenty_six_entries() -> None:
     """The public coverage guard must report both missing cells of the new decoder view."""
     from scripts.oracle.gen_machine import require_callvalue_matrix
 
@@ -265,8 +265,8 @@ def test_generator_callvalue_matrix_has_twenty_four_entries() -> None:
         "ABI_DECODE_VALIDATION",
     ):
         assert entry in tokens
-    # The reserved upgrade selector has no entry of its own: it is classified as A_UNKNOWN.
-    assert "SEL_UPGRADE" not in tokens
+    assert "SEL_UPGRADE" in tokens
+    assert "ABI_IS_PQ_MODE" in tokens
 
 
 def _rows(generated: dict[str, bytes], op: str, status: str) -> list[dict[str, Any]]:

@@ -45,6 +45,11 @@ import {
   ABI_PQ_ROOT,
   ABI_STATE,
   ENTRYPOINT,
+  EVENT_UPGRADED,
+  EMPTY_CODE_HASH,
+  PUBLISHED_SLOT,
+  PQ_SCHEME_SLOT,
+  PQ_SCHEME_HASH_SLOT,
   PACKED_USER_OPERATION_ABI,
   SEL_CONFIG,
   SEL_EXEC4337,
@@ -61,7 +66,7 @@ import {
 } from "../constants.js";
 import { CodecError, CommitmentError, EquivocationError, GlauxError } from "../errors.js";
 import type { Eip1193Provider } from "../signers/types.js";
-import { requireRecord, rpcData, rpcRead } from "../support.js";
+import { pinBlockTag, requireBlockTag, requireRecord, rpcData, rpcRead } from "../support.js";
 import { type DeploymentRef, validateDeployment } from "./descriptor.js";
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -88,9 +93,17 @@ export interface OnChainState {
   readonly updateNonce: number;
   readonly commitmentPrefix192: Hex;
   readonly pqRoot: Hex32;
+  /** module() describes the core after activation, or the scheme before activation. */
   readonly moduleAddress: Address;
   readonly moduleEpoch: number;
   readonly moduleCodeHash: Hex32;
+  readonly moduleAvailable: boolean;
+  readonly schemeAddress: Address;
+  readonly schemeEpoch: number;
+  readonly schemeCodeHash: Hex32;
+  readonly schemeAvailable: boolean;
+  /** Publication slot preserved across a core activation. */
+  readonly publicationKey?: Hex32;
   readonly codeHash: Hex32;
 }
 
@@ -129,6 +142,12 @@ export interface ConfiguredEvent extends LogPosition {
   readonly pqEpoch: number;
   readonly keyIds: FourWords;
   readonly salt: Hex32;
+}
+
+export interface UpgradedEvent extends LogPosition {
+  readonly epoch: number;
+  readonly target: Address;
+  readonly codeHash: Hex32;
 }
 
 export interface KeyChangedEvent extends LogPosition {
@@ -311,6 +330,44 @@ export async function resolvePinnedBlock(
   return { chainId, blockNumber, blockHash, timestamp };
 }
 
+/** Resolve the core and scheme records at an already pinned block. */
+export async function readModuleRouting(provider: Eip1193Provider, account: Address, blockTag: string, upgraded: boolean) {
+  const moduleData = await readData(provider, "eth_call", [{ to: account, data: ABI_MODULE }, blockTag], "module()");
+  if (moduleData.length !== 3 * WORD_LENGTH) throw new CodecError("module() must return 96 bytes");
+  const moduleAddress = addressAt(moduleData, 0, "module() address");
+  const moduleEpoch = smallAt(moduleData, WORD_LENGTH, 0xffffffff, "module() epoch");
+  const moduleCodeHash = hex32At(moduleData, 2 * WORD_LENGTH, "module() code hash");
+  if (upgraded && (moduleAddress === ZERO_ADDRESS || moduleEpoch === 0)) throw new CommitmentError("invalid active core record");
+
+  async function available(address: Address, hash: Hex32): Promise<boolean> {
+    if (address === ZERO_ADDRESS) {
+      if (hash !== ZERO_WORD) throw new CommitmentError("empty module has a nonzero code hash");
+      return false;
+    }
+    if (hash === ZERO_WORD || hash === EMPTY_CODE_HASH) throw new CommitmentError("nonzero module requires a runtime code hash");
+    const code = await readData(provider, "eth_getCode", [address, blockTag], "module code");
+    if (isDelegation(code)) throw new CommitmentError("the module code is an EIP-7702 delegation");
+    return code.length > 0 && toHex(keccak_256(code), "module code hash") === hash;
+  }
+  const moduleAvailable = await available(moduleAddress, moduleCodeHash);
+  const module = { moduleAddress, moduleEpoch, moduleCodeHash, moduleAvailable };
+  if (!upgraded) return { ...module, schemeAddress: moduleAddress, schemeEpoch: moduleEpoch,
+    schemeCodeHash: moduleCodeHash, schemeAvailable: moduleAvailable };
+
+  const storage = async (slot: Hex32): Promise<Uint8Array> => {
+    const data = await readData(provider, "eth_getStorageAt", [account, slot, blockTag], "scheme storage");
+    if (data.length !== WORD_LENGTH) throw new CodecError("scheme storage must return 32 bytes");
+    return data;
+  };
+  const [packed, hash] = await Promise.all([storage(PQ_SCHEME_SLOT), storage(PQ_SCHEME_HASH_SLOT)]);
+  if (packed.subarray(0, 8).some((byte) => byte !== 0)) throw new CodecError("scheme word has reserved bits set");
+  const schemeAddress = toHex(packed.subarray(12), "scheme address", ADDRESS_LENGTH);
+  const schemeEpoch = new DataView(packed.buffer, packed.byteOffset, packed.byteLength).getUint32(8);
+  const schemeCodeHash = hex32At(hash, 0, "scheme code hash");
+  return { ...module, schemeAddress, schemeEpoch, schemeCodeHash,
+    schemeAvailable: await available(schemeAddress, schemeCodeHash) };
+}
+
 /** Check that `account` is a clone of the deployment at `blockTag` and read its state there. */
 export async function verifyCloneAtBlock(
   provider: Eip1193Provider,
@@ -320,6 +377,7 @@ export async function verifyCloneAtBlock(
   blockTag = "latest",
 ): Promise<OnChainState> {
   validateDeployment(deployment, trustedManifest);
+  blockTag = await pinBlockTag(provider, requireBlockTag(blockTag));
   const codeOf = (address: Address, name: string): Promise<Uint8Array> =>
     readData(provider, "eth_getCode", [address, blockTag], name);
   const code = await codeOf(account, "account code");
@@ -353,15 +411,10 @@ export async function verifyCloneAtBlock(
   if (pqData.length !== WORD_LENGTH) {
     throw new CodecError(`pqRoot() must return ${WORD_LENGTH} bytes, got ${pqData.length}`);
   }
-  const moduleData = await call(ABI_MODULE, "module()");
-  if (moduleData.length !== 3 * WORD_LENGTH) {
-    throw new CodecError(`module() must return ${3 * WORD_LENGTH} bytes, got ${moduleData.length}`);
-  }
-  const moduleAddress = addressAt(moduleData, 0, "module() address");
-  if (moduleAddress !== ZERO_ADDRESS && isDelegation(await codeOf(moduleAddress, "module code"))) {
-    throw new CommitmentError("the module code is an EIP-7702 delegation");
-  }
   const word = decodeStateWord(stateData);
+  const routing = await readModuleRouting(provider, account, blockTag, word.upgraded);
+  const publicationKey = word.upgraded ? toHex(await readData(provider, "eth_getStorageAt",
+    [account, PUBLISHED_SLOT, blockTag], "publication key"), "publication key", WORD_LENGTH) : undefined;
   return {
     anchored: word.anchored,
     rotated: word.rotated,
@@ -375,9 +428,8 @@ export async function verifyCloneAtBlock(
       toHex(stateData.subarray(0, COMMITMENT_PREFIX_LENGTH), "state() commitment prefix", COMMITMENT_PREFIX_LENGTH),
     ),
     pqRoot: hex32At(pqData, 0, "pqRoot() root"),
-    moduleAddress,
-    moduleEpoch: smallAt(moduleData, WORD_LENGTH, 0xffffffff, "module() epoch"),
-    moduleCodeHash: hex32At(moduleData, 2 * WORD_LENGTH, "module() code hash"),
+    ...routing,
+    ...(publicationKey === undefined ? {} : { publicationKey }),
     codeHash: lower(toHex(keccak_256(code), "account code hash", WORD_LENGTH) as Hex32),
   };
 }
@@ -431,6 +483,20 @@ export function decodeConfiguredLog(log: RpcLog): ConfiguredEvent {
     salt: hex32At(data, 10 * WORD_LENGTH, "Configured.salt"),
     ...positionOf(log),
   };
+}
+
+/** The Solidity event has one signature topic and three non-indexed ABI words. */
+export function decodeUpgradedLog(log: RpcLog): UpgradedEvent {
+  const data = logData(log, [EVENT_UPGRADED], 3, "Upgraded");
+  const epoch = smallAt(data, 0, 0xffffffff, "Upgraded.n");
+  const target = addressAt(data, WORD_LENGTH, "Upgraded.destination");
+  const codeHash = hex32At(data, 2 * WORD_LENGTH, "Upgraded.codeHash");
+  if (epoch === 0) throw new CodecError("Upgraded.n must be positive");
+  if (target === ZERO_ADDRESS || target === lower(log.address)) {
+    throw new CodecError("Upgraded.destination must be a nonzero address distinct from the account");
+  }
+  if (codeHash === ZERO_WORD || codeHash === EMPTY_CODE_HASH) throw new CodecError("Upgraded requires a runtime code hash");
+  return { ...positionOf(log), epoch, target, codeHash };
 }
 
 /** Decode `KeyChanged(uint16 updateNonce, uint8 op, uint8 index, bytes32 subject, bytes32 newSalt)`. */

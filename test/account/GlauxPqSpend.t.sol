@@ -238,7 +238,7 @@ contract GlauxPqSpendTest is CurveFixture {
             assertFalse(ok);
             assertEq(_visits(diff, target), 1);
         }
-        // Make executing the PUSH32 of CHECKS observable even if its value is subsequently discarded.
+        // Make every PUSH32 of CHECKS observable even if its value is subsequently discarded.
         bytes memory original = IMPL.code;
         vm.etch(IMPL, _trapChecksRead(bytes.concat(original)));
         (bool spent, VmSafe.AccountAccess[] memory accesses) = _recordCurveSpend(account, TARGET);
@@ -281,7 +281,7 @@ contract GlauxPqSpendTest is CurveFixture {
             }
             pc += op - 0x5f;
         }
-        assertEq(sites, 1, "unique immutable address load");
+        assertEq(sites, 3, "all checks address loads trapped");
         return code;
     }
 

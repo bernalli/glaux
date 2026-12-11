@@ -30,12 +30,9 @@ struct Photo {
     uint256 entryPointNonce;
 }
 
-/// @notice Reference model of the forwarding step of spec §5.10: the module checks, the DELEGATECALL with an empty
-/// output area, the comparison of the state word at the two ends, then the copy of the returndata.
-/// @dev Includes the closed answers for inadmissible modules. It applies no value rule, LOCK or MODE_PQ
-/// condition before the module checks. The tests use it to qualify the test modules and the trace probes, and to
-/// show which assertion each mutation of the comparison breaks: `mask` is M of §5.10 (a mutant passes a reduced
-/// mask) and `monotone` keeps or drops the rule that MODE_PQ never falls.
+/// @notice Isolated model of the state-mask comparison before the copy of the delegated returndata.
+/// @dev The intentionally writable fixture lets self-tests calibrate opcode probes and exercise individual
+/// mutations of the mask. Live-account tests exercise the entry guards, static relay and storage-record checks.
 contract UpgradedGuardModel {
     uint256 private constant STATE_SLOT = uint256(keccak256("glaux.account.state")) - 1;
     uint256 private constant MODULE_SLOT = uint256(keccak256("glaux.account.module")) - 1;
@@ -132,9 +129,8 @@ contract UpgradedStaticRelay {
 /// @notice Shared kit of the tests of the updated branches (UPGRADED on) and of the code channel of spec §8: forged
 /// updated accounts, the five ports that reach the module, the pre-state photograph, the trace probes and the
 /// expectations on the return from a delegation.
-/// @dev Forged states. The code channel is not active in the account under test, so no transaction can turn UPGRADED
-/// on. Every updated account here is "forced in fixture": the state word and the two module slots are written with
-/// vm.store. The real path to each state is named where the state is built.
+/// @dev The fixture writes UPGRADED and the module pair with vm.store to isolate the forwarding rules.
+/// The real activation path is exercised in GlauxV050Upgrade.t.sol.
 abstract contract UpgradedKit is BirthKit {
     // ------------------------------------------------------------------------------------------- curve votes
 
@@ -340,12 +336,6 @@ abstract contract UpgradedKit is BirthKit {
         (ok, ret) = acct.call{value: value}(p.data);
     }
 
-    /// @dev The ports whose delegation can start with LOCK as given: with LOCK on, the unknown branch at value zero
-    /// ends in NoModule() before the module (spec §5.9), so it is not a delegating port there.
-    function portCount(bool lockAtEntry) internal pure returns (uint8) {
-        return lockAtEntry ? PORT_UNKNOWN : PORT_COUNT;
-    }
-
     // ------------------------------------------------------------------------------------------ photograph
 
     function photo(address acct) internal view returns (Photo memory p) {
@@ -399,6 +389,26 @@ abstract contract UpgradedKit is BirthKit {
     {
         assertEq(delegateCallsTo(a, IMPL_ADDR), core, string.concat(tag, ": clone to implementation"));
         assertEq(delegateCallsTo(a, COLD_ADDR), cold, string.concat(tag, ": implementation to cold"));
+    }
+
+    /// @dev Pin both STATICCALL edges and the exact calldata passed through the immutable relay.
+    function expectSignatureRelay(Vm.AccountAccess[] memory a, address acct, bytes memory payload) internal pure {
+        uint256 relayDepth;
+        uint256 relayCalls;
+        uint256 callbacks;
+        for (uint256 i; i < a.length; ++i) {
+            if (a[i].kind != VmSafe.AccountAccessKind.StaticCall) continue;
+            if (a[i].account == CHECKS_ADDR) {
+                assertEq(a[i].data, abi.encodeWithSignature("relaySignature(bytes)", payload), "relay calldata");
+                relayDepth = a[i].depth;
+                ++relayCalls;
+            } else if (a[i].account == acct && relayDepth != 0 && a[i].depth == relayDepth + 1) {
+                assertEq(a[i].data, payload, "relay callback calldata");
+                ++callbacks;
+            }
+        }
+        assertEq(relayCalls, 1, "STATICCALL to checks");
+        assertEq(callbacks, 1, "STATICCALL back to clone");
     }
 
     /// @dev Each initHash() re-entry by the cold body crosses the clone on its way back to I (spec §5.1).
@@ -566,9 +576,25 @@ abstract contract UpgradedKit is BirthKit {
         return expectPropagated(acct, module, portCall(acct, port), 0, false, out, tag);
     }
 
-    /// @notice SEL_EXEC4337 from the EntryPoint on an account whose state is not exactly ANCHORED among ANCHORED,
-    /// LOCK, MODE_PQ and UPGRADED: BadState() from the core, which never forwards this selector (spec §5.10, §7.2).
-    /// The module pair is not read, the module does not run and the pre-state of the frame is intact.
+    /// @dev A forbidden opcode in the relayed frame faults with empty returndata for either outer call type.
+    function expectStaticSignatureFault(address acct, address module, bool useStatic, string memory tag) internal {
+        Photo memory before = photo(acct);
+        bytes memory data = portCall(acct, PORT_1271).data;
+        vm.recordLogs();
+        startDiff();
+        (bool ok, bytes memory ret) = useStatic ? acct.staticcall{gas: HALT_GAS}(data) : acct.call{gas: HALT_GAS}(data);
+        Vm.AccountAccess[] memory a = stopDiff();
+        assertFalse(ok, tag);
+        assertEq(ret, bytes(""), tag);
+        expectCoreDelegations(a, 2, 0, tag);
+        expectSignatureRelay(a, acct, data);
+        assertEq(delegateCallsTo(a, module), 1, tag);
+        assertEq(vm.getRecordedLogs().length, 0, tag);
+        assertPhoto(acct, before, tag);
+    }
+
+    /// @notice A base PQ account or a locked or unanchored upgraded account refuses the EntryPoint's SEL_EXEC4337
+    /// with BadState(), before reading the module record. The frame preserves its pre-state.
     function expectExec4337Closed(address acct, address module, string memory tag) internal {
         Photo memory before = photo(acct);
         startDiff();
@@ -673,11 +699,10 @@ abstract contract UpgradedKit is BirthKit {
         }
     }
 
-    /// @dev A user operation whose execution calls a module selector: after MIGRA, SEL_EXEC4337 is closed and the
-    /// EntryPoint reaches the module through the unknown branch (spec §7.2).
+    /// @dev Upgraded accounts route SEL_EXEC4337 to A. Base PQ accounts use a module selector for execution.
     function flowUserOp(address acct) internal returns (PackedUserOperation memory op) {
         op.sender = acct;
-        op.callData = abi.encodePacked(UNKNOWN_SEL, randBytes(40));
+        op.callData = abi.encodePacked(stateOf(acct) & UPGRADED != 0 ? SEL_EXEC4337 : UNKNOWN_SEL, randBytes(40));
         // verificationGasLimit and callGasLimit; fees are zero, so no prefund is due.
         op.accountGasLimits = bytes32((uint256(1_000_000) << 128) | 1_000_000);
         op.signature = randBytes(100);

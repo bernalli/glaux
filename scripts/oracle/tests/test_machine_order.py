@@ -149,8 +149,7 @@ def test_SPEND_1_2_3_4_5_6_7_8_9_guard_exactCause(case: str) -> None:
 def test_SPEND_2_badState_eachProhibitedFlag(flag: int) -> None:
     """No forbidden state flag is accidentally omitted from the spend guard."""
     cfg = w.Config()
-    # UPGRADED selects no module: the spend meets its own state guard like LOCK and MODE_PQ.
-    _bad(_world(cfg, flag), w.spend(cfg), "BadState")
+    _bad(_world(cfg, flag), w.spend(cfg), "NoModule" if flag == w.UPGRADED else "BadState")
 
 
 @pytest.mark.parametrize(
@@ -331,9 +330,8 @@ def test_CONFIG_1_badState_allOperations(flag: int, op: int) -> None:
     """All four curve update branches enforce all prohibited state bits."""
     pre, data, _ = _config_case("1_lock", op)
     account = next(a for a, e in pre.accounts.items() if e.kind == "glaux_account")
-    # Keep the commitment and swap only the flag; UPGRADED selects no module and meets the same guard.
     _state(pre, account, (pre.accounts[account].storage[w.STATE_SLOT] & ~w.LOCK) | flag)
-    _bad(pre, data, "BadState")
+    _bad(pre, data, "NoModule" if flag == w.UPGRADED else "BadState")
 
 
 @pytest.mark.parametrize(
@@ -606,9 +604,9 @@ def test_PUBLISH_3_badConfig_fullAnchorMismatch() -> None:
     _bad(pre, w.sel("publishConfig") + cfg.hash_opening(), "BadConfig")
 
 
-@pytest.mark.parametrize("flags", [0, w.LOCK, w.UPGRADED, w.MODE_PQ | w.UPGRADED])
+@pytest.mark.parametrize("flags", [0, w.MODE_PQ])
 def test_PUBLISH_5_success_exactEvent_onlyPublishedSlot(flags: int) -> None:
-    """Permissionless publication is valid during LOCK, MODE_PQ and UPGRADED and exposes eleven exact words."""
+    """Native publication with an unlocked account exposes eleven exact words."""
     cfg = w.Config()
     pre = _world(cfg, flags)
     result = w.run(pre, w.sel("publishConfig") + cfg.hash_opening())
@@ -635,17 +633,23 @@ def test_PUBLISH_4_duplicate() -> None:
     assert not _bad(pre, w.sel("publishConfig") + cfg.hash_opening(), "Duplicate").writes
 
 
-def test_PUBLISH_nested_rollback_restores_unpublished_state() -> None:
+@pytest.mark.parametrize("tail", [b"", b"bad opening"])
+def test_publish_lock_guard_precedes_body_parsing(tail: bytes) -> None:
+    cfg = w.Config()
+    pre = _world(cfg, w.LOCK)
+    pre.accounts[cfg.address].storage.pop(w.PUBLISHED_SLOT)
+    _bad(pre, w.sel("publishConfig") + tail, "BadState")
+
+
+def test_publish_callback_under_native_spend_lock_rolls_back() -> None:
     cfg = w.Config()
     pre = _world(cfg)
     publish = w.sel("publishConfig") + cfg.hash_opening()
     calls = ((cfg.address, 0, publish), (w.REVERTER, 0, b"fail"))
     failed = w.run(pre, w.spend(cfg, calls=calls))
-    assert failed.returndata == pre.accounts[w.REVERTER].fixture["revert_data"]
-    w.assert_rollback(failed, pre)
-    assert [(x.address, x.value, x.reverted) for x in failed.writes if x.slot == w.PUBLISHED_SLOT] == [
-        (cfg.address, 0x1000000000000, True)
-    ]
+    w.assert_revert(failed, pre, "BadState")
+    assert [x.slot for x in failed.writes] == [w.STATE_SLOT]
+    assert all(f.to != w.REVERTER for f in failed.frames)
     retry = w.run(failed.world, publish)
     assert retry.status == "success"
     assert not _bad(retry.world, publish, "Duplicate").writes
@@ -1100,13 +1104,12 @@ def _cert_case(signer: w.PqSigner, mode: bool, defect: str) -> tuple[Any, bytes,
     data = w.pq_certs([block])
     expected = "BadEncoding"
     if defect in ("1_anchor", "1_lock", "1_upgraded"):
-        # UPGRADED selects no module: the certificate meets its own state guard, like LOCK.
         pre.accounts[cfg.address].storage[w.STATE_SLOT] = {
             "1_anchor": w.MODE_PQ if mode else 0,
             "1_lock": rotated | w.LOCK,
             "1_upgraded": rotated | w.UPGRADED,
         }[defect]
-        expected = "BadState"
+        expected = "NoModule" if defect == "1_upgraded" else "BadState"
     elif defect == "2_missing":
         data = data[:4]
     elif defect in ("2_zero", "2_five"):
@@ -1356,14 +1359,13 @@ def _migra_case(signer: w.PqSigner, defect: str) -> tuple[Any, bytes, str]:
     data = w.pq_migra(cfg, signer)
     expected = "BadEncoding"
     if defect in ("1_anchor", "1_lock", "1_mode", "1_upgraded"):
-        # UPGRADED selects no module: the migration meets its own state guard, like LOCK and MODE_PQ.
         pre.accounts[cfg.address].storage[w.STATE_SLOT] = {
             "1_anchor": 0,
             "1_lock": b.anchored_state(cfg, w.LOCK),
             "1_mode": b.anchored_state(cfg, w.MODE_PQ),
             "1_upgraded": b.anchored_state(cfg, w.UPGRADED),
         }[defect]
-        expected = "BadState"
+        expected = "NoModule" if defect == "1_upgraded" else "BadState"
     elif defect == "2_missing":
         data = data[:4]
     elif defect == "2_five":
@@ -1539,8 +1541,7 @@ def _pqspend_case(signer: w.PqSigner, defect: str) -> tuple[Any, bytes, str]:
             "1_lock": w.ANCHORED | w.MODE_PQ | w.LOCK,
             "1_upgraded": w.ANCHORED | w.MODE_PQ | w.UPGRADED,
         }[defect]
-        # UPGRADED selects no module: the PQ spend meets its own state guard.
-        expected = "BadState"
+        expected = "NoModule" if defect == "1_upgraded" else "BadState"
     elif defect == "2_until":
         data = data[:8]
     elif defect == "2_epoch":

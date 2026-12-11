@@ -89,7 +89,7 @@ UNRELEASED_VERSION_TEMPLATE = (
 )
 AUTHOR_VOICE_RE = re.compile(r"\b(?:we|our|ours|ourselves)\b", re.IGNORECASE)
 URL_RE = re.compile(r"https?://\S+")
-MARKDOWN_LINK_TEXT_RE = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+MARKDOWN_LINK_TEXT_RE = re.compile(r"\[([^\]]*)\]\(([^)]*)\)")
 CODE_PATH_RE = re.compile(
     r"(?<![A-Za-z0-9_./-])((?:src|scripts|test|docs|\.github)/[A-Za-z0-9_./-]+\.[A-Za-z0-9]+)(?![A-Za-z0-9_./-])"
 )
@@ -97,8 +97,67 @@ CI_NO_MATCH_RE = re.compile(
     r"(--no-match-(?:path|contract|test))(?:\s+|=)(?:'([^']+)'|\"([^\"]+)\"|([^\s'\"`]+))"
 )
 
-# Retired claims that contradict the current tree: (description, pattern, exempt paths, same-line allowance).
-STALE_CLAIMS: tuple[tuple[str, re.Pattern[str], frozenset[str], re.Pattern[str] | None], ...] = (
+_UPGRADE_CHANNEL = (
+    r"\b(?:(?:core[-\s]+)?(?:code[-\s]+)?(?:update|upgrade)[-\s]+channel"
+    r"|(?:core[-\s]+)?code[-\s]+(?:updates?|upgrades?)|core[-\s]+upgrades?)\b"
+)
+_UPGRADE_SUBJECT = (
+    rf"(?:{_UPGRADE_CHANNEL}|(?:\bSpecification\s+)?§\s*8(?:\.\d+)?(?!\d|\.\d)(?:\s+(?:code\s+)?upgrades)?"
+    r"|\b(?:routing|dispatch)\s+(?:for|of)\s+UPGRADED\b|\bSEL_UPGRADE\b)"
+)
+_UPGRADE_ACCOUNT_STATE = (
+    r"(?:not\s+(?:(?:yet|currently)\s+)?(?:active|available|enabled|live)|inactive|off|disabled|unavailable)"
+)
+_RESERVED_ZERO = r"reserved(?:[-\s]+|\s+to\s+)zero"
+_UPGRADE_UNAVAILABLE = (
+    rf"(?:{_UPGRADE_ACCOUNT_STATE}|not\s+(?:(?:yet|currently)\s+)?(?:been\s+)?(?:implemented|shipped)|unimplemented"
+    rf"|absent|missing|{_RESERVED_ZERO}|(?:only\s+)?(?:a\s+)?future[-\s]+(?:only|design|work)"
+    r"|(?:planned|scheduled)\s+for\s+(?:a\s+)?future\s+release"
+    r"|will\s+(?:ship|be\s+(?:implemented|available))\s+in\s+(?:a\s+)?future\s+release"
+    r"|(?:does|do)\s+not\s+exist"
+    r"|(?:design|specification)[-\s]+only)"
+    r"(?![\w-])"
+)
+_UPGRADE_COPULA = r"(?:is|are|stays?|stayed|remains?|remained|was|were|being|(?:has|have|had)(?:\s+been)?)\s+"
+UPGRADE_STALE_RE = re.compile(
+    rf"{_UPGRADE_SUBJECT}[\s,:|–—-]+(?:(?:which\s+)?{_UPGRADE_COPULA})?"
+    rf"(?:(?:specified|documented|defined)\s+but\s+(?:{_UPGRADE_COPULA})?)?"
+    r"(?:(?:still|currently|(?:specified|described|marked)\s+as)\s+)*"
+    rf"{_UPGRADE_UNAVAILABLE}"
+    rf"|\b{_UPGRADE_UNAVAILABLE}\s+(?:the\s+)?{_UPGRADE_SUBJECT}"
+    rf"|\b(?:there\s+(?:is|are)\s+no|(?:does|do)\s+not\s+(?:implement|support|include|ship))"
+    rf"\s+(?:the\s+)?{_UPGRADE_SUBJECT}"
+    rf"|\bUPGRADED\s+(?:(?:bit|flag)\s+)?(?:{_UPGRADE_COPULA})?(?:still\s+)?{_RESERVED_ZERO}\b",
+    re.IGNORECASE,
+)
+UPGRADE_UNRELATED_SUBJECT_RE = re.compile(r"\b(?:dependency|Foundry|module|package)(?:['’]s)?\s+$", re.IGNORECASE)
+UPGRADE_BARE_SECTION_RE = re.compile(r"\s*`?§\s*8(?:\.\d+)?`?\s*")
+UPGRADE_ACCOUNT_STATE_RE = re.compile(rf"\b{_UPGRADE_ACCOUNT_STATE}(?![\w-])", re.IGNORECASE)
+UPGRADE_ACCOUNT_SCOPE_RE = re.compile(
+    r"\b(?:on|for|in)\s+(?:(?:an?|the|this|that|each)\s+)?"
+    r"(?:(?:new|newly\s+initialized|unupgraded|base|lagging|selected|particular|given|specific)\s+)*"
+    r"(?:accounts?|cop(?:y|ies))\b(?!\s+(?:API|code|contract|implementation)\b)"
+    r"|\b(?:before|until)\s+(?:(?:the\s+)?(?:first\s+)?(?:core\s+)?activation"
+    r"|(?:an?|the)\s+(?:first\s+)?(?:authorized\s+)?(?:core\s+)?upgrade\s+is\s+(?:applied|delivered|authorized))\b",
+    re.IGNORECASE,
+)
+MARKDOWN_LIST_ITEM_RE = re.compile(r"^(?:[-+*]|\d{1,9}[.)])\s+")
+MARKDOWN_STANDALONE_LINE_RE = re.compile(r"^(?:#{1,6}(?:\s|$)|\||(?:[-*_]\s*){3,}$|[=-]+$)")
+MARKDOWN_EMPHASIS_RE = re.compile(r"(?<!\w)_+|_+(?!\w)|[`*]")
+
+_OLD_CHECKS_INITCODE = r"`?18,(?:403|428)\s*(?:B|bytes?)\b`?"
+GLAUX_CHECKS_INITCODE_STALE_RE = re.compile(
+    rf"(?:\binitcode(?:\s+size)?(?:\s+(?:is|of|was))?(?:\s+now)?\s*[:=]?\s*{_OLD_CHECKS_INITCODE}"
+    rf"|{_OLD_CHECKS_INITCODE}\s+(?:unlinked\s+)?initcode\b"
+    rf"|/\s*(?=`){_OLD_CHECKS_INITCODE}"
+    rf"|^\s*\|\s*`?GlauxChecks`?\s*\|(?:[^|\n]+\|)*\s*{_OLD_CHECKS_INITCODE}(?=\s*\|))"
+    r"(?!`?\s+(?:at|in|from|for)\s+(?:the\s+(?:prior|previous|older)\s+(?:tag|release|build)\b|`?v0\.[34]\.0\b))",
+    re.IGNORECASE,
+)
+HISTORICAL_EVIDENCE_HEADING_RE = re.compile(r"^##\s+Release\s+`?v0\.[34]\.0`?\s+local measurements\b")
+
+# Retired claims that contradict the current tree: (description, pattern, exempt paths).
+STALE_CLAIMS: tuple[tuple[str, re.Pattern[str], frozenset[str]], ...] = (
     (
         "stale claim that ERC-6492 is not tested end to end",
         re.compile(
@@ -108,7 +167,6 @@ STALE_CLAIMS: tuple[tuple[str, re.Pattern[str], frozenset[str], re.Pattern[str] 
             re.IGNORECASE,
         ),
         frozenset(),
-        None,
     ),
     (
         "ambiguous 'qualified account creation' or 'until post-quantum creation is qualified'"
@@ -117,7 +175,6 @@ STALE_CLAIMS: tuple[tuple[str, re.Pattern[str], frozenset[str], re.Pattern[str] 
             r"\bqualified account creation\b|until post-quantum(?: account)? creation is qualified", re.IGNORECASE
         ),
         frozenset(),
-        None,
     ),
     (
         "stale GlauxChecks constructor claim (it pins EXTCODEHASH against SLH_VERIFIER_HASH)",
@@ -126,13 +183,16 @@ STALE_CLAIMS: tuple[tuple[str, re.Pattern[str], frozenset[str], re.Pattern[str] 
             re.IGNORECASE,
         ),
         frozenset({"CHANGELOG.md"}),
-        None,
     ),
     (
-        "stale GlauxChecks initcode 18,403 B (current tree: 18,428 B)",
-        re.compile(r"(?:initcode\s+|/\s*`)18,403\s*B", re.IGNORECASE),
-        frozenset({"CHANGELOG.md", "docs/evidence.md"}),
-        re.compile(r"18,428\s*B"),
+        "stale GlauxChecks initcode 18,403 B or 18,428 B (v0.5.0: 20,685 B before constructor arguments)",
+        GLAUX_CHECKS_INITCODE_STALE_RE,
+        frozenset({"CHANGELOG.md"}),
+    ),
+    (
+        "stale claim that the Specification §8 user-controlled upgrade channel is unavailable",
+        UPGRADE_STALE_RE,
+        frozenset({"CHANGELOG.md"}),
     ),
 )
 
@@ -172,7 +232,7 @@ README_REQUIRED_TOKENS: tuple[str, ...] = (
     "docs/comparison.md",
     "docs/milestones.md",
     "docs/faq.md",
-    "bernalli@proton.me",
+    "glaux-eth@protonmail.com",
     "[@bernalli](https://github.com/bernalli)",
 )
 
@@ -688,20 +748,79 @@ def _check_author_voice(repo_root: Path, md_files: list[Path]) -> list[Finding]:
     return findings
 
 
+def _markdown_prose_blocks(lines: list[tuple[int, str]]) -> list[tuple[int, str]]:
+    """Keep soft wraps together while preserving Markdown block boundaries and line numbers."""
+    blocks: list[tuple[int, str]] = []
+    start = previous = 0
+    paragraph: list[str] = []
+    for line_no, raw_line in lines:
+        line = raw_line.strip()
+        standalone = bool(MARKDOWN_STANDALONE_LINE_RE.match(line))
+        starts_item = bool(MARKDOWN_LIST_ITEM_RE.match(line))
+        if paragraph and (line_no != previous + 1 or not line or standalone or starts_item):
+            blocks.append((start, "\n".join(paragraph)))
+            paragraph.clear()
+        if standalone:
+            blocks.append((line_no, line))
+        elif line:
+            if not paragraph:
+                start = line_no
+            paragraph.append(line)
+        previous = line_no
+    if paragraph:
+        blocks.append((start, "\n".join(paragraph)))
+    return blocks
+
+
+def _stale_upgrade_lines(lines: list[tuple[int, str]], rel: str) -> set[int]:
+    def link_label(link: re.Match[str]) -> str:
+        label, target = link.groups()
+        if UPGRADE_BARE_SECTION_RE.fullmatch(label):
+            target_page = target.split("#", 1)[0] or rel
+            if not target_page.endswith("spec-part-03.md"):
+                return "\n" * link[0].count("\n")
+        return label + "\n" * (link[0].count("\n") - label.count("\n"))
+
+    stale: set[int] = set()
+    for line_no, paragraph in _markdown_prose_blocks(lines):
+        # Link labels and state identifiers are prose. Retain the source line count when stripping markup.
+        prose = MARKDOWN_LINK_TEXT_RE.sub(link_label, paragraph)
+        prose = MARKDOWN_EMPHASIS_RE.sub("", prose)
+        for match in UPGRADE_STALE_RE.finditer(prose):
+            if UPGRADE_UNRELATED_SUBJECT_RE.search(prose[:match.start()]):
+                continue
+            if UPGRADE_ACCOUNT_STATE_RE.search(match[0]):
+                before = re.split(r"[.!?;](?:\s|$)", prose[:match.start()])[-1]
+                after = re.split(r"[.!?;](?:\s|$)", prose[match.end():], maxsplit=1)[0]
+                if UPGRADE_ACCOUNT_SCOPE_RE.search(before) or UPGRADE_ACCOUNT_SCOPE_RE.search(after):
+                    continue
+            stale.add(line_no + prose.count("\n", 0, match.start()))
+    return stale
+
+
 def _check_stale_claims(repo_root: Path, md_files: list[Path], latest_version: str | None) -> list[Finding]:
     """Fail closed on retired claims that contradict the current tree, outside fenced code blocks."""
     findings: list[Finding] = []
     sdk_claims = SDK_STALE_CLAIMS if (repo_root / SDK_PACKAGE_PATH).is_file() else ()
     for path in md_files:
         rel = path.relative_to(repo_root).as_posix()
-        lines = path.read_text(encoding="utf-8").splitlines()
-        for line_no, line in _strip_fences(lines):
-            for desc, pattern, exempt, allowance in STALE_CLAIMS:
-                if rel in exempt or not pattern.search(line):
+        lines = _strip_fences(path.read_text(encoding="utf-8").splitlines())
+        active_claims = [(desc, pattern) for desc, pattern, exempt in STALE_CLAIMS if rel not in exempt]
+        upgrade_lines = (
+            _stale_upgrade_lines(lines, rel)
+            if any(pattern is UPGRADE_STALE_RE for _, pattern in active_claims)
+            else set()
+        )
+        historical_evidence = False
+        for line_no, line in lines:
+            if rel == "docs/evidence.md" and re.match(r"^#{1,2}\s", line):
+                historical_evidence = bool(HISTORICAL_EVIDENCE_HEADING_RE.match(line))
+            for desc, pattern in active_claims:
+                if pattern is GLAUX_CHECKS_INITCODE_STALE_RE and historical_evidence:
                     continue
-                if allowance is not None and allowance.search(line):
-                    continue
-                findings.append(Finding("STALE_CLAIM", rel, line_no, desc))
+                matched = line_no in upgrade_lines if pattern is UPGRADE_STALE_RE else pattern.search(line)
+                if matched:
+                    findings.append(Finding("STALE_CLAIM", rel, line_no, desc))
             if rel == "CHANGELOG.md" or not sdk_claims:
                 continue
             prose = MARKDOWN_LINK_TEXT_RE.sub(r"\1", line) if "](" in line else line

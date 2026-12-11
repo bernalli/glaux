@@ -24,6 +24,7 @@ import {
   decodePublishConfigCalldata,
   decodeSpendCalldata,
   decodeUpdateAndSpendCalldata,
+  decodeUpgradeCalldata,
   decodeUserOpSignature,
   encodeConfigCalldata,
   encodeExecute4337Calldata,
@@ -36,9 +37,13 @@ import {
   encodePublishConfigCalldata,
   encodeSpendCalldata,
   encodeUpdateAndSpendCalldata,
+  encodeUpgradeCalldata,
   encodeUserOpSignature,
   hexToBytes,
+  pqOpeningRoot,
   rebuildUpdateBlockTransport,
+  upgradeDigest,
+  upgradeDigestFor,
 } from "../src/index.js";
 
 const HERE: string = import.meta.dirname ?? path.join(process.cwd(), "test");
@@ -63,6 +68,7 @@ function runPythonParity(payload: Record<string, unknown>): Record<string, any> 
     "import json, sys",
     "sys.path.insert(0, 'scripts/oracle')",
     "from glaux_oracle import encoding as oe",
+    "from glaux_oracle import digest as od",
     "from scripts.recovery import codec as rc",
     "req = json.loads(sys.stdin.read())",
     "out = {}",
@@ -72,6 +78,14 @@ function runPythonParity(payload: Record<string, unknown>): Record<string, any> 
     "    op = oe.parse_operation(raw, mode_pq=mode_pq)",
     "    reenc = oe.encode_operation(op)",
     "    out[k] = '0x' + reenc.hex()",
+    "if 'upgrade' in req:",
+    "    upgrade = req['upgrade']",
+    "    raw = bytes.fromhex(upgrade['hex'][2:])",
+    "    op = oe.parse_upgrade_envelope(raw)",
+    "    assert isinstance(op, oe.Upgrade)",
+    "    clone = bytes.fromhex(upgrade['account'][2:])",
+    "    out['upgradeDigest'] = '0x' + od.upgrade_digest(clone, op.destination, op.code_hash, op.n, op.valid_until, op.opening.pq_root).hex()",
+    "    out['upgrade'] = '0x' + oe.encode_operation(op).hex()",
     "if 'userOpSig' in req:",
     "    raw = bytes.fromhex(req['userOpSig'][2:])",
     "    val = oe.parse_user_op_signature(raw)",
@@ -142,6 +156,28 @@ function firstValidOp(file: string, selector: string, modePq?: boolean): Hex {
 }
 
 describe("TypeScript <-> Python round-trip parity", () => {
+  it("matches the Python upgrade envelopes and account-bound signing digest", () => {
+    const pqSpendHex = firstValidOp("codec-operation-2.json", "SEL_PQ_SPEND");
+    const { opening, pair } = decodePqSpendCalldata(pqSpendHex);
+    const account = `0x${"78".repeat(20)}` as const;
+    const target = `0x${"12".repeat(20)}` as const;
+    const codeHash = `0x${"34".repeat(32)}` as const;
+    const epoch = 0xff00ff00;
+    const expiry = 0x123456789an;
+    const root = pqOpeningRoot(opening);
+    const activation = encodeUpgradeCalldata({ tag: 0, epoch, expiry, target, codeHash, opening, pair });
+    const scheme = encodeUpgradeCalldata({ tag: 1, payload: "0xdeadbeef01" });
+    const activationHex = `0x${Buffer.from(activation).toString("hex")}` as const;
+    const schemeHex = `0x${Buffer.from(scheme).toString("hex")}` as const;
+    const out = runPythonParity({ upgrade: { account, hex: activationHex }, ops: { scheme: { hex: schemeHex } } });
+    assert.equal(out.upgrade, activationHex);
+    assert.equal(out.scheme, schemeHex);
+    assert.deepEqual(decodeUpgradeCalldata(out.upgrade), { tag: 0, epoch, expiry, target, codeHash, opening, pair });
+    assert.equal(upgradeDigest(account, target, codeHash, epoch, expiry, root), out.upgradeDigest);
+    assert.equal(upgradeDigestFor(account, target, codeHash, epoch, expiry, root), out.upgradeDigest);
+    assert.notEqual(upgradeDigest(target, target, codeHash, epoch, expiry, root), out.upgradeDigest);
+  });
+
   it("matches Python oracle and recovery codecs byte-for-byte across all operation families", () => {
     const spendHex = firstValidOp("codec-operation-3.json", "SEL_SPEND");
     const updSpendHex = firstValidOp("codec-operation-3.json", "SEL_UPDATE_SPEND");

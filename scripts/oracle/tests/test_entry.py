@@ -462,6 +462,7 @@ def test_F22_ENTRY_6_arbitrary_success_returndata(returned: bytes) -> None:
     # The empty-success case is a native spend: its opening holds only on a state with ROTATED and the commitment.
     before = w.make_world(cfg, state=(w.ANCHORED | w.MODE_PQ) if returned else b.anchored_state(cfg))
     if returned:
+        before.accounts[cfg.address].storage[w.ROOT_SLOT] = 1
         before.accounts[cfg.address].storage[w.MODULE_SLOT] = int.from_bytes(w.MODULE) | (1 << 160)
         before.accounts[cfg.address].storage[w.MODULE_HASH_SLOT] = int.from_bytes(before.accounts[w.MODULE].code_hash)
         data = returned
@@ -489,6 +490,7 @@ def test_F23_ENTRY_6_arbitrary_module_revert(revert_data: bytes) -> None:
     """Entry preserves arbitrary module reverts without padding or truncation."""
     cfg = b.config()
     before = w.make_world(cfg, state=w.ANCHORED | w.MODE_PQ)
+    before.accounts[cfg.address].storage[w.ROOT_SLOT] = 1
     before.accounts[cfg.address].storage[w.MODULE_SLOT] = int.from_bytes(w.MODULE) | (1 << 160)
     before.accounts[cfg.address].storage[w.MODULE_HASH_SLOT] = int.from_bytes(before.accounts[w.MODULE].code_hash)
     before.accounts[w.MODULE].fixture.update(behavior="revert", revert_data=revert_data)

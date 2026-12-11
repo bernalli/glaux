@@ -648,9 +648,9 @@ def test_sender_creator_allows_any_caller(sender: bytes) -> None:
 
 
 def test_S16_migration_in_first_userop_rejects_prevalidated_second(pq_signer: ws.PqSigner) -> None:
-    """Migration keeps the first batch's effects while rejecting the second before any economic call.
+    """Migration ends the first batch and preserves the calls that preceded it.
 
-    The migration installs no module: the second execution selects the module and reverts with NoModule.
+    The migration installs no module and closes EXEC4337 before the second batch runs.
     """
     cfg = ws.pq_config(pq_signer)
     before = _anchored(cfg)
@@ -662,9 +662,9 @@ def test_S16_migration_in_first_userop_rejects_prevalidated_second(pq_signer: ws
         call_data=ws.exec4337(
             cfg,
             calls=(
-                (cfg.address, 0, migration_data),
                 (ws.RECIPIENT, 3, b""),
                 (ws.TOKEN, 0, approve_first),
+                (cfg.address, 0, migration_data),
             ),
         ),
     )
@@ -690,7 +690,7 @@ def test_S16_migration_in_first_userop_rejects_prevalidated_second(pq_signer: ws
         (ws.STATE_SLOT, ws.MODULE_SLOT, ws.MODULE_HASH_SLOT),
     )
     _assert_user_events(result, [first, second], [True, False])
-    assert result.user_ops[0].results[1].revert_reason == ws.error("NoModule")
+    assert result.user_ops[0].results[1].revert_reason == ws.error("BadState")
     expected = deepcopy(before)
     expected.accounts[ws.ORIGIN] = replace(expected.accounts[ws.ORIGIN], nonce=before.accounts[ws.ORIGIN].nonce + 1)
     expected.accounts[cfg.address] = replace(
@@ -708,8 +708,8 @@ def test_S16_migration_in_first_userop_rejects_prevalidated_second(pq_signer: ws
     actual_logs = [(log.address, log.topics, log.data, log.unmodelled_words) for log in result.events]
     assert actual_logs == [
         (ws.EP, (BEFORE_EVENT,), b"", ()),
-        (cfg.address, (migrated_topic,), encode(["address", "bytes32"], [ws.ZERO_ADDRESS, ws.ZERO]), ()),
         (ws.TOKEN, (approval_topic, bytes(12) + cfg.address, bytes(12) + ws.ROUTER), ws.word(11), ()),
+        (cfg.address, (migrated_topic,), encode(["address", "bytes32"], [ws.ZERO_ADDRESS, ws.ZERO]), ()),
         (
             ws.EP,
             (USER_EVENT, _kat_hash(first), bytes(12) + cfg.address, ws.ZERO),
@@ -719,7 +719,7 @@ def test_S16_migration_in_first_userop_rejects_prevalidated_second(pq_signer: ws
         (
             ws.EP,
             (REVERT_EVENT, _kat_hash(second), bytes(12) + cfg.address),
-            encode(["uint256", "bytes"], [1, ws.error("NoModule")]),
+            encode(["uint256", "bytes"], [1, ws.error("BadState")]),
             (),
         ),
         (
@@ -745,7 +745,7 @@ def test_S16_migration_in_first_userop_rejects_prevalidated_second(pq_signer: ws
     assert all(frame.status == "success" and frame.output == ws.word(2000 << 160) for _, frame in validations)
     failed_index, failed_frame = executions[1]
     assert failed_frame.input == second["callData"]
-    assert failed_frame.status == "revert" and failed_frame.output == ws.error("NoModule")
+    assert failed_frame.status == "revert" and failed_frame.output == ws.error("BadState")
     assert failed_index + 1 == len(result.frames) or result.frames[failed_index + 1].depth <= failed_frame.depth
     token_calls = [frame for frame in result.frames if frame.sender == cfg.address and frame.to == ws.TOKEN]
     recipient_calls = [frame for frame in result.frames if frame.sender == cfg.address and frame.to == ws.RECIPIENT]
@@ -753,11 +753,8 @@ def test_S16_migration_in_first_userop_rejects_prevalidated_second(pq_signer: ws
     assert len(recipient_calls) == 1 and recipient_calls[0].value == 3
 
 
-def test_S16_migration_installing_module_delegates_prevalidated_second(pq_signer: ws.PqSigner) -> None:
-    """With an admissible module installed by the migration, the second execution belongs to the module.
-
-    The core delegates the curve-validated execution and never reads its batch: none of its calls is issued.
-    """
+def test_S16_migration_installing_module_rejects_prevalidated_second(pq_signer: ws.PqSigner) -> None:
+    """An admissible module installed by MIGRA leaves the classical EXEC4337 port closed."""
     cfg = ws.pq_config(pq_signer)
     before = _anchored(cfg)
     module_hash = before.accounts[ws.MODULE].code_hash
@@ -768,8 +765,8 @@ def test_S16_migration_installing_module_delegates_prevalidated_second(pq_signer
         call_data=ws.exec4337(
             cfg,
             calls=(
-                (cfg.address, 0, migration_data),
                 (ws.RECIPIENT, 3, b""),
+                (cfg.address, 0, migration_data),
             ),
         ),
     )
@@ -794,7 +791,9 @@ def test_S16_migration_installing_module_delegates_prevalidated_second(pq_signer
         cfg.pq_root,
         (ws.STATE_SLOT, ws.MODULE_SLOT, ws.MODULE_HASH_SLOT),
     )
-    _assert_user_events(result, [first, second], [True, True])
+    _assert_user_events(result, [first, second], [True, False])
+    second_result = result.user_ops[0].results[1]
+    assert second_result.validated and second_result.revert_reason == ws.error("BadState")
     expected = deepcopy(before)
     expected.accounts[ws.ORIGIN] = replace(expected.accounts[ws.ORIGIN], nonce=before.accounts[ws.ORIGIN].nonce + 1)
     expected.accounts[cfg.address] = replace(
@@ -814,7 +813,12 @@ def test_S16_migration_installing_module_delegates_prevalidated_second(pq_signer
     assert [(log.topics, log.data) for log in migrated] == [
         ((migrated_topic,), encode(["address", "bytes32"], [ws.MODULE, module_hash]))
     ]
-    assert not [log for log in result.events if log.topics[0] == REVERT_EVENT]
+    assert [(log.topics, log.data) for log in result.events if log.topics[0] == REVERT_EVENT] == [
+        (
+            (REVERT_EVENT, _kat_hash(second), bytes(12) + cfg.address),
+            encode(["uint256", "bytes"], [1, ws.error("BadState")]),
+        )
+    ]
     executions = [
         frame
         for frame in result.frames
@@ -825,11 +829,8 @@ def test_S16_migration_installing_module_delegates_prevalidated_second(pq_signer
     ]
     assert len(executions) == 2
     assert executions[1].input == second["callData"]
-    assert executions[1].status == "success" and executions[1].output == second["callData"]
-    delegated = [frame for frame in result.frames if frame.kind == "DELEGATECALL"]
-    assert [(frame.code_address, frame.input, frame.output, frame.status) for frame in delegated] == [
-        (ws.MODULE, second["callData"], second["callData"], "success")
-    ]
+    assert executions[1].status == "revert" and executions[1].output == ws.error("BadState")
+    assert not [frame for frame in result.frames if frame.kind == "DELEGATECALL"]
     recipient_calls = [frame for frame in result.frames if frame.sender == cfg.address and frame.to == ws.RECIPIENT]
     assert len(recipient_calls) == 1 and recipient_calls[0].value == 3
     assert not [frame for frame in result.frames if frame.sender == cfg.address and frame.to == ws.TOKEN]
@@ -1075,6 +1076,7 @@ def test_EP_senderCreator_short_output_is_model_error() -> None:
     """A successful twelve-byte echo from a forwarding factory is not an address word."""
     cfg = ws.Config()
     before = ws.make_world(cfg, state=ws.ANCHORED | ws.MODE_PQ)
+    before.accounts[cfg.address].storage[ws.ROOT_SLOT] = 1
     before.accounts[cfg.address].storage[ws.MODULE_SLOT] = int.from_bytes(ws.MODULE) | (1 << 160)
     before.accounts[cfg.address].storage[ws.MODULE_HASH_SLOT] = int.from_bytes(before.accounts[ws.MODULE].code_hash)
     payload = bytes(12)

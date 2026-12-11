@@ -245,12 +245,12 @@ function flipLastDigit(text: string): string {
 // ---------------------------------------------------------------------------------------------------------------
 
 describe("vector manifest", () => {
-  it("lists 64 files outside machine/ and 11 inside, each present with its SHA-256", () => {
+  it("lists 64 files outside machine/ and 12 inside, each present with its SHA-256", () => {
     assert.equal(VECTOR_MANIFEST.format, "glaux.manifest/1");
     const paths = VECTOR_MANIFEST.files.map((file) => file.path);
     assert.equal(new Set(paths).size, paths.length);
     const machine = paths.filter((file) => file.startsWith("machine/"));
-    assert.equal(machine.length, 11);
+    assert.equal(machine.length, 12);
     assert.equal(paths.length - machine.length, 64);
     for (const entry of VECTOR_MANIFEST.files) {
       const file = path.join(VECTOR_ROOT, entry.path);
@@ -284,18 +284,20 @@ describe("constants", () => {
   }
   const exported = sdk as unknown as Record<string, unknown>;
 
-  it("has the ten compact selectors of the Solidity source", () => {
-    assert.equal(Object.keys(COMPACT_SELECTORS).length, 10);
-    assert.equal(new Set(Object.values(COMPACT_SELECTORS)).size, 10);
+  it("has the eleven compact selectors of the Solidity source", () => {
+    assert.equal(Object.keys(COMPACT_SELECTORS).length, 11);
+    assert.equal(new Set(Object.values(COMPACT_SELECTORS)).size, 11);
     for (const [name, value] of Object.entries(COMPACT_SELECTORS)) {
       assert.equal(value, selectors.get(name), name);
       assert.equal(exported[name], value, name);
     }
-    assert.equal(selectors.size, 11);
+    assert.equal(selectors.size, 13);
+    assert.equal(sdk.SEL_LAYOUT, selectors.get("SEL_LAYOUT"));
+    assert.equal(sdk.CORE_LAYOUT, hashes.get("CORE_LAYOUT"));
     assert.equal(ABI_SELECTORS.ABI_DECODE_VALIDATION, selectors.get("SEL_DECODE_VALIDATION"));
   });
 
-  it("has the twelve ABI selectors of the canonical signatures", () => {
+  it("has the thirteen ABI selectors of the canonical signatures", () => {
     const userOperation = "(address,uint256,bytes,bytes,bytes32,uint256,bytes32,bytes,bytes)";
     const signatures: Record<string, string> = {
       ABI_VALIDATE_USER_OP: `validateUserOp(${userOperation},bytes32,uint256)`,
@@ -309,10 +311,11 @@ describe("constants", () => {
       ABI_MODULE: "module()",
       ABI_INIT_HASH: "initHash()",
       ABI_PQ_ROOT: "pqRoot()",
+      ABI_IS_PQ_MODE: "isPqMode()",
       ABI_DECODE_VALIDATION: "decodeValidation(uint8,bytes,bytes,bytes32)",
     };
     assert.deepEqual(Object.keys(ABI_SELECTORS).sort(), Object.keys(signatures).sort());
-    assert.equal(Object.keys(ABI_SELECTORS).length, 12);
+    assert.equal(Object.keys(ABI_SELECTORS).length, 13);
     for (const [name, signature] of Object.entries(signatures)) {
       assert.equal(exported[name], keccakText(signature).slice(0, 10), name);
       assert.equal((ABI_SELECTORS as Record<string, string>)[name], exported[name], name);
@@ -324,11 +327,13 @@ describe("constants", () => {
     assert.equal(ABI_SELECTORS.ABI_ON_ERC1155_RECEIVED, "0xf23a6e61");
     assert.equal(ABI_SELECTORS.ABI_ON_ERC1155_BATCH_RECEIVED, "0xbc197c81");
     assert.equal(ABI_SELECTORS.ABI_TOKENS_RECEIVED, "0x0023de29");
+    assert.equal(sdk.IID_PQ_RESERVE, "0xc73bddda");
+    assert.equal(BigInt(sdk.IID_PQ_RESERVE), BigInt(sdk.ABI_PQ_ROOT) ^ BigInt(sdk.ABI_IS_PQ_MODE));
   });
 
-  it("has the nineteen operational typehashes and the three domain hashes of the Solidity source", () => {
-    assert.equal(Object.keys(TYPEHASHES).length, 19);
-    assert.equal(new Set(Object.values(TYPEHASHES)).size, 19);
+  it("has the twenty operational typehashes and the three domain hashes of the Solidity source", () => {
+    assert.equal(Object.keys(TYPEHASHES).length, 20);
+    assert.equal(new Set(Object.values(TYPEHASHES)).size, 20);
     for (const [name, value] of Object.entries(TYPEHASHES)) {
       assert.equal(value, hashes.get(name), name);
       assert.equal(exported[name], value, name);
@@ -337,7 +342,7 @@ describe("constants", () => {
     for (const name of domain) {
       assert.equal(exported[name], hashes.get(name), name);
     }
-    assert.equal(hashes.size, 19 + domain.length);
+    assert.equal(hashes.size, 20 + domain.length + 1); // CORE_LAYOUT is also a hash of an ASCII preimage.
     assert.equal(sdk.DOMAIN_TYPEHASH, keccakText("EIP712Domain(string name,string version,address verifyingContract)"));
     assert.equal(sdk.DOMAIN_NAME_HASH, keccakText("Glaux"));
     assert.equal(sdk.DOMAIN_VERSION_HASH, keccakText("1"));
@@ -345,10 +350,10 @@ describe("constants", () => {
     assert.ok(!("AUTHORIZE_TYPEHASH" in exported));
   });
 
-  it("has the five storage slots", () => {
-    assert.equal(Object.keys(STORAGE_SLOTS).length, 5);
-    assert.equal(new Set(Object.values(STORAGE_SLOTS)).size, 5);
-    assert.equal(slots.size, 4);
+  it("has the seven storage slots", () => {
+    assert.equal(Object.keys(STORAGE_SLOTS).length, 7);
+    assert.equal(new Set(Object.values(STORAGE_SLOTS)).size, 7);
+    assert.equal(slots.size, 6);
     for (const [name, value] of slots) {
       assert.equal((STORAGE_SLOTS as Record<string, string>)[name], value, name);
       assert.equal(exported[name], value, name);
@@ -467,7 +472,7 @@ describe("deployment manifest", () => {
   const file = (): Record<string, any> => JSON.parse(text) as Record<string, any>;
   const optIn = { allowNonCanonical: true } as const;
   const roles = ["F", "V", "C", "R", "I", "Entry"] as const;
-  const pinnedInitHash = initHash("0x196fea1ab1653a28e51f38ce4cc0d2eabc3b9689");
+  const pinnedInitHash = "0xe7aa4c93f7865c4eabfa5d1c7c58b2daea3024f58bb060142f3e83c6b274bd7a";
   /** Flip the case of the first hex letter of an EIP-55 address: the checksum no longer holds. */
   const breakChecksum = (address: string): string => {
     const index = address.slice(2).search(/[a-fA-F]/) + 2;
@@ -475,6 +480,29 @@ describe("deployment manifest", () => {
     const flipped = letter === letter.toLowerCase() ? letter.toUpperCase() : letter.toLowerCase();
     return address.slice(0, index) + flipped + address.slice(index + 1);
   };
+
+  it("preserves historical manifest lookup and opt-in for each release", () => {
+    const legacy = sdk.TESTNET_CANDIDATE_MANIFESTS["0.4.0"];
+    assert.equal(deploymentInitHash(loadDeploymentManifest(legacy, optIn)), "0xe69d9c52a1a0b2399091e19a04441cd563c78e1dba278dd28cebdb5b5e428952");
+    assert.deepEqual(Object.values(legacy.chains).map((chain) => chain.chain_id), [421614, 84532, 11155111]);
+    assert.throws(() => loadDeploymentManifest({ ...legacy, canonical: true }), /known non-canonical/);
+    assert.equal(sdk.TESTNET_CANDIDATE_MANIFESTS["0.5.0"], TESTNET_CANDIDATE_K1_MANIFEST);
+  });
+
+  it("checks candidate creation templates against the frozen compiler lock", () => {
+    const lock = JSON.parse(readFileSync(path.join(REPO_ROOT, "codehash.lock"), "utf8")) as {
+      contracts: { name: string; initcode_keccak: Hex; runtime_keccak: Hex; canonical: boolean }[];
+    };
+    for (const step of file().steps) {
+      const entry = lock.contracts.find((contract) => contract.name === step.contract);
+      assert.ok(entry);
+      assert.equal(entry.canonical, false);
+      const creation = hexToBytes(step.calldata).subarray(32);
+      const template = creation.subarray(0, creation.length - 32 * step.constructor_args.length);
+      assert.equal(keccak(template), entry.initcode_keccak);
+      if (step.constructor_args.length === 0) assert.equal(step.runtime_codehash, entry.runtime_keccak);
+    }
+  });
 
   it("refuses the test deployment without an explicit opt-in", () => {
     assert.equal(file().canonical, false);
@@ -533,15 +561,9 @@ describe("deployment manifest", () => {
       assert.equal(create2Address(node.salt, node.initcode_keccak, manifest.deployer), node.address, role);
       assert.equal(node.initcode_keccak, source.nick_dag.nodes[index].initcode_keccak, role);
       assert.equal(node.runtime_codehash, source.nick_dag.nodes[index].runtime_codehash, role);
-      for (const chain of Object.values<Record<string, any>>(source.chains)) {
-        assert.equal(chain.steps[index].address.toLowerCase(), node.address, role);
-        assert.equal(chain.steps[index].runtime_codehash, node.runtime_codehash, role);
-      }
     });
-    assert.equal(manifest.addresses.I, "0x196fea1ab1653a28e51f38ce4cc0d2eabc3b9689");
-    assert.equal(manifest.addresses.Entry, "0x54ff4e4c6ab4556a9dc7525948299c2e2bad40f6");
-    assert.equal(checksumAddress(manifest.addresses.I), "0x196FEA1AB1653a28e51f38Ce4cC0d2EAbC3b9689");
-    assert.equal(checksumAddress(manifest.addresses.Entry), "0x54FF4E4c6AB4556A9dC7525948299c2E2BaD40f6");
+    assert.equal(manifest.addresses.I, "0x00f477c6169b84121a27a1e79c17ba127f370576");
+    assert.equal(manifest.addresses.Entry, "0xf383e8d0c2ecef63454f75f27b69086c3fc8de0b");
     assert.deepEqual(manifest.nick_dag.nodes[5]?.args, [manifest.addresses.I]);
     // The file states no salt scheme, and the constant repeats none.
     assert.equal(source.nick_dag.salt_scheme, undefined);
@@ -559,25 +581,15 @@ describe("deployment manifest", () => {
     }
   });
 
-  it("matches the live Sepolia chain records and clone creation hash in the committed manifest", () => {
+  it("matches the unbroadcast candidate and its clone creation hash", () => {
     const source = file();
     const manifest = TESTNET_CANDIDATE_K1_MANIFEST;
     assert.equal(initHash(manifest.addresses.I), pinnedInitHash);
     assert.equal(deploymentInitHash(manifest), pinnedInitHash);
     assert.equal(keccak(cloneInitCode(manifest.addresses.I)), pinnedInitHash);
-    const chainIds = { "arbitrum-sepolia": 421614, "base-sepolia": 84532, "ethereum-sepolia": 11155111 };
-    assert.deepEqual(Object.keys(source.chains).sort(), Object.keys(chainIds).sort());
-    assert.deepEqual(Object.keys(manifest.chains).sort(), Object.keys(chainIds).sort());
-    for (const [name, chainId] of Object.entries(chainIds)) {
-      const chain = source.chains[name];
-      assert.equal(chain.chain_id, chainId, name);
-      assert.equal(chain.init_hash, deploymentInitHash(manifest), name);
-      assert.deepEqual(
-        manifest.chains[name],
-        { chain_id: chain.chain_id, date: chain.date, init_hash: chain.init_hash, nick: chain.nick.toLowerCase() },
-        name,
-      );
-    }
+    assert.equal(sdk.CANDIDATE_INIT_HASH, pinnedInitHash);
+    assert.deepEqual(source.chains ?? {}, {});
+    assert.deepEqual(manifest.chains, {});
     assert.ok(Object.isFrozen(manifest.chains));
   });
 
@@ -589,12 +601,26 @@ describe("deployment manifest", () => {
   });
 
   it("validates the networks a broadcast records against the clone creation hash and the steps", () => {
-    const withoutSteps = file();
+    const withBroadcastRecords = (): Record<string, any> => {
+      const source = file();
+      const record = (chain_id: number) => ({
+        chain_id,
+        date: "2026-12-10",
+        init_hash: pinnedInitHash,
+        nick: source.deployer,
+        steps: structuredClone(source.steps),
+      });
+      return { ...source, chains: { "base-sepolia": record(84532), "arbitrum-sepolia": record(421614) } };
+    };
+    const loaded = loadDeploymentManifest(withBroadcastRecords(), optIn);
+    assert.equal(loaded.chains["base-sepolia"]?.chain_id, 84532);
+    assert.equal(loaded.chains["arbitrum-sepolia"]?.chain_id, 421614);
+    const withoutSteps = withBroadcastRecords();
     delete withoutSteps.chains["base-sepolia"].steps;
     assert.equal(loadDeploymentManifest(withoutSteps, optIn).chains["base-sepolia"]?.init_hash, pinnedInitHash);
 
     const tampered = (change: (source: Record<string, any>) => void): Record<string, any> => {
-      const source = file();
+      const source = withBroadcastRecords();
       change(source);
       return source;
     };

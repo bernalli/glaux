@@ -27,8 +27,8 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 # (testnet candidate, canonical: false).
 P256_SOFT_ADDR = bytes.fromhex("a8aa7d6525ab427d1a4a51ce2a4b2ad7d97d6ef3")
 SLH_VERIFIER_ADDR = bytes.fromhex("8e54ce06a80620061bf0c54251f5f888b800caf9")
-CHECKS_ADDR = bytes.fromhex("e57c6ad3eaac7bf64b8d423ae6b80accd467d8c4")
-COLD_ADDR = bytes.fromhex("a334c6ca01c9747e2c831fc7eb2feeb47df23997")
+CHECKS_ADDR = bytes.fromhex("7eeb55a568a267465a1744b24c2b7c78c388be7c")
+COLD_ADDR = bytes.fromhex("f787c1aa21a75352b7f72dba97bdbd3811db4a80")
 
 # Nick's deterministic deployment proxy runtime bytecode (test/base/ChainCode.sol).
 NICK_RUNTIME = bytes.fromhex(

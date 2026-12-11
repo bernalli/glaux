@@ -2,7 +2,7 @@
 
 glaux is **post-quantum ready from day one** (quantum protection built in from birth): fingerprints of hash-based post-quantum keys (SLH-DSA-SHA2-128s, FIPS 205) enter the account address at creation, and the account holder can later move the account with MIGRA to post-quantum keys only, with no server and no change of address ([Specification §1.1](spec/spec-part-01.md#11-intent), [§5.3](spec/spec-part-02.md#53-configuration-commitment), [§6.1](spec/spec-part-02.md#61-reserve-at-creation), [§6.4](spec/spec-part-02.md#64-migra)). This does **not** make the account quantum-resistant before MIGRA: until MIGRA takes effect on a network, ordinary spending uses classical elliptic-curve signatures, and whoever breaks those signatures first can spend the account's funds and rotate its classical keys ([Specification §6.7](spec/spec-part-02.md#67-consequences-of-broken-curves), [§10.4](spec/spec-part-04.md#104-limits-and-qualification-gates)).
 
-> **Status.** glaux is an unaudited reference implementation. For release `v0.4.0`, `codehash.lock` marks its literals `canonical: false` for the local test bench only. The `chains` entries in `deploy/glaux-k1-testnet-candidate.json` (`canonical: false`) record the 2026-12-10 testnet candidate broadcast on Arbitrum Sepolia, Base Sepolia, and Ethereum Sepolia. Do not use the candidate to hold real funds. No network is qualified yet. The release includes the SLH-DSA verifier, reserve handling, atomic account creation with post-quantum fingerprints, MIGRA, built-in post-quantum spending, integrated release verification, and independent client fixtures. Formal proofs, including quantum random oracle model (QROM) analysis, remain open. See [milestones](milestones.md#open-items-after-v010) and [evidence](evidence.md). An external security audit and an end-to-end multi-testnet recovery demonstration are planned, seeking funding, with no dates.
+> **Status.** glaux is an unaudited reference implementation. Release `v0.5.0` is an unbroadcast candidate for the local test bench only. The computed manifest in `deploy/glaux-k1-testnet-candidate.json` and the pins in `codehash.lock` are marked `canonical: false`. There are no chain deployment records (`chains: {}`). The 2026-12-10 broadcasts on Arbitrum Sepolia, Base Sepolia, and Ethereum Sepolia deployed `v0.4.0`. Do not use the candidate to hold real funds. No network is qualified yet. The release includes the SLH-DSA verifier, reserve handling, atomic account creation with post-quantum fingerprints, MIGRA, built-in post-quantum spending, integrated release verification, and independent client fixtures. Formal proofs, including quantum random oracle model (QROM) analysis, remain open. See [milestones](milestones.md#open-items-after-v010) and [evidence](evidence.md). An external security audit and an end-to-end multi-testnet recovery demonstration are planned, seeking funding, with no dates.
 
 ```mermaid
 flowchart LR
@@ -16,7 +16,7 @@ flowchart LR
   G["Usable PQ quorum and timely delivery"] -.-> E
 ```
 
-*Each phase preserves the account address while depending on its stated availability and delivery conditions (`E10` in [evidence](evidence.md)).*
+*Each phase preserves the account address while depending on its stated availability and delivery conditions ([evidence](evidence.md)).*
 
 ## What "post-quantum ready from day one" means — and does not mean
 
@@ -198,13 +198,13 @@ For non-empty calldata with an unknown selector at any ETH value, while `MODE_PQ
 
 The last condition excludes EIP-7702 delegation designators. On a delegated EOA, `EXTCODEHASH` covers only the 23-byte designator `0xef0100 || delegateAddress`, while a `DELEGATECALL` to it runs the code of the delegated address, so a matching hash would pin the designator rather than the executed code. `GlauxAccount._forwardIfAdmissible` copies the first three code bytes with `extcodecopy` (zero-padded for shorter code) and refuses to forward when they equal `0xef0100`, even if the code hash matches. A mutable EOA delegation target therefore cannot stand in for an immutable code-pinned module ([Specification §5.10](spec/spec-part-02.md#510-dispatch-and-standard-interfaces)). `MIGRA` and `pqSetModule` do not test the module's code at registration, so clients should still refuse to authorize a designator. On return, the core checks that protected control bits in the state word (such as the lock, initialization, upgrade, and reserved bits, or clearing `MODE_PQ`) did not change unexpectedly. It also checks that only the low 40 `nonce` bits of the state word changed, that the `nonce` and `moduleEpoch` advanced by at most 255 each, that the module pair is unchanged or valid under a new epoch, and that the post-quantum root is still nonzero. It reverts with `BadState()` on any violation ([Specification §5.10](spec/spec-part-02.md#510-dispatch-and-standard-interfaces)).
 
-Unknown-selector forwarding is not the only route to the module. While the code-update channel is off (`UPGRADED` clear), the ERC-4337 and ERC-1271 entry points reach the same module under the same code-presence, code-hash, delegation-designator, and state-bit checks, each with its own state guard ([Specification §5.10](spec/spec-part-02.md#510-dispatch-and-standard-interfaces), [§6.5](spec/spec-part-02.md#65-spending-after-migra), [§7.2](spec/spec-part-03.md#72-erc-4337-spending), [§7.3](spec/spec-part-03.md#73-message-signatures)):
+Before a copy activates a core replacement (`UPGRADED` clear), the ERC-4337 and ERC-1271 entry points reach the same module under the same code-presence, code-hash, delegation-designator, and state-bit checks, each with its own state guard ([Specification §5.10](spec/spec-part-02.md#510-dispatch-and-standard-interfaces), [§6.5](spec/spec-part-02.md#65-spending-after-migra), [§7.2](spec/spec-part-03.md#72-erc-4337-spending), [§7.3](spec/spec-part-03.md#73-message-signatures)):
 
 - **ERC-4337 execution** uses a module selector in the user operation. The module must authenticate EntryPoint. The classical `execute4337WithCallGas` selector reverts with `BadState()` after MIGRA, even with an admissible module.
 - **ERC-4337 validation** (`validateUserOp`) delegates only when EntryPoint calls an initialized account with the spend lock clear. In every other case, including when no admissible module is installed, it returns `1` with no prefund.
 - **ERC-1271** (`isValidSignature`) delegates whenever the account is initialized, including callbacks made during a spend while the lock is set, where the lock must come back unchanged. Otherwise it returns `0xffffffff`.
 
-Summary of selective forwarding under `MODE_PQ` (code-update channel off), always subject to the four-condition admissibility test ([Specification §5.10](spec/spec-part-02.md#510-dispatch-and-standard-interfaces)):
+Summary of selective forwarding under `MODE_PQ` before core replacement, always subject to the four-condition admissibility test ([Specification §5.10](spec/spec-part-02.md#510-dispatch-and-standard-interfaces)):
 
 | Entry point | Forwards to the pinned module when | Otherwise |
 |---|---|---|
@@ -232,9 +232,9 @@ The post-quantum module interface is designed so an account can adopt the cheape
 
 **Status:** planned, not implemented ([Milestones](milestones.md)). Today only SLH-DSA-SHA2-128s is accepted in the reserve, and no post-MIGRA everyday module is qualified or shipped. While the module path leaves room for future post-quantum schemes, the specification defines no path to add a new classical key type to an existing account ([Keys and signatures](keys-and-signatures.md)).
 
-### Code-update channel (specified, off in `v0.4.0`)
+### Core upgrade channel
 
-The specification defines a separate code-update channel to replace the account's spending code without changing its address; that channel is **off in `v0.4.0`** and remains on the [public roadmap](milestones.md) ([Specification §5.4](spec/spec-part-02.md#54-state-word), [§8](spec/spec-part-03.md#8-code-upgrades)). Where enabled, an account with two or more fingerprints requires two post-quantum signatures to authorize an update, so classical keys cannot bypass the reserve through a code update ([Specification §8](spec/spec-part-03.md#8-code-upgrades), [§8.1](spec/spec-part-03.md#81-upgrade-requirements)).
+Two distinct current SLH-DSA reserve keys authorize each core replacement at the same account address. The signed digest binds the destination, exact runtime hash, increasing epoch, expiry, full PQ root, and account. The destination must return the expected layout sentinel. [Specification §8](spec/spec-part-03.md#8-code-upgrades)
 
 ## Costs
 

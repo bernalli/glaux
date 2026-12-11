@@ -70,6 +70,7 @@ SELECTOR_STRINGS = {
     "PUBLISH": "glaux.publishConfig",
     "INIT": "glaux.initialize",
     "EXEC4337": "glaux.execute4337WithCallGas",
+    "UPGRADE": "glaux.upgrade",
 }
 
 

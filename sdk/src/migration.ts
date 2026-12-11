@@ -35,11 +35,8 @@ import {
 import { type BirthSegment, decodeBirthSegment, encodeBirthSegment } from "./codec/operations.js";
 import { type Encodable, hashOpeningCommitment } from "./codec/primitives.js";
 import {
-  CLONE_RUNTIME_LENGTH,
-  cloneRuntime,
   create2Address,
   decodeStateWord,
-  initHash as cloneInitHash,
 } from "./commitment.js";
 import { ABI_MODULE, ABI_STATE, ZERO_ADDRESS, ZERO_WORD } from "./constants.js";
 import { birthpqDigest } from "./digests.js";
@@ -53,6 +50,8 @@ import {
   abiBytesTail,
   abiUintWord,
   birthRejection,
+  matchesClone,
+  pinBlockTag,
   readCode,
   requireBlockTag,
   requireKnownFields,
@@ -296,8 +295,6 @@ const ERC1155_FIELDS = ["token", "id", "amount", "data"] as const;
 const WORD_HEX_LENGTH = 2 + 2 * WORD_LENGTH;
 /** Length of the hex text of the answer of `module()`: an address word, an epoch word and a hash word. */
 const MODULE_ANSWER_HEX_LENGTH = 2 + 2 * 3 * WORD_LENGTH;
-/** Offset of the implementation address in the clone runtime. A wrong offset refuses every clone and admits none. */
-const CLONE_IMPL_OFFSET = 15;
 
 interface Erc20Item {
   readonly name: string;
@@ -406,12 +403,7 @@ async function inspectClone(
   if (code === "0x") {
     return "undeployed";
   }
-  const runtime = hexToBytes(code, "code");
-  const impl =
-    runtime.length === CLONE_RUNTIME_LENGTH
-      ? bytesToHex(runtime.subarray(CLONE_IMPL_OFFSET, CLONE_IMPL_OFFSET + ADDRESS_LENGTH))
-      : undefined;
-  if (impl === undefined || bytesToHex(cloneRuntime(impl)) !== code || cloneInitHash(impl) !== initHashValue) {
+  if (!matchesClone(code, initHashValue)) {
     throw new CommitmentError("the code at params.targetClone is not the clone of the account implementation");
   }
 
@@ -500,7 +492,7 @@ export async function planEoaSweep(params: PlanEoaSweepParams): Promise<EoaSweep
   }
   const nativeValueWei =
     fields["nativeValueWei"] === undefined ? 0n : toUint(fields["nativeValueWei"], 256, "params.nativeValueWei");
-  const blockTag = requireBlockTag(fields["blockTag"], "params.blockTag");
+  const requestedTag = requireBlockTag(fields["blockTag"], "params.blockTag");
   const provider = fields["provider"] === undefined ? undefined : requireProvider(fields["provider"]);
 
   const erc20: Erc20Item[] = transferEntries(
@@ -570,6 +562,7 @@ export async function planEoaSweep(params: PlanEoaSweepParams): Promise<EoaSweep
 
   let cloneStatus: EoaSweepCloneStatus | undefined;
   if (provider !== undefined) {
+    const blockTag = await pinBlockTag(provider, requestedTag);
     const eoaCode = await codeWithoutDelegation(provider, eoa, blockTag, "params.eoa");
     if (eoaCode !== "0x") {
       throw new CommitmentError("params.eoa has code: it is not an externally owned account");

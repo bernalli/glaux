@@ -25,7 +25,17 @@ from eth_utils import keccak
 
 from . import consts, digest
 from .errors import OracleModelError
-from .world import ACCOUNT_SLOTS, AccountEntry, CallContext, Execution, Frame, HandleOpsCall, Revert, UserOpResult
+from .world import (
+    ACCOUNT_SLOTS,
+    V050_ACCOUNT_SLOTS,
+    AccountEntry,
+    CallContext,
+    Execution,
+    Frame,
+    HandleOpsCall,
+    Revert,
+    UserOpResult,
+)
 
 # ---------------------------------------------------------------------------
 # ABI helpers.
@@ -114,10 +124,54 @@ def direct_component(ex: Execution, ctx: CallContext) -> bytes:
     raise OracleModelError(f"direct call to a {ex.account(ctx.address).kind}")
 
 
-def delegate_call(ex: Execution, ctx: CallContext) -> bytes:
-    """A DELEGATECALL from an account: only a `module` fixture can be the delegate."""
+def module_call(ex: Execution, ctx: CallContext) -> bytes:
+    """Direct layout probe of a replacement fixture."""
     entry = ex.account(ctx.code_address)
-    if entry.kind != "module":
+    if ctx.data != consts.SEL_LAYOUT:
+        return direct_component(ex, ctx)
+    nonpayable(ctx)
+    state = entry.fixture
+    if entry.kind == "core_module":
+        if state["layout_revert"]:
+            raise Revert(state["layout"])
+        return state["layout"]
+    if state["behavior"] == "echo":
+        return ctx.data
+    if state["behavior"] == "revert":
+        raise Revert(state["revert_data"])
+    if ctx.static:
+        raise Revert(b"")
+    # Direct SSTORE changes the fixture's own slot. The writes trace covers clone storage.
+    entry.storage[state["slot"]] = state["value"]
+    return b""
+
+
+SLH_VERIFY_PURE = selector("verifyPure(bytes,bytes,bytes,bytes)")
+SLH_VERIFY_TYPES = ("bytes", "bytes", "bytes", "bytes")
+
+
+def slh_call(ex: Execution, ctx: CallContext) -> bytes:
+    """The Pure SLH backend used by checkUpgrade."""
+    from . import slh
+
+    if not ctx.data.startswith(SLH_VERIFY_PURE):
+        return direct_component(ex, ctx)
+    nonpayable(ctx)
+    pk, context, message, signature = abi_args(ctx.data, SLH_VERIFY_TYPES)
+    valid = slh.verify(pk, message, signature, context=context)
+    if type(valid) is not bool:
+        raise Revert(b"")
+    return word(int(valid))
+
+
+def delegate_call(ex: Execution, ctx: CallContext) -> bytes:
+    """Run a cold runtime or delegated module fixture in the account frame."""
+    from .machine import cold_call
+
+    entry = ex.account(ctx.code_address)
+    if entry.kind == "glaux_cold":
+        return cold_call(ex, ctx)
+    if entry.kind not in ("module", "core_module"):
         raise OracleModelError(f"delegation to a {entry.kind}")
     state = entry.fixture
     if state["behavior"] == "echo":
@@ -449,16 +503,17 @@ def caller_call(ex: Execution, ctx: CallContext) -> bytes:
 # ---------------------------------------------------------------------------
 
 
-def created_clone(impl: bytes) -> tuple[AccountEntry, bytes]:
+def created_clone(impl: bytes, *, v050: bool = False) -> tuple[AccountEntry, bytes]:
     """The entry of a freshly created clone (balance set by the engine) and its runtime."""
     runtime = consts.clone_runtime(impl)
-    storage = dict.fromkeys(ACCOUNT_SLOTS, 0)
+    storage = dict.fromkeys(V050_ACCOUNT_SLOTS if v050 else ACCOUNT_SLOTS, 0)
     return AccountEntry("glaux_account", 0, 1, len(runtime), keccak(runtime), storage, {"impl": impl}), runtime
 
 
 def nick_call(ex: Execution, ctx: CallContext) -> bytes:
     """Nick's factory: `salt ‖ init code` → CREATE2 forwarding the value; returns the 20 address bytes."""
     from .commitment import create2_address
+    from .machine import Profile
 
     if len(ctx.data) < consts.WORD_LENGTH:
         raise OracleModelError("Nick's factory needs a salt")
@@ -467,7 +522,7 @@ def nick_call(ex: Execution, ctx: CallContext) -> bytes:
     if init_code != consts.clone_init_code(impl):
         raise OracleModelError("Nick's factory with another init code")
     target = create2_address(salt, consts.init_hash(impl))
-    created, runtime = created_clone(impl)
+    created, runtime = created_clone(impl, v050=ex.profile is Profile.SPEC)
     if not ex.create2(ctx, target, init_code, ctx.value, created, runtime):
         raise Revert(b"")
     return target

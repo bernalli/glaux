@@ -1,42 +1,42 @@
-# Comparative untouched-network recovery fixtures (`E8`)
+# Comparative untouched-network recovery fixtures
 
 This page records live two-chain local Anvil comparative measurements for four pinned smart-account stacks executing two untouched-network recovery scenarios: three-key sequential key retirement and four-key simultaneous loss of two initial keys ([comparison](comparison.md#common-untouched-network-recovery-scenario), [evidence](evidence.md)). Two single-chain sub-scenarios complete the harness: WebAuthn P-256 accounts on both P-256 backends, and an ERC-4337 value transfer to an empty recipient.
 
-> **Status:** glaux is an unaudited reference implementation. For release `v0.4.0`, `codehash.lock` marks its literals `canonical: false` for the local test bench only. The `chains` entries in `deploy/glaux-k1-testnet-candidate.json` (`canonical: false`) record the 2026-12-10 testnet candidate broadcast on Arbitrum Sepolia, Base Sepolia, and Ethereum Sepolia. Do not use the candidate to hold real funds. No network is qualified yet. The `E8` harness pins the `v0.4.0` bytecode tree of `codehash.lock` (see the [`v0.4.0` changelog](../CHANGELOG.md#040---2026-12-10)) and deploys it through Nick's CREATE2 factory at the candidate addresses. The comparative tables below were measured on `v0.1.1` bytecode on local Anvil chains, have not been re-measured on `v0.4.0`, and do not include live rollup L1 data fees, public-network inclusion tests, or third-party Safe cross-chain modules.
+> **Status:** glaux is an unaudited reference implementation. Release `v0.5.0` is an unbroadcast candidate for the local test bench only. The computed manifest in `deploy/glaux-k1-testnet-candidate.json` and the pins in `codehash.lock` are marked `canonical: false`. There are no chain deployment records (`chains: {}`). The 2026-12-10 broadcasts on Arbitrum Sepolia, Base Sepolia, and Ethereum Sepolia deployed `v0.4.0`. Do not use the candidate to hold real funds. No network is qualified yet. The comparative tables below were measured on v0.1.1 bytecode in local Anvil.
 
 ## Pinned configurations and out-of-tree build boundary
 
 All third-party upstream repositories are cloned and compiled strictly outside the glaux repository tree by [`scripts/e8/fetch_and_build.py`](../scripts/e8/fetch_and_build.py) and checked against SHA-256 bytecode digests in [`scripts/e8/manifest.json`](../scripts/e8/manifest.json). None of the external contract trees (including LGPL-3.0 Safe contracts) are vendored into this repository.
 
-| Stack | Repository / source | Pinned ref / commit | Compiler | Upstream licence | Key setup in `E8` |
+| Stack | Repository / source | Pinned ref / commit | Compiler | Upstream licence | Key setup |
 |---|---|---|---|---|---|
-| **Glaux (`v0.4.0`)** | This repository's `src/`, built with `forge build` | `v0.4.0` `codehash.lock` keccak256 pins and six-node Nick CREATE2 DAG (`scripts/e8/manifest.json`) | `solc 0.8.28` (`P256Verifier`: `0.8.21`) | MIT | `2-of-3` / `2-of-4` (`SECP256K1_RAW`); WebAuthn `2-of-3` / `2-of-4` (`P256_WEBAUTHN`) sub-scenario |
+| **Glaux (`v0.5.0`)** | `src/`, built with `forge build` | `v0.5.0` `codehash.lock` keccak256 pins and six-node Nick CREATE2 DAG (`scripts/e8/manifest.json`) | `solc 0.8.28` (`P256Verifier`: `0.8.21`) | MIT | `2-of-3` / `2-of-4` (`SECP256K1_RAW`); WebAuthn `2-of-3` / `2-of-4` (`P256_WEBAUTHN`) sub-scenario |
 | **Sequence v3** | `0xsequence/wallet-contracts-v3` | `e20df65d993ddf4b12346a99a845fce8ff7b7c53` | `solc 0.8.28` (`via-ir`, `paris`) | Apache-2.0 | `2-of-3` / `2-of-4` equal-weight tree, local state (no Key Machine) |
 | **Safe Smart Account** | `safe-global/safe-smart-account` | `v1.5.0` (`dc437e8fba8b4805d76bcbd1c668c9fd3d1e83be`) | `solc 0.7.6` | LGPL-3.0 (out-of-tree only) | `2-of-3` / `2-of-4` base `Safe` + `SafeProxyFactory`, no custom module ([version alignment](#safe-version-alignment)) |
 | **Coinbase Smart Wallet** | `coinbase/smart-wallet` | `v1.1.0` (`a8c6456f3a6d5d2dea08d6336b3be13395cacd42`) | `solc 0.8.23` (`via-ir`, `prague`) | MIT | `1-of-3` / `1-of-4` (`MultiOwnable`, fixed threshold `1`) + canonical EntryPoint v0.6; passkey `1-of-3` / `1-of-4` sub-scenario |
 
-`scripts/e8/manifest.json` (schema `glaux.e8-manifest.v2`) pins all six Glaux contracts by keccak256: for each node of the deployment DAG it records the `runtime_keccak` / `initcode_keccak` of [`codehash.lock`](../codehash.lock), the salt `keccak256("glaux/deploy/v1/" || role)`, the roles passed to the constructor, the CREATE2 address, the keccak256 of the initcode with its constructor arguments, and the runtime code hash once immutables are materialized. The loader recomputes every salt and CREATE2 address, and requires `P256_SOFT_HASH`, `SLH_VERIFIER_HASH`, `CHECKS_HASH`, and `COLD_HASH` to equal the runtime code hash of nodes `F`, `V`, `C`, and `R`. [`scripts/e8/tests/test_manifest_fetch.py`](../scripts/e8/tests/test_manifest_fetch.py) cross-checks every value against `codehash.lock` and the `nick_dag` section of the [deployment manifest](../deploy/glaux-k1-testnet-candidate.json). For the upstream stacks the manifest pins creation and deployed bytecode SHA-256 digests of the three contract sets and of the EntryPoint v0.6 bytecode blob (`0x5FF137D4b0FDCD49DcA30c7CF57E578a026d2789`) extracted from upstream `Static.sol`.
+`scripts/e8/manifest.json` (schema `glaux.e8-manifest.v2`) pins all six Glaux contracts by keccak256: for each node of the deployment DAG it records the `runtime_keccak` / `initcode_keccak` of the `v0.5.0` lock, the salt `keccak256("glaux/deploy/v1/" || role)`, the roles passed to the constructor, the CREATE2 address, the keccak256 of the initcode with its constructor arguments, and the runtime code hash once immutables are materialized. The loader recomputes every salt and CREATE2 address, and requires `P256_SOFT_HASH`, `SLH_VERIFIER_HASH`, `CHECKS_HASH`, and `COLD_HASH` to equal the runtime code hash of nodes `F`, `V`, `C`, and `R`. [`scripts/e8/tests/test_manifest_fetch.py`](../scripts/e8/tests/test_manifest_fetch.py) cross-checks the harness pins against the lock and deployment manifest from a matching checkout. For the upstream stacks the manifest pins creation and deployed bytecode SHA-256 digests of the three contract sets and of the EntryPoint v0.6 bytecode blob (`0x5FF137D4b0FDCD49DcA30c7CF57E578a026d2789`) extracted from upstream `Static.sol`.
 
 Since `v0.4.0` no Glaux contract is loaded unpinned: the former `pins.glaux_unpinned_support` report section (SHA-256 digests of `GlauxChecks`, `P256Verifier`, and `GlauxSlhVerifier` read from the build directory) is removed, and the JSON report (schema `glaux.e8-report.v2`) lists the six pinned nodes under `pins.glaux.dag`.
 
-### Glaux Nick CREATE2 deployment DAG
+### Current v0.5.0 CREATE2 candidate DAG
 
-Glaux is deployed on every Anvil chain by six real transactions to Nick's deterministic deployment proxy (`0x4e59b44847b379578588920cA78FbF26c0B4956C`), each carrying `salt || initcode`, in the order `F -> V -> C -> R -> I -> E`. Each constructor checks the code hash of the nodes it receives, so the pins run exactly as on a public network; a reverted step aborts the run.
+The current [candidate manifest](../deploy/glaux-k1-testnet-candidate.json) computes the nodes below. The six deployment steps carry `salt || initcode` to NICK. Its pins and clone creation hash are in the [candidate record](evidence.md#v050-pre-canonical-candidate).
 
 | Role | Contract | Constructor arguments | Address |
 |---|---|---|---|
 | `F` | `P256Verifier` | — | `0xA8Aa7d6525aB427D1A4a51cE2a4b2ad7D97d6EF3` |
 | `V` | `GlauxSlhVerifier` | — | `0x8E54Ce06A80620061bf0c54251F5F888b800CAf9` |
-| `C` | `GlauxChecks` | `F`, `V` | `0xe57C6AD3eAac7bf64b8D423aE6B80accD467D8C4` |
-| `R` | `GlauxCold` | `F`, `C` | `0xa334c6ca01C9747e2c831fc7eB2fEEB47dF23997` |
-| `I` | `GlauxAccount` | `F`, `R`, `C` | `0x196FEA1AB1653a28e51f38Ce4cC0d2EAbC3b9689` |
-| `E` | `GlauxEntry` | `I` | `0x54FF4E4c6AB4556A9dC7525948299c2E2BaD40f6` |
+| `C` | `GlauxChecks` | `F`, `V` | `0x7eeb55A568A267465A1744B24c2B7C78c388bE7C` |
+| `R` | `GlauxCold` | `F`, `C` | `0xF787C1aA21a75352B7F72Dba97bDbD3811db4a80` |
+| `I` | `GlauxAccount` | `F`, `R`, `C` | `0x00f477C6169B84121A27A1E79c17Ba127f370576` |
+| `E` | `GlauxEntry` | `I` | `0xf383e8D0C2ECEF63454F75f27b69086c3fC8DE0B` |
 
 Before any Anvil process starts, the runner hashes every compiled artifact against its pin and rebuilds each constructor-argument initcode and CREATE2 address. After each deployment it compares the runtime code hash at the address with the manifest, and after the last one it checks `GlauxAccount.initHash()` against the clone init hash of the implementation. The DAG gas is one-time infrastructure and is reported in the result notes, not in the Chain B totals.
 
 ## How to reproduce
 
-Run from a clean checkout after building the local Glaux contracts (`forge build`). The WebAuthn sub-scenario launches Anvil with `--hardfork prague` and `--hardfork osaka`, so the installed Anvil must support both forks.
+Use a `v0.5.0` checkout for the checked-in harness pins. Run from a clean checkout after building the local Glaux contracts (`forge build`). The WebAuthn sub-scenario launches Anvil with `--hardfork prague` and `--hardfork osaka`, so the installed Anvil must support both forks.
 
 ```bash
 # 1. Clone, checkout exact commits, compile out-of-tree, and verify SHA-256 and keccak256 pins
@@ -51,7 +51,7 @@ python -m scripts.e8.run_e8 --cache-dir /tmp/e8-upstream --glaux-out out \
 #   --stacks glaux,sequence,safe,coinbase
 #   --sub-scenarios none|webauthn_p256_backends,erc4337_empty_recipient
 
-# 3. Run the full E8 unit + live Anvil test suite
+# 3. Run the comparative harness unit + live Anvil test suite
 E8_UPSTREAM_DIR=/tmp/e8-upstream GLAUX_OUT_DIR=out pytest scripts/e8/tests -v -rs
 ```
 
@@ -61,13 +61,13 @@ E8_UPSTREAM_DIR=/tmp/e8-upstream GLAUX_OUT_DIR=out pytest scripts/e8/tests -v -r
 
 - **Two isolated live chains:** each stack runs on a fresh pair of local Anvil instances — Chain A (`chainId = 31337`, active) and Chain B (`chainId = 31338`, untouched) — launched with a fixed genesis timestamp (`--timestamp 1700000000`) so block-time-dependent fields (such as Glaux `validUntil`) start from a fixed base.
 - **Identical keys and amounts:** all four stacks use the same deterministic `secp256k1` private keys (`A`–`F`), fund `1.0 ETH` on Chain A, spend `0.25 ETH` on Chain A, send a `2.0 ETH` receive-only deposit to the undeployed counterfactual address on Chain B (verified `eth_getCode == 0x`), and attempt a `0.5 ETH` recovery spend on Chain B.
-- **Counterfactual address parity:** shared infrastructure is placed identically on both chains, and every fixture asserts `address_chain_a == address_chain_b`. Glaux is deployed through the [Nick CREATE2 DAG](#glaux-nick-create2-deployment-dag) at the manifest addresses. Sequence v3, Safe, and Coinbase factories, singletons, and implementations are deployed by the same deterministic deployer account. Only code that already exists at a fixed address on public chains is placed with `anvil_setCode`: Nick's factory and EntryPoint v0.7 with its SenderCreator (runtimes from `test/base/ChainCode.sol`, checked by keccak256), and the EntryPoint v0.6 runtime (Coinbase, checked by SHA-256).
+- **Counterfactual address parity:** shared infrastructure is placed identically on both chains, and every fixture asserts `address_chain_a == address_chain_b`. The harness deploys Glaux at the deterministic addresses pinned in its `v0.5.0` manifest. Sequence v3, Safe, and Coinbase factories, singletons, and implementations are deployed by the same deterministic deployer account. Only code that already exists at a fixed address on public chains is placed with `anvil_setCode`: Nick's factory and EntryPoint v0.7 with its SenderCreator (runtimes from `test/base/ChainCode.sol`, checked by keccak256), and the EntryPoint v0.6 runtime (Coinbase, checked by SHA-256).
 - **Relayer-funded transactions and gas accounting:** a neutral funder account submits every account-level transaction (deployments, spends, rotations, deposits) on Chain A and Chain B; signing keys only sign off-chain. Reported `Chain B Gas` is the exact sum of Anvil `receipt["gasUsed"]` across every Chain B account deploy, catch-up, and recovery spend transaction (intrinsic transaction gas and calldata gas are already included); shared infrastructure setup and the `2.0 ETH` pre-fund deposit are excluded for every stack.
 - **Symmetric pre-sync window:** every adapter executes a live `eth_call` probe on Chain B *before* recovery to confirm that the birth key set (`A+B` on Glaux, Sequence v3, and Safe; `A` alone on Coinbase) is still accepted on an untouched network before history is delivered. This pre-sync window exists on every stack, not only Safe.
 - **Authority-model difference:** Glaux, Sequence v3, and Safe enforce a `2-of-3` (Scenario 1) or `2-of-4` (Scenario 2) quorum. Coinbase Smart Wallet `MultiOwnable` enforces a fixed `1-of-n` threshold (`1`), meaning any single owner can rotate keys or spend unilaterally.
 - **Mandatory archive vs portable artifact bytes:** the tables separate *mandatory off-chain archive* bytes (data that cannot be reconstructed from Chain A public data in the tested flow) from *portable artifact* bytes (the full serialized bundle carried to Chain B, such as Glaux's optional pretty-printed JSON descriptor or Coinbase's ABI-encoded `UserOperation` pair).
 
-> **Measurement provenance:** the Scenario 1 and Scenario 2 tables below are the published `v0.1.1` run, in which the Glaux support contracts were still placed with `anvil_setCode` at fixed test-world addresses. They have not been regenerated on `v0.4.0` with the Nick CREATE2 DAG; the Glaux rows in particular are expected to change. The upstream Sequence v3, Safe, and Coinbase pins are unchanged since that run. Step 2 of [How to reproduce](#how-to-reproduce) regenerates every table.
+> **Measurement provenance:** the Scenario 1 and Scenario 2 tables below are the published `v0.1.1` run, in which the Glaux support contracts were still placed with `anvil_setCode` at fixed test-world addresses. The published measurements predate the harness that deploys the `v0.5.0` Nick CREATE2 DAG. The upstream Sequence v3, Safe, and Coinbase pins are unchanged since that run. Step 2 of [How to reproduce](#how-to-reproduce) regenerates every table.
 
 ## Scenario 1: Three-key sequential retirement (`three_key_sequential_retirement`)
 
@@ -115,7 +115,7 @@ Each run uses one isolated Anvil chain (`chainId = 31337`) launched with `--hard
 
 | Stack | Authority | Measured steps | Reported metrics |
 |---|---|---|---|
-| **Glaux (`v0.4.0`)** | `2-of-3` / `2-of-4` WebAuthn (`P256_WEBAUTHN`) | `GlauxEntry` birth with `n` WebAuthn creation proofs + spend with two WebAuthn votes; steady-state spend; `REPLACE` of slot `0` with two votes and an incoming WebAuthn possession proof | `birth_and_spend_gas`, `spend_gas`, `replace_gas` |
+| **Glaux (`v0.5.0`)** | `2-of-3` / `2-of-4` WebAuthn (`P256_WEBAUTHN`) | `GlauxEntry` birth with `n` WebAuthn creation proofs + spend with two WebAuthn votes; steady-state spend; `REPLACE` of slot `0` with two votes and an incoming WebAuthn possession proof | `birth_and_spend_gas`, `spend_gas`, `replace_gas` |
 | **Coinbase (`v1.1.0`)** | `1-of-3` / `1-of-4` passkey owners (`MultiOwnable` threshold `1`) | `createAccount` with `n` passkey owners; two EntryPoint v0.6 `handleOps` spends, each signed by one passkey | `deploy_gas`, `first_spend_gas`, `spend_gas` |
 
 The live test requires the expected backend on each fork, every step to succeed, and the Osaka steady-state `spend_gas` to be lower than the Prague one for each stack and `n`. Per-operation gas is not a like-for-like security comparison: one passkey signature authorizes a Coinbase spend, while Glaux requires two votes. Results are not yet published; step 2 of [How to reproduce](#how-to-reproduce) prints them in the `webauthn_p256_backends` table of the Markdown summary.
@@ -131,9 +131,9 @@ A `callGasLimit` sized for a recipient that may be empty therefore carries about
 
 ## Safe version alignment
 
-`E8` builds base Safe `v1.5.0` (`dc437e8fba8b4805d76bcbd1c668c9fd3d1e83be`) out of tree to compare cross-chain replay and recovery behaviour against the current upstream release. The cost comparator of the specification names Safe `1.4.1` instead ([Specification §1.1](spec/spec-part-01.md#11-intent), [§1.2](spec/spec-part-01.md#12-requirements) item 6, [assumption 3 of §3](spec/spec-part-01.md#3-assumptions), and the re-measurement and comparison-matrix items 3 and 6 of [§4.4](spec/spec-part-01.md#44-network-and-release-qualification)), and [`scripts/testnet/qualify_network.py`](../scripts/testnet/qualify_network.py) checks that the Safe `v1.4.1` singleton and proxy factory carry code on each candidate network.
+The comparative harness builds base Safe `v1.5.0` (`dc437e8fba8b4805d76bcbd1c668c9fd3d1e83be`) out of tree to compare cross-chain replay and recovery behaviour against the current upstream release. The cost comparator of the specification names Safe `1.4.1` instead ([Specification §1.1](spec/spec-part-01.md#11-intent), [§1.2](spec/spec-part-01.md#12-requirements) item 6, [assumption 3 of §3](spec/spec-part-01.md#3-assumptions), and the re-measurement and comparison-matrix items 3 and 6 of [§4.4](spec/spec-part-01.md#44-network-and-release-qualification)), and [`scripts/testnet/qualify_network.py`](../scripts/testnet/qualify_network.py) checks that the Safe `v1.4.1` singleton and proxy factory carry code on each candidate network.
 
-The two versions serve different purposes and are not interchangeable: `E8` gas figures are local `v1.5.0` recovery-flow measurements and must not stand in for the `1.4.1` operation-cost baselines, and those baselines say nothing about `v1.5.0` replay behaviour. The `GS026` / `GS020` outcomes above were observed on `v1.5.0` only; the `E8` scenarios have not been run against `v1.4.1`.
+The two versions serve different purposes and are not interchangeable: The comparative gas figures are local `v1.5.0` recovery-flow measurements and must not stand in for the `1.4.1` operation-cost baselines, and those baselines say nothing about `v1.5.0` replay behaviour. The `GS026` / `GS020` outcomes above were observed on `v1.5.0` only; the comparative scenarios have not been run against `v1.4.1`.
 
 ## What the measurements establish
 
@@ -148,10 +148,10 @@ The figures in this section come from the `v0.1.1` run ([measurement provenance]
 4. **Coinbase Smart Wallet `v1.1.0` replays chainless rotations (`REPLAYABLE_NONCE_KEY = 8453`), but under a `1-of-n` authority model.** The fixture reconstructs both chainless `UserOperation`s from Chain A (`UserOperationEvent` logs locate the transactions; the signed operations come from `EntryPoint.handleOps` calldata) and replays them on Chain B. Because EntryPoint v0.6 validates every `UserOperation` in a batch before executing any of them, the spend by a newly added owner must run in a separate `handleOps` transaction (`3` txs total, `799,992` / `877,311` gas). Most importantly, `MultiOwnable` enforces threshold `1` (`1-of-n`), not a `2-of-n` quorum: any single compromised key can spend or rotate owners unilaterally.
 5. **Pre-sync risk is universal.** On all four stacks, live `eth_call` probes confirmed that retired birth keys remain valid on an untouched Chain B until the rotated state is delivered there ([multichain lagging-network risks](multichain.md#lagging-networks-and-their-risks)).
 
-## What remains open under `E8`
+## Open comparative measurements
 
-- Regenerating the Scenario 1 and Scenario 2 tables on `v0.4.0` (Nick CREATE2 DAG) and publishing the WebAuthn and empty-recipient sub-scenario results.
+- Reproducing the Scenario 1 and Scenario 2 tables on the v0.5.0 candidate and publishing the WebAuthn and empty-recipient sub-scenario results.
 - Public multi-testnet runs (non-local RPCs and live rollup L1 data-fee accounting).
 - WebAuthn comparators for Sequence v3 and Safe, and WebAuthn keys in the two-chain recovery scenarios (the WebAuthn sub-scenario covers Glaux and Coinbase on a single chain).
-- Running the `E8` scenarios against Safe `v1.4.1`, the version of the specification's cost comparator ([Safe version alignment](#safe-version-alignment)).
+- Running the comparative scenarios against Safe `v1.4.1`, the version of the specification's cost comparator ([Safe version alignment](#safe-version-alignment)).
 - Third-party Safe cross-chain recovery modules (explicitly outside base `Safe v1.5.0` because custom privileged modules change the trust and audit boundary).

@@ -29,34 +29,19 @@ the plan in the frame of the account. The wrappers `validateUserOp` and
 self-calls are frames of their own (account to account, depth + 1), so their rows run
 in `validate_call` and `erc1271_call` with the call engine.
 
-After MIGRA the ERC-4337 and ERC-1271 ports are served by the admissible module only
-(spec §6.5): `SEL_EXEC4337` and `validateUserOp` from the EntryPoint on an anchored
-account with LOCK clear, `isValidSignature` on an anchored account, LOCK included. The
-core then issues no self-call and reads no body; without an admissible module the
-answers are NoModule, 1 and 0xffffffff.
+Profile.SPEC models v0.5.0. The immutable upgrade port delegates activation and scheme classification to
+the cold runtime. After activation the module record identifies the replacement core and the scheme record
+preserves the PQ scheme. Delegated ERC-1271 goes through the checks contract's static relay.
 
-`UPGRADED` is a reserved bit: no row sets it, and every entry fails closed on it. A known
-compact operation meets its own state guard (BadState wherever the row checks `UPGRADED`;
-PUBLISH ignores the flag), an unknown selector answers NoModule, `validateUserOp` answers 1
-without paying a prefund and `isValidSignature` answers 0xffffffff. A module return still may
-not change the flag. `consts.SEL_UPGRADE` has no dispatch entry: it is an unknown selector.
+Profile.V04 models the historical runtime and selector set. It keeps publication under LOCK, direct
+delegated ERC-1271, and its original module return rules.
 
 Each signed call of SPEND, UPDSPEND, PQSPEND and EXEC4337 (`RunCalls`, `GlauxAccount._runCalls`)
 is issued only when the frame still holds `call_gas_threshold(minCallGas, overhead)` gas, or the
 account frame reverts with BadState. The world has no gas counter: `RunCalls.gas_thresholds`,
 `call_overhead`, `call_admitted` and `Execution.call_floors` state the rule for an EVM comparator.
 
-Two profiles (`Profile`) are modelled, and every entry of the account frame takes one explicitly:
-
-- `Profile.SPEC`, the rows of the specification. An unknown selector with value is credited and returns empty
-  before any state read; after MIGRA, EXEC4337 is served by the admissible module; a module frame meets the
-  protected-bit check of spec §5.10 only; every signed call has the overhead `CALL_OVERHEAD`.
-- `Profile.V04`, the v0.4.0 runtime of `GlauxAccount`. An unknown selector, with or without value, meets the state
-  guard (ANCHORED and MODE_PQ set, LOCK and UPGRADED clear) and then the module, value included, or answers
-  NoModule. EXEC4337 refuses MODE_PQ with BadState before it reads the module, and a call of its batch after the
-  first answers BadState once the account is in MODE_PQ (`STOP_ON_PQ`). A module frame on an account in MODE_PQ
-  with UPGRADED clear also meets the core-slot transition rules of `module_frame_fault`. A value transfer to an
-  account with neither balance nor code has the overhead `CALL_OVERHEAD_NEW_ACCOUNT`.
+The account frame takes an explicit profile, which all nested calls inherit.
 """
 
 from __future__ import annotations
@@ -96,6 +81,9 @@ from .encoding import (
     _read_pq_proof_list,
     _read_pq_set_module,
     _read_pq_spend,
+    _read_upgrade,
+    _read_upgrade_head,
+    _read_upgrade_tag,
     _read_valid_until,
     _read_words,
     _read_wrapper_prefix,
@@ -105,8 +93,16 @@ from .encoding import (
     new_key_mask,
     reserve_mask,
 )
-from .errors import ERC1271_FAIL, ERC1271_MAGIC, VALIDATION_FAILED, ErrorCode, GlauxError, OracleModelError
-from .external import abi_args, address_word, word
+from .errors import (
+    ERC1271_FAIL,
+    ERC1271_MAGIC,
+    VALIDATION_FAILED,
+    ErrorCode,
+    GlauxError,
+    OracleModelError,
+    error_from_returndata,
+)
+from .external import SLH_VERIFY_PURE, SLH_VERIFY_TYPES, abi_args, address_word, word
 from .signatures import verify
 from .slh import pq_pair_verify
 from .state import nonce, pack_module, unpack_module, update_nonce
@@ -142,10 +138,10 @@ def _require_profile(profile: object) -> Profile:
 #: `GlauxAccount.CALL_OVERHEAD`: the gas `_runCalls` requires beyond the EIP-150 bound of each signed budget.
 CALL_OVERHEAD = 39_456
 #: `GlauxAccount.CALL_OVERHEAD_NEW_ACCOUNT`: the overhead of a value transfer to an account with neither balance nor
-#: code (`Profile.V04`); it replaces `CALL_OVERHEAD`, it is not added to it.
+#: code. It replaces `CALL_OVERHEAD`, it is not added to it.
 CALL_OVERHEAD_NEW_ACCOUNT = 250_000
 #: `GlauxAccount.STEP_MAX`: the largest nonce or module-epoch step one module frame may make in MODE_PQ.
-STEP_MAX = 255
+STEP_MAX = consts.MAX_STEP_PQ
 _OVERHEADS = (CALL_OVERHEAD, CALL_OVERHEAD_NEW_ACCOUNT)
 _MAX_CALL_GAS = (1 << 32) - 1
 
@@ -168,10 +164,10 @@ def call_gas_threshold(min_call_gas: int, overhead: int = CALL_OVERHEAD) -> int:
 def call_overhead(value: int, target_balance: int, target_code_size: int, *, profile: Profile) -> int:
     """The overhead `_runCalls` takes for one signed call, from the target as the call finds it.
 
-    `Profile.V04`: `CALL_OVERHEAD_NEW_ACCOUNT` when `value != 0` and `balance(target) | extcodesize(target) == 0`
-    (an account with a nonce only counts as new), otherwise `CALL_OVERHEAD`. `Profile.SPEC`: `CALL_OVERHEAD`.
+    A value transfer to a target with neither balance nor code takes CALL_OVERHEAD_NEW_ACCOUNT.
     """
-    if _require_profile(profile) is Profile.V04 and value != 0 and target_balance == 0 and target_code_size == 0:
+    _require_profile(profile)
+    if value != 0 and target_balance == 0 and target_code_size == 0:
         return CALL_OVERHEAD_NEW_ACCOUNT
     return CALL_OVERHEAD
 
@@ -191,14 +187,14 @@ def call_admitted(gas_left: int, min_call_gas: int, overhead: int = CALL_OVERHEA
 FAULT_S1, FAULT_S2, FAULT_M1, FAULT_M2, FAULT_M3, FAULT_M4, FAULT_R1 = (1 << bit for bit in range(7))
 _WORD_MASK = (1 << 256) - 1
 _NONCE_MASK = (1 << consts.NONCE_BITS) - 1
-_EPOCH_MASK = (1 << 32) - 1
+_EPOCH_MASK = consts.EPOCH_MAX
 _ADDRESS_MASK = (1 << 160) - 1
 _MODULE_EPOCH_SHIFT = 160
 _MODULE_HIGH_SHIFT = 192
 _EMPTY_CODE_HASH_WORD = int.from_bytes(consts.EMPTY_CODE_HASH, "big")
 
 
-def module_frame_fault(
+def module_frame_fault_v04(
     before_state: int,
     after_state: int,
     before_word: int,
@@ -226,6 +222,13 @@ def module_frame_fault(
         bad |= FAULT_S1
     if (after_state - before_state) & _NONCE_MASK > STEP_MAX:
         bad |= FAULT_S2
+    if pq_root_word == 0:
+        bad |= FAULT_R1
+    return bad | _record_fault(before_word, expected_hash, after_word, after_hash)
+
+
+def _record_fault(before_word: int, expected_hash: int, after_word: int, after_hash: int) -> int:
+    bad = 0
     if after_word >> _MODULE_HIGH_SHIFT:
         bad |= FAULT_M1
     epoch_step = ((after_word >> _MODULE_EPOCH_SHIFT) - (before_word >> _MODULE_EPOCH_SHIFT)) & _EPOCH_MASK
@@ -238,9 +241,39 @@ def module_frame_fault(
         no_module = after_word & _ADDRESS_MASK == 0
         if no_module != (after_hash == 0) or after_hash == _EMPTY_CODE_HASH_WORD:
             bad |= FAULT_M4
-    if pq_root_word == 0:
-        bad |= FAULT_R1
     return bad
+
+
+@dataclass(frozen=True)
+class ModuleFrame:
+    """The seven core words checked across delegation."""
+
+    st: int
+    word: int
+    code_hash: int
+    scheme: int = 0
+    scheme_hash: int = 0
+    root: int = 0
+    published: int = 0
+
+
+def module_frame_fault(before: ModuleFrame, after: ModuleFrame, *, scheme: bool = False) -> bool:
+    """GlauxAccount._moduleFrameFault for v0.5.0."""
+    if before.st & consts.LOCK:
+        return before != after
+    delta = before.st ^ after.st
+    if delta & (_MODULE_RETURN_MASK | (before.st & consts.MODE_PQ)) or after.root == 0:
+        return True
+    if before.st & consts.MODE_PQ:
+        if delta >> consts.NONCE_BITS or (after.st - before.st) & _NONCE_MASK > STEP_MAX:
+            return True
+    if not before.st & consts.UPGRADED:
+        return bool(_record_fault(before.word, before.code_hash, after.word, after.code_hash))
+    if (before.word, before.code_hash) != (after.word, after.code_hash):
+        return True
+    if scheme:
+        return (before.scheme, before.scheme_hash, before.root) != (after.scheme, after.scheme_hash, after.root)
+    return bool(_record_fault(before.scheme, before.scheme_hash, after.scheme, after.scheme_hash))
 
 
 # ---------------------------------------------------------------------------
@@ -270,8 +303,7 @@ class RunCalls:
 
     Before each call the frame must hold its floor, or it reverts with BadState before that call. The check is
     per call, on the gas left after the earlier calls; module, cold, checks, self and prefund calls forward
-    `gas()` and have no such floor. With `stop_on_pq` (EXEC4337 under `Profile.V04`, `STOP_ON_PQ` of the calls
-    cursor) every call after the first answers BadState once the account is in MODE_PQ.
+    `gas()` and have no such floor. EXEC4337 checks live mode flags before each call after the first.
     """
 
     calls: Calls
@@ -281,7 +313,7 @@ class RunCalls:
     def gas_thresholds(self) -> tuple[int, ...]:
         """`call_gas_threshold` of each signed budget with `CALL_OVERHEAD`, in call order.
 
-        This is the floor of a call to an existing account or without value. Under `Profile.V04` a value transfer
+        This is the floor of a call to an existing account or without value. A value transfer
         to an account with neither balance nor code takes `CALL_OVERHEAD_NEW_ACCOUNT` instead (`call_overhead`),
         which depends on the target as the call finds it: `Execution.call_floors` records each floor taken.
         """
@@ -290,12 +322,20 @@ class RunCalls:
 
 @dataclass(frozen=True)
 class Delegate:
-    """Run module code on the original calldata in the account frame; check the state word on return (spec §5.10)."""
+    """Delegate original calldata or a scheme payload, then apply the frame guard."""
 
     module: bytes
+    scheme: bool = False
 
 
-Effect = Store | Emit | RunCalls | Delegate
+@dataclass(frozen=True)
+class UpgradePort:
+    """Run the validated upgrade tag through the cold bridge."""
+
+    tag: int
+
+
+Effect = Store | Emit | RunCalls | Delegate | UpgradePort
 
 
 @dataclass(frozen=True)
@@ -335,17 +375,13 @@ class ValidatePlan:
 
 @dataclass(frozen=True)
 class MessagePlan:
-    """EIP-1271 inputs: the message hash and the signature passed to `decodeValidation` mode 2.
-
-    `closed` marks `MODE_PQ`, in which the core issues no self-call: the answer is then the raw result of
-    `forward`, the delegation to the admissible module of an anchored account that is not upgraded, or 0xffffffff
-    without one.
-    """
+    """Native message inputs or a delegated validation route."""
 
     hash_value: bytes
     signature: bytes
     closed: bool = False
     forward: Delegate | None = None
+    relay: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -376,6 +412,7 @@ VIEW_SELECTORS: tuple[bytes, ...] = (
     consts.ABI_MODULE,
     consts.ABI_INIT_HASH,
     consts.ABI_PQ_ROOT,
+    consts.ABI_IS_PQ_MODE,
     consts.ABI_DECODE_VALIDATION,
     consts.ABI_TOKENS_RECEIVED,
 )
@@ -828,11 +865,12 @@ def check_update_spend(
 
 
 def check_publish(
-    world: WorldState, ctx: WorldContext, account: bytes, calldata: bytes, value: int, sender: bytes
+    world: WorldState, ctx: WorldContext, account: bytes, calldata: bytes, value: int, sender: bytes,
+    *, profile: Profile = Profile.SPEC,
 ) -> Plan:
-    """PUBLISH (`SEL_PUBLISH`): LOCK admitted, writes only PUBLISHED_SLOT."""
+    """PUBLISH writes only PUBLISHED_SLOT after authentication of the opening."""
     st = _sload(world, account, consts.STATE_SLOT)
-    if not st & consts.ANCHORED:
+    if not st & consts.ANCHORED or (profile is Profile.SPEC and st & consts.LOCK):
         raise fail(ErrorCode.BAD_STATE, "PUBLISH 1")
     reader = _reader(calldata)
     opening = _read_hash_opening(reader)
@@ -857,31 +895,15 @@ def check_exec4337(
     *,
     profile: Profile,
 ) -> Plan:
-    """EXEC4337 (`SEL_EXEC4337`): calls without LOCK, the state is never rewritten after them.
-
-    `Profile.SPEC`: after MIGRA the port is served by the admissible module only, for the EntryPoint, on an
-    anchored account with LOCK and UPGRADED clear (spec §6.5): the sender, ANCHORED, LOCK and UPGRADED guards
-    answer BadState before the module is examined, and NoModule follows without an admissible module. The core
-    never reads the body in `MODE_PQ`, and an upgraded account selects no module.
-
-    `Profile.V04` (`GlauxAccount._execute4337`): the port is open only for the EntryPoint on an anchored account
-    with LOCK, MODE_PQ and UPGRADED clear; any other state answers BadState before a module slot is read. The
-    batch runs with `stop_on_pq`: a call that migrates the account ends it, every later call answers BadState.
-    """
+    """EXEC4337 is EntryPoint-only. The native batch runs without taking LOCK."""
     profile = _require_profile(profile)
     st = _sload(world, account, consts.STATE_SLOT)
     if sender != consts.ENTRYPOINT:
         raise fail(ErrorCode.BAD_STATE, "EXEC4337 1: sender")
-    if profile is Profile.V04:
-        if st & (consts.ANCHORED | _GUARD_FLAGS) != consts.ANCHORED:
-            raise fail(ErrorCode.BAD_STATE, "EXEC4337 2: state")
-    else:
-        if not st & consts.ANCHORED:
-            raise fail(ErrorCode.BAD_STATE, "EXEC4337 2: not anchored")
-        if st & _PQ_GUARD_FLAGS:
-            raise fail(ErrorCode.BAD_STATE, "EXEC4337 2: LOCK or UPGRADED")
-        if st & consts.MODE_PQ:
-            return Plan((_module_delegate(world, account),))
+    if profile is Profile.SPEC and st & consts.UPGRADED:
+        return _upgraded_compact(world, account, st, consts.SEL_EXEC4337, sender)
+    if st & (consts.ANCHORED | _GUARD_FLAGS) != consts.ANCHORED:
+        raise fail(ErrorCode.BAD_STATE, "EXEC4337 2: state")
     reader = _reader(calldata)
     body = _read_execute4337(reader)
     _require_end(reader)
@@ -889,7 +911,7 @@ def check_exec4337(
         raise fail(ErrorCode.BAD_CONFIG, "EXEC4337 4: update nonce")
     if not _commitment_holds(world, account, st, body.expected_config):
         raise fail(ErrorCode.BAD_CONFIG, "EXEC4337 5: commitment")
-    return Plan((RunCalls(body.calls, stop_on_pq=profile is Profile.V04),))
+    return Plan((RunCalls(body.calls, stop_on_pq=True),))
 
 
 # ---------------------------------------------------------------------------
@@ -996,21 +1018,18 @@ def _decoded_words(output: bytes) -> tuple[int, int, int]:
 
 
 def check_validate(
-    world: WorldState, ctx: WorldContext, account: bytes, calldata: bytes, value: int, sender: bytes
+    world: WorldState, ctx: WorldContext, account: bytes, calldata: bytes, value: int, sender: bytes,
+    *, profile: Profile = Profile.SPEC,
 ) -> ValidatePlan:
-    """VALIDATE steps 1-2 (`validateUserOp`): the early result 1 for a foreign caller or a forbidden state.
-
-    After MIGRA the EntryPoint reaches the admissible module on an anchored account with LOCK and UPGRADED
-    clear; for a foreign caller, under LOCK or UPGRADED, in every other `MODE_PQ` state and without an admissible
-    module, the answer is 1 and no prefund is paid.
-    """
+    """VALIDATE gates the EntryPoint and selects either delegation or the native decoder."""
     raw_op, op_hash, missing = abi_args(calldata, (consts.PACKED_USER_OPERATION, "bytes32", "uint256"))
     call_data, signature = raw_op[3], raw_op[8]
     st = _sload(world, account, consts.STATE_SLOT)
     early, forward = None, None
-    if sender != consts.ENTRYPOINT or st & _PQ_GUARD_FLAGS:
+    blocked = _PQ_GUARD_FLAGS if profile is Profile.V04 else consts.LOCK
+    if sender != consts.ENTRYPOINT or st & blocked:
         early = VALIDATION_FAILED
-    elif st & consts.MODE_PQ:
+    elif st & (consts.MODE_PQ | consts.UPGRADED):
         early = VALIDATION_FAILED
         if st & consts.ANCHORED:
             forward = _admissible_delegate(world, account)
@@ -1019,7 +1038,7 @@ def check_validate(
 
 def validate_call(ex: Execution, ctx: CallContext) -> bytes:
     """VALIDATE steps 3-8: split, optional birth, verification, prefund outside the self-calls."""
-    plan = check_validate(ex.state, ex.ctx, ctx.address, ctx.data, ctx.value, ctx.sender)
+    plan = check_validate(ex.state, ex.ctx, ctx.address, ctx.data, ctx.value, ctx.sender, profile=ex.profile)
     if plan.forward is not None:
         return execute_plan(ex, ctx, Plan((plan.forward,)), profile=ex.profile)
     if plan.result is not None:
@@ -1048,22 +1067,25 @@ def validate_call(ex: Execution, ctx: CallContext) -> bytes:
 
 
 def check_1271(
-    world: WorldState, ctx: WorldContext, account: bytes, calldata: bytes, value: int, sender: bytes
+    world: WorldState, ctx: WorldContext, account: bytes, calldata: bytes, value: int, sender: bytes,
+    *, profile: Profile = Profile.SPEC,
 ) -> MessagePlan:
-    """EIP-1271 inputs (`isValidSignature`); the verdict is `decodeValidation` mode 2 in a self-STATICCALL.
-
-    In `MODE_PQ` the core issues no self-call: an anchored account after MIGRA (LOCK included) forwards to its
-    admissible module unless it is upgraded; otherwise the answer is 0xffffffff. Outside `MODE_PQ` an upgraded
-    account takes the self-call, where `decodeValidation` refuses the state, and answers 0xffffffff as well.
-    """
+    """EIP-1271 selects the native decoder or the delegated validation path."""
     hash_value, signature = abi_args(calldata, ("bytes32", "bytes"))
     st = _sload(world, account, consts.STATE_SLOT)
-    if not st & consts.MODE_PQ:
+    if profile is Profile.V04:
+        if not st & consts.MODE_PQ:
+            return MessagePlan(hash_value, signature)
+        admitted = st & (consts.ANCHORED | consts.UPGRADED) == consts.ANCHORED
+        forward = _admissible_delegate(world, account) if admitted else None
+        return MessagePlan(hash_value, signature, closed=True, forward=forward)
+    if not st & (consts.MODE_PQ | consts.UPGRADED):
         return MessagePlan(hash_value, signature)
-    forward = None
-    if st & (consts.ANCHORED | consts.UPGRADED) == consts.ANCHORED:
-        forward = _admissible_delegate(world, account)
-    return MessagePlan(hash_value, signature, True, forward)
+    if not st & consts.ANCHORED:
+        return MessagePlan(hash_value, signature, closed=True)
+    if sender != _component(world, "checks"):
+        return MessagePlan(hash_value, signature, closed=True, relay=True)
+    return MessagePlan(hash_value, signature, closed=True, forward=_admissible_delegate(world, account))
 
 
 def erc1271_call(ex: Execution, ctx: CallContext) -> bytes:
@@ -1071,7 +1093,12 @@ def erc1271_call(ex: Execution, ctx: CallContext) -> bytes:
 
     The core path never reverts; a forwarded call returns or reverts with the raw result of the module.
     """
-    plan = check_1271(ex.state, ex.ctx, ctx.address, ctx.data, ctx.value, ctx.sender)
+    plan = check_1271(ex.state, ex.ctx, ctx.address, ctx.data, ctx.value, ctx.sender, profile=ex.profile)
+    if plan.relay:
+        request = consts.RELAY_SIGNATURE_SELECTOR + abi_encode(["bytes"], [ctx.data])
+        outcome = ex.call("STATICCALL", ctx.address, _component(ex.state, "checks"), 0, request)
+        _bubble(outcome.success, outcome.output)
+        return outcome.output
     if plan.forward is not None:
         return execute_plan(ex, ctx, Plan((plan.forward,)), profile=ex.profile)
     if plan.closed:
@@ -1087,7 +1114,8 @@ FRAME_ENTRIES = {consts.ABI_VALIDATE_USER_OP: validate_call, consts.ABI_IS_VALID
 
 
 def _abi_entry(
-    world: WorldState, ctx: WorldContext, account: bytes, calldata: bytes, value: int, sender: bytes
+    world: WorldState, ctx: WorldContext, account: bytes, calldata: bytes, value: int, sender: bytes,
+    *, profile: Profile,
 ) -> Plan:
     """The ABI functions of interface §4.2 item 2 that need no self-call."""
     head = calldata[: consts.SELECTOR_LENGTH]
@@ -1101,11 +1129,16 @@ def _abi_entry(
         return Plan((), abi_encode(["bytes4"], [magic]))
     if head == consts.ABI_SUPPORTS_INTERFACE:
         (identifier,) = abi_args(calldata, ("bytes4",))
-        return Plan((), word(int(identifier in _SUPPORTED_INTERFACES)))
+        supported = identifier in _SUPPORTED_INTERFACES or (
+            profile is Profile.SPEC and identifier == consts.IID_PQ_RESERVE
+        )
+        return Plan((), word(int(supported)))
     if head == consts.ABI_TOKENS_RECEIVED:
         abi_args(calldata, _TOKENS_RECEIVED_TYPES)
         return Plan()
     abi_args(calldata, ())
+    if head == consts.ABI_IS_PQ_MODE:
+        return Plan((), word(int(bool(_sload(world, account, consts.STATE_SLOT) & consts.MODE_PQ))))
     if head == consts.ABI_STATE:
         return Plan((), word(_sload(world, account, consts.STATE_SLOT)))
     if head == consts.ABI_MODULE:
@@ -1134,18 +1167,14 @@ def check_unknown(
     *,
     profile: Profile,
 ) -> Plan:
-    """UNKNOWN: an unrecognized selector or calldata shorter than a selector (spec §5.10).
-
-    Only an anchored account in `MODE_PQ`, with LOCK and UPGRADED clear, selects its module; every other state,
-    and a state without an admissible module, answers NoModule. `Profile.SPEC` accepts value first: a call with
-    value returns empty before any read. `Profile.V04` (`GlauxAccount.fallback`) reads the state first whatever
-    the value, and the delegation keeps the value as `msg.value` of the module frame.
-    """
-    if _require_profile(profile) is Profile.SPEC and value > 0:
-        return Plan()
+    """Forward raw unknown calldata on an anchored, unlocked account with an active delegate."""
+    profile = _require_profile(profile)
     st = _sload(world, account, consts.STATE_SLOT)
-    required = consts.ANCHORED | consts.MODE_PQ
-    if st & (required | _PQ_GUARD_FLAGS) != required:
+    ready = st & (consts.ANCHORED | consts.LOCK) == consts.ANCHORED
+    active = bool(st & (consts.MODE_PQ | consts.UPGRADED)) if profile is Profile.SPEC else (
+        st & (consts.MODE_PQ | consts.UPGRADED) == consts.MODE_PQ
+    )
+    if not ready or not active:
         raise fail(ErrorCode.NO_MODULE)
     return Plan((_module_delegate(world, account),))
 
@@ -1158,19 +1187,22 @@ def _code_entry(world: WorldState, module: bytes) -> AccountEntry:
         raise OracleModelError(f"UNDECLARED: module 0x{module.hex()}")
     if entry.code_size <= 0:
         raise fail(ErrorCode.NO_MODULE)
+    if entry.code_size >= 3 and entry.runtime_code is None and entry.kind != "glaux_account":
+        raise OracleModelError(f"UNDECLARED: missing runtimeCode for 0x{module.hex()}")
+    if entry.runtime()[:3].ljust(3, b"\x00") == bytes.fromhex("ef0100"):
+        raise fail(ErrorCode.NO_MODULE)
     return entry
 
 
-def _module_delegate(world: WorldState, account: bytes) -> Delegate:
-    """`_forwardIfAdmissible`: the installed module with code and the pinned code hash, or NoModule."""
-    # EIP-7702 delegation designators (0xef0100 prefix, rejected on chain) are outside the closed fixture domain:
-    # AccountEntry models code_size and code_hash without raw runtime bytecode.
-    module, _epoch = unpack_module(_sload(world, account, consts.MODULE_SLOT))
-    entry = _code_entry(world, module)
-    expected_hash = _sload(world, account, consts.MODULE_HASH_SLOT).to_bytes(consts.WORD_LENGTH, "big")
-    if entry.code_hash != expected_hash:
+def _module_delegate(world: WorldState, account: bytes, *, scheme: bool = False) -> Delegate:
+    """Admit the selected module record using the live target code."""
+    slot = consts.PQ_SCHEME_SLOT if scheme else consts.MODULE_SLOT
+    hash_slot = consts.PQ_SCHEME_HASH_SLOT if scheme else consts.MODULE_HASH_SLOT
+    module, _epoch = unpack_module(_sload(world, account, slot))
+    expected_hash = _sload(world, account, hash_slot).to_bytes(consts.WORD_LENGTH, "big")
+    if _code_entry(world, module).code_hash != expected_hash:
         raise fail(ErrorCode.NO_MODULE)
-    return Delegate(module)
+    return Delegate(module, scheme)
 
 
 def _admissible_delegate(world: WorldState, account: bytes) -> Delegate | None:
@@ -1368,6 +1400,205 @@ def check_pq_module(
 
 
 # ---------------------------------------------------------------------------
+# Upgrade and static relay bridges.
+# ---------------------------------------------------------------------------
+
+_CHECKS_TYPES = ("uint256", "bytes32", "bytes32", "bytes")
+_COLD_REPLY = word(1) + bytes(96)
+_SCHEME_FLAGS = consts.ANCHORED | consts.MODE_PQ | consts.UPGRADED
+
+
+def _component(world: WorldState, name: str) -> bytes:
+    try:
+        return world.components[name]
+    except KeyError as exc:
+        raise OracleModelError(f"UNDECLARED: {name} component") from exc
+
+
+def check_upgrade(ex: Execution, ctx: CallContext, root: bytes, body: bytes) -> bytes:
+    """GlauxChecks.checkUpgrade authenticates against the clone that called Checks."""
+    reader = _Reader(body, 0)
+    upgrade = _read_upgrade(reader)
+    _require_end(reader)
+    if root == consts.ZERO_WORD or upgrade.opening.pq_root != root:
+        raise fail(ErrorCode.BAD_CONFIG, "UPGRADE: PQ root")
+    if not _two_distinct_nonzero(upgrade.opening.key_ids):
+        raise fail(ErrorCode.BAD_CONFIG, "UPGRADE: PQ quorum")
+    d = digest.upgrade_digest(
+        ctx.sender, upgrade.destination, upgrade.code_hash, upgrade.n, upgrade.valid_until, root
+    )
+
+    def verify_vote(pk: bytes, message: bytes, signature: bytes) -> bool:
+        request = SLH_VERIFY_PURE + abi_encode(SLH_VERIFY_TYPES, [pk, b"", message, signature])
+        outcome = ex.call("STATICCALL", ctx.address, _component(ex.state, "slh_verifier"), 0, request)
+        if not outcome.success or outcome.output not in (word(0), word(1)):
+            raise fail(ErrorCode.BAD_STATE, "UPGRADE: SLH reply")
+        return outcome.output == word(1)
+
+    if not pq_pair_verify(d, upgrade.opening.key_ids, upgrade.pair, verify_signature=verify_vote):
+        raise fail(ErrorCode.BAD_AUTH, "UPGRADE: PQ pair")
+    return address_word(upgrade.destination) + upgrade.code_hash
+
+
+#: GlauxChecks ports evaluated inline by the account; direct calls to them are outside the model.
+_CHECKS_UNMODELLED = frozenset(
+    keccak(text=f"{name}(uint256,bytes32,bytes32,bytes)")[:4]
+    for name in (
+        "checkCertificates",
+        "checkMigra",
+        "checkPqSpend",
+        "checkPqModule",
+        "checkChange",
+        "checkReserve",
+        "checkReserveProofs",
+        "checkBirthProofs",
+    )
+)
+
+
+def checks_call(ex: Execution, ctx: CallContext) -> bytes:
+    """The three v0.5.0 checks ports used at the upgrade and validation boundaries."""
+    if ctx.value:
+        raise Revert(b"")
+    head = ctx.data[:4]
+    if head in _CHECKS_UNMODELLED:
+        raise OracleModelError(f"direct call to GlauxChecks 0x{head.hex()} is outside the model")
+    if head == consts.RELAY_SIGNATURE_SELECTOR:
+        (payload,) = abi_args(ctx.data, ("bytes",))
+        if not payload.startswith(consts.ABI_IS_VALID_SIGNATURE):
+            raise fail(ErrorCode.BAD_ENCODING)
+        outcome = ex.call("STATICCALL", ctx.address, ctx.sender, 0, payload)
+        _bubble(outcome.success, outcome.output)
+        return outcome.output
+    try:
+        if head in (consts.SEL_CLASSIFY, consts.SEL_CHECK_UPGRADE):
+            number, first, second, body = abi_args(ctx.data, _CHECKS_TYPES)
+        else:
+            raise Revert(b"")
+    except OracleModelError as exc:
+        raise Revert(b"") from exc
+
+    if head == consts.SEL_CHECK_UPGRADE:
+        return check_upgrade(ex, ctx, first, body)
+    if body or second != consts.ZERO_WORD or not number or (number >= 4 and first[:4] in consts.KNOWN_SELECTORS):
+        raise fail(ErrorCode.BAD_ENCODING, "UPGRADE: scheme classifier")
+    return word(1)
+
+
+def _call_checks(
+    ex: Execution, account: bytes, selector: bytes, args: tuple[int, bytes, bytes, bytes], size: int
+) -> bytes:
+    request = selector + abi_encode(_CHECKS_TYPES, args)
+    outcome = ex.call("STATICCALL", account, _component(ex.state, "checks"), 0, request)
+    if not outcome.success:
+        code = error_from_returndata(outcome.output)
+        if code is not None and code is not ErrorCode.NO_MODULE:
+            raise Revert(outcome.output)
+        raise fail(ErrorCode.BAD_STATE, "checks bridge: unexpected revert")
+    if len(outcome.output) != size:
+        raise fail(ErrorCode.BAD_STATE, "checks bridge: reply size")
+    return outcome.output
+
+
+def _require_core_target(ex: Execution, ctx: CallContext, target: bytes, expected: bytes) -> None:
+    entry = _code_entry(ex.state, target)
+    implementation = ex.account(ctx.address).runtime()[15:35].ljust(20, b"\x00")
+    if (
+        entry.code_hash != expected
+        or target in (ctx.address, implementation, ctx.code_address, _component(ex.state, "checks"))
+        or consts.is_clone_runtime(entry.runtime())
+    ):
+        raise fail(ErrorCode.NO_MODULE, "UPGRADE: core target")
+    # Solidity bounds this probe to 30,000 gas. The world does not track gas consumption.
+    layout = ex.call("STATICCALL", ctx.address, target, 0, consts.SEL_LAYOUT)
+    if not layout.success or layout.output != consts.CORE_LAYOUT:
+        raise fail(ErrorCode.NO_MODULE, "UPGRADE: core layout")
+
+
+def _activate_core(ex: Execution, ctx: CallContext) -> None:
+    account, data = ctx.address, ctx.data
+    st = ex.sload(account, consts.STATE_SLOT)
+    if st & (consts.ANCHORED | consts.LOCK) != consts.ANCHORED:
+        raise fail(ErrorCode.BAD_STATE, "UPGRADE: state")
+    if len(data) < consts.UPGRADE_PREFIX_LEN:
+        raise fail(ErrorCode.BAD_ENCODING, "UPGRADE: truncated prefix")
+    current = 0
+    if st & consts.UPGRADED:
+        _, current = unpack_module(ex.sload(account, consts.MODULE_SLOT))
+    if current == consts.EPOCH_MAX:
+        raise fail(ErrorCode.OVERFLOW, "UPGRADE: epoch exhausted")
+    reader = _Reader(data, consts.UPGRADE_BODY_AT)
+    if reader.uint(4, "upgrade epoch") <= current:
+        raise fail(ErrorCode.BAD_STATE, "UPGRADE: stale epoch")
+    expiry = reader.uint(consts.VALID_UNTIL_LENGTH, "validUntil")
+    if not expiry:
+        raise fail(ErrorCode.BAD_ENCODING, "UPGRADE: zero expiry")
+    if ex.ctx.timestamp > expiry:
+        raise fail(ErrorCode.EXPIRED)
+    if len(data) != consts.UPGRADE_LEN:
+        raise fail(ErrorCode.BAD_ENCODING, "UPGRADE: frame size")
+
+    creation = ex.call("STATICCALL", account, account, 0, consts.ABI_INIT_HASH)
+    if not creation.success or len(creation.output) != consts.WORD_LENGTH:
+        raise fail(ErrorCode.BAD_STATE, "UPGRADE: initHash reply")
+    root = _root(ex.state, account)
+    reply = _call_checks(
+        ex, account, consts.SEL_CHECK_UPGRADE, (st, root, creation.output, data[consts.UPGRADE_BODY_AT:]), 64
+    )
+    n, _, target, code_hash = _read_upgrade_head(_Reader(data, consts.UPGRADE_BODY_AT))
+    if reply != address_word(target) + code_hash:
+        raise fail(ErrorCode.BAD_STATE, "UPGRADE: checks reply mismatch")
+    _require_core_target(ex, ctx, target, code_hash)
+    if st & (consts.MODE_PQ | consts.UPGRADED) == consts.MODE_PQ:
+        saved_word = ex.sload(account, consts.MODULE_SLOT)
+        saved_hash = ex.sload(account, consts.MODULE_HASH_SLOT)
+        ex.sstore(ctx, consts.PQ_SCHEME_SLOT, saved_word)
+        ex.sstore(ctx, consts.PQ_SCHEME_HASH_SLOT, saved_hash)
+    ex.sstore(ctx, consts.MODULE_SLOT, pack_module(target, n))
+    ex.sstore(ctx, consts.MODULE_HASH_SLOT, int.from_bytes(code_hash, "big"))
+    ex.sstore(ctx, consts.STATE_SLOT, st | consts.UPGRADED)
+    ex.emit(ctx, (consts.UPGRADED_TOPIC,), word(n) + reply)
+
+
+def cold_call(ex: Execution, ctx: CallContext) -> bytes:
+    """Cold dispatch of the two v0.5.0 upgrade tags."""
+    if ctx.address == ctx.code_address or not ctx.data.startswith(consts.SEL_UPGRADE):
+        raise fail(ErrorCode.BAD_STATE)
+    if _read_upgrade_tag(_reader(ctx.data)) == 0:
+        _activate_core(ex, ctx)
+    else:
+        payload = ctx.data[consts.UPGRADE_BODY_AT:]
+        args = (len(payload), payload[:4].ljust(32, b"\x00"), consts.ZERO_WORD, b"")
+        if _call_checks(ex, ctx.address, consts.SEL_CLASSIFY, args, 32) != word(1):
+            raise fail(ErrorCode.BAD_STATE, "UPGRADE: classifier reply")
+    return _COLD_REPLY
+
+
+def _upgrade_port(ex: Execution, ctx: CallContext, tag: int) -> bytes:
+    outcome = ex.call(
+        "DELEGATECALL", ctx.sender, ctx.address, ctx.value, ctx.data, code_address=_component(ex.state, "cold")
+    )
+    _bubble(outcome.success, outcome.output)
+    if len(outcome.output) != len(_COLD_REPLY) or outcome.output[:32] != word(1):
+        raise fail(ErrorCode.BAD_STATE, "UPGRADE: cold reply")
+    if tag == 0 or ctx.value:
+        return b""
+    st = ex.sload(ctx.address, consts.STATE_SLOT)
+    if st & (_SCHEME_FLAGS | consts.LOCK) != _SCHEME_FLAGS:
+        raise fail(ErrorCode.NO_MODULE)
+    delegate = _module_delegate(ex.state, ctx.address, scheme=True)
+    return _delegate(ex, ctx, delegate, ex.profile)
+
+
+def _upgraded_compact(world: WorldState, account: bytes, st: int, selector: bytes, sender: bytes) -> Plan:
+    if st & (consts.ANCHORED | consts.LOCK) != consts.ANCHORED:
+        raise fail(ErrorCode.BAD_STATE, "upgraded compact: state")
+    if selector == consts.SEL_EXEC4337 and sender != consts.ENTRYPOINT:
+        raise fail(ErrorCode.BAD_STATE, "upgraded compact: sender")
+    return Plan((_module_delegate(world, account),))
+
+
+# ---------------------------------------------------------------------------
 # ENTRY.
 # ---------------------------------------------------------------------------
 
@@ -1423,8 +1654,13 @@ def entry_call(ex: Execution, ctx: CallContext) -> bytes:
 # The account frame.
 # ---------------------------------------------------------------------------
 
-#: Compact rows by selector name, in the order of interface §4.2 item 3. `check_exec4337` also takes the profile
-#: as a mandatory keyword argument: `plan_call` passes it.
+def _plan_upgrade(
+    world: WorldState, ctx: WorldContext, account: bytes, calldata: bytes, value: int, sender: bytes
+) -> Plan:
+    return Plan((UpgradePort(_read_upgrade_tag(_reader(calldata))),))
+
+
+#: Compact rows by selector name. Publication and execution use the selected profile.
 COMPACT_CHECKS: dict[str, Callable[..., Plan]] = {
     "SEL_INIT": check_init,
     "SEL_SPEND": check_spend,
@@ -1436,6 +1672,7 @@ COMPACT_CHECKS: dict[str, Callable[..., Plan]] = {
     "SEL_MIGRA": check_migra,
     "SEL_PQ_SPEND": check_pq_spend,
     "SEL_PQ_MODULE": check_pq_module,
+    "SEL_UPGRADE": _plan_upgrade,
 }
 
 
@@ -1449,18 +1686,23 @@ def plan_call(
     *,
     profile: Profile,
 ) -> Plan:
-    """Dispatch of interface §4.2 for a non-empty calldata (after the value rule of the views).
-
-    The closed entry list of `GlauxAccount`: every other selector, `consts.SEL_UPGRADE` included, is UNKNOWN.
-    """
+    """Dispatch nonempty account calldata under the selected account revision."""
     profile = _require_profile(profile)
-    head = calldata[: consts.SELECTOR_LENGTH]
-    if len(calldata) >= consts.SELECTOR_LENGTH and head in consts.ABI_SELECTOR_NAMES:
-        return _abi_entry(world, ctx, account, calldata, value, sender)
-    if len(calldata) >= consts.SELECTOR_LENGTH and head in consts.SELECTOR_NAMES:
+    head = calldata[:consts.SELECTOR_LENGTH]
+    if profile is Profile.V04 and head in consts.V050_SELECTORS:
+        return check_unknown(world, ctx, account, calldata, value, sender, profile=profile)
+    if head in consts.ABI_SELECTOR_NAMES:
+        return _abi_entry(world, ctx, account, calldata, value, sender, profile=profile)
+    if head == consts.SEL_UPGRADE:
+        return COMPACT_CHECKS["SEL_UPGRADE"](world, ctx, account, calldata, value, sender)
+    if head in consts.SELECTOR_NAMES:
+        if profile is Profile.SPEC:
+            st = _sload(world, account, consts.STATE_SLOT)
+            if st & consts.UPGRADED:
+                return _upgraded_compact(world, account, st, head, sender)
         name = consts.SELECTOR_NAMES[head]
-        if name == "SEL_EXEC4337":
-            return check_exec4337(world, ctx, account, calldata, value, sender, profile=profile)
+        if head in (consts.SEL_EXEC4337, consts.SEL_PUBLISH):
+            return COMPACT_CHECKS[name](world, ctx, account, calldata, value, sender, profile=profile)
         return COMPACT_CHECKS[name](world, ctx, account, calldata, value, sender)
     return check_unknown(world, ctx, account, calldata, value, sender, profile=profile)
 
@@ -1474,14 +1716,15 @@ def _require_execution_profile(ex: Execution, profile: object) -> Profile:
 
 
 def _run_calls(ex: Execution, ctx: CallContext, effect: RunCalls, profile: Profile) -> None:
-    """`GlauxAccount._runCalls`: the STOP_ON_PQ guard, the floor of each call, then the call.
+    """`GlauxAccount._runCalls`: the mode-change guard, the floor of each call, then the call.
 
     The parser and the spend digest bind each positive budget. This semantic world has no frame gas counter: the
     floor of each call (BadState below it) is recorded in `ex.call_floors` and checked on the EVM.
     """
+    stop_flags = consts.MODE_PQ | (consts.UPGRADED if profile is Profile.SPEC else 0)
     for index, call in enumerate(effect.calls.calls):
-        if effect.stop_on_pq and index != 0 and ex.sload(ctx.address, consts.STATE_SLOT) & consts.MODE_PQ:
-            raise fail(ErrorCode.BAD_STATE, f"EXEC4337: call {index} after the batch migrated the account")
+        if effect.stop_on_pq and index != 0 and ex.sload(ctx.address, consts.STATE_SLOT) & stop_flags:
+            raise fail(ErrorCode.BAD_STATE, f"EXEC4337: call {index} after the account changed mode")
         target = ex.account(call.to)
         overhead = call_overhead(call.value, target.balance, target.code_size, profile=profile)
         ex.call_floors.append(call_gas_threshold(call.min_call_gas, overhead))
@@ -1489,27 +1732,40 @@ def _run_calls(ex: Execution, ctx: CallContext, effect: RunCalls, profile: Profi
         _bubble(outcome.success, outcome.output)
 
 
-def _delegate(ex: Execution, ctx: CallContext, effect: Delegate, profile: Profile) -> bytes:
-    """`_forwardIfAdmissible` after admission: the DELEGATECALL, the state checks on return, the raw result.
+def _module_snapshot(ex: Execution, address: bytes, st: int, *, scheme: bool, after: bool) -> ModuleFrame:
+    locked = bool(st & consts.LOCK)
+    word_at = ex.sload(address, consts.MODULE_SLOT)
+    code_hash = ex.sload(address, consts.MODULE_HASH_SLOT)
+    read_scheme = scheme or bool(st & (consts.LOCK | consts.UPGRADED))
+    q = ex.sload(address, consts.PQ_SCHEME_SLOT) if read_scheme else 0
+    h = ex.sload(address, consts.PQ_SCHEME_HASH_SLOT) if read_scheme else 0
+    root = ex.sload(address, consts.PQ_ROOT_SLOT) if scheme or locked or after else 0
+    published = ex.sload(address, consts.PUBLISHED_SLOT) if locked else 0
+    state = ex.sload(address, consts.STATE_SLOT) if after else st
+    return ModuleFrame(state, word_at, code_hash, q, h, root, published)
 
-    Both profiles keep bits 57-63 and a set MODE_PQ (spec §5.10). `Profile.V04` also reads the module word and
-    the expected code hash before the delegation and refuses a frame that breaks `module_frame_fault`, whose
-    rules hold for MODE_PQ with UPGRADED clear. A refused frame answers BadState, even when the module reverted.
-    """
+
+def _delegate(ex: Execution, ctx: CallContext, effect: Delegate, profile: Profile) -> bytes:
+    """Delegate, then apply the immutable return guard before bubbling the raw result."""
     address = ctx.address
-    before = ex.sload(address, consts.STATE_SLOT)
-    before_word = expected_hash = 0
-    if profile is Profile.V04:
+    st = ex.sload(address, consts.STATE_SLOT)
+    data = ctx.data[consts.UPGRADE_BODY_AT:] if effect.scheme else ctx.data
+    if profile is Profile.SPEC:
+        before = _module_snapshot(ex, address, st, scheme=effect.scheme, after=False)
+        outcome = ex.call("DELEGATECALL", ctx.sender, address, ctx.value, data, code_address=effect.module)
+        after = _module_snapshot(ex, address, st, scheme=effect.scheme, after=True)
+        if module_frame_fault(before, after, scheme=effect.scheme):
+            raise fail(ErrorCode.BAD_STATE, "module frame: core slot rules")
+    else:
         before_word = ex.sload(address, consts.MODULE_SLOT)
         expected_hash = ex.sload(address, consts.MODULE_HASH_SLOT)
-    outcome = ex.call("DELEGATECALL", ctx.sender, address, ctx.value, ctx.data, code_address=effect.module)
-    after = ex.sload(address, consts.STATE_SLOT)
-    if (before ^ after) & (_MODULE_RETURN_MASK | (before & consts.MODE_PQ)):
-        raise fail(ErrorCode.BAD_STATE)
-    if profile is Profile.V04:
-        fault = module_frame_fault(
-            before,
-            after,
+        outcome = ex.call("DELEGATECALL", ctx.sender, address, ctx.value, data, code_address=effect.module)
+        after_state = ex.sload(address, consts.STATE_SLOT)
+        if (st ^ after_state) & (_MODULE_RETURN_MASK | (st & consts.MODE_PQ)):
+            raise fail(ErrorCode.BAD_STATE)
+        fault = module_frame_fault_v04(
+            st,
+            after_state,
             before_word,
             expected_hash,
             ex.sload(address, consts.MODULE_SLOT),
@@ -1535,6 +1791,8 @@ def execute_plan(ex: Execution, ctx: CallContext, plan: Plan, *, profile: Profil
             ex.emit(ctx, effect.topics, effect.data)
         elif isinstance(effect, RunCalls):
             _run_calls(ex, ctx, effect, profile)
+        elif isinstance(effect, UpgradePort):
+            return _upgrade_port(ex, ctx, effect.tag)
         else:
             return _delegate(ex, ctx, effect, profile)
     return plan.returndata
@@ -1551,8 +1809,8 @@ def account_call(ex: Execution, ctx: CallContext, *, profile: Profile) -> bytes:
     if not ctx.data:
         return b""
     head = ctx.data[: consts.SELECTOR_LENGTH]
-    long_enough = len(ctx.data) >= consts.SELECTOR_LENGTH
-    if long_enough and head in VIEW_SELECTORS and ctx.value > 0:
+    is_view = head in VIEW_SELECTORS and (profile is Profile.SPEC or head not in consts.V050_SELECTORS)
+    if is_view and ctx.value > 0:
         raise Revert(b"")
     if head in FRAME_ENTRIES:
         return FRAME_ENTRIES[head](ex, ctx)

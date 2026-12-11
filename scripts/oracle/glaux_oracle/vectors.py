@@ -439,15 +439,17 @@ def strict_json(text: str) -> object:
 # ---------------------------------------------------------------------------
 
 
-def _object(node: object, path: _JsonPath, names: Sequence[str]) -> dict[str, Any]:
-    """A closed object: every listed field present, nothing else."""
+def _object(
+    node: object, path: _JsonPath, names: Sequence[str], *, optional: Sequence[str] = ()
+) -> dict[str, Any]:
+    """A closed object with required and explicitly optional fields."""
     if type(node) is not dict:
         _fail("WRONG_TYPE", path, "expected an object")
     for name in names:
         if name not in node:
             _fail("MISSING_FIELD", (*path, name))
     for name in node:
-        if name not in names:
+        if name not in names and name not in optional:
             _fail("EXTRA_FIELD", (*path, name))
     return node
 
@@ -1227,8 +1229,7 @@ def _strict_compare(declared: object, actual: object, path: _JsonPath) -> None:
 def _machine_checker(calldata: bytes, pre: object, ctx: object, expected: object, path: _JsonPath) -> None:
     """`machine.tx` (interface §5.3): read the world, context and action, then re-run `apply_action` and compare.
 
-    The corpus is generated for the v0.4.0 runtime (`gen_vectors` passes `Profile.V04` to `gen_machine`), so the
-    reader recomputes each vector under `Profile.V04`.
+    Historical vectors without a profile replay under v0.4.0.
     """
     from . import world
     from .errors import OracleModelError
@@ -1237,7 +1238,8 @@ def _machine_checker(calldata: bytes, pre: object, ctx: object, expected: object
     pre_node = _object(pre, (*path, "pre"), ("world",))
     state = world.read_world(pre_node["world"], (*path, "pre", "world"))
     ctx_path: _JsonPath = (*path, "ctx")
-    ctx_node = _object(ctx, ctx_path, ("context", "action"))
+    ctx_node = _object(ctx, ctx_path, ("context", "action"), optional=("profile",))
+    profile = Profile(_enum(ctx_node.get("profile", "v04"), (*ctx_path, "profile"), tuple(p.value for p in Profile)))
     context = world.read_context(ctx_node["context"], (*ctx_path, "context"))
     world.check_declared(state, context.coinbase, (*ctx_path, "context", "coinbase"))
     action_path: _JsonPath = (*ctx_path, "action")
@@ -1251,7 +1253,7 @@ def _machine_checker(calldata: bytes, pre: object, ctx: object, expected: object
     world.read_expected(expected, (*path, "expected"))
     try:
         action = world.Action(sender, to, value, calldata, gas)
-        result = world.apply_action(state, context, action, profile=Profile.V04)
+        result = world.apply_action(state, context, action, profile=profile)
     except OracleModelError as exc:
         _fail("INCONSISTENT", (*path, "expected"), f"the action is outside the model: {exc}")
     try:

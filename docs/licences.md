@@ -1,6 +1,6 @@
 # Licences
 
-This page lists the licence of the glaux contract source, its vendored Solidity dependencies, its test-only material and exceptions, and its Python and compiler tooling. For release `v0.4.0`, the unaudited literals in `codehash.lock` are for the local test bench only. The `canonical: false` candidate is live on three Sepolia testnets for testing only. The release retains the `v0.1.0` Solidity and Python dependencies listed below; the MIT-licensed TypeScript SDK in [`sdk/`](../sdk/README.md) depends at runtime only on the MIT-licensed `@noble/hashes` and `@noble/curves`. Do not use real funds.
+This page lists the licences of the contract source, vendored Solidity dependencies, test material, and build tooling. Release `v0.5.0` is an unbroadcast candidate for the local test bench only. The computed manifest in `deploy/glaux-k1-testnet-candidate.json` and the pins in `codehash.lock` are marked `canonical: false`. There are no chain deployment records (`chains: {}`). The 2026-12-10 broadcasts on Arbitrum Sepolia, Base Sepolia, and Ethereum Sepolia deployed `v0.4.0`. Do not use real funds. The TypeScript SDK is MIT-licensed and uses the MIT-licensed `@noble/hashes` and `@noble/curves` at runtime. [SDK](sdk.md)
 
 ## Contract source
 

@@ -1,6 +1,6 @@
 # ERC-4337 bundler qualification and ERC-6492 verification
 
-> **Status.** glaux is an unaudited reference implementation. For release `v0.4.0`, `codehash.lock` marks its literals `canonical: false` for the local test bench only. The `chains` entries in `deploy/glaux-k1-testnet-candidate.json` (`canonical: false`) record the 2026-12-10 testnet candidate broadcast on Arbitrum Sepolia, Base Sepolia, and Ethereum Sepolia. Do not use the candidate to hold real funds. No network is qualified yet.
+> **Status.** glaux is an unaudited reference implementation. Release `v0.5.0` is an unbroadcast candidate for the local test bench only. The computed manifest in `deploy/glaux-k1-testnet-candidate.json` and the pins in `codehash.lock` are marked `canonical: false`. There are no chain deployment records (`chains: {}`). The 2026-12-10 broadcasts on Arbitrum Sepolia, Base Sepolia, and Ethereum Sepolia deployed `v0.4.0`. Do not use the candidate to hold real funds. No network is qualified yet.
 
 This page describes three pieces of evidence for the ERC-4337 and ERC-6492 paths of the account, and the limits of each:
 
@@ -69,7 +69,7 @@ The built-in profiles stop at validation, so they never exercise the call guard 
 | An account with balance or code, or any call without value | `CALL_OVERHEAD = 39,456` gas | A cold access to the target and to its delegation, the value transfer and the local instructions (`14,456` gas), with headroom |
 | An account with no balance and no code, called with value | `CALL_OVERHEAD_NEW_ACCOUNT = 250,000` gas | The state-creation call (`36,600` gas: cold access, value transfer, account creation), the cold access of the delegation and the local instructions (`39,456` gas), with headroom for a network that reprices state creation |
 
-An estimate taken against a funded recipient therefore underfunds a value transfer to an empty one by about `210,544` gas plus its 1/63 share. The [`E8` comparative fixtures](e8-comparative-fixtures.md) measure that shift locally. The testnet qualifier [`scripts/testnet/qualify_network.py`](../scripts/testnet/qualify_network.py) measures the state-creation `CALL` and a cold access on each network and fails its `call_overhead` check when the projection for an empty recipient exceeds `250,000` gas, when the projection for an existing recipient exceeds `39,456` gas, or when the probe is unavailable.
+An estimate taken against a funded recipient therefore underfunds a value transfer to an empty one by about `210,544` gas plus its 1/63 share. The [comparative fixtures](e8-comparative-fixtures.md) measure that shift locally. The testnet qualifier [`scripts/testnet/qualify_network.py`](../scripts/testnet/qualify_network.py) measures the state-creation `CALL` and a cold access on each network and fails its `call_overhead` check when the projection for an empty recipient exceeds `250,000` gas, when the projection for an existing recipient exceeds `39,456` gas, or when the probe is unavailable.
 
 ## Local ERC-4337 validation matrix
 

@@ -487,6 +487,20 @@ library GlauxCodec {
         o.pqRoot = GlauxCommit.pqRoot(o.pqEpoch, o.keyIds);
     }
 
+    struct UpgradeHead {
+        uint32 epoch;
+        uint40 expiry;
+        address target;
+        bytes32 codeHash;
+    }
+
+    function upgradeHead(uint256 p, uint256 limit) internal pure returns (UpgradeHead memory h) {
+        h.epoch = u32(p, limit);
+        h.expiry = u40(p + 4, limit);
+        h.target = b20(p + 9, limit);
+        h.codeHash = b32(p + 29, limit);
+    }
+
     function pqSig(uint256 p, uint256 limit) internal pure returns (PqSig memory s) {
         s.index = u8(p, limit);
         if (s.index > 3) revert BadEncoding();

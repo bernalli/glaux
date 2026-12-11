@@ -5,6 +5,8 @@ uint256 constant STATE_SLOT = uint256(keccak256("glaux.account.state")) - 1;
 uint256 constant PQ_ROOT_SLOT = uint256(keccak256("glaux.account.pqRoot")) - 1;
 uint256 constant MODULE_SLOT = uint256(keccak256("glaux.account.module")) - 1;
 uint256 constant MODULE_HASH_SLOT = uint256(keccak256("glaux.account.moduleHash")) - 1;
+uint256 constant PQ_SCHEME_SLOT = uint256(keccak256("glaux.account.pqScheme")) - 1;
+uint256 constant PQ_SCHEME_HASH_SLOT = uint256(keccak256("glaux.account.pqSchemeHash")) - 1;
 uint256 constant NONCE_MAX = 2 ** 40 - 1;
 uint256 constant UPDATE_NONCE_MAX = 2 ** 16 - 1;
 uint256 constant EPOCH_MAX = 2 ** 32 - 1;
@@ -38,7 +40,19 @@ bytes4 constant SEL_PQ_MODULE = bytes4(keccak256("glaux.pqSetModule"));
 bytes4 constant SEL_PUBLISH = bytes4(keccak256("glaux.publishConfig"));
 bytes4 constant SEL_INIT = bytes4(keccak256("glaux.initialize"));
 bytes4 constant SEL_EXEC4337 = bytes4(keccak256("glaux.execute4337WithCallGas"));
+bytes4 constant SEL_UPGRADE = bytes4(keccak256("glaux.upgrade"));
+bytes4 constant SEL_LAYOUT = bytes4(keccak256("glauxCoreUpgradeLayout()"));
+bytes32 constant CORE_LAYOUT = keccak256("glaux.coreUpgrade.layout.v1");
+bytes32 constant UPGRADE_TYPEHASH = keccak256(
+    "GlauxUpgrade(address destination,bytes32 codeHash,uint32 n,uint40 validUntil,bytes32 pqRoot,bytes32 curveConfig)"
+);
 bytes4 constant SEL_DECODE_VALIDATION = bytes4(keccak256("decodeValidation(uint8,bytes,bytes,bytes32)"));
+
+function isCompactSelector(bytes4 sel) pure returns (bool) {
+    return sel == SEL_SPEND || sel == SEL_UPDATE_SPEND || sel == SEL_CONFIG || sel == SEL_PQ_CERT || sel == SEL_MIGRA
+        || sel == SEL_PQ_SPEND || sel == SEL_PQ_MODULE || sel == SEL_PUBLISH || sel == SEL_INIT || sel == SEL_EXEC4337
+        || sel == SEL_UPGRADE;
+}
 
 bytes32 constant VOTE_TYPEHASH = keccak256("GlauxVote(bytes32 operationDigest,uint8 voterIndex,bytes32 voterSlotHash)");
 bytes32 constant SPEND_TYPEHASH =
@@ -106,6 +120,7 @@ event Executed(bytes32 indexed digest) anonymous;
 event KeyChanged(uint16 updateNonce, uint8 op, uint8 index, bytes32 subject, bytes32 newSalt);
 event PqChanged(uint32 pqEpoch, bytes32[4] keyIds);
 event Migrated(address module, bytes32 moduleCodeHash);
+event Upgraded(uint32 n, address destination, bytes32 codeHash);
 event ModuleChanged(uint32 moduleEpoch, address module, bytes32 moduleCodeHash);
 event Configured(uint8 n, bytes32[4] slotHashes, uint32 pqEpoch, bytes32[4] keyIds, bytes32 salt);
 // Discovery index: one log per curve slot hash entering the configuration, at birth and on REPLACE or ADD.

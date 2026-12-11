@@ -239,6 +239,7 @@ def test_ENTRY_F22_F23_forwarded_bytes_unchanged(reverts: bool, size: int) -> No
     """The module's exact return or revert bytes cross Entry without padding or replacement."""
     cfg = b.config()
     before = w.make_world(cfg, state=w.ANCHORED | w.MODE_PQ)
+    before.accounts[cfg.address].storage[w.ROOT_SLOT] = 1
     before.accounts[cfg.address].storage[w.MODULE_SLOT] = int.from_bytes(w.MODULE) | (1 << 160)
     before.accounts[cfg.address].storage[w.MODULE_HASH_SLOT] = int.from_bytes(before.accounts[w.MODULE].code_hash)
     payload = b"\x99" * size

@@ -246,7 +246,7 @@ A non-secret, versioned public record (protocol version, deployment manifest ref
 
 ### Reference implementation
 
-Code published to show and test the design. The `v0.4.0` candidate is live on three Sepolia testnets for testing only. It is unaudited. Do not use it to hold real funds.
+Code published to show and test the design. The `v0.4.0` deployments on three Sepolia testnets are historical. The unaudited v0.5.0 candidate is computed and unbroadcast. Do not use real funds.
 
 ### Relayer
 

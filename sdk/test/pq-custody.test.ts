@@ -5,7 +5,7 @@ import { before, describe, it } from "node:test";
 import {
   type Hex, type PqSeedEnvelope, CodecError, EquivocationError, InMemoryJournalStore, InMemorySlhCounterStore,
   PQ_HEALTHCHECK_CONTEXT, SignerError, SlhAuthorizationJournal, ZERO_WORD, bytesToHex, createPqHealthcheckChallenge,
-  hexToBytes, keyId, openCustodiedSlhSigner, rekeyPqSeedEnvelope, sealPqSeed, signPqHealthcheck, unsealPqSeed,
+  hexToBytes, keyId, openCustodiedSlhSigner, pqcertDigest, rekeyPqSeedEnvelope, sealPqSeed, signPqHealthcheck, unsealPqSeed,
   utf8ToBytes, validatePqReserveCustody, validatePqSeedEnvelope, verifyPqHealthcheck, verifyPqSig,
   verifySlhDsaSha2_128s,
 } from "../src/index.js";
@@ -108,6 +108,24 @@ describe("encrypted PQ custody", () => {
     await assert.rejects(unsealPqSeed(next, kek), SignerError);
   });
 
+  it("rejects unpaired surrogates for new wrapping and can rotate legacy passphrases", async () => {
+    const passphraseBinding = { ...binding, factorKind: "passphrase" } as const;
+    for (const invalid of ["a\ud800", "\udfffz"]) {
+      await assert.rejects(sealPqSeed(seed, passphraseBinding, invalid), /surrogate/);
+      await assert.rejects(rekeyPqSeedEnvelope(envelope, new Uint8Array(32), "passphrase", invalid), /surrogate/);
+    }
+    // Version 1 encoded unpaired surrogates as U+FFFD. This produces the same PBKDF2 input.
+    const legacy = await sealPqSeed(seed, passphraseBinding, "a\ufffd");
+    assert.deepEqual(await unsealPqSeed(legacy, "a\ud800"), seed);
+    const rotated = await rekeyPqSeedEnvelope(legacy, "a\ud800", "passphrase", "\ud83d\udd10");
+    assert.deepEqual(await unsealPqSeed(rotated, "\ud83d\udd10"), seed);
+  });
+
+  it("reports replacement sealing failures after authenticating the old key", async (t) => {
+    t.mock.method(crypto.subtle, "encrypt", async () => { throw new Error("encryption unavailable"); });
+    await assert.rejects(rekeyPqSeedEnvelope(envelope, kek, "cloud-e2e", kek), /could not seal custody seed/);
+  });
+
   it("refuses to open a signer without a persistent counter store or with the wrong key", async () => {
     for (const store of [undefined, null, {}, { incrementAndPersist: 1 }]) {
       await assert.rejects(openCustodiedSlhSigner(envelope, kek, store as never), SignerError);
@@ -165,11 +183,13 @@ describe("encrypted PQ custody", () => {
     assert.equal(verifySlhDsaSha2_128s(signer.pk, challenge, health, new Uint8Array()), false);
     assert.equal(verifyPqSig(challenge, signer.keyId, { index: 1, pk: signer.pk, sig: health }), false);
 
-    const record = { kind: "update", account, updateNonce: 0, payloadHash: challenge } as const;
+    const oldPqRoot = word(2);
+    const digest = pqcertDigest(account, oldPqRoot, word(3));
+    const record = { kind: "pqCert", account, oldPqRoot, payloadHash: digest } as const;
     const operational = await journal.sign(record, signer);
-    assert.ok(verifySlhDsaSha2_128s(signer.pk, challenge, operational));
-    assert.ok(verifyPqSig(challenge, signer.keyId, { index: 1, pk: signer.pk, sig: operational }));
-    assert.equal(verifyPqHealthcheck(signer.pk, challenge, operational), false);
+    assert.ok(verifySlhDsaSha2_128s(signer.pk, digest, operational));
+    assert.ok(verifyPqSig(digest, signer.keyId, { index: 1, pk: signer.pk, sig: operational }));
+    assert.equal(verifyPqHealthcheck(signer.pk, digest, operational), false);
     await assert.rejects(journal.sign({ ...record, payloadHash: word(3) }, signer), EquivocationError);
     assert.equal(store.size, 1);
     assert.equal(counts.current(signer.keyId), 2n);

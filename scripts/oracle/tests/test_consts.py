@@ -1,5 +1,8 @@
 """Known answers for the closed constants, selectors, errors and clone bytes."""
 
+import re
+from pathlib import Path
+
 import pytest
 from eth_utils import keccak
 
@@ -20,6 +23,7 @@ ABI_SIGNATURES = {
     "MODULE": "module()",
     "INIT_HASH": "initHash()",
     "PQ_ROOT": "pqRoot()",
+    "IS_PQ_MODE": "isPqMode()",
     "DECODE_VALIDATION": "decodeValidation(uint8,bytes,bytes,bytes32)",
 }
 EVENTS = {
@@ -57,6 +61,9 @@ INTEGERS = {
     "MAX_UPDATE_NONCE": (1 << 16) - 1,
     "MAX_PQ_EPOCH": (1 << 32) - 1,
     "MAX_MODULE_EPOCH": (1 << 32) - 1,
+    "EPOCH_MAX": (1 << 32) - 1,
+    "MAX_STEP_PQ": 255,
+    "UPGRADE_LEN": 15976,
     "PQ_SIG_LEN": 7889,
     "PQ_PAIR_LEN": 15778,
     "SLH_SIG_LEN": 7856,
@@ -106,7 +113,9 @@ def test_constants_event_known_answer(name: str, text: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "name,text", [("STATE", "state"), ("PQ_ROOT", "pqRoot"), ("MODULE", "module"), ("MODULE_HASH", "moduleHash")]
+    "name,text",
+    [("STATE", "state"), ("PQ_ROOT", "pqRoot"), ("MODULE", "module"), ("MODULE_HASH", "moduleHash"),
+     ("PQ_SCHEME", "pqScheme"), ("PQ_SCHEME_HASH", "pqSchemeHash")],
 )
 def test_constants_storage_slot_known_answer(name: str, text: str) -> None:
     """Each slot uses the hash minus one, not the hash itself."""
@@ -166,7 +175,7 @@ def test_constants_f20_selector_distinction() -> None:
     """
     compact = tuple(keccak(text=value)[:4] for value in SELECTOR_STRINGS.values())
     assert consts.COMPACT_SELECTORS == compact
-    assert len(set(compact)) == 10
+    assert len(set(compact)) == 11
     account_abi = {keccak(text=value)[:4] for value in ABI_SIGNATURES.values()}
     standard = {
         bytes.fromhex("01ffc9a7"),
@@ -181,6 +190,7 @@ def test_constants_f20_selector_distinction() -> None:
         keccak(text="executeUserOp((address,uint256,bytes,bytes,bytes32,uint256,bytes32,bytes,bytes),bytes32)")[:4],
     }
     assert len(standard) == 8
+    assert consts.KNOWN_SELECTORS == set(compact) | account_abi
     assert set(compact).isdisjoint(account_abi)
     assert set(compact).isdisjoint(standard)
 
@@ -204,9 +214,7 @@ def test_constants_v14_typehash_distinction() -> None:
             consts.BIRTHPQ_TYPEHASH,
             consts.PQCERTKEY_TYPEHASH,
             consts.PQRESERVEKEY_TYPEHASH,
-            keccak(
-                text="GlauxUpgrade(address destination,bytes32 codeHash,uint32 n,bytes32 pqRoot,bytes32 curveConfig)"
-            ),
+            consts.UPGRADE_TYPEHASH,
         )
     )
     assert len(families) == 20
@@ -243,3 +251,23 @@ def test_constants_clone_init_runtime_hash(impl: bytes) -> None:
     assert consts.clone_runtime(impl) == runtime
     assert consts.clone_init_code(impl) == init
     assert consts.init_hash(impl) == keccak(init)
+
+def test_upgrade_bridge_constants() -> None:
+    assert consts.UPGRADED_TOPIC.hex() == "cf40e0194af93e523d7283c0380ffa8508f40bea7c662d303930da2cdedaffe6"
+    assert consts.CORE_LAYOUT.hex() == "42fae702b1dea5707e529161be538b334fa8bf9db538f6cf8b35afaeba5bd95e"
+    assert consts.RELAY_SIGNATURE_SELECTOR.hex() == "03381589"
+
+
+def test_live_classifier_inventory_and_layout_probe():
+    src = Path(__file__).resolve().parents[3] / "src"
+    checks = (src / "GlauxChecks.sol").read_text()
+    classifier = checks.split("function _isAccountAbi", 1)[1].split("function relaySignature", 1)[0]
+    names = set(re.findall(r"GlauxAccount\.(\w+)\.selector", classifier))
+    assert names == {signature.split("(")[0] for signature in ABI_SIGNATURES.values()}
+
+    constants = (src / "lib" / "GlauxConstants.sol").read_text()
+    compact = constants.split("function isCompactSelector", 1)[1].split("}", 1)[0]
+    assert set(re.findall(r"sel == (SEL_\w+)", compact)) == set(consts.SELECTORS_BY_NAME)
+
+    cold = (src / "GlauxCold.sol").read_text()
+    assert "_staticWord(target, G.SEL_LAYOUT, 30_000)" in cold

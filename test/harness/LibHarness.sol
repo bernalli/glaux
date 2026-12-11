@@ -306,11 +306,24 @@ contract LibHarness is ILibHarness, ILibHarnessPq {
             GlauxCodec.PqPair memory pair = GlauxCodec.pqPair(opening.end, limit);
             GlauxCodec.Calls memory c = GlauxCodec.calls(pair.end, limit);
             p = c.end;
+        } else if (selector == uint32(SEL_UPGRADE)) {
+            p = _upgradeEnvelope(p, limit);
         } else {
             revert Unsupported();
         }
         if (p != limit) revert BadEncoding();
         o.end = p - base;
+    }
+
+    function _upgradeEnvelope(uint256 p, uint256 limit) private pure returns (uint256) {
+        uint8 tag = GlauxCodec.u8(p, limit);
+        ++p;
+        if (tag == 1 && p < limit) return limit;
+        // The activation head is n(4), validUntil(5), destination(20), and codeHash(32).
+        if (tag != 0 || limit - p != 61 + PQ_OPENING_LEN + PQ_PAIR_LEN) revert BadEncoding();
+        GlauxCodec.upgradeHead(p, limit);
+        GlauxCodec.PqOpening memory opening = GlauxCodec.pqOpening(p + 61, limit);
+        return GlauxCodec.pqPair(opening.end, limit).end;
     }
 
     function parseEmbeddedSig(bytes calldata sig) external pure returns (SigBodyOut memory o) {

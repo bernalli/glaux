@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""The two oracle profiles: `Profile.SPEC` (the specification rows) and `Profile.V04` (the v0.4.0 runtime).
+"""The two oracle profiles: `Profile.SPEC` (the v0.5.0 runtime) and `Profile.V04` (the v0.4.0 runtime).
 
 Every entry takes the profile as a mandatory keyword argument with no default, and no module holds a default one.
 The v0.4.0 rules checked here, against `GlauxAccount`:
@@ -139,7 +139,7 @@ def _fault(
     root: int = ROOT,
 ) -> int:
     """`module_frame_fault` around an installed module (expected hash `HASH`) on a nonzero root."""
-    return machine.module_frame_fault(before_state, after_state, before_word, HASH, after_word, after_hash, root)
+    return machine.module_frame_fault_v04(before_state, after_state, before_word, HASH, after_word, after_hash, root)
 
 
 def _nonce(state: int, nonce: int) -> int:
@@ -298,12 +298,12 @@ WRITES = {
 @PROFILES
 @pytest.mark.parametrize("case", sorted(WRITES))
 def test_module_frame_writes(case: str, profile: Profile) -> None:
-    """`Profile.SPEC` keeps only the protected bits; `Profile.V04` also refuses a frame that breaks a core rule."""
+    """Both runtimes enforce the base PQ frame rules."""
     pre = _module_world("write")
     slot, value, admitted = WRITES[case](pre)
     pre.accounts[w.MODULE].fixture.update(slot=slot, value=value)
     result = w.run(pre, UNKNOWN, profile=profile)
-    if profile is Profile.SPEC or admitted:
+    if admitted:
         assert (result.status, result.returndata) == ("success", b"")
         address = w.Config().address
         assert result.world.accounts[address].storage[slot] == value
@@ -319,12 +319,7 @@ def test_zero_pq_root_refuses_every_module_frame(behavior: str, profile: Profile
     """Rule R1 runs after the frame, whether the module returned or reverted."""
     pre = _module_world(behavior, root=0)
     result = w.run(pre, UNKNOWN, profile=profile)
-    if profile is Profile.V04:
-        w.assert_revert(result, pre, "BadState")
-    elif behavior == "echo":
-        assert (result.status, result.returndata) == ("success", UNKNOWN)
-    else:
-        assert (result.status, result.returndata) == ("revert", b"module revert")
+    w.assert_revert(result, pre, "BadState")
 
 
 def test_upgraded_closes_the_gate_before_any_frame() -> None:
@@ -341,23 +336,18 @@ def test_upgraded_closes_the_gate_before_any_frame() -> None:
 
 @PROFILES
 def test_exec4337_in_mode_pq(profile: Profile) -> None:
-    """`Profile.V04` answers BadState before a module slot is read; `Profile.SPEC` delegates to the module."""
+    """Neither native EXEC4337 lane reads the module record after MIGRA."""
     cfg = w.Config()
     pre = _module_world("echo")
     data = w.exec4337(cfg)
-    if profile is Profile.V04:
-        storage = pre.accounts[cfg.address].storage
-        del storage[w.MODULE_SLOT], storage[w.MODULE_HASH_SLOT]  # Any read of them is outside the model.
-        result = w.run(pre, data, sender=w.EP, profile=profile)
-        w.assert_revert(result, pre, "BadState", sender=w.EP)
-        assert len(result.frames) == 1
-        with pytest.raises(GlauxError) as caught:
-            machine.check_exec4337(pre, w.context(), cfg.address, data, 0, w.EP, profile=profile)
-        assert (caught.value.code, caught.value.detail) == (ErrorCode.BAD_STATE, "EXEC4337 2: state")
-        return
+    storage = pre.accounts[cfg.address].storage
+    del storage[w.MODULE_SLOT], storage[w.MODULE_HASH_SLOT]
     result = w.run(pre, data, sender=w.EP, profile=profile)
-    assert (result.status, result.returndata) == ("success", data)
-    assert [f.kind for f in result.frames] == ["CALL", "DELEGATECALL"]
+    w.assert_revert(result, pre, "BadState", sender=w.EP)
+    assert len(result.frames) == 1
+    with pytest.raises(GlauxError) as caught:
+        machine.check_exec4337(pre, w.context(), cfg.address, data, 0, w.EP, profile=profile)
+    assert (caught.value.code, caught.value.detail) == (ErrorCode.BAD_STATE, "EXEC4337 2: state")
 
 
 @pytest.mark.parametrize(
@@ -424,14 +414,8 @@ def test_stop_on_pq_after_an_intra_batch_migration(pq_signer: w.PqSigner, profil
     migrations = [f for f in result.frames if f.to == cfg.address and f.input == migra]
     assert [(f.sender, f.status) for f in migrations] == [(cfg.address, "success")]
     payments = [f for f in result.frames if f.to == w.RECIPIENT]
-    if profile is Profile.V04:
-        w.assert_revert(result, pre, "BadState", sender=w.EP)
-        assert not payments
-        return
-    assert (result.status, result.returndata) == ("success", b"")
-    assert result.world.accounts[cfg.address].storage[w.STATE_SLOT] & w.MODE_PQ
-    assert result.world.accounts[w.RECIPIENT].balance == pre.accounts[w.RECIPIENT].balance + 3
-    assert [f.value for f in payments] == [3]
+    w.assert_revert(result, pre, "BadState", sender=w.EP)
+    assert not payments
 
 
 @PROFILES
@@ -462,7 +446,7 @@ def test_a_migration_as_the_last_call_completes(pq_signer: w.PqSigner, profile: 
 )
 def test_call_overhead_new_account(value: int, balance: int, code_size: int, v04: int) -> None:
     assert machine.call_overhead(value, balance, code_size, profile=Profile.V04) == v04
-    assert machine.call_overhead(value, balance, code_size, profile=Profile.SPEC) == machine.CALL_OVERHEAD
+    assert machine.call_overhead(value, balance, code_size, profile=Profile.SPEC) == v04
     assert (machine.CALL_OVERHEAD, machine.CALL_OVERHEAD_NEW_ACCOUNT) == (39_456, 250_000)
     # It replaces the base overhead, it is not added to it.
     created = machine.call_gas_threshold(1, machine.CALL_OVERHEAD_NEW_ACCOUNT)

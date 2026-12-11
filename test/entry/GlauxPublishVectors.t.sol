@@ -6,13 +6,15 @@ import {VectorReader as R} from "../lib/VectorReader.sol";
 import {EHashOpening, GlauxEncoder} from "../lib/GlauxEncoder.sol";
 import {Expect} from "../lib/Expect.sol";
 import {TrailKit} from "../base/TrailKit.sol";
+import {PQ_SCHEME_SLOT, PQ_SCHEME_HASH_SLOT} from "../../src/lib/GlauxConstants.sol";
 
 /// @notice Every machine.tx vector of the a-publish family, read from the corpus and replayed on GlauxAccount
 /// through its clone: status, exact returndata, logs, balances, the storage writes that happened and the post-state of
-/// the five account slots, all compared with the vector. The test fails if the family is absent, if a row is not
+/// the seven account slots, all compared with the vector. The test fails if the family is absent, if a row is not
 /// replayed, if one of the nine known cases is missing, or if no row ends in Duplicate.
-/// @dev Sources: `publishConfig` (spec §7.9): 1. ANCHORED else BadState (LOCK, MODE_PQ and UPGRADED not checked); 2. HashOpening with
-/// exact consumption else BadEncoding; 3. commitment and the whole PQ root else BadConfig; 4. PUBLISHED_SLOT ==
+/// @dev Sources: `publishConfig` (spec §7.9): 1. ANCHORED and unlocked else BadState, UPGRADED with no core module
+/// gives NoModule; 2. HashOpening with exact consumption else BadEncoding; 3. commitment and the whole PQ root
+/// else BadConfig; 4. PUBLISHED_SLOT ==
 /// publishKey(st, pqEpoch) else Duplicate; 5. write PUBLISHED_SLOT := key, then emit Configured. Any caller, any value.
 /// A failure writes nothing and emits nothing; a success writes only PUBLISHED_SLOT and returns empty data.
 /// The inventory reads decoded ids from every machine.tx file checked against the MANIFEST, before and independently
@@ -21,8 +23,7 @@ import {TrailKit} from "../base/TrailKit.sol";
 /// followed the inventory one id at a time). Each rule has negative tests on synthetic lists, through an external
 /// entry, on its exact revert data. The pre-world is rebuilt at the base
 /// addresses: the clone of the commitment c of a well-formed opening of the family (created through Nick),
-/// its balance and its five storage slots (state, PQ root, module, module hash and
-/// publication). Each row runs on its own snapshot of the world.
+/// its balance and its seven storage slots. Each row runs on its own snapshot of the world.
 contract GlauxPublishVectorsTest is TrailKit {
     string private constant VECTORS = "test/vectors/";
     string private constant MANIFEST = "test/vectors/MANIFEST.json";
@@ -42,8 +43,8 @@ contract GlauxPublishVectorsTest is TrailKit {
     uint256 private constant K_COMMITMENT = 6;
     uint256 private constant K_ROOT = 7;
     uint256 private constant K_DUPLICATE = 8;
-    /// @dev The three positives of the nine.
-    uint256 private constant KNOWN_SUCCESSES = 3;
+    /// @dev The base call and its value mutation.
+    uint256 private constant KNOWN_SUCCESSES = 2;
 
     /// @dev Configured(n, slotHash[4], pqEpoch, keyId[4], salt): one topic, 11 static words of data.
     bytes32 private constant CONFIGURED_TOPIC = keccak256("Configured(uint8,bytes32[4],uint32,bytes32[4],bytes32)");
@@ -109,7 +110,7 @@ contract GlauxPublishVectorsTest is TrailKit {
     // =========================================================================================================
 
     /// @notice OR-06 / E-7: all the a-publish rows of the corpus, the nine known cases among them, replayed on the
-    /// clone with the outcome, logs, writes, balances and five-slot post-state of each vector, and with the step of
+    /// clone with the outcome, logs, writes, balances and seven-slot post-state of each vector, and with the step of
     /// N-06 that each known case names. The replayed ids then pass the two completeness rules against the inventory.
     function test_aPublishVectors_everyRowReplaysOnTheClone() public {
         (Row[] memory rows, bytes32[] memory inventory) = _collectFamily();
@@ -120,7 +121,7 @@ contract GlauxPublishVectorsTest is TrailKit {
         (string[] memory replayed, uint256 successes, uint256 duplicates) = _replayAll(rows, commitments, ids, errs);
         _checkFamily(replayed, inventory.length, acct);
         _checkCorpusOrder(replayed, inventory);
-        assertGe(successes, KNOWN_SUCCESSES, "a-publish: fewer successful rows than the three known positives");
+        assertGe(successes, KNOWN_SUCCESSES, "a-publish: fewer successful rows than the two known positives");
         assertGe(duplicates, 1, "a-publish: no row replayed to Duplicate");
     }
 
@@ -481,7 +482,7 @@ contract GlauxPublishVectorsTest is TrailKit {
         ids[K_DUPLICATE] = string.concat(mutStore, _slotHex(PUBLISHED_SLOT), "/n4-duplicate");
         errs[K_POS] = "";
         errs[K_VALUE] = "";
-        errs[K_LOCK] = "";
+        errs[K_LOCK] = "BadState";
         errs[K_NOT_ANCHORED] = "BadState";
         errs[K_TRUNCATED] = "BadEncoding";
         errs[K_TRAILING] = "BadEncoding";
@@ -539,10 +540,13 @@ contract GlauxPublishVectorsTest is TrailKit {
         x.data = R.readBytes(x.v, ".calldata");
         assertGe(x.data.length, 4, _m(x, "calldata shorter than a selector"));
         assertTrue(bytes4(x.data) == SEL_PUBLISH, _m(x, "the row does not call publishConfig"));
-        assertEq(R.readAddress(x.v, ".pre.world.components.impl"), IMPL_ADDR, _m(x, "impl address"));
-        assertEq(R.readAddress(x.v, ".pre.world.components.entry"), ENTRY_ADDR, _m(x, "entry address"));
-        assertEq(R.readAddress(x.v, ".pre.world.components.p256Soft"), P256_SOFT_ADDR, _m(x, "p256Soft address"));
-        assertEq(R.readAddress(x.v, ".pre.world.components.slhVerifier"), SLH_VERIFIER_ADDR, _m(x, "slh address"));
+        _checkComponents(x, ".pre.world.components");
+        if (vm.parseJsonKeys(x.v, ".ctx").length == 3) {
+            R.requireKeys(x.v, ".ctx", "context,action,profile");
+            assertEq(R.readString(x.v, ".ctx.profile"), "spec", _m(x, "profile"));
+        } else {
+            R.requireKeys(x.v, ".ctx", "context,action");
+        }
         x.sender = R.readAddress(x.v, ".ctx.action.sender");
         x.acct = R.readAddress(x.v, ".ctx.action.to");
         x.value = R.readUint(x.v, ".ctx.action.value", 256);
@@ -598,7 +602,7 @@ contract GlauxPublishVectorsTest is TrailKit {
         assertEq(vm.getNonce(x.acct), R.readUint(x.v, R.child(p, "nonce"), 64), _m(x, "pre clone nonce"));
         vm.deal(x.acct, R.readUint(x.v, R.child(p, "balance"), 256));
         string memory sp = R.child(p, "storage");
-        string[] memory slots = _fiveSlots(x, sp);
+        string[] memory slots = _accountSlots(x, sp);
         for (uint256 j = 0; j < slots.length; j++) {
             vm.store(x.acct, vm.parseBytes32(slots[j]), bytes32(R.readUint(x.v, R.child(sp, slots[j]), 256)));
         }
@@ -713,13 +717,14 @@ contract GlauxPublishVectorsTest is TrailKit {
         );
     }
 
-    /// @dev The balance of every post-world account, and the code, balance and five slots of the glaux account.
+    /// @dev The balance of every post-world account, and the code, balance and seven slots of the glaux account.
     function _checkPost(Case memory x) private view {
         string memory pre = ".pre.world.accounts";
         string memory post = ".expected.post.accounts";
         string[] memory keys = vm.parseJsonKeys(x.v, pre);
         assertEq(vm.parseJsonKeys(x.v, post).length, keys.length, _m(x, "post account count"));
-        _checkPostComponents(x);
+        R.requireKeys(x.v, ".expected.post", "components,accounts");
+        _checkComponents(x, ".expected.post.components");
         bool seen;
         for (uint256 i = 0; i < keys.length; i++) {
             if (_checkPostAccount(x, keys[i], R.child(pre, keys[i]), R.child(post, keys[i]))) seen = true;
@@ -727,14 +732,14 @@ contract GlauxPublishVectorsTest is TrailKit {
         assertTrue(seen, _m(x, "post-state omits the clone"));
     }
 
-    function _checkPostComponents(Case memory x) private pure {
-        string memory post = ".expected.post.components";
-        R.requireKeys(x.v, ".expected.post", "components,accounts");
-        R.requireKeys(x.v, post, "impl,entry,p256Soft,slhVerifier");
-        assertEq(R.readAddress(x.v, R.child(post, "impl")), IMPL_ADDR, _m(x, "post impl"));
-        assertEq(R.readAddress(x.v, R.child(post, "entry")), ENTRY_ADDR, _m(x, "post entry"));
-        assertEq(R.readAddress(x.v, R.child(post, "p256Soft")), P256_SOFT_ADDR, _m(x, "post p256Soft"));
-        assertEq(R.readAddress(x.v, R.child(post, "slhVerifier")), SLH_VERIFIER_ADDR, _m(x, "post slhVerifier"));
+    function _checkComponents(Case memory x, string memory p) private pure {
+        R.requireKeys(x.v, p, "impl,entry,p256Soft,slhVerifier,cold,checks");
+        assertEq(R.readAddress(x.v, R.child(p, "impl")), IMPL_ADDR, _m(x, R.child(p, "impl")));
+        assertEq(R.readAddress(x.v, R.child(p, "entry")), ENTRY_ADDR, _m(x, R.child(p, "entry")));
+        assertEq(R.readAddress(x.v, R.child(p, "p256Soft")), P256_SOFT_ADDR, _m(x, R.child(p, "p256Soft")));
+        assertEq(R.readAddress(x.v, R.child(p, "slhVerifier")), SLH_VERIFIER_ADDR, _m(x, R.child(p, "slhVerifier")));
+        assertEq(R.readAddress(x.v, R.child(p, "cold")), COLD_ADDR, _m(x, R.child(p, "cold")));
+        assertEq(R.readAddress(x.v, R.child(p, "checks")), CHECKS_ADDR, _m(x, R.child(p, "checks")));
     }
 
     function _checkPostAccount(Case memory x, string memory key, string memory pre, string memory post)
@@ -794,7 +799,7 @@ contract GlauxPublishVectorsTest is TrailKit {
         assertEq(x.acct.code.length, R.readUint(x.v, R.child(p, "codeSize"), 64), _m(x, "post: code size"));
         assertEq(x.acct.codehash, R.readBytes32(x.v, R.child(p, "codeHash")), _m(x, "post: code hash"));
         string memory sp = R.child(p, "storage");
-        string[] memory slots = _fiveSlots(x, sp);
+        string[] memory slots = _accountSlots(x, sp);
         for (uint256 j = 0; j < slots.length; j++) {
             uint256 got = uint256(vm.load(x.acct, vm.parseBytes32(slots[j])));
             assertEq(got, R.readUint(x.v, R.child(sp, slots[j]), 256), _m(x, string.concat("post slot ", slots[j])));
@@ -846,7 +851,8 @@ contract GlauxPublishVectorsTest is TrailKit {
         returns (bytes memory, bool reachesRoot)
     {
         uint256 st = x.pre4[0];
-        if ((st & ANCHORED) == 0) return (errBadState(), false);
+        if (st & (ANCHORED | LOCK) != ANCHORED) return (errBadState(), false);
+        if (st & UPGRADED != 0) return (errNoModule(), false);
         if (!well) return (errBadEncoding(), false);
 
         bytes32 c = commitmentOf(h);
@@ -974,14 +980,14 @@ contract GlauxPublishVectorsTest is TrailKit {
         }
     }
 
-    /// @dev The storage object at `sp` lists exactly the five account slots, each once.
-    function _fiveSlots(Case memory x, string memory sp) private pure returns (string[] memory slots) {
+    /// @dev The storage object at `sp` lists exactly the seven account slots, each once.
+    function _accountSlots(Case memory x, string memory sp) private pure returns (string[] memory slots) {
         slots = vm.parseJsonKeys(x.v, sp);
-        assertEq(slots.length, 5, _m(x, string.concat(sp, ": not exactly the five account slots")));
-        bool[5] memory seen;
+        bool[7] memory seen;
+        assertEq(slots.length, seen.length, _m(x, string.concat(sp, ": expected seven account slots")));
         for (uint256 j = 0; j < slots.length; j++) {
             uint256 k = _slotIndex(uint256(vm.parseBytes32(slots[j])));
-            assertLt(k, 5, _m(x, string.concat(sp, ": slot outside the five account slots")));
+            assertLt(k, seen.length, _m(x, string.concat(sp, ": slot outside the seven account slots")));
             assertFalse(seen[k], _m(x, string.concat(sp, ": slot listed twice")));
             seen[k] = true;
         }
@@ -993,7 +999,9 @@ contract GlauxPublishVectorsTest is TrailKit {
         if (s == MODULE_SLOT) return 2;
         if (s == MODULE_HASH_SLOT) return 3;
         if (s == PUBLISHED_SLOT) return 4;
-        return 5;
+        if (s == PQ_SCHEME_SLOT) return 5;
+        if (s == PQ_SCHEME_HASH_SLOT) return 6;
+        return 7;
     }
 
     function _slotHex(uint256 s) private pure returns (string memory) {
@@ -1003,6 +1011,7 @@ contract GlauxPublishVectorsTest is TrailKit {
     /// @dev The closed error list of publishConfig (N-06).
     function _errorData(string memory name) private pure returns (bytes memory) {
         if (_eq(name, "BadState")) return errBadState();
+        if (_eq(name, "NoModule")) return errNoModule();
         if (_eq(name, "BadEncoding")) return errBadEncoding();
         if (_eq(name, "BadConfig")) return errBadConfig();
         if (_eq(name, "Duplicate")) return errDuplicate();

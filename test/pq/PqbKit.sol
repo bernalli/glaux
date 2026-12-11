@@ -3798,7 +3798,7 @@ abstract contract PqbKit is PqbReader {
         if (eq(role, "BIRTHPQ")) {
             bytes32[4] memory hashes = [seatHash(1), seatHash(2), seatHash(3), bytes32(0)];
             bytes32 c = GlauxRef.commitC(3, hashes, GlauxRef.commitX(root, 0));
-            return abi.encode(keccak256(bytes(typeText(17))), c, seat, ids[seat]);
+            return abi.encode(keccak256(bytes(typeText(12))), c, seat, ids[seat]);
         }
         if (eq(role, "PQCERTKEY")) {
             bytes32[4] memory oldIds = [bytes32(0), bytes32(0), ids[2], ids[3]];
@@ -3811,7 +3811,7 @@ abstract contract PqbKit is PqbReader {
             w.account,
             keccak256(abi.encode(CONFIG_TYPEHASH, uint16(1), uint8(4), uint8(0), addedRoot, bytes32(uint256(101))))
         );
-        return abi.encode(keccak256(bytes(typeText(19))), config, bytes32(0), addedRoot, seat, ids[seat]);
+        return abi.encode(keccak256(bytes(typeText(14))), config, bytes32(0), addedRoot, seat, ids[seat]);
     }
 
     function _checkExchangeLeg(
@@ -4021,7 +4021,7 @@ abstract contract PqbKit is PqbReader {
             c.prefix = abi.encodePacked(SEL_INIT, _openingBytes(o));
             for (uint256 i = 0; i < 3; i++) {
                 bytes32 d = wrapFor(
-                    h.world.account, keccak256(abi.encode(keccak256(bytes(typeText(16))), o.c, i, o.slotHashes[i]))
+                    h.world.account, keccak256(abi.encode(keccak256(bytes(typeText(11))), o.c, i, o.slotHashes[i]))
                 );
                 c.prefix = bytes.concat(c.prefix, abi.encodePacked(uint8(3), seatAddress(i + 1)), curveVote(i + 1, d));
             }
@@ -4440,15 +4440,15 @@ abstract contract PqbKit is PqbReader {
             "PQSPEND",
             "PQMODULE",
             "UPGRADE",
+            "BIRTH",
+            "BIRTHPQ",
+            "PQCERTKEY",
+            "PQRESERVEKEY",
             "CONFIG_VOTE",
             "RESERVE_CONFIG_VOTE",
             "SPEND_VOTE",
             "USEROP_VOTE",
-            "MESSAGE_VOTE",
-            "BIRTH",
-            "BIRTHPQ",
-            "PQCERTKEY",
-            "PQRESERVEKEY"
+            "MESSAGE_VOTE"
         ];
         uint256 types = j.get(v, "types");
         _req(_listIn(j, types, true, "types: invalid array") == TYPE_COUNT, "incorrect signature type catalog");
@@ -4498,28 +4498,28 @@ abstract contract PqbKit is PqbReader {
         }
         if (i == 9) return "GlauxPqModule(bytes32 pqRoot,uint32 moduleEpoch,address module,bytes32 moduleCodeHash)";
         if (i == 10) {
-            return "GlauxUpgrade(address destination,bytes32 codeHash,uint32 n,bytes32 pqRoot,bytes32 curveConfig)";
+            return "GlauxUpgrade(address destination,bytes32 codeHash,uint32 n,uint40 validUntil,bytes32 pqRoot,bytes32 curveConfig)";
         }
-        if (i == 11) {
-            return "GlauxConfigVote(uint16 updateNonce,uint8 op,uint8 index,bytes32 subject,bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)";
-        }
-        if (i == 12) {
-            return "GlauxReserveConfigVote(uint16 updateNonce,bytes32 oldPqRoot,uint32 newPqEpoch,bytes32[4] newKeyIds,bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)";
-        }
-        if (i == 13) {
-            return "GlauxSpendVote(uint256 chainId,uint64 nonce,uint40 validUntil,bytes32 callsHash,uint8 voterIndex,bytes32 voterSlotHash)";
-        }
+        if (i == 11) return "GlauxBirth(bytes32 config,uint8 index,bytes32 subject)";
+        if (i == 12) return "GlauxBirthPq(bytes32 config,uint8 index,bytes32 subject)";
+        if (i == 13) return "GlauxPqCertKey(bytes32 oldPqRoot,bytes32 newPqRoot,uint8 index,bytes32 subject)";
         if (i == 14) {
-            return "GlauxUserOpVote(bytes32 userOpHash,uint40 validUntil,uint8 voterIndex,bytes32 voterSlotHash)";
+            return
+                "GlauxPqReserveKey(bytes32 configDigest,bytes32 oldPqRoot,bytes32 newPqRoot,uint8 index,bytes32 keyId)";
         }
         if (i == 15) {
-            return
-                "GlauxMessageVote(uint256 chainId,bytes32 hash,uint40 validUntil,uint8 voterIndex,bytes32 voterSlotHash)";
+            return "GlauxConfigVote(uint16 updateNonce,uint8 op,uint8 index,bytes32 subject,bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)";
         }
-        if (i == 16) return "GlauxBirth(bytes32 config,uint8 index,bytes32 subject)";
-        if (i == 17) return "GlauxBirthPq(bytes32 config,uint8 index,bytes32 subject)";
-        if (i == 18) return "GlauxPqCertKey(bytes32 oldPqRoot,bytes32 newPqRoot,uint8 index,bytes32 subject)";
-        return "GlauxPqReserveKey(bytes32 configDigest,bytes32 oldPqRoot,bytes32 newPqRoot,uint8 index,bytes32 keyId)";
+        if (i == 16) {
+            return "GlauxReserveConfigVote(uint16 updateNonce,bytes32 oldPqRoot,uint32 newPqEpoch,bytes32[4] newKeyIds,bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)";
+        }
+        if (i == 17) {
+            return "GlauxSpendVote(uint256 chainId,uint64 nonce,uint40 validUntil,bytes32 callsHash,uint8 voterIndex,bytes32 voterSlotHash)";
+        }
+        if (i == 18) {
+            return "GlauxUserOpVote(bytes32 userOpHash,uint40 validUntil,uint8 voterIndex,bytes32 voterSlotHash)";
+        }
+        return "GlauxMessageVote(uint256 chainId,bytes32 hash,uint40 validUntil,uint8 voterIndex,bytes32 voterSlotHash)";
     }
 
     function _upgradeRow(Json memory j, uint256 row, bytes32 pqRoot, bytes32 curveConfig, bytes32 typehash)
@@ -4527,22 +4527,28 @@ abstract contract PqbKit is PqbReader {
         pure
     {
         _req(
-            j.hasOnly(row, "account destination codeHash n pqRoot curveConfig structHash base"),
+            j.hasOnly(row, "account destination codeHash n validUntil pqRoot curveConfig structHash base"),
             "upgrade row: missing or unexpected fields"
         );
         address account = address(uint160(0x1111111111111111111111111111111111111111));
         address destination = address(uint160(0x2222222222222222222222222222222222222222));
         bytes32 codeHash = bytes32(uint256(0x33) * (type(uint256).max / 255));
-        bytes32 structHash =
-            keccak256(abi.encode(typehash, destination, codeHash, uint32(0x01020304), pqRoot, curveConfig));
         _req(
             _addressIn(j, j.get(row, "account"), "upgrade.account: incorrect byte length") == account
                 && _addressIn(j, j.get(row, "destination"), "upgrade.destination: incorrect byte length") == destination
                 && _wordIn(j, j.get(row, "codeHash"), "upgrade.codeHash: incorrect byte length") == codeHash
                 && _uintIn(j, j.get(row, "n"), type(uint32).max, "upgrade.n: invalid unsigned integer") == 0x01020304
-                && _wordIn(j, j.get(row, "pqRoot"), "upgrade.pqRoot: incorrect byte length") == pqRoot
-                && _wordIn(j, j.get(row, "curveConfig"), "upgrade.curveConfig: incorrect byte length") == curveConfig
-                && _wordIn(j, j.get(row, "structHash"), "upgrade.structHash: incorrect byte length") == structHash
+                && _uintIn(
+                    j, j.get(row, "validUntil"), type(uint40).max, "upgrade.validUntil: invalid unsigned integer"
+                ) == 0x0102030405 && _wordIn(j, j.get(row, "pqRoot"), "upgrade.pqRoot: incorrect byte length") == pqRoot
+                && _wordIn(j, j.get(row, "curveConfig"), "upgrade.curveConfig: incorrect byte length") == curveConfig,
+            "incorrect signature type catalog"
+        );
+        bytes32 structHash = keccak256(
+            abi.encode(typehash, destination, codeHash, uint32(0x01020304), uint40(0x0102030405), pqRoot, curveConfig)
+        );
+        _req(
+            _wordIn(j, j.get(row, "structHash"), "upgrade.structHash: incorrect byte length") == structHash
                 && _wordIn(j, j.get(row, "base"), "upgrade.base: incorrect byte length")
                     == wrapFor(account, structHash),
             "incorrect signature type catalog"

@@ -31,6 +31,7 @@ import {
   CALL_OVERHEAD,
   CodecError,
   CommitmentError,
+  EMPTY_CODE_HASH,
   ENTRYPOINT,
   EPOCH_MAX,
   ERC1271_INVALID,
@@ -39,6 +40,8 @@ import {
   EquivocationError,
   GlauxError,
   InMemoryJournalStore,
+  checkUpgradeEpoch,
+  upgradeDigest,
   KIND_SECP256K1_EIP712,
   LOCK,
   LOW64,
@@ -50,7 +53,9 @@ import {
   Secp256k1Eip712Signer,
   Secp256k1RawSigner,
   SignerError,
+  SlhAuthorizationJournal,
   UPDATE_NONCE_MAX,
+  TESTNET_CANDIDATE_K1_MANIFEST,
   UPGRADED,
   WebAuthnP256Signer,
   ZERO_ADDRESS,
@@ -102,7 +107,7 @@ import {
 // Deterministic keys, births, openings and mock EIP-1193 helpers.
 // ---------------------------------------------------------------------------------------------------------------
 
-const IMPL_ADDR: Address = "0x1111111111111111111111111111111111111111";
+const IMPL_ADDR = TESTNET_CANDIDATE_K1_MANIFEST.addresses.I;
 const ENTRY_ADDR: Address = "0x2222222222222222222222222222222222222222";
 const VALIDATOR_ADDR: Address = "0x3333333333333333333333333333333333333333";
 const RECIPIENT_ADDR: Address = "0x4444444444444444444444444444444444444444";
@@ -226,13 +231,13 @@ function anchoredStateWord(commitment: Hex32, flags = 0n): Hex32 {
   return abiWordUint(commitmentBits(commitment) | ANCHORED | ROTATED | flags);
 }
 
-/** The runtime code of a deployed clone, as far as a mock needs it: anything but `0x`. */
-const CLONE_CODE: Hex = "0x363d3d373d3d3d363d73";
+const CLONE_CODE: Hex = bytesToHex(cloneRuntime(IMPL_ADDR));
 
 /** A provider that answers `eth_getCode` with `code` and `state()` with `stateWord`. */
 function stateProvider(code: Hex, stateWord: Hex32): Eip1193Provider {
   return {
     async request({ method, params }) {
+      if (method === "eth_getBlockByNumber") return { number: "0x42" };
       if (method === "eth_getCode") {
         return code;
       }
@@ -896,7 +901,7 @@ describe("ERC-6492 and ERC-1271", () => {
           return `0x${chainId.toString(16)}`;
         }
         if (method === "eth_getBlockByNumber") {
-          return { timestamp: `0x${chainTs.toString(16)}` };
+          return { number: "0x42", timestamp: `0x${chainTs.toString(16)}` };
         }
         throw new Error(`unexpected ${method}`);
       },
@@ -940,6 +945,7 @@ describe("ERC-6492 and ERC-1271", () => {
     let seenValidatorData = "";
     const validatorProvider: Eip1193Provider = {
       async request({ method, params }) {
+        if (method === "eth_getBlockByNumber") return { number: "0x42" };
         if (method === "eth_getCode") {
           return "0x";
         }
@@ -970,8 +976,9 @@ describe("ERC-6492 and ERC-1271", () => {
     );
     const deployedProvider: Eip1193Provider = {
       async request({ method, params }) {
+        if (method === "eth_getBlockByNumber") return { number: "0x42" };
         if (method === "eth_getCode") {
-          return "0x36";
+          return CLONE_CODE;
         }
         if (method === "eth_call") {
           const [tx] = params as readonly [{ to: Address; data: Hex; value?: string }];
@@ -1110,6 +1117,7 @@ describe("ERC-6492 and ERC-1271", () => {
     let validatorCalls = 0;
     const provider: Eip1193Provider = {
       async request({ method }) {
+        if (method === "eth_getBlockByNumber") return { number: "0x42" };
         if (method === "eth_getCode") {
           return "0x";
         }
@@ -1177,8 +1185,9 @@ describe("ERC-6492 and ERC-1271", () => {
 
     const provider = (answer: string | Error, stateWord = pqState): Eip1193Provider => ({
       async request({ method, params }) {
+        if (method === "eth_getBlockByNumber") return { number: "0x42" };
         if (method === "eth_getCode") {
-          return "0x36";
+          return CLONE_CODE;
         }
         if (method === "eth_call") {
           const [tx] = params as readonly [{ data: Hex }];
@@ -1443,4 +1452,157 @@ describe("byte cursors over Node Buffer inputs", () => {
     input.fill(0);
     assert.equal(writer.toHex(), "0xaabbcc03aabbcc");
   });
+});
+
+describe("upgrade reservations and SLH authorizations", () => {
+  const record = {
+    kind: "upgrade", account: IMPL_ADDR, n: 6n, currentEpoch: 5n, target: ENTRY_ADDR,
+    codeHash: bytesToHex(seedBytes(1)), validUntil: 20n, pqRoot: bytesToHex(seedBytes(2)),
+  } as const;
+
+  it("allocates contiguous epochs from the higher of observed and reserved state per account", async () => {
+    const store = new InMemoryJournalStore();
+    let unexpectedSignatures = 0;
+    const sign = () => ++unexpectedSignatures;
+    await assert.rejects(guardBeforeSign(store, { ...record, n: 7n }, sign), EquivocationError);
+    assert.equal(store.size, 0);
+    assert.equal(store.highestUpgradeEpoch(IMPL_ADDR), undefined);
+
+    await assert.rejects(guardBeforeSign(store, record, () => { throw new Error("signer offline"); }), /signer offline/);
+    const digest = upgradeDigest(IMPL_ADDR, ENTRY_ADDR, record.codeHash, 6n, 20n, record.pqRoot);
+    assert.equal(store.get(journalPositionKey(record).key), digest);
+    assert.equal(store.highestUpgradeEpoch(IMPL_ADDR), 6n);
+    await assert.rejects(guardBeforeSign(store, { ...record, n: 4n, currentEpoch: 0n }, sign), EquivocationError);
+    await assert.rejects(guardBeforeSign(store, { ...record, n: 8n }, sign), EquivocationError);
+    assert.equal(store.size, 1);
+    assert.equal(store.reserveOrVerify({ ...record, n: 7n }).status, "reserved");
+    assert.equal(store.reserveOrVerify({ ...record, n: 11n, currentEpoch: 10n }).status, "reserved");
+    assert.equal(store.reserveOrVerify(record).status, "existing");
+    await assert.rejects(guardBeforeSign(store, { ...record, validUntil: 21n }, sign), EquivocationError);
+    assert.equal(store.highestUpgradeEpoch(IMPL_ADDR), 11n);
+    assert.equal(store.reserveOrVerify({ ...record, account: RECIPIENT_ADDR, currentEpoch: 0n, n: 1n }).status, "reserved");
+    assert.equal(store.highestUpgradeEpoch(RECIPIENT_ADDR), 1n);
+    assert.equal(unexpectedSignatures, 0);
+  });
+
+  it("renews only the highest unchanged upgrade with a strictly later expiry", async () => {
+    const store = new InMemoryJournalStore();
+    await guardBeforeSign(store, record, () => "signed");
+    const renewal = { ...record, validUntil: 21n, target: hexToBytes(record.target) };
+    const position = journalPositionKey(renewal);
+    await guardBeforeSign(store, renewal, () => assert.equal(store.get(position.key), position.payloadHash));
+    assert.equal(store.reserveOrVerify(renewal).status, "existing");
+    assert.equal(store.size, 1);
+    let unexpectedSignatures = 0;
+    for (const change of [
+      { validUntil: 20n }, { target: RECIPIENT_ADDR }, { codeHash: bytesToHex(seedBytes(3)) },
+      { pqRoot: bytesToHex(seedBytes(4)) },
+    ]) {
+      await assert.rejects(guardBeforeSign(store, { ...record, validUntil: 22n, ...change },
+        () => ++unexpectedSignatures), EquivocationError);
+    }
+    assert.equal(store.get(position.key), position.payloadHash);
+    assert.equal(store.highestUpgradeEpoch(IMPL_ADDR), 6n);
+    assert.equal(unexpectedSignatures, 0);
+  });
+
+  it("validates the transition reported by an external store before signing", async () => {
+    const previousUpgrade = { n: 6n, validUntil: 20n, payloadHash: journalPositionKey(record).payloadHash };
+    let unexpectedSignatures = 0;
+    for (const [request, receipt, error] of [
+      [{ ...record, n: 8n }, { highestUpgradeEpoch: 8n, previousUpgrade }, EquivocationError],
+      [{ ...record, n: 4n, currentEpoch: 0n }, { highestUpgradeEpoch: 6n, previousUpgrade }, EquivocationError],
+      [record, { highestUpgradeEpoch: 5n, previousUpgrade: null }, GlauxError],
+      [{ ...record, n: 8n }, { highestUpgradeEpoch: 8n }, CodecError],
+      [{ ...record, validUntil: 19n }, { highestUpgradeEpoch: 6n, previousUpgrade }, EquivocationError],
+      [{ ...record, validUntil: 21n, target: RECIPIENT_ADDR }, { highestUpgradeEpoch: 6n, previousUpgrade }, EquivocationError],
+    ] as const) {
+      const store: JournalStore = {
+        reserveOrVerify: () => ({ ...journalPositionKey(request), status: "reserved", ...receipt }),
+      };
+      await assert.rejects(guardBeforeSign(store, request, () => ++unexpectedSignatures), error);
+    }
+    assert.equal(unexpectedSignatures, 0);
+  });
+
+  it("uses the same store status for receipt validation and the upgrade transition", async () => {
+    const request = { ...record, n: 8n };
+    let statusReads = 0;
+    let signCalls = 0;
+    const store: JournalStore = {
+      reserveOrVerify: () => ({
+        ...journalPositionKey(request), highestUpgradeEpoch: 8n, previousUpgrade: null,
+        get status() { return ++statusReads === 1 ? "reserved" as const : "existing" as const; },
+      }),
+    };
+    await assert.rejects(guardBeforeSign(store, request, () => ++signCalls), GlauxError);
+    assert.equal(signCalls, 0);
+  });
+
+  it("keeps the original upgrade window mandatory and bounded", async () => {
+    const store = new InMemoryJournalStore();
+    const { currentEpoch: _, ...unbounded } = record;
+    let unexpectedSignatures = 0;
+    for (const request of [unbounded, { ...record, n: 5n }, { ...record, n: 65542n }]) {
+      await assert.rejects(guardBeforeSign(store, request as typeof record, () => ++unexpectedSignatures), CodecError);
+    }
+    assert.equal(store.size, 0);
+    assert.equal(unexpectedSignatures, 0);
+    assert.equal(checkUpgradeEpoch(65541, 5), 65541n);
+    assert.equal(checkUpgradeEpoch(0xffffffff, 0xffff0000), 0xffffffffn);
+    assert.throws(() => checkUpgradeEpoch(0x100000000, 0xffffffff), CodecError);
+  });
+
+  it("rejects empty identities and zero sequence numbers before reserving or signing", async () => {
+    const invalid: JournalEntryRecord[] = [
+      { ...record, target: ZERO_ADDRESS }, { ...record, codeHash: ZERO_WORD }, { ...record, codeHash: EMPTY_CODE_HASH },
+      { ...record, pqRoot: ZERO_WORD }, { ...record, validUntil: 0n },
+      { kind: "update", account: IMPL_ADDR, updateNonce: 0, payloadHash: record.codeHash },
+      { kind: "pqCert", account: IMPL_ADDR, oldPqRoot: ZERO_WORD, payloadHash: record.codeHash },
+      { kind: "migra", account: IMPL_ADDR, pqRoot: ZERO_WORD, payloadHash: record.codeHash },
+      { kind: "pqSetModule", account: IMPL_ADDR, pqRoot: ZERO_WORD, moduleEpoch: 1, payloadHash: record.codeHash },
+      { kind: "pqSetModule", account: IMPL_ADDR, pqRoot: record.pqRoot, moduleEpoch: 0, payloadHash: record.codeHash },
+    ];
+    const store = new InMemoryJournalStore();
+    let unexpectedSignatures = 0;
+    let reservations = 0;
+    for (const request of invalid) {
+      assert.throws(() => store.reserveOrVerify(request), CodecError);
+      await assert.rejects(guardBeforeSign({
+        reserveOrVerify(rec) { reservations++; return store.reserveOrVerify(rec); },
+      }, request, () => ++unexpectedSignatures), CodecError);
+    }
+    assert.equal(store.size, 0);
+    assert.equal(reservations, 0);
+    assert.equal(unexpectedSignatures, 0);
+  });
+
+  it("refuses a curve update before reserving a position or invoking an SLH signer", async () => {
+    const store = new InMemoryJournalStore();
+    const journal = new SlhAuthorizationJournal(store);
+    let calls = 0;
+    await assert.rejects(async () => journal.sign({
+      kind: "update", account: IMPL_ADDR, updateNonce: 1n, payloadHash: record.codeHash,
+    }, {
+      pk: record.pqRoot, keyId: record.codeHash, async signDigest() { calls++; return "0x"; },
+    }), GlauxError);
+    assert.equal(store.size, 0);
+    assert.equal(calls, 0);
+  });
+});
+
+it("pins the clone family before accepting deployed signature magic for ERC-1271 or ERC-6492", async () => {
+  const unknownCode = bytesToHex(cloneRuntime(RECIPIENT_ADDR));
+  const reads: string[] = [];
+  const provider: Eip1193Provider = { async request({ method, params }) {
+    reads.push(method);
+    if (method === "eth_getBlockByNumber") return { number: "0x12" };
+    assert.equal(params?.at(-1), "0x12");
+    if (method === "eth_getCode") return unknownCode;
+    throw new Error("unexpected account call");
+  } };
+  const expected = { impl: IMPL_ADDR };
+  assert.equal((await verifyErc1271Onchain(provider, ENTRY_ADDR, ZERO_WORD, "0x", expected)).reason, "WRONG_CLONE");
+  assert.equal((await verifyErc6492Offchain(provider, ENTRY_ADDR, ZERO_WORD, "0x", expected)).valid, false);
+  assert.ok(!reads.includes("eth_call"));
 });

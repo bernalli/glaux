@@ -1141,21 +1141,8 @@ def merge_descriptors(
         merged_changes,
     )
 
-    snaps_by_chain: dict[int, descriptor.NetworkSnapshot] = {s.chain_id: s for s in base.snapshots}
-    for snap in incoming.snapshots:
-        prev = snaps_by_chain.get(snap.chain_id)
-        if prev is None or prev == snap:
-            snaps_by_chain[snap.chain_id] = snap
-            continue
-        if prev.block_number == snap.block_number:
-            raise descriptor.DescriptorError(
-                f"conflicting snapshot at chain_id={snap.chain_id} block={snap.block_number}"
-            )
-        older, newer = (prev, snap) if prev.block_number < snap.block_number else (snap, prev)
-        # Neither counter ever decreases on a copy and MODE_PQ never clears (Specification §5.4).
-        descriptor.check_snapshot_monotonic(older, newer)
-        snaps_by_chain[snap.chain_id] = newer
-
+    if base.migra is not None and incoming.migra is not None and base.migra != incoming.migra:
+        raise descriptor.DescriptorError("conflicting descriptor MIGRA payloads")
     merged = descriptor.RecoveryDescriptor(
         schema=base.schema,
         protocol_version=base.protocol_version,
@@ -1163,7 +1150,8 @@ def merge_descriptors(
         deployment=base.deployment,
         birth=merged_birth,
         updates=merged_updates,
-        snapshots=tuple(snaps_by_chain[cid] for cid in sorted(snaps_by_chain)),
+        snapshots=descriptor.merge_snapshots((*base.snapshots, *incoming.snapshots)),
+        migra=base.migra or incoming.migra,
         pq_changes=merged_changes,
     )
     descriptor.validate_descriptor(merged)

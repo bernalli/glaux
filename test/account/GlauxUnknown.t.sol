@@ -8,13 +8,12 @@ import {GlauxTestBase} from "../base/GlauxTestBase.sol";
 /// @notice Row UNKNOWN before MIGRA (spec §5.9; §5.10; unknown selector and short calldata, §11.1): non-empty
 /// calldata without a known selector, and calldata of 1-3 bytes. Only empty calldata is a plain value transfer, which
 /// the clone runtime accepts without entering the implementation. Every other unknown input, with or without value,
-/// reads STATE_SLOT and, unless ANCHORED and MODE_PQ are set with LOCK and UPGRADED clear, reverts with exactly
-/// NoModule() before either module slot is read: the value is not credited, and nothing is written or logged.
+/// reads STATE_SLOT and, unless ANCHORED is set with LOCK clear and either MODE_PQ or UPGRADED set, reverts with
+/// exactly NoModule() before either module slot is read, with balances, storage and logs unchanged.
 /// @dev Every case runs on three states: an uninitialized clone (state 0), a forged anchored clone, and the same
 /// with LOCK on; none of them passes the state guard. Forwarding to an admissible module, with or without value,
-/// needs MODE_PQ after MIGRA (spec §6.5) and is covered with the module tests, not here. Compact selectors that the
-/// account does not dispatch yet are excluded from the unknown domain through isKnown(): their final behaviour
-/// belongs to their own rows.
+/// requires MODE_PQ or UPGRADED and is covered by the module tests. Known selectors are excluded from the unknown
+/// domain through isKnown().
 contract GlauxUnknownTest is GlauxTestBase {
     uint8 private constant ST_ZERO = 0;
     uint8 private constant ST_ANCHORED = 1;
@@ -203,8 +202,8 @@ contract GlauxUnknownTest is GlauxTestBase {
     /// @notice State rejection and upgraded dispatch without a module precede body checks at every tested value
     /// (spec §8.1). An anchored clone with MODE_PQ alone reaches the PQ spend and module change grammars, where
     /// every tested tail is truncated (spec §7.8).
-    function test_DISPATCH_compactSelectors_badState_onRejectedStates() public {
-        _assertCompactSelectorErrors(_account(ST_ZERO), false, false);
+    function test_DISPATCH_compactSelectors_rejectedStates() public {
+        _assertCompactSelectorErrors(_account(ST_ZERO), false, false, errBadState());
 
         uint256[8] memory flags = [
             uint256(0),
@@ -219,16 +218,25 @@ contract GlauxUnknownTest is GlauxTestBase {
         for (uint256 i = 0; i < flags.length; i++) {
             address acct = _account(ST_ANCHORED);
             orState(acct, flags[i]);
-            _assertCompactSelectorErrors(acct, flags[i] == 0, flags[i] & (LOCK | UPGRADED) == 0);
+            bool certGuardPasses = flags[i] & (LOCK | UPGRADED) == 0;
+            bool routesToCore = flags[i] & (LOCK | UPGRADED) == UPGRADED;
+            _assertCompactSelectorErrors(
+                acct, flags[i] == 0, certGuardPasses, routesToCore ? errNoModule() : errBadState()
+            );
         }
     }
 
-    function _assertCompactSelectorErrors(address acct, bool curveGuardsPass, bool certGuardPasses) private {
-        bytes4[7] memory sels =
-            [SEL_SPEND, SEL_UPDATE_SPEND, SEL_CONFIG, SEL_PQ_CERT, SEL_MIGRA, SEL_PQ_SPEND, SEL_PQ_MODULE];
+    function _assertCompactSelectorErrors(
+        address acct,
+        bool curveGuardsPass,
+        bool certGuardPasses,
+        bytes memory stateError
+    ) private {
+        bytes4[7] memory sels = [
+            SEL_SPEND, SEL_UPDATE_SPEND, SEL_CONFIG, SEL_PQ_CERT, SEL_MIGRA, SEL_PQ_SPEND, SEL_PQ_MODULE
+        ];
         uint256[3] memory values = [uint256(0), 1, 1 ether];
         uint256[4] memory slots = snapshotSlots(acct);
-        bytes memory stateError = errBadState();
         for (uint256 i = 0; i < sels.length; i++) {
             bool curveGuarded = sels[i] == SEL_SPEND || sels[i] == SEL_UPDATE_SPEND || sels[i] == SEL_CONFIG;
             // The state guard of MIGRA is the one of the curve operations (spec §7.8, line 3116).

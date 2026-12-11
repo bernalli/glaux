@@ -381,7 +381,7 @@ contract SpendGuardStepsTest is SpendStepsBase {
     }
 
     // Without a module, upgraded dispatch gives NoModule at both call values (spec §8.1).
-    function test_SPEND_2_badState_upgradedOn() public {
+    function test_SPEND_2_noModule_upgradedOn() public {
         _rejectsWithFlag(UPGRADED, "upgraded");
     }
 
@@ -391,20 +391,20 @@ contract SpendGuardStepsTest is SpendStepsBase {
             Acct memory a = _open(cs[k], _seed(tag, k));
             SpendOp memory op = _validTokenOp(a, cs[k]);
             _setFlag(a.addr, bit, true);
-            _rejectsOp(a, op, errBadState());
+            _rejectsOp(a, op, bit == UPGRADED ? errNoModule() : errBadState());
         }
     }
 
     // Base state guards and upgraded dispatch (spec §8.1) reject a bare selector or truncated validUntil
     // before decoding the body.
-    function test_SPEND_2_badState_beforeAnyFieldIsRead() public {
+    function test_SPEND_2_rejected_beforeAnyFieldIsRead() public {
         Acct memory a = _open(_cases()[0], _seed("state-first", 0));
         bytes memory selectorOnly = abi.encodePacked(GlauxEncoder.SPEND);
         bytes memory cutValidUntil = abi.encodePacked(GlauxEncoder.SPEND, uint16(0x0102));
         uint256[3] memory bits = [LOCK, MODE_PQ, UPGRADED];
         for (uint256 i = 0; i < bits.length; i++) {
             _setFlag(a.addr, bits[i], true);
-            bytes memory expected = errBadState();
+            bytes memory expected = bits[i] == UPGRADED ? errNoModule() : errBadState();
             _rejects(a.addr, selectorOnly, expected);
             _rejects(a.addr, cutValidUntil, expected);
             _setFlag(a.addr, bits[i], false);

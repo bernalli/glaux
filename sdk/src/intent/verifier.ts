@@ -3,35 +3,39 @@
 import { keccak_256 } from "@noble/hashes/sha3";
 import {
   type Address, type BytesLike, type Hex, type Hex32, type UintLike,
-  bytesToHex, toHex, toUint, utf8ToBytes,
+  ADDRESS_LENGTH, bytesToHex, bytesToUint, toBytes, toHex, toUint, utf8ToBytes,
 } from "../bytes.js";
 import {
   type Certificate, type DecodedCall, type Encodable, type PqCert, type UpdateBlock,
   curveKeySlotHash, decodeConfigCalldata, decodeExecute4337Calldata, decodeMigraCalldata,
   decodePqCertCalldata, decodePqSetModuleCalldata, decodePqSpendCalldata, decodeSpendCalldata,
-  decodeUpdateAndSpendCalldata, decodeUserOpSignature, pqOpeningRoot,
+  assertPqPairOrder, decodeUpgradeCalldata, decodeUpdateAndSpendCalldata, decodeUserOpSignature, pqOpeningRoot,
 } from "../codec/index.js";
-import { pqRoot } from "../commitment.js";
+import { checkUpgradeEpoch } from "../journal.js";
+import { keyId, pqRoot } from "../commitment.js";
 import {
-  OP_ADD, OP_INIT_RESERVE, OP_REMOVE, OP_REPLACE, SEL_CONFIG, SEL_EXEC4337, SEL_MIGRA,
-  SEL_PQ_CERT, SEL_PQ_MODULE, SEL_PQ_SPEND, SEL_SPEND, SEL_UPDATE_SPEND, ZERO_WORD,
+  ABI_SELECTORS, COMPACT_SELECTORS, OP_ADD, OP_INIT_RESERVE, OP_REMOVE, OP_REPLACE, SEL_CONFIG, SEL_EXEC4337, SEL_MIGRA,
+  SEL_PQ_CERT, SEL_PQ_MODULE, SEL_PQ_SPEND, SEL_SPEND, SEL_UPDATE_SPEND, SEL_UPGRADE, EMPTY_CODE_HASH, ZERO_ADDRESS, ZERO_WORD,
 } from "../constants.js";
 import {
   callsHash, configDigest, migraDigest, pqcertDigest, pqmoduleDigest, pqspendDigest,
-  spendDigest, useropDigest,
+  spendDigest, upgradeDigest, useropDigest,
 } from "../digests.js";
-import { type PackedUserOperation, computeUserOpHash } from "../erc4337.js";
+import { type PackedUserOperation, computeUserOpHash, unpackAccountGasLimits, unpackGasFees } from "../erc4337.js";
 import { CodecError, CommitmentError } from "../errors.js";
 
 export type IntentRisk = "UNLIMITED_APPROVAL" | "NONZERO_APPROVAL" | "OPERATOR_APPROVAL_ALL"
   | "PERMIT2_APPROVAL" | "BLIND_CALLDATA" | "SELF_CALL" | "DEFERRED_CONFIG_CHANGE" | "PQ_MIGRATION"
-  | "PQ_MODULE_CHANGE";
+  | "PQ_MODULE_CHANGE" | "CORE_UPGRADE";
+
+const reservedSchemeSelectors = new Set([...Object.values(COMPACT_SELECTORS), ...Object.values(ABI_SELECTORS)]);
+const chainAgnosticSelectors = new Set([SEL_CONFIG, SEL_PQ_CERT, SEL_MIGRA, SEL_PQ_MODULE, SEL_UPGRADE]);
 
 const operations = {
   [SEL_SPEND]: "glaux.spend", [SEL_UPDATE_SPEND]: "glaux.updateAndSpend",
   [SEL_PQ_SPEND]: "glaux.pqSpend", [SEL_EXEC4337]: "glaux.execute4337WithCallGas",
   [SEL_CONFIG]: "glaux.config", [SEL_PQ_CERT]: "glaux.pqCert", [SEL_MIGRA]: "glaux.migra",
-  [SEL_PQ_MODULE]: "glaux.pqSetModule",
+  [SEL_UPGRADE]: "glaux.upgrade", [SEL_PQ_MODULE]: "glaux.pqSetModule",
 } as const;
 export type IntentOperation = (typeof operations)[Hex];
 
@@ -47,6 +51,10 @@ export interface InspectCalldataOptions {
   readonly updateNonce?: UintLike;
   /** Current module epoch, before the change. */
   readonly moduleEpoch?: UintLike;
+  /** Core epoch (zero before the first upgrade). */
+  readonly currentEpoch?: UintLike;
+  /** Full on-chain PQ root before the operation or its first certificate. Required for core activation. */
+  readonly currentPqRoot?: BytesLike;
   /** EntryPoint v0.7 operation whose sender and callData must match the inspected intent. */
   readonly userOperation?: Encodable<PackedUserOperation>;
   /** Expiry for an unsigned userOperation. If signed, its encoded expiry must agree. */
@@ -56,6 +64,8 @@ export interface InspectCalldataOptions {
 export interface ClearSigningIntentInput extends InspectCalldataOptions {
   readonly calldata: BytesLike;
   readonly expectedDigest?: BytesLike;
+  /** Independently supplied inner bytes when verifying a tag-1 scheme call. */
+  readonly expectedSchemePayload?: BytesLike;
   readonly expectedSelector?: Hex | IntentOperation;
 }
 
@@ -69,6 +79,11 @@ export interface InspectedCall extends DecodedCall {
 export interface InspectedAccountCalldata {
   readonly operation: IntentOperation;
   readonly selector: Hex;
+  readonly upgrade?:
+    | { readonly tag: 0; readonly account?: Address; readonly pqRoot: Hex32; readonly target: Address;
+        readonly codeHash: Hex32; readonly currentEpoch?: bigint; readonly n: bigint;
+        readonly validUntil: bigint; readonly chainId: 0n; readonly seats: readonly [number, number] }
+    | { readonly tag: 1; readonly account?: Address; readonly payload: Hex };
   readonly calls: readonly InspectedCall[];
   readonly callsHash?: Hex32;
   readonly risks: readonly IntentRisk[];
@@ -130,7 +145,8 @@ function classify(call: DecodedCall, account: Address | undefined): InspectedCal
   if (method.kind === "setApprovalForAll" && args.approved) risks.push("OPERATOR_APPROVAL_ALL");
   if (method.kind === "approve" || method.kind === "increaseAllowance" || method.kind === "permit2Approve") {
     const amount = args.amount as bigint;
-    if (amount >= (1n << 255n) || (method.kind === "permit2Approve" && amount === (1n << 160n) - 1n)) {
+    const unlimited = method.kind === "permit2Approve" ? 1n << 159n : 1n << 255n;
+    if (amount >= unlimited) {
       risks.push("UNLIMITED_APPROVAL");
     } else if (amount > 0n) {
       risks.push("NONZERO_APPROVAL");
@@ -161,6 +177,38 @@ function describeCall(call: InspectedCall, labels: InspectCalldataOptions["token
   const fraction = (call.value % etherScale).toString().padStart(18, "0").replace(/0+$/, "");
   const ether = (call.value / etherScale).toString() + (fraction ? "." + fraction : "");
   return [call.kind, `target=${call.to}`, `value=${call.value} wei (${ether} ETH)`, `minCallGas=${call.minCallGas}`, ...fields].join(" ");
+}
+
+function describeUserOperation(op: Encodable<PackedUserOperation>): string[] {
+  const { verificationGasLimit, callGasLimit } = unpackAccountGasLimits(op.accountGasLimits);
+  const { maxPriorityFeePerGas, maxFeePerGas } = unpackGasFees(op.gasFees);
+  const preVerificationGas = toUint(op.preVerificationGas, 256, "userOperation.preVerificationGas");
+  const initCode = toBytes(op.initCode, "userOperation.initCode");
+  const lines = [
+    `Nonce: ${toUint(op.nonce, 256, "userOperation.nonce")}`,
+    `Init code: ${initCode.length ? "present" : "none"}`,
+    `Gas limits: verification=${verificationGasLimit}, call=${callGasLimit}, pre-verification=${preVerificationGas}`,
+    `Fees per gas: maximum=${maxFeePerGas} wei, maximum priority=${maxPriorityFeePerGas} wei`,
+  ];
+  if (initCode.length) lines.push(`Init code hash: ${bytesToHex(keccak_256(initCode))}`);
+  let totalGas = verificationGasLimit + callGasLimit + preVerificationGas;
+  const paymaster = toBytes(op.paymasterAndData, "userOperation.paymasterAndData");
+  if (paymaster.length === 0) {
+    lines.push("Paymaster: Self-funded");
+  } else {
+    // EntryPoint v0.7 packs an address, two uint128 gas limits, then arbitrary paymaster data.
+    const postOpOffset = ADDRESS_LENGTH + 16;
+    const dataOffset = postOpOffset + 16;
+    if (paymaster.length < dataOffset) throw new CodecError("paymasterAndData must include both paymaster gas limits");
+    const verification = bytesToUint(paymaster.subarray(ADDRESS_LENGTH, postOpOffset));
+    const postOp = bytesToUint(paymaster.subarray(postOpOffset, dataOffset));
+    lines.push(`Paymaster: ${bytesToHex(paymaster.subarray(0, ADDRESS_LENGTH))}`,
+      `Paymaster gas limits: verification=${verification}, post-operation=${postOp}`);
+    if (paymaster.length > dataOffset) lines.push(`Paymaster data hash: ${bytesToHex(keccak_256(paymaster.subarray(dataOffset)))}`);
+    totalGas += verification + postOp;
+  }
+  lines.push(`Max authorized fee: ${totalGas * maxFeePerGas} wei`);
+  return lines;
 }
 
 function readCertificates(calldata: Hex, modePq: boolean | undefined): PqCert {
@@ -203,9 +251,11 @@ function inspect(input: ClearSigningIntentInput): VerifiedClearSigningIntent {
   const lines: string[] = [`${operation} (${selector})`];
   if (account !== undefined) lines.push(`Account ${account}`);
   else missing.add("account");
-  if (chainId !== undefined) lines.push(`Chain ID ${chainId}`);
+  if (chainAgnosticSelectors.has(selector)) lines.push("Scope: All chains (chain-agnostic)");
+  else if (chainId !== undefined) lines.push(`Chain ID ${chainId}`);
   const digests: { subject: string; digest: Hex32 }[] = [];
   let digest: Hex32 | undefined;
+  let upgrade: InspectedAccountCalldata["upgrade"];
   let callList: readonly DecodedCall[] = [];
   let hash: Hex32 | undefined;
 
@@ -234,6 +284,7 @@ function inspect(input: ClearSigningIntentInput): VerifiedClearSigningIntent {
 
   function updates(blocks: readonly UpdateBlock[]): void {
     risks.add("DEFERRED_CONFIG_CHANGE");
+    if (selector === SEL_UPDATE_SPEND) lines.push("Configuration changes apply to all chains (chain-agnostic)");
     const current = input.updateNonce === undefined ? undefined : toUint(input.updateNonce, 16, "updateNonce");
     if (current === undefined) missing.add("updateNonce");
     blocks.forEach((block, i) => {
@@ -251,6 +302,16 @@ function inspect(input: ClearSigningIntentInput): VerifiedClearSigningIntent {
     });
   }
 
+  function checkedOpeningRoot(opening: Certificate["opening"], previousRoot?: Hex32): Hex32 {
+    const root = pqOpeningRoot(opening);
+    if (previousRoot !== undefined) {
+      if (root !== previousRoot) throw new CommitmentError("opening differs from the PQ root left by the previous certificate");
+    } else if (input.currentPqRoot !== undefined && root !== toHex(input.currentPqRoot, "currentPqRoot", 32)) {
+      throw new CommitmentError("opening differs from the current full PQ root");
+    }
+    return root;
+  }
+
   /** The account requires each certificate to open the root (and, outside PQ mode, the slots and salt) the previous
    * one leaves. Returns the root after the last certificate. */
   function certificates(batch: readonly Certificate[]): Hex32 | undefined {
@@ -258,11 +319,8 @@ function inspect(input: ClearSigningIntentInput): VerifiedClearSigningIntent {
     let root: Hex32 | undefined;
     const first = batch[0]?.opening;
     batch.forEach((cert, i) => {
-      const before = pqOpeningRoot(cert.opening);
+      const before = checkedOpeningRoot(cert.opening, root);
       const name = `PQ certificate ${i + 1}`;
-      if (root !== undefined && before !== root) {
-        throw new CommitmentError(`${name} does not open the PQ root left by the previous certificate`);
-      }
       const { n, slotHashes, salt } = cert.opening;
       if (first !== undefined && (n !== first.n || salt !== first.salt ||
           (slotHashes ?? []).join() !== (first.slotHashes ?? []).join())) {
@@ -290,7 +348,7 @@ function inspect(input: ClearSigningIntentInput): VerifiedClearSigningIntent {
     }
     case SEL_PQ_SPEND: {
       const op = decodePqSpendCalldata(calldata);
-      spend(op.calls, op.validUntil, pqOpeningRoot(op.opening));
+      spend(op.calls, op.validUntil, checkedOpeningRoot(op.opening));
       break;
     }
     case SEL_CONFIG:
@@ -303,18 +361,55 @@ function inspect(input: ClearSigningIntentInput): VerifiedClearSigningIntent {
       const op = decodeMigraCalldata(calldata);
       risks.add("PQ_MIGRATION");
       const certified = certificates(op.certificates);
-      const root = pqOpeningRoot(op.opening);
-      if (certified !== undefined && root !== certified) {
-        throw new CommitmentError("migration opening does not open the PQ root left by its certificates");
-      }
+      const root = checkedOpeningRoot(op.opening, certified);
       lines.push(`PQ root ${root}, module ${op.module}, code hash ${op.moduleCodeHash}`);
       if (account !== undefined) record("Migration", migraDigest(account, root, op.module, op.moduleCodeHash), true);
+      break;
+    }
+    case SEL_UPGRADE: {
+      const op = decodeUpgradeCalldata(calldata);
+      if (op.tag === 1) {
+        if (reservedSchemeSelectors.has(op.payload.slice(0, 10) as Hex)) {
+          throw new CodecError("scheme payload uses a reserved account selector");
+        }
+        lines.push("Inner authorization scope: determined by the PQ scheme");
+        upgrade = { tag: 1, ...(account && { account }), payload: op.payload };
+        risks.add("BLIND_CALLDATA");
+        lines.push(`Preserved PQ scheme call, opaque payload ${op.payload}`);
+        break;
+      }
+      risks.add("CORE_UPGRADE");
+      if (op.target === ZERO_ADDRESS || op.target === account || op.codeHash === ZERO_WORD || op.codeHash === EMPTY_CODE_HASH) {
+        throw new CommitmentError("inadmissible upgrade destination or runtime code hash");
+      }
+      const currentEpoch = input.currentEpoch === undefined ? undefined : toUint(input.currentEpoch, 32, "currentEpoch");
+      const n = checkUpgradeEpoch(op.epoch, currentEpoch);
+      const root = checkedOpeningRoot(op.opening);
+      // Without the account's epoch the window n <= currentEpoch + 65536 cannot be enforced: no digest to sign.
+      if (currentEpoch === undefined) missing.add("currentEpoch");
+      if (input.currentPqRoot === undefined) missing.add("currentPqRoot");
+      if (!op.expiry) throw new CodecError("upgrade validUntil must be positive");
+      assertPqPairOrder(op.pair);
+      const activeKeys = op.opening.keyIds.filter((id) => id !== ZERO_WORD);
+      if (new Set(activeKeys).size !== activeKeys.length || [op.pair.a, op.pair.b].some(
+        (seat) => op.opening.keyIds[seat.index] !== keyId(seat.pk),
+      )) throw new CommitmentError("upgrade PQ pair does not match distinct keys of the reserve");
+      upgrade = { tag: 0, ...(account && { account }), target: op.target, codeHash: op.codeHash,
+        pqRoot: root, n, validUntil: op.expiry, chainId: 0n, seats: [op.pair.a.index, op.pair.b.index],
+        ...(currentEpoch === undefined ? {} : { currentEpoch }) };
+      lines.push(`Full PQ root ${root}`, `Destination ${op.target}, runtime code hash ${op.codeHash}`,
+        `Current upgrade epoch ${currentEpoch ?? "unknown"}, proposed epoch ${n}`,
+        `Valid until ${op.expiry}, PQ seats ${op.pair.a.index} and ${op.pair.b.index}`,
+        "Delivery scope: cross-chain (chainId=0)");
+      if (account !== undefined && currentEpoch !== undefined && input.currentPqRoot !== undefined) {
+        record("Core upgrade", upgradeDigest(account, op.target, op.codeHash, n, op.expiry, root), true);
+      }
       break;
     }
     case SEL_PQ_MODULE: {
       const op = decodePqSetModuleCalldata(calldata);
       risks.add("PQ_MODULE_CHANGE");
-      const root = pqOpeningRoot(op.opening);
+      const root = checkedOpeningRoot(op.opening);
       lines.push(`PQ root ${root}, module ${op.module}, code hash ${op.moduleCodeHash}`);
       if (input.moduleEpoch === undefined) missing.add("moduleEpoch");
       else {
@@ -339,6 +434,7 @@ function inspect(input: ClearSigningIntentInput): VerifiedClearSigningIntent {
       if ((account !== undefined && account !== sender) || toHex(userOp.callData, "userOperation.callData") !== calldata) {
         throw new CommitmentError("userOperation sender or callData disagrees with the intent");
       }
+      lines.push(...describeUserOperation(userOp));
       let expiry = input.validUntil === undefined ? undefined : toUint(input.validUntil, 40, "validUntil");
       if (toHex(userOp.signature, "userOperation.signature") !== "0x") {
         const signed = decodeUserOpSignature(userOp.signature).validUntil;
@@ -365,11 +461,15 @@ function inspect(input: ClearSigningIntentInput): VerifiedClearSigningIntent {
   if (missing.size > 0) lines.push(`Missing digest context: ${[...missing].join(", ")}`);
   for (const call of calls) for (const risk of call.risks) risks.add(risk);
   if (risks.size > 0) lines.push(`Risks: ${[...risks].join(", ")}`);
+  if (input.expectedSchemePayload !== undefined &&
+      (upgrade?.tag !== 1 || upgrade.payload !== toHex(input.expectedSchemePayload, "expectedSchemePayload"))) {
+    throw new CommitmentError("expected scheme payload mismatch");
+  }
   if (input.expectedDigest !== undefined && toHex(input.expectedDigest, "expectedDigest", 32) !== digest) {
     throw new CommitmentError(digest === undefined ? "no single digest available to verify" : "expected digest mismatch");
   }
   return {
-    selector, operation, calls, ...(hash === undefined ? {} : { callsHash: hash }), risks: [...risks], displayLines: lines,
+    selector, operation, ...(upgrade === undefined ? {} : { upgrade }), calls, ...(hash === undefined ? {} : { callsHash: hash }), risks: [...risks], displayLines: lines,
     ...(digest === undefined ? {} : { digest }), digests, missingContext: [...missing],
   };
 }

@@ -7,8 +7,8 @@ import {EHashOpening} from "../lib/GlauxEncoder.sol";
 import {BirthKit, BBirth} from "../base/BirthKit.sol";
 
 /// @notice Blind tests of publishConfig (SEL_PUBLISH || HashOpening) against spec §7.9 (lines 2155-2160), §5.4
-/// (lines 1050-1055), §5.5 (line 1073) and the check order of §7.9 steps 1-5: 1 ANCHORED else BadState (LOCK
-/// admitted), 2 HashOpening with exact consumption else BadEncoding, 3 checkCommitment and the whole PQ root else
+/// (lines 1050-1055), §5.5 (line 1073) and the check order of §7.9 steps 1-5: 1 ANCHORED and clear LOCK else
+/// BadState, 2 HashOpening with exact consumption else BadEncoding, 3 checkCommitment and the whole PQ root else
 /// BadConfig, 4 the key of the configuration state not already in PUBLISHED_SLOT else Duplicate (§5.4), 5
 /// PUBLISHED_SLOT := key and Configured.
 /// @dev Accounts are born through initialize (m = 0) or forged with the base (any m, any updateNonce, any salt).
@@ -84,14 +84,17 @@ contract GlauxPublishTest is BirthKit {
         assertEq(publishedOf(acct), 0x1000500000001, "PUBLISHED_SLOT = key(5, 1)");
     }
 
-    /// @notice LOCK on: publishConfig is admitted, it authorizes nothing (spec §7.9, line 2157; PUBLISH step
-    /// 1).
-    function test_PUBLISH_1_lockOn_admitted() public {
+    /// @notice LOCK rejects the valid opening and the bare selector before opening validation.
+    function test_PUBLISH_1_lockOn_badState() public {
         BBirth memory b = makeBirth(3, [uint8(3), 3, 4, 0], 0x9304);
         _bornViaInit(b);
+        uint256 st = stateOf(b.acct);
         orState(b.acct, LOCK);
+        _expectPublishRevert(b.acct, _publishData(b.h), errBadState());
+        _expectPublishRevert(b.acct, abi.encodePacked(SEL_PUBLISH), errBadState());
+
+        vm.store(b.acct, bytes32(STATE_SLOT), bytes32(st));
         _publishOk(b.acct, 0, b.h, address(this));
-        // STATE_SLOT, LOCK included, is compared byte for byte by _publishOk.
         assertEq(publishedOf(b.acct), 0x1000000000000, "PUBLISHED_SLOT = key(0, 0)");
     }
 
@@ -108,12 +111,11 @@ contract GlauxPublishTest is BirthKit {
         assertEq(publishedOf(acct), 0x1000100000001, "PUBLISHED_SLOT = key(1, 1)");
     }
 
-    /// @notice I-07 (spec §11.3, line 3116; §5.5) with every flag that publishConfig admits (LOCK, MODE_PQ): only
-    /// PUBLISHED_SLOT written, no external call, no value moved.
-    function test_I07_PUBLISH_lockAndModePq_writesOnlyPublishedSlot() public {
+    /// @notice I-07 (spec §11.3, line 3116; §5.5) in unlocked PQ mode: only PUBLISHED_SLOT is written.
+    function test_I07_PUBLISH_unlockedModePq_writesOnlyPublishedSlot() public {
         EHashOpening memory h = reachableOpening(4, 4);
         (address acct,) = anchoredClone(h, 9);
-        orState(acct, LOCK | MODE_PQ);
+        orState(acct, MODE_PQ);
         _publishOk(acct, 0, h, address(this));
         assertEq(publishedOf(acct), 0x1000900000001, "PUBLISHED_SLOT = key(9, 1)");
     }
@@ -137,8 +139,7 @@ contract GlauxPublishTest is BirthKit {
         _expectPublishRevert(b.acct, _publishData(b.h), errBadState());
     }
 
-    /// @notice An unanchored base state gives BadState (spec §7.9). With UPGRADED set and no module installed,
-    /// dispatch gives NoModule (spec §8.1).
+    /// @notice Both base and upgraded dispatch reject an unanchored state before inspecting the opening.
     function testFuzz_PUBLISH_1_notAnchoredWord_badState(bytes32 seed, uint256 st) public {
         reseed(seed);
         st &= ~ANCHORED;

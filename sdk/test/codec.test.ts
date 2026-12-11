@@ -32,6 +32,7 @@ import {
   SEL_PUBLISH,
   SEL_SPEND,
   SEL_UPDATE_SPEND,
+  SEL_UPGRADE,
   ByteReader,
   ByteWriter,
   CodecError,
@@ -67,6 +68,7 @@ import {
   decodeSpendCalldata,
   decodeUpdateAndSpendCalldata,
   decodeUpdateBlock,
+  decodeUpgradeCalldata,
   decodeUserOpSignature,
   encodeBirthSegment,
   encodeCalls,
@@ -90,6 +92,7 @@ import {
   encodeSpendCalldata,
   encodeUpdateAndSpendCalldata,
   encodeUpdateBlock,
+  encodeUpgradeCalldata,
   encodeUserOpSignature,
   hexToBytes,
   pqRoot,
@@ -365,6 +368,8 @@ describe("top-level operation vectors across codec-operation-1..11", () => {
             assert.deepEqual(encodeInitializeCalldata(decodeInitializeCalldata(data)), data, v.id);
           } else if (prefix === SEL_PUBLISH) {
             assert.deepEqual(encodePublishConfigCalldata(decodePublishConfigCalldata(data)), data, v.id);
+          } else if (prefix === SEL_UPGRADE) {
+            assert.deepEqual(encodeUpgradeCalldata(decodeUpgradeCalldata(data)), data, v.id);
           } else {
             throw new CodecError(`unknown selector ${String(prefix)}`);
           }
@@ -510,5 +515,45 @@ describe("top-level operation vectors across codec-operation-1..11", () => {
       () => rebuildUpdateBlockTransport(initBlock, { n, slotHashes: targetSlots, pqRoot: pqRoot(0, [ZERO_WORD, ZERO_WORD, ZERO_WORD, ZERO_WORD]), salt: targetSalt }),
       CodecError,
     );
+  });
+});
+
+describe("core upgrade envelope", () => {
+  it("encodes the activation head before the exact opening and pair", () => {
+    const vector = loadCodec("codec-operation-2.json").find((v) =>
+      v.expected.status === "ok" && v.expected.selector === "SEL_PQ_SPEND" && !v.id.includes("/mut/"),
+    );
+    assert.ok(vector);
+    const { opening, pair } = decodePqSpendCalldata(vector.calldata);
+    const envelope = {
+      tag: 0,
+      epoch: 0x01020304,
+      expiry: 0x0506070809n,
+      target: `0x${"ab".repeat(20)}`,
+      codeHash: `0x${"cd".repeat(32)}`,
+      opening,
+      pair,
+    } as const;
+    const expected = concatBytes(
+      hexToBytes(`0x0a80223800010203040506070809${"ab".repeat(20)}${"cd".repeat(32)}`),
+      hexToBytes(vector.calldata).subarray(9, 15_919),
+    );
+    assert.equal(expected.length, 15_976);
+    assert.deepEqual(encodeUpgradeCalldata(envelope), expected);
+    assert.deepEqual(decodeUpgradeCalldata(expected), envelope);
+    assert.throws(() => decodeUpgradeCalldata(expected.subarray(0, -1)), CodecError);
+    assert.throws(() => decodeUpgradeCalldata(concatBytes(expected, Uint8Array.of(0))), CodecError);
+    assert.throws(() => encodeUpgradeCalldata({ ...envelope, epoch: 2 ** 32 }), CodecError);
+    assert.throws(() => encodeUpgradeCalldata({ ...envelope, expiry: 1n << 40n }), CodecError);
+  });
+
+  it("preserves opaque scheme payloads and rejects missing or unknown tags and empty payloads", () => {
+    const envelope = { tag: 1, payload: "0xabcdef" } as const;
+    assert.equal(bytesToHex(encodeUpgradeCalldata(envelope)), "0x0a80223801abcdef");
+    assert.deepEqual(decodeUpgradeCalldata("0x0a80223801abcdef"), envelope);
+    for (const data of ["0x0a802238", "0x0a80223802aa", "0x0a80223801", "0x0000000001aa"] as const) {
+      assert.throws(() => decodeUpgradeCalldata(data), CodecError);
+    }
+    assert.throws(() => encodeUpgradeCalldata({ tag: 1, payload: "0x" }), CodecError);
   });
 });

@@ -3,7 +3,7 @@ pragma solidity =0.8.28;
 
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 
-/// @notice The 12 ABI functions of the account (spec §5.10), used only to build calldata.
+/// @notice The 13 ABI functions of the v0.5.0 account, used to build test calldata.
 /// @dev The spec fixes the selectors, not the return types of state(), initHash() and pqRoot(); module() returns
 /// (address, uint32, bytes32) and decodeValidation returns three uint256. Tests send these calls through low-level
 /// calls and compare the raw returndata, so a different but word-sized return type does not change any outcome.
@@ -54,6 +54,8 @@ interface IGlauxAccount {
     function initHash() external view returns (bytes32);
 
     function pqRoot() external view returns (bytes32);
+
+    function isPqMode() external view returns (bool);
 
     /// @dev Mode 0 splits an ordinary signature, mode 1 verifies a userOp, mode 2 verifies an ERC-1271 message (spec
     /// r2.8 §7.2, lines 1736-1764). View: a CALL with value reverts by construction (§5.10, lines 1404-1407).

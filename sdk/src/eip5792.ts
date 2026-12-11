@@ -4,10 +4,8 @@
  * EIP-5792 wallet call interface of the account, version 2.0.0: `wallet_getCapabilities`, `wallet_sendCalls` and
  * `wallet_getCallsStatus`.
  *
- * Every batch of the account is atomic. The calls of a spend and of a user operation run in one loop of the
- * account, and the first call that fails reverts them all. The adapter therefore answers `atomic: supported` and
- * nothing weaker, and it never offers an upgrade: an account does not become a Glaux account by an EIP-7702
- * delegation, so the error code that announces atomicity after an upgrade is never used.
+ * The adapter advertises atomic batches for the base execution path or a qualified core. After migration,
+ * ERC validation also requires a qualified live PQ scheme. Both queries and submissions check the pinned state.
  *
  * A batch reaches the account through one of two lanes, and the adapter records which one paid for gas:
  *
@@ -47,7 +45,9 @@ import {
   utf8ToBytes,
 } from "./bytes.js";
 import { type DecodedCall, CALLS_MAX, CALL_DATA_LEN_MAX, encodeCalls } from "./codec/primitives.js";
-import { ENTRYPOINT, PQ_SLOTS, SEL_EXEC4337, SEL_SPEND, SEL_UPDATE_SPEND, ZERO_ADDRESS, ZERO_WORD } from "./constants.js";
+import { cloneRuntime, decodeStateWord } from "./commitment.js";
+import { readModuleRouting } from "./recovery/events.js";
+import { ABI_IS_PQ_MODE, ABI_STATE, ABI_SUPPORTS_INTERFACE, IID_PQ_RESERVE, ENTRYPOINT, PQ_SLOTS, SEL_EXEC4337, SEL_SPEND, SEL_UPDATE_SPEND, ZERO_ADDRESS, ZERO_WORD } from "./constants.js";
 import { type DeploymentManifest, checksumAddress, loadDeploymentManifest } from "./deployments.js";
 import { callsHash, spendDigest } from "./digests.js";
 import { CodecError, Eip5792Error, GlauxError } from "./errors.js";
@@ -57,6 +57,8 @@ import {
   type Fields,
   type Mutable,
   abiAddressWord,
+  pinBlockTag,
+  rpcData,
   readCode,
   requireBlockTag,
   requireChainId,
@@ -153,6 +155,40 @@ export class Eip5792RpcError extends Eip5792Error {
   }
 }
 
+/** Read the expected clone family and its routing at one block. Module hashes opt in to qualified behavior. */
+export async function readAccountCapabilities(
+  provider: Eip1193Provider, account: Address, implementation: Address, qualifications: ModuleQualifications = {},
+) {
+  const block = await pinBlockTag(provider, "latest");
+  const code = await readCode(provider, account, block);
+  // A counterfactual clone can be created with the base core. Birth constraints are checked by the adapter.
+  if (code === "0x") return { anchored: false, atomic: true, erc1271: false, erc4337: true };
+  if (code !== bytesToHex(cloneRuntime(implementation))) throw new CodecError("account is outside the expected clone family");
+  const callWord = async (data: Hex): Promise<Hex32> => {
+    const reply = await rpcRead(provider, "eth_call", [{ to: account, data }, block]);
+    return toHex(rpcData(reply, "eth_call"), "account ABI word", WORD_LENGTH);
+  };
+  const state = decodeStateWord(await callWord(ABI_STATE));
+  const unsupported = { anchored: state.anchored, atomic: false, erc1271: false, erc4337: false };
+  if (state.lock || state.reserved !== 0) return unsupported;
+  const supports = BigInt(await callWord(`${ABI_SUPPORTS_INTERFACE}${IID_PQ_RESERVE.slice(2).padEnd(64, "0")}`));
+  if (supports === 1n) {
+    if (BigInt(await callWord(ABI_IS_PQ_MODE)) !== BigInt(state.modePq)) throw new CodecError("isPqMode() disagrees with state()");
+  } else if (supports !== 0n || state.upgraded) {
+    throw new CodecError("invalid PQ reserve interface response");
+  }
+  if (!state.modePq && !state.upgraded) {
+    return { anchored: state.anchored, atomic: true, erc1271: state.anchored, erc4337: true };
+  }
+  if (!state.anchored) return unsupported;
+  const routing = await readModuleRouting(provider, account, block, state.upgraded);
+  const core = !state.upgraded || (routing.moduleAvailable && routing.moduleCodeHash === qualifications.qualifiedCoreHash?.toLowerCase());
+  const scheme = !state.modePq || (routing.schemeAvailable && routing.schemeCodeHash === qualifications.qualifiedSchemeHash?.toLowerCase());
+  const validates = core && scheme;
+  // The unupgraded migrated account requires a scheme-specific execution selector for user operations.
+  return { anchored: true, atomic: state.upgraded && validates, erc1271: validates, erc4337: validates };
+}
+
 function invalidParams(message: string): Eip5792RpcError {
   return new Eip5792RpcError(EIP5792_ERR_INVALID_PARAMS, message);
 }
@@ -182,7 +218,7 @@ export type Eip5792Lane = "native" | "erc4337";
 
 /** The capabilities of the account on one network. Nothing is listed that the account does not do. */
 export interface Eip5792ChainCapabilities {
-  /** Every batch is atomic today: never `ready`, which would promise an upgrade. */
+  /** The adapter lists networks where it can submit atomic batches. */
   readonly atomic: { readonly status: "supported" };
   /** Present only when a paymaster is configured for the network and the account can be served by ERC-4337. */
   readonly paymasterService?: { readonly supported: true };
@@ -291,8 +327,16 @@ export interface GlauxEip5792ChainConfig {
   readonly paymasterConfigured?: boolean;
 }
 
+/** Runtime hashes whose adapter entry points the integrator has qualified on this network. */
+export interface ModuleQualifications {
+  /** The core implements the adapter's atomic compact batch and both ERC signature/validation ports. */
+  readonly qualifiedCoreHash?: Hex32;
+  /** The PQ scheme supports the ERC signature and validation ports. */
+  readonly qualifiedSchemeHash?: Hex32;
+}
+
 /** What the integrator knows of an account on one network. */
-export interface GlauxEip5792AccountStatus {
+export interface GlauxEip5792AccountStatus extends ModuleQualifications {
   /** True once the account is initialized on the network. */
   readonly anchored: boolean;
   /**
@@ -613,6 +657,8 @@ interface ChainEntry {
 interface AccountStatus {
   readonly anchored: boolean;
   readonly fingerprints: number;
+  readonly atomic: boolean;
+  readonly erc4337: boolean;
   readonly lags: boolean;
 }
 
@@ -633,7 +679,7 @@ const CHAIN_FIELDS = [
   "paymasterUrl",
   "paymasterConfigured",
 ] as const;
-const STATUS_FIELDS = ["anchored", "birthPqFingerprints", "lagsUpdateNonce"] as const;
+const STATUS_FIELDS = ["anchored", "birthPqFingerprints", "lagsUpdateNonce", "qualifiedCoreHash", "qualifiedSchemeHash"] as const;
 const SEND_FIELDS = ["version", "id", "from", "chainId", "atomicRequired", "calls", "capabilities"] as const;
 const CALL_FIELDS = ["to", "data", "value", "capabilities", "minCallGas", "type", "operation"] as const;
 const NATIVE_SUBMISSION_FIELDS = ["txHash", "submitterAddress", "nonce", "validUntil"] as const;
@@ -1367,6 +1413,7 @@ export class GlauxEip5792Adapter {
       }
 
       const userOp = this.#canUserOp(status);
+      if (!status.atomic) throw unsupportedCapability("atomic execution is unavailable for this account");
       const sponsorable = chain.paymaster && userOp;
       if (paymaster !== undefined && !paymaster.optional && !sponsorable) {
         throw unsupportedCapability(
@@ -1539,7 +1586,12 @@ export class GlauxEip5792Adapter {
     if (fingerprints > PQ_SLOTS) {
       throw new CodecError(`${name}.birthPqFingerprints must be at most ${PQ_SLOTS}, got ${fingerprints}`);
     }
-    return { anchored, fingerprints, lags: lags === true };
+    const routing = await readAccountCapabilities(chain.provider, account, chain.manifest.addresses.I, {
+      ...(fields.qualifiedCoreHash === undefined ? {} : { qualifiedCoreHash: rpcWord(fields.qualifiedCoreHash, "qualifiedCoreHash") }),
+      ...(fields.qualifiedSchemeHash === undefined ? {} : { qualifiedSchemeHash: rpcWord(fields.qualifiedSchemeHash, "qualifiedSchemeHash") }),
+    });
+    if (routing.anchored !== anchored) return undefined;
+    return { ...routing, fingerprints, lags: lags === true };
   }
 
   /**
@@ -1548,11 +1600,11 @@ export class GlauxEip5792Adapter {
    * post-quantum fingerprint cannot.
    */
   #canUserOp(status: AccountStatus): boolean {
-    return this.#sendUserOperation !== undefined && !status.lags && (status.anchored || status.fingerprints === 0);
+    return status.atomic && status.erc4337 && this.#sendUserOperation !== undefined && !status.lags && (status.anchored || status.fingerprints === 0);
   }
 
   #canNative(status: AccountStatus): boolean {
-    return (status.lags ? this.#sendUpdateAndSpend : this.#sendNativeSpend) !== undefined;
+    return status.atomic && (status.lags ? this.#sendUpdateAndSpend : this.#sendNativeSpend) !== undefined;
   }
 
   #selectLane(status: AccountStatus, sponsored: boolean): Eip5792Lane | undefined {

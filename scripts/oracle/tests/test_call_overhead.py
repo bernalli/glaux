@@ -70,7 +70,7 @@ def test_threshold_and_revert_match_the_account_source(source: str) -> None:
     assert len(re.findall(r"\bCALL_OVERHEAD\b", source)) == 2
     assert len(re.findall(r"\bCALL_OVERHEAD_NEW_ACCOUNT\b", source)) == 2
     assert len(re.findall(r"\b_runCalls\(callsAt\);", source)) == 1
-    assert len(re.findall(r"\b_runCalls\(callsAt\s*\|\s*STOP_ON_PQ\);", source)) == 1
+    assert len(re.findall(r"\b_runCalls\(callsAt\s*\|\s*STOP_ON_MODE_CHANGE\);", source)) == 1
 
 
 @pytest.mark.parametrize("m", [1, 2, 62, 63, 64, 65, 126, 127, 128, 4032, 4033, BUDGET, 1_000_000, MAX_BUDGET])
@@ -142,7 +142,7 @@ def test_admission_needs_a_gas_count(gas_left: object) -> None:
 def test_call_overhead_rule(value: int, balance: int, code_size: int, v04: int) -> None:
     """`b := CALL_OVERHEAD; if value { if iszero(or(balance(target), extcodesize(target))) { b := NEW } }`."""
     assert machine.call_overhead(value, balance, code_size, profile=Profile.V04) == v04
-    assert machine.call_overhead(value, balance, code_size, profile=Profile.SPEC) == machine.CALL_OVERHEAD
+    assert machine.call_overhead(value, balance, code_size, profile=Profile.SPEC) == v04
 
 
 def test_call_overhead_needs_a_profile() -> None:
@@ -189,8 +189,7 @@ def test_exec4337_takes_the_floor_without_a_lock(profile: Profile) -> None:
     (run,) = plan.effects
     assert isinstance(run, machine.RunCalls)
     assert run.gas_thresholds == (machine.call_gas_threshold(BUDGET),) * 2
-    # Only the v0.4.0 port sets STOP_ON_PQ on its calls cursor.
-    assert run.stop_on_pq is (profile is Profile.V04)
+    assert run.stop_on_pq
 
 
 @pytest.mark.parametrize("profile", list(Profile))
@@ -257,7 +256,7 @@ def test_value_transfer_to_an_empty_account_takes_the_new_account_overhead(recip
     assert ex.account(w.RECIPIENT).balance == (1 if recipient == "funded" else 0) + 7
     ex, ctx = _execution(Profile.SPEC, recipient)
     _run(ex, ctx, calls)
-    assert ex.call_floors == [base, base, base]
+    assert ex.call_floors == ([base, base, base] if recipient == "funded" else [base, created, base])
 
 
 def test_value_transfer_to_code_takes_the_base_overhead() -> None:

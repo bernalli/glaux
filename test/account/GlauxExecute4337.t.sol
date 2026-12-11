@@ -67,9 +67,9 @@ contract GlauxExecute4337Test is GlauxTestBase {
 
     // ============================================================================================= step 2: state
 
-    /// @notice Step 2 rejects a zero state even if expectedConfig matches the CREATE2 salt. LOCK, MODE_PQ and
-    /// UPGRADED each give BadState: SEL_EXEC4337 is closed after MIGRA and never selects a module (spec §7.2).
-    function test_EXEC_2_notAnchoredOrFlagged_badState() public {
+    /// @notice The EntryPoint gets BadState for a zero, locked or base PQ state. An unlocked upgraded clone
+    /// without a core returns NoModule to the EntryPoint. Other callers still get BadState.
+    function test_EXEC_2_notAnchoredOrFlagged_rejected() public {
         (address fresh, bytes32 salt) = freshClone();
         vm.deal(fresh, FUNDS);
         _rejected(ENTRYPOINT, fresh, 0, GlauxEncoder.opExec4337(salt, 0, _pay()), errBadState());
@@ -78,8 +78,14 @@ contract GlauxExecute4337Test is GlauxTestBase {
         for (uint256 i = 0; i < flags.length; i++) {
             (address acct, bytes32 c, uint16 un) = _anchored();
             orState(acct, flags[i]);
-            _rejected(ENTRYPOINT, acct, 0, GlauxEncoder.opExec4337(c, un, _pay()), errBadState());
-            _rejected(ENTRYPOINT, acct, 1 wei, GlauxEncoder.opExec4337(c, un, _pay()), errBadState());
+            bytes memory batch = GlauxEncoder.opExec4337(c, un, _pay());
+            bytes memory expected = flags[i] == UPGRADED ? errNoModule() : errBadState();
+            _rejected(ENTRYPOINT, acct, 0, batch, expected);
+            _rejected(ENTRYPOINT, acct, 1 wei, batch, expected);
+            if (flags[i] == UPGRADED) {
+                _rejected(CALLER, acct, 0, batch, errBadState());
+                _rejected(CALLER, acct, 1 wei, batch, errBadState());
+            }
         }
     }
 

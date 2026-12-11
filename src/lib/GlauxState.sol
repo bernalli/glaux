@@ -6,6 +6,8 @@ import {
     PQ_ROOT_SLOT,
     MODULE_SLOT,
     MODULE_HASH_SLOT,
+    PQ_SCHEME_SLOT,
+    PQ_SCHEME_HASH_SLOT,
     NONCE_MAX,
     UPDATE_NONCE_MAX,
     EPOCH_MAX,
@@ -114,6 +116,31 @@ library GlauxState {
         assembly ("memory-safe") {
             word := sload(slot)
         }
+    }
+
+    function loadWord(uint256 slot) internal view returns (bytes32 word) {
+        assembly ("memory-safe") { word := sload(slot) }
+    }
+
+    function preservePqScheme() internal {
+        uint256 q = PQ_SCHEME_SLOT;
+        uint256 h = PQ_SCHEME_HASH_SLOT;
+        uint256 word = loadModuleWord();
+        bytes32 codeHash = loadWord(MODULE_HASH_SLOT);
+        assembly ("memory-safe") {
+            sstore(q, word)
+            sstore(h, codeHash)
+        }
+    }
+
+    function admissible(address target, bytes32 expected) internal view returns (bool) {
+        if (target == address(0) || target.code.length == 0 || target.codehash != expected) return false;
+        uint256 prefix;
+        assembly ("memory-safe") {
+            extcodecopy(target, 0, 0, 3)
+            prefix := shr(232, mload(0))
+        }
+        return prefix != 0xef0100;
     }
 
     function unpackModule(uint256 word) internal pure returns (address module, uint32 moduleEpoch) {

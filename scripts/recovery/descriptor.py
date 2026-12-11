@@ -5,7 +5,8 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from enum import Enum
 from typing import Final
 
 from eth_utils import to_checksum_address
@@ -14,7 +15,7 @@ from . import codec, crypto, signatures
 
 DESCRIPTOR_SCHEMA: Final = "glaux.recovery-descriptor.v1"
 # Protocol version written into a descriptor that is built without an explicit one.
-DEFAULT_PROTOCOL_VERSION: Final = "0.4.0"
+DEFAULT_PROTOCOL_VERSION: Final = "0.5.0"
 # Schema of the deployment manifest a release publishes: the CREATE2 addresses and runtime code hashes of its
 # components.
 RELEASE_MANIFEST_SCHEMA: Final = "create2-dag-manifest/1"
@@ -34,10 +35,10 @@ _RELEASE_ROLE_FIELDS: Final[dict[str, str]] = {
 _RELEASE_COMPONENT_FIELDS: Final = ("implementation", "entry", "p256_soft", "slh_verifier", "checks", "cold")
 
 _TOP_KEYS: Final = frozenset(
-    {"schema", "protocol_version", "account", "deployment", "birth", "updates", "pq_changes", "snapshots"}
+    {"schema", "protocol_version", "account", "deployment", "birth", "updates", "pq_changes", "snapshots", "migra"}
 )
 # A descriptor without certificates omits `pq_changes`: v1 documents written before the field existed stay valid.
-_OPTIONAL_TOP_KEYS: Final = frozenset({"pq_changes"})
+_OPTIONAL_TOP_KEYS: Final = frozenset({"pq_changes", "migra"})
 _PQ_CHANGE_KEYS: Final = frozenset({"after_update_nonce", "pq_epoch", "key_ids", "certificate"})
 # A change written before certificates were recorded omits `certificate`: it replays without signature checks only.
 _OPTIONAL_PQ_CHANGE_KEYS: Final = frozenset({"certificate"})
@@ -48,7 +49,18 @@ _ANCHOR_KEYS: Final = frozenset({"chain_id", "block_number", "tx_hash"})
 _BIRTH_KEYS: Final = frozenset({"commitment", "segment_bytes", "anchor"})
 _UPDATE_KEYS: Final = frozenset({"update_nonce", "op", "block_bytes", "published_on"})
 _SNAPSHOT_KEYS: Final = frozenset(
-    {"chain_id", "block_number", "block_hash", "update_nonce", "pq_epoch", "commitment", "pq_root", "mode_pq"}
+    {
+        "chain_id",
+        "block_number",
+        "block_hash",
+        "update_nonce",
+        "pq_epoch",
+        "commitment",
+        "pq_root",
+        "mode_pq",
+        "upgrade",
+        "migra",
+    }
 )
 
 
@@ -137,6 +149,23 @@ class PqChangeRecord:
 
 
 @dataclass(frozen=True, slots=True)
+class UpgradeSnapshot:
+    """Core and preserved scheme records at one block."""
+
+    epoch: int
+    target: bytes
+    code_hash: bytes
+    scheme: bytes
+    scheme_epoch: int
+    scheme_code_hash: bytes
+    publication_key: bytes
+
+
+class _Missing(Enum):
+    UPGRADE = "upgrade omitted"
+
+
+@dataclass(frozen=True, slots=True)
 class NetworkSnapshot:
     """Pinned per-network account state snapshot."""
 
@@ -148,6 +177,9 @@ class NetworkSnapshot:
     commitment: bytes
     pq_root: bytes
     mode_pq: bool
+    # Historical snapshots did not report upgrade state. Explicit null pins a base copy.
+    upgrade: UpgradeSnapshot | None | _Missing = _Missing.UPGRADE
+    migra: bytes | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -165,6 +197,7 @@ class RecoveryDescriptor:
     updates: tuple[UpdateRecord, ...]
     snapshots: tuple[NetworkSnapshot, ...]
     pq_changes: tuple[PqChangeRecord, ...] = ()
+    migra: bytes | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -262,6 +295,44 @@ def _hex(raw: bytes) -> str:
     return "0x" + raw.hex()
 
 
+def _parse_upgrade(value: object, label: str) -> UpgradeSnapshot | None | _Missing:
+    if value is None or value is _Missing.UPGRADE:
+        return value
+    fields = _as_dict(
+        value,
+        frozenset(
+            {
+                "epoch",
+                "target",
+                "code_hash",
+                "scheme",
+                "scheme_epoch",
+                "scheme_code_hash",
+                "publication_key",
+            }
+        ),
+        label,
+    )
+    record = UpgradeSnapshot(
+        epoch=_as_int(fields["epoch"], f"{label}.epoch", minimum=1, bits=32),
+        target=_as_hex(fields["target"], f"{label}.target", exact_len=crypto.ADDRESS_LEN),
+        code_hash=_as_hex(fields["code_hash"], f"{label}.code_hash", exact_len=crypto.WORD_LEN),
+        scheme=_as_hex(fields["scheme"], f"{label}.scheme", exact_len=crypto.ADDRESS_LEN),
+        scheme_epoch=_as_int(fields["scheme_epoch"], f"{label}.scheme_epoch", bits=32),
+        scheme_code_hash=_as_hex(fields["scheme_code_hash"], f"{label}.scheme_code_hash", exact_len=crypto.WORD_LEN),
+        publication_key=_as_hex(fields["publication_key"], f"{label}.publication_key", exact_len=crypto.WORD_LEN),
+    )
+    if record.target == crypto.ZERO_ADDRESS or not crypto.valid_module_pair(record.target, record.code_hash):
+        raise DescriptorError(f"{label} has an invalid core target or code hash")
+    if not crypto.valid_module_pair(record.scheme, record.scheme_code_hash):
+        raise DescriptorError(f"{label} has an invalid scheme or scheme code hash")
+    return record
+
+
+def _optional_migra(obj: dict[str, object], label: str) -> bytes | None:
+    return _as_hex(obj["migra"], f"{label}.migra", min_len=1) if "migra" in obj else None
+
+
 def load_descriptor_json(raw_json: str) -> RecoveryDescriptor:
     """Parse JSON text strictly into a `RecoveryDescriptor` without evaluating chain state."""
     if type(raw_json) is not str:
@@ -356,7 +427,7 @@ def load_descriptor_json(raw_json: str) -> RecoveryDescriptor:
         raise DescriptorError("snapshots must be a list")
     snapshots: list[NetworkSnapshot] = []
     for idx, item in enumerate(raw_snaps):
-        s_map = _as_dict(item, _SNAPSHOT_KEYS, f"snapshots[{idx}]")
+        s_map = _as_dict(item, _SNAPSHOT_KEYS, f"snapshots[{idx}]", optional_keys=frozenset({"upgrade", "migra"}))
         snapshots.append(
             NetworkSnapshot(
                 chain_id=_as_int(s_map["chain_id"], f"snapshots[{idx}].chain_id", minimum=1, bits=256),
@@ -367,6 +438,8 @@ def load_descriptor_json(raw_json: str) -> RecoveryDescriptor:
                 commitment=_as_hex(s_map["commitment"], f"snapshots[{idx}].commitment", exact_len=crypto.WORD_LEN),
                 pq_root=_as_hex(s_map["pq_root"], f"snapshots[{idx}].pq_root", exact_len=crypto.WORD_LEN),
                 mode_pq=_as_bool(s_map["mode_pq"], f"snapshots[{idx}].mode_pq"),
+                upgrade=_parse_upgrade(s_map.get("upgrade", _Missing.UPGRADE), f"snapshots[{idx}].upgrade"),
+                migra=_optional_migra(s_map, f"snapshots[{idx}]"),
             )
         )
 
@@ -378,6 +451,7 @@ def load_descriptor_json(raw_json: str) -> RecoveryDescriptor:
         birth=birth,
         updates=tuple(updates),
         snapshots=tuple(snapshots),
+        migra=_optional_migra(top, "descriptor"),
         pq_changes=tuple(pq_changes),
     )
 
@@ -392,6 +466,24 @@ def _format_pq_change(change: PqChangeRecord) -> dict[str, object]:
     if change.certificate:
         out["certificate"] = _hex(change.certificate)
     return out
+
+
+def _upgrade_fields(upgrade: UpgradeSnapshot | None | _Missing) -> dict[str, object]:
+    if upgrade is _Missing.UPGRADE:
+        return {}
+    if upgrade is None:
+        return {"upgrade": None}
+    return {
+        "upgrade": {
+            "epoch": upgrade.epoch,
+            "target": _hex(upgrade.target),
+            "code_hash": _hex(upgrade.code_hash),
+            "scheme": _hex(upgrade.scheme),
+            "scheme_epoch": upgrade.scheme_epoch,
+            "scheme_code_hash": _hex(upgrade.scheme_code_hash),
+            "publication_key": _hex(upgrade.publication_key),
+        }
+    }
 
 
 def dump_descriptor_json(descriptor: RecoveryDescriptor) -> str:
@@ -443,9 +535,13 @@ def dump_descriptor_json(descriptor: RecoveryDescriptor) -> str:
             "commitment": _hex(snap.commitment),
             "pq_root": _hex(snap.pq_root),
             "mode_pq": snap.mode_pq,
+            **_upgrade_fields(snap.upgrade),
+            **({"migra": _hex(snap.migra)} if snap.migra is not None else {}),
         }
         for snap in descriptor.snapshots
     ]
+    if descriptor.migra is not None:
+        payload["migra"] = _hex(descriptor.migra)
     return json.dumps(payload, indent=2) + "\n"
 
 
@@ -519,6 +615,57 @@ def check_snapshot_monotonic(older: NetworkSnapshot, newer: NetworkSnapshot) -> 
             f"snapshot regression at chain_id={newer.chain_id}: block {newer.block_number} is behind "
             f"block {older.block_number}"
         )
+
+
+def _merge_same_block(left: NetworkSnapshot, right: NetworkSnapshot) -> NetworkSnapshot:
+    # Absent fields carry no evidence and can be filled from the other observation.
+    if replace(left, upgrade=right.upgrade, migra=right.migra) != right:
+        raise DescriptorError(f"conflicting snapshots at chain_id={left.chain_id} block={left.block_number}")
+    if left.upgrade is not _Missing.UPGRADE and right.upgrade is not _Missing.UPGRADE and left.upgrade != right.upgrade:
+        raise DescriptorError("conflicting upgrade records for the same block")
+    if left.migra is not None and right.migra is not None and left.migra != right.migra:
+        raise DescriptorError("conflicting MIGRA payloads for the same block")
+    return replace(
+        left,
+        upgrade=right.upgrade if left.upgrade is _Missing.UPGRADE else left.upgrade,
+        migra=left.migra or right.migra,
+    )
+
+
+def merge_snapshots(snapshots: Sequence[NetworkSnapshot]) -> tuple[NetworkSnapshot, ...]:
+    """Collect all distinct pinned blocks and verify continuity, even across legacy snapshots without upgrade data."""
+    blocks: dict[tuple[int, int], NetworkSnapshot] = {}
+    for snap in snapshots:
+        key = (snap.chain_id, snap.block_number)
+        previous = blocks.get(key)
+        blocks[key] = snap if previous is None else _merge_same_block(previous, snap)
+    ordered = tuple(blocks[key] for key in sorted(blocks))
+    previous = None
+    last_upgrade: UpgradeSnapshot | None = None
+    schemes: dict[int, tuple[bytes, bytes]] = {}
+    for snap in ordered:
+        if previous is None or snap.chain_id != previous.chain_id:
+            last_upgrade = None
+            schemes.clear()
+        else:
+            check_snapshot_monotonic(previous, snap)
+        upgrade = snap.upgrade
+        if upgrade is None and last_upgrade is not None:
+            raise DescriptorError("snapshot upgrade regression to a base copy")
+        if isinstance(upgrade, UpgradeSnapshot):
+            if last_upgrade is not None:
+                if upgrade.epoch < last_upgrade.epoch:
+                    raise DescriptorError("snapshot upgrade epoch regression")
+                if upgrade.epoch == last_upgrade.epoch and (
+                    upgrade.target != last_upgrade.target or upgrade.code_hash != last_upgrade.code_hash
+                ):
+                    raise DescriptorError("conflicting target or code hash for one upgrade epoch")
+            scheme = (upgrade.scheme, upgrade.scheme_code_hash)
+            if schemes.setdefault(upgrade.scheme_epoch, scheme) != scheme:
+                raise DescriptorError("conflicting scheme or code hash for one scheme epoch")
+            last_upgrade = upgrade
+        previous = snap
+    return ordered
 
 
 def _manifest_hex(value: object, label: str, length: int) -> bytes:
@@ -1185,6 +1332,44 @@ def replay_history(
     return _replay(descriptor, verify_signatures=verify_signatures)
 
 
+def _check_migrations(
+    descriptor: RecoveryDescriptor, history: dict[int, dict[int, DerivedAccountState]], verify_signatures: bool
+) -> None:
+    payloads = {s.migra for s in descriptor.snapshots if s.migra is not None}
+    if descriptor.migra is not None:
+        payloads.add(descriptor.migra)
+    if not payloads:
+        return
+    reserves = {epoch: state for states in history.values() for epoch, state in states.items()}
+    for payload in payloads:
+        try:
+            migration = codec.parse_migra_calldata(payload)
+        except ValueError as exc:
+            raise DescriptorError(f"invalid MIGRA calldata: {exc}") from exc
+        epoch = migration.opening.pq_epoch - len(migration.certificates)
+        for cert in migration.certificates:
+            old, new = reserves.get(epoch), reserves.get(epoch + 1)
+            if old is None or new is None:
+                raise DescriptorError("MIGRA certificate is outside descriptor history")
+            _check_certificate_binding(old, cert, new.key_ids, "MIGRA")
+            if verify_signatures:
+                _verify_certificate_signatures(descriptor.account, old.pq_root, new.pq_root, cert, "MIGRA")
+            epoch += 1
+        state = reserves.get(epoch)
+        if state is None or migration.opening.key_ids != state.key_ids:
+            raise DescriptorError("MIGRA opens an unknown reserve")
+        if not crypto.valid_module_pair(migration.module, migration.module_code_hash):
+            raise DescriptorError("MIGRA module and code hash disagree")
+        if migration.pair.a.index >= migration.pair.b.index:
+            raise DescriptorError("MIGRA requires two ordered reserve keys")
+        digest = crypto.migra_digest(descriptor.account, state.pq_root, migration.module, migration.module_code_hash)
+        for leg in (migration.pair.a, migration.pair.b):
+            if crypto.key_id(leg.pk) != state.key_ids[leg.index]:
+                raise DescriptorError("MIGRA key is outside the reserve")
+            if verify_signatures:
+                _require_slh_sig(leg.pk, digest, leg.sig, "MIGRA signature")
+
+
 def validate_descriptor(descriptor: RecoveryDescriptor, *, verify_signatures: bool = True) -> DerivedAccountState:
     """Validate deployment, birth, update chain, equivocation freedom, and snapshots by recomputing commitments.
 
@@ -1203,11 +1388,9 @@ def validate_descriptor(descriptor: RecoveryDescriptor, *, verify_signatures: bo
     """
     state, history_by_nonce = _replay(descriptor, verify_signatures=verify_signatures)
 
-    seen_chains: set[int] = set()
+    _check_migrations(descriptor, history_by_nonce, verify_signatures)
+    merge_snapshots(descriptor.snapshots)
     for snap in descriptor.snapshots:
-        if snap.chain_id in seen_chains:
-            raise DescriptorError(f"duplicate snapshot for chain_id={snap.chain_id}")
-        seen_chains.add(snap.chain_id)
         if snap.update_nonce not in history_by_nonce:
             # The copy is ahead of the signed history held here: the derived state is not current.
             raise DescriptorError(

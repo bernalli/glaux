@@ -30,6 +30,7 @@ export {
 
 export {
   type ConfiguredEvent,
+  type UpgradedEvent,
   type ExtractedCall,
   type KeyChangedEvent,
   type OnChainState,
@@ -41,6 +42,7 @@ export {
   type UserOpArtifacts,
   MULTICALL3,
   decodeConfiguredLog,
+  decodeUpgradedLog,
   decodeKeyChangedLog,
   decodePqChangedLog,
   decodeUserOpEventSuccess,

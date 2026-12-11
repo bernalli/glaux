@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 pragma solidity =0.8.28;
 
-import {Vm} from "forge-std/Vm.sol";
+import {Vm, VmSafe} from "forge-std/Vm.sol";
 import {UpgradedKit, PortCall, Photo} from "./UpgradedKit.sol";
+import "../../src/lib/GlauxConstants.sol" as G;
 
 /// @dev The 32 bytes that every CoreSlotModule frame returns.
 bytes32 constant CORE_SLOT_OUT = keccak256("glaux.test.coreSlot.out");
@@ -12,7 +13,8 @@ bytes32 constant CORE_SLOT_OUT = keccak256("glaux.test.coreSlot.out");
 /// STATE_SLOT = (entry word with its nonce advanced by nonceStep modulo 2^40) ^ stateXor.
 /// MODULE_SLOT = (replaceAddress ? newAddress : entry address) | (entry epoch + epochStep modulo 2^32) << 160 |
 /// highBits.
-/// MODULE_HASH_SLOT = sameHash ? the entry hash : newHash. PQ_ROOT_SLOT = newRoot.
+/// MODULE_HASH_SLOT = sameHash ? the entry hash : newHash. The same record operations can target Q and H.
+/// PQ_ROOT_SLOT = newRoot. A nonzero extraSlot selects one additional write.
 struct CoreSlotPlan {
     bool writeState;
     uint256 nonceStep;
@@ -27,15 +29,15 @@ struct CoreSlotPlan {
     bytes32 newHash;
     bool writeRoot;
     bytes32 newRoot;
+    bool schemeRecord;
+    uint256 extraSlot;
+    bytes32 extraValue;
 }
 
-/// @notice Test module that rewrites the core slots of the delegating account as its plan says, then returns
-/// CORE_SLOT_OUT. It makes no call and writes no other slot.
+/// @notice Test module that writes the slots specified by its plan and returns CORE_SLOT_OUT.
 contract CoreSlotModule {
     uint256 private constant STATE_SLOT = uint256(keccak256("glaux.account.state")) - 1;
     uint256 private constant PQ_ROOT_SLOT = uint256(keccak256("glaux.account.pqRoot")) - 1;
-    uint256 private constant MODULE_SLOT = uint256(keccak256("glaux.account.module")) - 1;
-    uint256 private constant MODULE_HASH_SLOT = uint256(keccak256("glaux.account.moduleHash")) - 1;
     uint256 private constant NONCE_MASK = 2 ** 40 - 1;
     uint256 private constant EPOCH_MASK = 2 ** 32 - 1;
     uint256 private constant ADDRESS_MASK = 2 ** 160 - 1;
@@ -53,6 +55,10 @@ contract CoreSlotModule {
     bytes32 private immutable NEW_HASH;
     bool private immutable WRITE_ROOT;
     bytes32 private immutable NEW_ROOT;
+    uint256 private immutable RECORD_SLOT;
+    uint256 private immutable RECORD_HASH_SLOT;
+    uint256 private immutable EXTRA_SLOT;
+    bytes32 private immutable EXTRA_VALUE;
 
     constructor(CoreSlotPlan memory p) {
         WRITE_STATE = p.writeState;
@@ -68,6 +74,10 @@ contract CoreSlotModule {
         NEW_HASH = p.newHash;
         WRITE_ROOT = p.writeRoot;
         NEW_ROOT = p.newRoot;
+        RECORD_SLOT = p.schemeRecord ? G.PQ_SCHEME_SLOT : G.MODULE_SLOT;
+        RECORD_HASH_SLOT = p.schemeRecord ? G.PQ_SCHEME_HASH_SLOT : G.MODULE_HASH_SLOT;
+        EXTRA_SLOT = p.extraSlot;
+        EXTRA_VALUE = p.extraValue;
     }
 
     fallback(bytes calldata) external payable returns (bytes memory) {
@@ -77,13 +87,14 @@ contract CoreSlotModule {
             _store(STATE_SLOT, ((entry & ~NONCE_MASK) | nonce) ^ STATE_XOR);
         }
         if (WRITE_MODULE) {
-            uint256 word = _load(MODULE_SLOT);
+            uint256 word = _load(RECORD_SLOT);
             uint256 epoch = (((word >> 160) & EPOCH_MASK) + EPOCH_STEP) & EPOCH_MASK;
             uint256 target = REPLACE_ADDRESS ? uint256(uint160(NEW_ADDRESS)) : word & ADDRESS_MASK;
-            _store(MODULE_SLOT, target | (epoch << 160) | HIGH_BITS);
+            _store(RECORD_SLOT, target | (epoch << 160) | HIGH_BITS);
         }
-        if (WRITE_HASH) _store(MODULE_HASH_SLOT, SAME_HASH ? _load(MODULE_HASH_SLOT) : uint256(NEW_HASH));
+        if (WRITE_HASH) _store(RECORD_HASH_SLOT, SAME_HASH ? _load(RECORD_HASH_SLOT) : uint256(NEW_HASH));
         if (WRITE_ROOT) _store(PQ_ROOT_SLOT, uint256(NEW_ROOT));
+        if (EXTRA_SLOT != 0) _store(EXTRA_SLOT, uint256(EXTRA_VALUE));
         return abi.encode(CORE_SLOT_OUT);
     }
 
@@ -397,11 +408,11 @@ contract ModuleFrameTransitionsTest is UpgradedKit {
 
     // ---------------------------------------------------------------------------------------------- ports
 
-    /// @notice The rules hold on each port that delegates on an account in PQ mode: validateUserOp, isValidSignature
-    /// and the unknown port.
-    function test_rulesHoldOnEveryForwardingPort() public {
-        for (uint8 port; port < PORT_COUNT; ++port) {
-            if (!forwardsInPqMode(port)) continue;
+    /// @notice The transition rules hold on both mutable forwarding ports of a base PQ account.
+    function test_rulesHoldOnBothMutableForwardingPorts() public {
+        uint8[2] memory ports = [PORT_VALIDATE, PORT_UNKNOWN];
+        for (uint256 i; i < ports.length; ++i) {
+            uint8 port = ports[i];
             string memory where = portName(port);
 
             address acct = _frameAccount();
@@ -433,33 +444,92 @@ contract ModuleFrameTransitionsTest is UpgradedKit {
         }
     }
 
-    /// @notice isValidSignature forwards under LOCK on an account in PQ mode, and the rules hold there too.
-    function test_rulesHold_isValidSignature_underLock() public {
-        address acct = _frameAccount();
-        setWord(acct, stateOf(acct) | LOCK);
-        CoreSlotPlan memory p;
-        p.writeRoot = true;
-        address module = _install(acct, p, 2);
-        _refusedOn(acct, module, PORT_1271, PQ_ROOT_SLOT, "LOCK, root cleared");
+    /// @notice Each guarded slot is read-only throughout delegated validation with either initial LOCK value.
+    function test_isValidSignature_staticFaultOnWritesToEveryGuardedSlot() public {
+        uint256[7] memory slots = _guardedSlots();
+        for (uint256 i; i < slots.length; ++i) {
+            CoreSlotPlan memory p;
+            p.extraSlot = slots[i];
+            p.extraValue = bytes32(uint256(1));
+            address acct = _frameAccount();
+            address module = _install(acct, p, 2);
+            for (uint256 locked; locked < 2; ++locked) {
+                if (locked == 1) setWord(acct, stateOf(acct) | LOCK);
+                string memory tag = string.concat("write to slot ", vm.toString(bytes32(slots[i])));
+                expectStaticSignatureFault(acct, module, false, tag);
+                expectStaticSignatureFault(acct, module, true, tag);
+            }
+        }
+    }
 
-        acct = _frameAccount();
-        setWord(acct, stateOf(acct) | LOCK);
-        p.writeRoot = false;
-        p.writeState = true;
-        p.nonceStep = 1;
-        module = _install(acct, p, 2);
-        uint256 state = stateOf(acct);
-        _admittedOn(acct, module, PORT_1271, "LOCK, nonce step");
-        assertEq(stateOf(acct), _nonceAdvanced(state, 1), "LOCK, state word");
+    /// @notice The locked return guard reads all seven words on each side of the module frame.
+    function test_isValidSignature_underLock_snapshotsEveryGuardedSlot() public {
+        CoreSlotPlan memory p;
+        address module = address(new CoreSlotModule(p));
+        for (uint256 mode; mode < 3; ++mode) {
+            address acct = mode == 0 ? _frameAccount() : upgradedAccount(mode == 2);
+            installModule(acct, module, 2);
+            setWord(acct, stateOf(acct) | LOCK);
+            Photo memory before = photo(acct);
+            PortCall memory pc = portCall(acct, PORT_1271);
+            Vm.AccountAccess[] memory a =
+                expectPropagated(acct, module, pc, 0, false, abi.encode(CORE_SLOT_OUT), "locked signature");
+            expectCoreDelegations(a, 2, 0, "locked signature");
+            expectSignatureRelay(a, acct, pc.data);
+            _expectLockedSlotReads(a, acct, module);
+            assertEq(countWrites(a, acct, true), 0);
+            assertPhoto(acct, before, "locked signature");
+        }
+    }
+
+    function _expectLockedSlotReads(Vm.AccountAccess[] memory a, address acct, address module) private pure {
+        uint256 inner = a.length;
+        uint256 enteredModule = a.length;
+        for (uint256 i; i < a.length; ++i) {
+            if (a[i].kind != VmSafe.AccountAccessKind.DelegateCall) continue;
+            if (a[i].account == IMPL_ADDR) inner = i;
+            if (a[i].account == module) enteredModule = i;
+        }
+        assertLt(inner, enteredModule, "inner implementation must enter the module");
+        assertLt(enteredModule, a.length, "module frame missing");
+
+        uint256[7] memory slots = _guardedSlots();
+        for (uint256 i; i < slots.length; ++i) {
+            assertEq(_slotReads(a, acct, slots[i], inner, enteredModule), 1, "read in locked snapshot");
+            assertEq(_slotReads(a, acct, slots[i], enteredModule, a.length), 1, "read in locked return guard");
+        }
+    }
+
+    function _guardedSlots() private pure returns (uint256[7] memory) {
+        return
+            [
+                STATE_SLOT,
+                PQ_ROOT_SLOT,
+                MODULE_SLOT,
+                MODULE_HASH_SLOT,
+                PUBLISHED_SLOT,
+                PQ_SCHEME_SLOT,
+                PQ_SCHEME_HASH_SLOT
+            ];
+    }
+
+    function _slotReads(Vm.AccountAccess[] memory a, address acct, uint256 slot, uint256 start, uint256 end)
+        private
+        pure
+        returns (uint256 n)
+    {
+        for (uint256 i = start; i < end; ++i) {
+            Vm.StorageAccess[] memory accesses = a[i].storageAccesses;
+            for (uint256 j; j < accesses.length; ++j) {
+                if (accesses[j].account == acct && uint256(accesses[j].slot) == slot && !accesses[j].isWrite) ++n;
+            }
+        }
     }
 
     // ------------------------------------------------------------------------------------------- UPGRADED
 
-    /// @notice The rules apply to PQ mode with UPGRADED clear. An account in PQ mode with UPGRADED set never reaches
-    /// a module through any port, so no frame of it is ever checked: the module pair is not read, the module does
-    /// not run and each port gives its fail-closed answer. The same two modules on a migrated account show that the
-    /// rules then decide: the faulty frame is refused, the conforming one admitted.
-    function test_upgradedPqMode_neverDelegates_rulesDecideOnMigrated() public {
+    /// @notice Both upgraded modes run the return guard on every admitted mutable port.
+    function test_upgradedModes_admittedPortsEnforceReturnGuard() public {
         CoreSlotPlan memory faulty;
         faulty.writeRoot = true;
         faulty.writeState = true;
@@ -467,47 +537,100 @@ contract ModuleFrameTransitionsTest is UpgradedKit {
         CoreSlotPlan memory conforming;
         conforming.writeState = true;
         conforming.nonceStep = 1;
-        uint8[4] memory ports = [PORT_VALIDATE, PORT_EXEC4337, PORT_1271, PORT_UNKNOWN];
+        uint8[4] memory ports = [PORT_COMPACT, PORT_VALIDATE, PORT_EXEC4337, PORT_UNKNOWN];
 
-        for (uint256 i; i < 2; ++i) {
-            address acct = upgradedAccount(true);
-            address module = _install(acct, i == 0 ? faulty : conforming, 2);
+        for (uint256 mode; mode < 2; ++mode) {
+            address acct = upgradedAccount(mode == 1);
+            address module = _install(acct, faulty, 2);
             for (uint256 j; j < ports.length; ++j) {
-                _expectNotDelegated(acct, module, ports[j], string.concat("UPGRADED, plan ", vm.toString(i)));
+                _refusedOn(acct, module, ports[j], PQ_ROOT_SLOT, portName(ports[j]));
+            }
+            module = _install(acct, conforming, 2);
+            for (uint256 j; j < ports.length; ++j) {
+                uint256 state = stateOf(acct);
+                _admittedOn(acct, module, ports[j], portName(ports[j]));
+                assertEq(stateOf(acct), _nonceAdvanced(state, 1));
             }
         }
+    }
 
-        address migrated = _frameAccount();
-        address faultyModule = _install(migrated, faulty, 2);
-        _refused(migrated, faultyModule, PQ_ROOT_SLOT, "migrated, faulty frame");
-        migrated = _frameAccount();
-        address conformingModule = _install(migrated, conforming, 2);
-        _admitted(migrated, conformingModule, "migrated, conforming frame");
+    /// @notice The upgraded core may advance the scheme record, while its own pointer and hash are immutable.
+    function test_upgradedCore_preservesCoreRecordAndChecksSchemeTransition() public {
+        address scheme = _otherModule();
+        for (uint256 mode; mode < 2; ++mode) {
+            address acct = upgradedAccount(mode == 1);
+            uint256 initialEpoch = mode == 1 ? 2 : 0;
+            if (mode == 1) installPqScheme(acct, scheme, uint32(initialEpoch));
+
+            CoreSlotPlan memory p;
+            p.writeModule = true;
+            p.epochStep = 1;
+            address core = _install(acct, p, 2);
+            _refused(acct, core, MODULE_SLOT, "core record advanced");
+            p.writeModule = false;
+            p.writeHash = true;
+            p.newHash = FOREIGN_HASH;
+            core = _install(acct, p, 2);
+            _refused(acct, core, MODULE_HASH_SLOT, "core hash changed");
+
+            p.schemeRecord = true;
+            core = _install(acct, p, 2);
+            _refused(acct, core, PQ_SCHEME_HASH_SLOT, "scheme hash changed at unchanged epoch");
+            p.writeModule = true;
+            p.writeHash = false;
+            p.epochStep = STEP_BOUND + 1;
+            core = _install(acct, p, 2);
+            _refused(acct, core, PQ_SCHEME_SLOT, "scheme epoch above bound");
+
+            p.epochStep = STEP_BOUND;
+            p.highBits = uint256(1) << 192;
+            core = _install(acct, p, 2);
+            _refused(acct, core, PQ_SCHEME_SLOT, "scheme word has dirty high bits");
+
+            p.highBits = 0;
+            p.replaceAddress = true;
+            p.newAddress = scheme;
+            p.writeHash = true;
+            p.newHash = bytes32(0);
+            core = _install(acct, p, 2);
+            _refused(acct, core, PQ_SCHEME_HASH_SLOT, "scheme address with zero hash");
+
+            p.newHash = scheme.codehash;
+            core = _install(acct, p, 2);
+            _admitted(acct, core, "well-formed scheme at an admitted epoch step");
+            assertEq(pqSchemeOf(acct), uint256(uint160(scheme)) | ((initialEpoch + STEP_BOUND) << 160));
+            assertEq(pqSchemeHashOf(acct), scheme.codehash);
+            assertEq(moduleWordOf(acct), uint256(uint160(core)) | (uint256(2) << 160));
+            assertEq(moduleHashOf(acct), core.codehash);
+        }
+    }
+
+    /// @notice The tagged scheme port preserves both records and the full PQ root, while it can advance the nonce.
+    function test_upgradedScheme_preservesBothRecordsAndRoot() public {
+        uint256[5] memory slots = [MODULE_SLOT, MODULE_HASH_SLOT, PQ_SCHEME_SLOT, PQ_SCHEME_HASH_SLOT, PQ_ROOT_SLOT];
+        address acct = upgradedAccount(true);
+        installModule(acct, _otherModule(), 7);
+        PortCall memory pc = PortCall(address(this), abi.encodePacked(G.SEL_UPGRADE, uint8(1), UNKNOWN_SEL));
+        CoreSlotPlan memory p;
+        for (uint256 i; i < slots.length; ++i) {
+            p.extraSlot = slots[i];
+            p.extraValue = bytes32(uint256(1));
+            address scheme = address(new CoreSlotModule(p));
+            installPqScheme(acct, scheme, 2);
+            expectGuardBadState(acct, scheme, pc, slots[i], "scheme changed a protected slot");
+        }
+        p.extraSlot = 0;
+        p.writeState = true;
+        p.nonceStep = 1;
+        address conforming = address(new CoreSlotModule(p));
+        installPqScheme(acct, conforming, 2);
+        Photo memory expected = photo(acct);
+        expected.slots[0] = _nonceAdvanced(expected.slots[0], 1);
+        expectPropagated(acct, conforming, pc, 0, false, abi.encode(CORE_SLOT_OUT), "scheme nonce step");
+        assertPhoto(acct, expected, "scheme nonce step");
     }
 
     // -------------------------------------------------------------------------------------------- helpers
-
-    function _expectNotDelegated(address acct, address module, uint8 port, string memory tag) private {
-        tag = string.concat(tag, ", ", portName(port));
-        Photo memory before = photo(acct);
-        PortCall memory pc = portCall(acct, port);
-        startDiff();
-        (bool ok, bytes memory ret) = send(acct, pc, 0);
-        Vm.AccountAccess[] memory a = stopDiff();
-        if (port == PORT_VALIDATE) {
-            assertTrue(ok, string.concat(tag, ": reverted"));
-            assertEq(ret, abi.encode(uint256(1)), string.concat(tag, ": validation data"));
-        } else if (port == PORT_1271) {
-            assertTrue(ok, string.concat(tag, ": reverted"));
-            assertEq(ret, abi.encode(NOT_MAGIC_WORD), string.concat(tag, ": signature word"));
-        } else {
-            assertFalse(ok, string.concat(tag, ": succeeded"));
-            assertEq(ret, port == PORT_UNKNOWN ? errNoModule() : errBadState(), string.concat(tag, ": revert data"));
-        }
-        assertEq(delegateCallsTo(a, module), 0, string.concat(tag, ": module reached"));
-        assertEq(moduleSlotAccesses(a, acct), 0, string.concat(tag, ": module pair read"));
-        assertPhoto(acct, before, tag);
-    }
 
     /// @dev A migrated account: ANCHORED, ROTATED and MODE_PQ on, LOCK and UPGRADED off, nonce 5, nonzero root.
     function _frameAccount() private returns (address acct) {

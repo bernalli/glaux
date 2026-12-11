@@ -29,6 +29,7 @@ import {
     SEL_PUBLISH,
     SEL_INIT,
     SEL_EXEC4337,
+    SEL_UPGRADE,
     SPEND_TYPEHASH,
     USEROP_TYPEHASH,
     MESSAGE_TYPEHASH,
@@ -86,8 +87,8 @@ abstract contract ParityContext is Test {
     bytes32 internal constant BIRTH_TH = keccak256("GlauxBirth(bytes32 config,uint8 index,bytes32 subject)");
     string internal constant VECTORS = "test/vectors/";
     string internal constant MANIFEST = "test/vectors/MANIFEST.json";
-    string internal constant SELECTOR_NAMES =
-        "SEL_SPEND,SEL_UPDATE_SPEND,SEL_CONFIG,SEL_PQ_CERT,SEL_MIGRA,SEL_PQ_SPEND,SEL_PQ_MODULE,SEL_PUBLISH,SEL_INIT,SEL_EXEC4337";
+    string internal constant SELECTOR_NAMES = "SEL_SPEND,SEL_UPDATE_SPEND,SEL_CONFIG,SEL_PQ_CERT,SEL_MIGRA,SEL_PQ_SPEND,SEL_PQ_MODULE,SEL_PUBLISH,SEL_INIT,"
+        "SEL_EXEC4337,SEL_UPGRADE";
     uint256 internal constant MAX_LOGGED = 30;
     uint256 internal constant INLINE_BYTES_MAX = 256;
 
@@ -446,7 +447,7 @@ abstract contract ParityContext is Test {
     }
 
     function _selectorName(bytes4 s) internal pure returns (string memory, bool) {
-        bytes4[10] memory sels = [
+        bytes4[11] memory sels = [
             SEL_SPEND,
             SEL_UPDATE_SPEND,
             SEL_CONFIG,
@@ -456,10 +457,11 @@ abstract contract ParityContext is Test {
             SEL_PQ_MODULE,
             SEL_PUBLISH,
             SEL_INIT,
-            SEL_EXEC4337
+            SEL_EXEC4337,
+            SEL_UPGRADE
         ];
         string[] memory names = R.splitCsv(SELECTOR_NAMES);
-        for (uint256 i; i < 10; ++i) {
+        for (uint256 i; i < sels.length; ++i) {
             if (sels[i] == s) return (names[i], true);
         }
         return ("", false);

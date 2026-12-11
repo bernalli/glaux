@@ -2,7 +2,7 @@
 pragma solidity =0.8.28;
 
 import {GlauxChecks} from "./GlauxChecks.sol";
-import {Discover, KeyChanged, Migrated, ModuleChanged, PqChanged} from "./lib/GlauxConstants.sol";
+import {Discover, KeyChanged, Migrated, ModuleChanged, PqChanged, Upgraded} from "./lib/GlauxConstants.sol";
 import "./lib/GlauxConstants.sol" as G;
 import {GlauxChecksBridge} from "./lib/GlauxChecksBridge.sol";
 import {GlauxCodec} from "./lib/GlauxCodec.sol";
@@ -12,7 +12,7 @@ import {GlauxState} from "./lib/GlauxState.sol";
 import {GlauxVerify} from "./lib/GlauxVerify.sol";
 
 // Runtime hash of GlauxChecks with the testnet-candidate NICK verifier addresses (canonical: false).
-bytes32 constant CHECKS_HASH = 0x429d0a301bce2e1fb56a79a0f4e7f4f43694ba066136867cae52eaba40bf806b;
+bytes32 constant CHECKS_HASH = 0x67fcb4dcdadac063835a74bc844ccae382dcc45c937a212eb34b4e02d6f2cce2;
 
 /// @notice Cold account operations executed in the calling account's storage context (spec §5.1).
 contract GlauxCold is GlauxChecksBridge {
@@ -57,7 +57,12 @@ contract GlauxCold is GlauxChecksBridge {
         if (address(this) == SELF) revert G.BadState();
         bytes4 sel = msg.sig;
         Stage memory s;
-        if (sel == G.SEL_UPDATE_SPEND) {
+        if (sel == G.SEL_UPGRADE) {
+            uint8 tag = GlauxCodec.u8(4, msg.data.length);
+            if (tag == 0) _upgrade();
+            else if (tag == 1) _classifyScheme();
+            else revert G.BadEncoding();
+        } else if (sel == G.SEL_UPDATE_SPEND) {
             s = _updateBlocks();
         } else if (sel == G.SEL_CONFIG) {
             _config();
@@ -75,17 +80,90 @@ contract GlauxCold is GlauxChecksBridge {
         return abi.encode(uint256(1), s.st, s.root, s.p);
     }
 
-    /// @dev The creation hash is an immutable of the account implementation: read it through the account.
-    function _initHash() private view returns (bytes32 hash) {
-        bytes32 request = bytes32(bytes4(keccak256("initHash()")));
-        bool ok;
+    function _classifyScheme() private view {
+        bytes calldata payload = msg.data[5:];
+        uint256 reply = _callChecks(GlauxChecks.classify.selector, payload.length, bytes4(payload), 0, payload[:0], 32);
+        uint256 verdict;
+        assembly ("memory-safe") { verdict := mload(reply) }
+        if (verdict != 1) revert G.BadState();
+    }
+
+    function _upgrade() private {
+        uint256 st = GlauxState.loadState();
+        GlauxState.requireAnchored(st);
+        GlauxState.requireClear(st, G.LOCK);
+        if (msg.data.length < 14) revert G.BadEncoding();
+        uint32 u;
+        if (st & G.UPGRADED != 0) (, u) = GlauxState.unpackModule(GlauxState.loadModuleWord());
+        if (u == type(uint32).max) revert G.Overflow();
+        if (GlauxCodec.u32(5, msg.data.length) <= u) revert G.BadState();
+        uint40 expiry = GlauxCodec.u40(9, msg.data.length);
+        if (expiry == 0) revert G.BadEncoding();
+        GlauxCodec.checkValidUntil(expiry);
+        if (msg.data.length != 66 + G.PQ_OPENING_LEN + G.PQ_PAIR_LEN) revert G.BadEncoding();
+
+        bytes32 creationHash = _initHash();
+        uint256 data =
+            _callChecks(GlauxChecks.checkUpgrade.selector, st, GlauxState.loadPqRoot(), creationHash, msg.data[5:], 64);
+        uint256 replyTarget;
+        bytes32 replyHash;
         assembly ("memory-safe") {
-            mstore(0, request)
-            ok := staticcall(gas(), address(), 0, 4, 0, 32)
-            ok := and(ok, eq(returndatasize(), 32))
-            hash := mload(0)
+            replyTarget := mload(data)
+            replyHash := mload(add(data, 32))
         }
+        GlauxCodec.UpgradeHead memory h = GlauxCodec.upgradeHead(5, msg.data.length);
+        if (replyTarget != uint160(h.target) || replyHash != h.codeHash) revert G.BadState();
+        _requireCoreTarget(h.target, h.codeHash);
+        if (st & (G.MODE_PQ | G.UPGRADED) == G.MODE_PQ) GlauxState.preservePqScheme();
+        GlauxState.storeModule(h.target, h.epoch, h.codeHash);
+        GlauxState.storeState(st | G.UPGRADED);
+        emit Upgraded(h.epoch, h.target, h.codeHash);
+    }
+
+    function _requireCoreTarget(address target, bytes32 expected) private view {
+        // The fixed first hop is the PUSH20 immediate at [15,35) in the caller's clone runtime.
+        address implementation;
+        assembly ("memory-safe") {
+            extcodecopy(address(), 0, 15, 20)
+            implementation := shr(96, mload(0))
+        }
+        if (
+            !GlauxState.admissible(target, expected) || target == address(this) || target == implementation
+                || target == SELF || target == CHECKS
+        ) revert G.NoModule();
+        if (target.code.length == 52) {
+            bytes15 prefix;
+            bytes17 suffix;
+            assembly ("memory-safe") {
+                mstore(0, 0)
+                extcodecopy(target, 0, 0, 15)
+                prefix := mload(0)
+                mstore(0, 0)
+                extcodecopy(target, 0, 35, 17)
+                suffix := mload(0)
+            }
+            if (prefix == hex"3615603257363d3d373d3d3d363d73" && suffix == hex"5af43d82803e903d91603057fd5bf35b00") {
+                revert G.NoModule();
+            }
+        }
+        (bool ok, bytes32 layout) = _staticWord(target, G.SEL_LAYOUT, 30_000);
+        if (!ok || layout != G.CORE_LAYOUT) revert G.NoModule();
+    }
+
+    /// @dev The creation hash is an immutable of the account implementation: read it through the account.
+    function _initHash() private view returns (bytes32) {
+        (bool ok, bytes32 hash) = _staticWord(address(this), bytes4(keccak256("initHash()")), gasleft());
         if (!ok) revert G.BadState();
+        return hash;
+    }
+
+    function _staticWord(address target, bytes4 selector, uint256 budget) private view returns (bool ok, bytes32 word) {
+        assembly ("memory-safe") {
+            mstore(0, selector)
+            ok := staticcall(budget, target, 0, 4, 0, 32)
+            ok := and(ok, eq(returndatasize(), 32))
+            word := mload(0)
+        }
     }
 
     /// @dev Step 7 of a birth with at least one fingerprint. The account ran steps 1 to 6 on this calldata before

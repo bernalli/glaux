@@ -952,6 +952,87 @@ def test_discover_accounts_by_slot_hash_filters_on_topic_and_rejects_spoofers() 
     )
 
 
+@pytest.mark.parametrize("anchored", [False, True])
+def test_upgraded_curve_account_is_unauthenticated_in_both_views_and_discovery(anchored: bool) -> None:
+    fx = _build_three_step_account()
+    desc = _three_step_descriptor(fx)
+    rpc, _ = _seeded_three_step_rpc(fx)
+    key = (desc.account, crypto.ABI_STATE)
+    word = int.from_bytes(rpc.calls[key], "big") | crypto.UPGRADED
+    if not anchored:
+        word &= ~crypto.ANCHORED
+    rpc.calls[key] = word.to_bytes(32, "big")
+
+    for view in (
+        chain.reconstruct_chain_state(rpc, desc.account, desc.deployment),
+        chain.reconstruct_with_descriptor(rpc, desc),
+    ):
+        assert view.state.upgraded and not view.state.mode_pq
+        assert not view.curve_view_authenticated
+        assert any("UPGRADED" in message for message in view.warnings)
+
+    rpc.recorded_log_ranges.clear()
+    assert not chain.discover_accounts_by_slot_hash(rpc, desc.deployment, HASH_C).candidates
+    assert rpc.recorded_log_ranges == [(0, 49)]
+
+
+def test_reconciliation_checks_each_snapshot_on_the_target_chain() -> None:
+    fx = _build_three_step_account()
+    desc = _three_step_descriptor(fx)
+    rpc, _ = _seeded_three_step_rpc(fx)
+    earlier = descriptor.NetworkSnapshot(
+        chain_id=rpc.chain_id(), block_number=40, block_hash=_fake_block_hash(40),
+        update_nonce=3, pq_epoch=0, pq_root=crypto.ZERO_WORD, commitment=fx["states"][3][4], mode_pq=False,
+    )
+    later = dataclasses.replace(earlier, block_number=42, block_hash=bytes.fromhex("77" * 32))
+    snapshots = dataclasses.replace(desc, snapshots=(earlier, later))
+    with pytest.raises(chain.StateMismatchError, match="block 42 has hash"):
+        chain.reconstruct_with_descriptor(rpc, snapshots)
+    accepted = chain.reconstruct_with_descriptor(rpc, snapshots, accept_reorg=True)
+    assert len(accepted.warnings) == 1
+    assert "block 42" in accepted.warnings[0]
+    assert {40, 42} <= set(rpc.recorded_block_reads)
+
+    # Accepting one reorg leaves all the other anchors in force.
+    orphaned = dataclasses.replace(earlier, block_hash=crypto.ZERO_WORD)
+    later = dataclasses.replace(later, block_hash=_fake_block_hash(42))
+    lagging = FakeRpcClient(chain_id=rpc.chain_id(), head_block=49)
+    _seed_birth_state(lagging, fx)
+    with pytest.raises(chain.StateMismatchError, match="snapshot of block 42"):
+        chain.reconstruct_with_descriptor(
+            lagging, dataclasses.replace(desc, snapshots=(orphaned, later)), accept_reorg=True
+        )
+
+
+def test_reconciliation_checks_known_upgrade_state_in_block_order() -> None:
+    fx = _build_three_step_account()
+    desc = _three_step_descriptor(fx)
+    rpc, _ = _seeded_three_step_rpc(fx)
+    base = descriptor.NetworkSnapshot(
+        chain_id=rpc.chain_id(), block_number=42, block_hash=_fake_block_hash(42),
+        update_nonce=3, pq_epoch=0, pq_root=crypto.ZERO_WORD, commitment=fx["states"][3][4], mode_pq=True,
+    )
+    upgrade = descriptor.UpgradeSnapshot(
+        epoch=1, target=ENTRY, code_hash=SALT_1, scheme=crypto.ZERO_ADDRESS,
+        scheme_epoch=0, scheme_code_hash=crypto.ZERO_WORD, publication_key=SALT_2,
+    )
+    key = (desc.account, crypto.ABI_STATE)
+    word = int.from_bytes(rpc.calls[key], "big") | crypto.MODE_PQ
+    for snap, live_upgraded, forbidden in (
+        (dataclasses.replace(base, upgrade=upgrade), False, {42, 43}),
+        (dataclasses.replace(base, upgrade=None), True, {41, 42}),
+        (base, True, set()),
+    ):
+        rpc.calls[key] = (word | (crypto.UPGRADED if live_upgraded else 0)).to_bytes(32, "big")
+        observed = dataclasses.replace(desc, snapshots=(snap,))
+        for target in (41, 42, 43):
+            if target in forbidden:
+                with pytest.raises(chain.StateMismatchError, match="UPGRADED"):
+                    chain.reconstruct_with_descriptor(rpc, observed, to_block=target)
+            else:
+                assert chain.reconstruct_with_descriptor(rpc, observed, to_block=target).block_number == target
+
+
 def test_discover_by_slot_hash_accepts_anchored_curve_account_holding_the_slot() -> None:
     fx = _build_three_step_account()
     dep: descriptor.DeploymentRef = fx["deployment"]  # type: ignore[assignment]

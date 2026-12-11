@@ -105,11 +105,24 @@ contract ForceMigraWithModule {
     }
 }
 
+/// @dev Expose the immediate caller and calldata verbatim on either outcome of ERC-1271.
+contract SignatureRelayProbe {
+    fallback(bytes calldata data) external returns (bytes memory) {
+        bytes memory result = abi.encodePacked(msg.sender, data);
+        if (abi.decode(data[4:], (bytes32)) != bytes32(0)) {
+            assembly ("memory-safe") {
+                revert(add(result, 32), mload(result))
+            }
+        }
+        return result;
+    }
+}
+
 /// @notice Selective forwarding after MIGRA while UPGRADED is off (spec §5.10, §6.5, §7.2, §7.3). Three ports reach
 /// an admissible module (code present, code hash equal to MODULE_HASH_SLOT):
 /// - validateUserOp, only from the EntryPoint, on an anchored account with LOCK off;
 /// - a module selector (the unknown branch), on an anchored account with LOCK off, with or without value;
-/// - isValidSignature, on an anchored account at value zero, with LOCK off or on.
+/// - isValidSignature, on an anchored account at value zero, with LOCK off or on, via the static CHECKS relay.
 /// SEL_EXEC4337 is not a forwarded port: after MIGRA it is refused with BadState() before any module lookup, so the
 /// ERC-4337 execution of a migrated account reaches the module through a module selector. Every forward ends with the
 /// comparison of the protected state bits. Without an admissible module the three ports answer 1, NoModule() and
@@ -408,6 +421,17 @@ contract ModePqForward4337And1271Test is UpgradedKit {
         }
     }
 
+    function test_PQFWD_isValidSignature_relayPreservesCallerAndRawOutcome() public {
+        address acct = migratedAccount();
+        address module = address(new SignatureRelayProbe());
+        installModule(acct, module, 1);
+        for (uint256 i; i < 2; ++i) {
+            if (i == 1) setWord(acct, stateOf(acct) | LOCK);
+            _expectSignatureEcho(acct, module, false);
+            _expectSignatureEcho(acct, module, true);
+        }
+    }
+
     /// @notice A module operation takes LOCK and a called contract reads the account back with a static
     /// isValidSignature: the callback is forwarded while LOCK is on and keeps its answer.
     function test_PQFWD_isValidSignature_staticCallback_whileModuleHoldsLock() public {
@@ -446,20 +470,10 @@ contract ModePqForward4337And1271Test is UpgradedKit {
         assertPhoto(acct, before, "LOCK kept");
     }
 
-    /// @notice A module that writes under STATICCALL halts: the call reverts with no data and nothing persists.
-    function test_PQFWD_isValidSignature_staticcall_writingModule_reverts_nothingPersists() public {
-        StateWordPlan memory p = flipPlan(LOCK, abi.encode(MAGIC_WORD));
-        p.log = false;
-        (address acct, address module) = _migrated(p);
-        bytes memory data = portCall(acct, PORT_1271).data;
-        Photo memory before = photo(acct);
-        startDiff();
-        (bool ok, bytes memory ret) = acct.staticcall{gas: HALT_GAS}(data);
-        Vm.AccountAccess[] memory a = stopDiff();
-        assertFalse(ok, "a writing module answered under STATICCALL");
-        assertEq(ret, bytes(""), "revert data of a halted module");
-        assertEq(delegateCallsTo(a, module), 1, "the module did not run exactly once");
-        assertPhoto(acct, before, "writing module under STATICCALL");
+    /// @notice A write attempt halts the relayed frame for either outer call type.
+    function test_PQFWD_isValidSignature_writingModule_reverts_nothingPersists() public {
+        _expectSignatureWriteFault(false, LOCK, "write with LOCK clear");
+        _expectSignatureWriteFault(true, LOCK, "write with LOCK set");
     }
 
     /// @notice isValidSignature is nonpayable: a positive value reverts at the dispatch with no data, before the
@@ -510,7 +524,7 @@ contract ModePqForward4337And1271Test is UpgradedKit {
     }
 
     /// @notice The same module pairs on isValidSignature, by STATICCALL and by CALL, with LOCK off and with LOCK
-    /// on: the negative word, no revert, no delegation.
+    /// on: the negative word after the relay, with zero module delegations.
     function test_PQFWD_inadmissibleModule_isValidSignature_negativeWord_lockClearAndSet() public {
         address acct = migratedAccount();
         address good = deployModule(_silent(MAGIC_WORD));
@@ -529,45 +543,42 @@ contract ModePqForward4337And1271Test is UpgradedKit {
     /// @notice A module that sets LOCK, clears MODE_PQ or sets UPGRADED during validateUserOp: BadState(), the
     /// module's writes undone, no prefund left with the EntryPoint.
     function test_PQFWD_guard_validateUserOp_lockSet_modePqCleared_upgradedSet_BadState() public {
-        _refused(PORT_VALIDATE, false, LOCK, "validateUserOp: LOCK 0->1");
-        _refused(PORT_VALIDATE, false, MODE_PQ, "validateUserOp: MODE_PQ 1->0");
-        _refused(PORT_VALIDATE, false, UPGRADED, "validateUserOp: UPGRADED 0->1");
+        _refused(PORT_VALIDATE, LOCK, "validateUserOp: LOCK 0->1");
+        _refused(PORT_VALIDATE, MODE_PQ, "validateUserOp: MODE_PQ 1->0");
+        _refused(PORT_VALIDATE, UPGRADED, "validateUserOp: UPGRADED 0->1");
     }
 
     /// @notice The same three changes through a module selector, the port by which ERC-4337 execution reaches the
     /// module after MIGRA. SEL_EXEC4337 with the same modules is BadState() before any module lookup.
     function test_PQFWD_guard_unknownSelector_lockSet_modePqCleared_upgradedSet_BadState() public {
-        _refused(PORT_UNKNOWN, false, LOCK, "unknown selector: LOCK 0->1");
-        _refused(PORT_UNKNOWN, false, MODE_PQ, "unknown selector: MODE_PQ 1->0");
-        _refused(PORT_UNKNOWN, false, UPGRADED, "unknown selector: UPGRADED 0->1");
+        _refused(PORT_UNKNOWN, LOCK, "unknown selector: LOCK 0->1");
+        _refused(PORT_UNKNOWN, MODE_PQ, "unknown selector: MODE_PQ 1->0");
+        _refused(PORT_UNKNOWN, UPGRADED, "unknown selector: UPGRADED 0->1");
         _exec4337ClosedFor(LOCK, "execute4337, module sets LOCK");
         _exec4337ClosedFor(MODE_PQ, "execute4337, module clears MODE_PQ");
         _exec4337ClosedFor(UPGRADED, "execute4337, module sets UPGRADED");
     }
 
-    /// @notice The same three changes during a non-static isValidSignature that starts with LOCK off.
-    function test_PQFWD_guard_isValidSignatureByCall_lockClearAtEntry_BadState() public {
-        _refused(PORT_1271, false, LOCK, "isValidSignature: LOCK 0->1");
-        _refused(PORT_1271, false, MODE_PQ, "isValidSignature: MODE_PQ 1->0");
-        _refused(PORT_1271, false, UPGRADED, "isValidSignature: UPGRADED 0->1");
+    /// @notice The relay blocks each attempted state change with LOCK clear.
+    function test_PQFWD_guard_isValidSignature_lockClearAtEntry_staticFault() public {
+        _expectSignatureWriteFault(false, MODE_PQ, "isValidSignature: MODE_PQ 1->0");
+        _expectSignatureWriteFault(false, UPGRADED, "isValidSignature: UPGRADED 0->1");
     }
 
-    /// @notice A non-static isValidSignature that starts with LOCK on: releasing LOCK, clearing MODE_PQ or setting
-    /// UPGRADED is BadState().
-    function test_PQFWD_guard_isValidSignatureByCall_lockSetAtEntry_BadState() public {
-        _refused(PORT_1271, true, LOCK, "isValidSignature under LOCK: LOCK 1->0");
-        _refused(PORT_1271, true, MODE_PQ, "isValidSignature under LOCK: MODE_PQ 1->0");
-        _refused(PORT_1271, true, UPGRADED, "isValidSignature under LOCK: UPGRADED 0->1");
+    /// @notice The relay also blocks each attempted state change with LOCK set.
+    function test_PQFWD_guard_isValidSignature_lockSetAtEntry_staticFault() public {
+        _expectSignatureWriteFault(true, MODE_PQ, "isValidSignature under LOCK: MODE_PQ 1->0");
+        _expectSignatureWriteFault(true, UPGRADED, "isValidSignature under LOCK: UPGRADED 0->1");
     }
 
-    /// @notice Every bit of the protected mask (bits 57 to 63), on each of the three forwarded ports: validateUserOp,
-    /// isValidSignature and a module selector. SEL_EXEC4337 is not forwarded: with the same modules it is BadState()
-    /// before any module lookup.
-    function test_PQFWD_guard_everyProtectedBit_everyForwardedPort_BadState() public {
+    /// @notice Every protected state bit is tested through the mutable return guard and the static relay.
+    /// The base-PQ execute4337 entry guard rejects the same module before module lookup.
+    function test_PQFWD_guard_everyProtectedBit_everyForwardedPort() public {
         for (uint8 port = PORT_VALIDATE; port < PORT_COUNT; port++) {
             for (uint256 bit = 57; bit < 64; bit++) {
                 string memory tag = string.concat(portName(port), ": bit ", vm.toString(bit));
-                if (forwardsInPqMode(port)) _refused(port, false, 1 << bit, tag);
+                if (port == PORT_1271) _expectSignatureWriteFault(false, 1 << bit, tag);
+                else if (forwardsInPqMode(port)) _refused(port, 1 << bit, tag);
                 else _exec4337ClosedFor(1 << bit, tag);
             }
         }
@@ -722,14 +733,45 @@ contract ModePqForward4337And1271Test is UpgradedKit {
         assertTrue(ok, "isValidSignature by STATICCALL reverted");
         assertEq(ret, abi.encode(word), "isValidSignature by STATICCALL: not the module's word");
         assertEq(delegateCallsTo(a, module), 1, "isValidSignature by STATICCALL: module not reached once");
+        assertEq(delegateCalls(a), 3, "implementation and module frames");
+        expectSignatureRelay(a, acct, pc.data);
         assertEq(countWrites(a, acct, true), 0, "isValidSignature by STATICCALL: storage write");
 
         vm.recordLogs();
         a = expectPropagated(acct, module, pc, 0, false, abi.encode(word), "isValidSignature by CALL");
         assertNoLogs(vm.getRecordedLogs());
-        assertEq(delegateCalls(a), 2, "delegations beyond clone, implementation and module");
+        assertEq(delegateCalls(a), 3, "implementation and module frames");
+        expectSignatureRelay(a, acct, pc.data);
         assertEq(countWrites(a, acct, true), 0, "isValidSignature by CALL: storage write");
         assertPhoto(acct, before, "isValidSignature");
+    }
+
+    function _expectSignatureEcho(address acct, address module, bool reverts) private {
+        bytes32 action = reverts ? bytes32(uint256(1)) : bytes32(0);
+        bytes memory data = abi.encodeCall(IGlauxAccount.isValidSignature, (action, hex"a1b2c3"));
+        bytes memory expected = abi.encodePacked(CHECKS_ADDR, data);
+        Photo memory before = photo(acct);
+        startDiff();
+        (bool ok, bytes memory ret) = staticRaw(acct, data);
+        Vm.AccountAccess[] memory a = stopDiff();
+        assertEq(ok, !reverts, "STATICCALL outcome");
+        assertEq(ret, expected, "STATICCALL raw bytes and immediate caller");
+        assertEq(delegateCallsTo(a, module), 1, "STATICCALL module frames");
+        expectSignatureRelay(a, acct, data);
+
+        a = expectPropagated(acct, module, PortCall(CALLER, data), 0, reverts, expected, "CALL raw bytes and caller");
+        expectSignatureRelay(a, acct, data);
+        assertPhoto(acct, before, "signature echo");
+    }
+
+    function _expectSignatureWriteFault(bool lockAtEntry, uint256 mask, string memory tag) private {
+        StateWordPlan memory p = flipPlan(mask, abi.encode(MAGIC_WORD));
+        p.log = false;
+        p.side = false;
+        (address acct, address module) = _migrated(p);
+        if (lockAtEntry) setWord(acct, stateOf(acct) | LOCK);
+        expectStaticSignatureFault(acct, module, false, tag);
+        expectStaticSignatureFault(acct, module, true, tag);
     }
 
     /// @dev A module reached through the unknown branch takes LOCK, calls `target` with `data`, releases LOCK and
@@ -794,11 +836,10 @@ contract ModePqForward4337And1271Test is UpgradedKit {
 
     /// @dev A module that changes the bits of `mask` in the state word is refused at the return from the
     /// delegation: BadState(), the module's writes undone and, for validateUserOp, its prefund undone.
-    function _refused(uint8 port, bool lockAtEntry, uint256 mask, string memory tag) private {
+    function _refused(uint8 port, uint256 mask, string memory tag) private {
         StateWordPlan memory p = flipPlan(mask, OUT);
         if (port == PORT_VALIDATE) p.pay = PREFUND;
         (address acct, address module) = _migrated(p);
-        if (lockAtEntry) setWord(acct, stateOf(acct) | LOCK);
         PortCall memory pc = port == PORT_VALIDATE ? validateCall(acct, PREFUND) : portCall(acct, port);
         expectGuardBadState(acct, module, pc, tag);
     }
@@ -830,8 +871,7 @@ contract ModePqForward4337And1271Test is UpgradedKit {
         assertEq(moduleSlotAccesses(a, acct), 0, string.concat(tag, ": execute4337 read a module slot"));
     }
 
-    /// @dev A call at value zero that no module sees: the outcome and the bytes are the account's own, the only
-    /// DELEGATECALL is the clone's, no storage is written and nothing changes.
+    /// @dev The outcome is produced by the account, with zero module frames and no storage writes.
     function _closed(address acct, PortCall memory pc, bool succeeds, bytes memory out, string memory tag)
         private
         returns (Vm.AccountAccess[] memory a)
@@ -843,7 +883,7 @@ contract ModePqForward4337And1271Test is UpgradedKit {
         if (ok != succeeds || keccak256(ret) != keccak256(out)) _logObserved(tag, ok, ret);
         assertEq(ok, succeeds, string.concat(tag, ": outcome"));
         assertEq(ret, out, string.concat(tag, ": returndata"));
-        assertEq(delegateCalls(a), 1, string.concat(tag, ": a DELEGATECALL beyond the clone's"));
+        _expectClosedFrames(a, acct, pc.data, before.slots[0], tag);
         assertEq(countWrites(a, acct, true), 0, string.concat(tag, ": storage write"));
         assertPhoto(acct, before, tag);
     }
@@ -860,9 +900,22 @@ contract ModePqForward4337And1271Test is UpgradedKit {
         if (ok != succeeds || keccak256(ret) != keccak256(out)) _logObserved(tag, ok, ret);
         assertEq(ok, succeeds, string.concat(tag, ": outcome"));
         assertEq(ret, out, string.concat(tag, ": returndata"));
-        assertEq(delegateCalls(a), 1, string.concat(tag, ": a DELEGATECALL beyond the clone's"));
+        _expectClosedFrames(a, acct, data, before.slots[0], tag);
         assertEq(countWrites(a, acct, true), 0, string.concat(tag, ": storage write"));
         assertPhoto(acct, before, tag);
+    }
+
+    function _expectClosedFrames(
+        Vm.AccountAccess[] memory a,
+        address acct,
+        bytes memory data,
+        uint256 word,
+        string memory tag
+    ) private pure {
+        bool viaRelay = bytes4(data) == IGlauxAccount.isValidSignature.selector && word & ANCHORED != 0
+            && word & (MODE_PQ | UPGRADED) != 0;
+        assertEq(delegateCalls(a), viaRelay ? 2 : 1, string.concat(tag, ": implementation frames"));
+        if (viaRelay) expectSignatureRelay(a, acct, data);
     }
 
     // ============================================================================================ bundle helpers

@@ -29,6 +29,7 @@ import {
     SEL_PUBLISH as SRC_SEL_PUBLISH,
     SEL_INIT as SRC_SEL_INIT,
     SEL_EXEC4337 as SRC_SEL_EXEC4337,
+    SEL_UPGRADE as SRC_SEL_UPGRADE,
     NICK as SRC_NICK,
     ENTRYPOINT as SRC_ENTRYPOINT,
     BadState as SrcBadState,
@@ -214,8 +215,8 @@ contract GlauxBaseWorldSelfTest is GlauxTestBase {
         assertEq(ENTRY_ADDR, address(0xA002));
         assertEq(P256_SOFT_ADDR, 0xA8Aa7d6525aB427D1A4a51cE2a4b2ad7D97d6EF3);
         assertEq(SLH_VERIFIER_ADDR, 0x8E54Ce06A80620061bf0c54251F5F888b800CAf9);
-        assertEq(CHECKS_ADDR, 0xe57C6AD3eAac7bf64b8D423aE6B80accD467D8C4);
-        assertEq(COLD_ADDR, 0xa334c6ca01C9747e2c831fc7eB2fEEB47dF23997);
+        assertEq(CHECKS_ADDR, 0x7eeb55A568A267465A1744B24c2B7C78c388bE7C);
+        assertEq(COLD_ADDR, 0xF787C1aA21a75352B7F72Dba97bDbD3811db4a80);
         assertEq(ORIGIN, address(0xB001));
         assertEq(COINBASE, address(0xB002));
         assertEq(RECIPIENT, address(0xB003));
@@ -367,11 +368,9 @@ contract GlauxBaseWorldSelfTest is GlauxTestBase {
 
     // ------------------------------------------------------------------------------------- ABI surface, selector surface
 
-    /// The 12 ABI functions, decodeValidation(uint8,bytes,bytes,bytes32) the twelfth (spec §5.10, lines 1390 and
-    /// 1397-1398; DS-26, §0, line 298): base constants, signature strings and the test interface agree, in the order
-    /// of abiSelectors().
+    /// The 13 v0.5.0 ABI functions match the base constants, signature strings and test interface in order.
     function test_F10_abiSelectors_matchSignaturesAndInterface() public pure {
-        bytes4[12] memory fromSig = [
+        bytes4[13] memory fromSig = [
             bytes4(
                 keccak256(
                     "validateUserOp((address,uint256,bytes,bytes,bytes32,uint256,bytes32,bytes,bytes),bytes32,uint256)"
@@ -387,9 +386,10 @@ contract GlauxBaseWorldSelfTest is GlauxTestBase {
             bytes4(keccak256("module()")),
             bytes4(keccak256("initHash()")),
             bytes4(keccak256("pqRoot()")),
-            bytes4(keccak256("decodeValidation(uint8,bytes,bytes,bytes32)"))
+            bytes4(keccak256("decodeValidation(uint8,bytes,bytes,bytes32)")),
+            bytes4(keccak256("isPqMode()"))
         ];
-        bytes4[12] memory fromIface = [
+        bytes4[13] memory fromIface = [
             IGlauxAccount.validateUserOp.selector,
             IGlauxAccount.isValidSignature.selector,
             IGlauxAccount.supportsInterface.selector,
@@ -401,11 +401,12 @@ contract GlauxBaseWorldSelfTest is GlauxTestBase {
             IGlauxAccount.module.selector,
             IGlauxAccount.initHash.selector,
             IGlauxAccount.pqRoot.selector,
-            IGlauxAccount.decodeValidation.selector
+            IGlauxAccount.decodeValidation.selector,
+            IGlauxAccount.isPqMode.selector
         ];
         bytes4[] memory base = abiSelectors();
-        assertEq(base.length, 12, "ABI selector count");
-        for (uint256 i = 0; i < 12; i++) {
+        assertEq(base.length, 13, "ABI selector count");
+        for (uint256 i = 0; i < base.length; i++) {
             assertEq(base[i], fromSig[i], "base constant differs from the signature");
             assertEq(fromIface[i], fromSig[i], "interface differs from the signature");
         }
@@ -419,15 +420,15 @@ contract GlauxBaseWorldSelfTest is GlauxTestBase {
         assertEq(SEL_DECODE_VALIDATION, bytes4(0x5b9d295d));
     }
 
-    /// knownSelectors() is the 10 compact selectors, the 12 ABI selectors, the ERC-1155 receiver id and
-    /// createSender, and isKnown() answers exactly for that set (spec §5.6, lines 1129-1144 and 1150-1151).
+    /// knownSelectors() covers the 24 v0.5.0 account selectors, the ERC-1155 receiver id and createSender.
     function test_F20_knownSelectors_composition() public pure {
         bytes4[] memory k = knownSelectors();
         bytes4[] memory c = compactSelectors();
         bytes4[] memory a = abiSelectors();
-        assertEq(c.length, 10, "compact selector count");
-        assertEq(a.length, 12, "ABI selector count");
-        assertEq(k.length, 24, "known selector count");
+        assertEq(c.length, 11, "compact selector count");
+        assertEq(a.length, 13, "ABI selector count");
+        assertEq(k.length, 26, "known selector count");
+        assertEq(c[10], SRC_SEL_UPGRADE, "upgrade selector");
         for (uint256 i = 0; i < c.length; i++) {
             assertTrue(isKnown(c[i]), "compact selector not known");
         }
@@ -442,9 +443,7 @@ contract GlauxBaseWorldSelfTest is GlauxTestBase {
         assertFalse(isKnown(SEL_EXECUTE_USEROP_LIT), "executeUserOp known");
     }
 
-    /// selector surface (spec §5.6, lines 1150-1151; §11.1, lines 2829-2830): the compact selectors and the 12 ABI functions,
-    /// decodeValidation included, are distinct among themselves and from every ERC-165, receiver, ERC-1271 and
-    /// ERC-4337 selector. The reserved list for section 8 is empty today.
+    /// The compact and ABI selectors are distinct among themselves and from the extra interface and EntryPoint ids.
     function test_F20_knownSelectors_pairwiseDistinct() public pure {
         bytes4[] memory reserved = new bytes4[](0);
         bytes4[] memory k = knownSelectors();

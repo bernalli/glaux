@@ -76,6 +76,7 @@ import {
   RESERVE_CONFIG_VOTE_TYPEHASH,
   SPEND_TYPEHASH,
   SPEND_VOTE_TYPEHASH,
+  UPGRADE_TYPEHASH,
   USEROP_TYPEHASH,
   USEROP_VOTE_TYPEHASH,
   VOTE_TYPEHASH,
@@ -722,6 +723,29 @@ export function pqspendDigest(
 ): Hex32 {
   return wrap(account, pqspendStructHash(pqRootValue, chainId, nonce, validUntil, callsHashValue));
 }
+
+/** Chain-independent authorization signed by the PQ reserve for a core upgrade of `account`. */
+export function upgradeDigestFor(
+  account: BytesLike,
+  target: BytesLike,
+  codeHash: BytesLike,
+  epoch: UintLike,
+  expiry: UintLike,
+  pqRootValue: BytesLike,
+): Hex32 {
+  const structHash = structOf(UPGRADE_TYPEHASH, [
+    addressWord(target, "target"),
+    word(codeHash, "codeHash"),
+    uintWord(epoch, 32, "epoch"),
+    uintWord(expiry, 40, "expiry"),
+    word(pqRootValue, "pqRoot"),
+    word(ZERO_WORD, "curveConfig"),
+  ]);
+  return wrap(account, structHash);
+}
+
+/** Chain-independent core upgrade digest. The account address is explicit in the SDK. */
+export const upgradeDigest = upgradeDigestFor;
 
 /** `keccak256(abi.encode(PQMODULE_TYPEHASH, pqRoot, uint32 moduleEpoch, module, moduleCodeHash))`. */
 export function pqmoduleStructHash(

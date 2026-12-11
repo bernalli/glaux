@@ -169,7 +169,7 @@ def test_default_manifest_loads_and_contains_no_license_keys() -> None:
     manifest = load_manifest()
     assert manifest.schema == "glaux.e8-manifest.v2"
     assert set(manifest.upstreams.keys()) == {"coinbase", "safe", "sequence"}
-    assert manifest.glaux.release == "v0.4.0"
+    assert manifest.glaux.release == "v0.5.0"
     assert manifest.glaux.canonical is False
     assert manifest.glaux.deployer == NICK_ADDRESS
     assert tuple(node.role for node in manifest.glaux.dag) == GLAUX_DAG_ROLES
@@ -178,7 +178,7 @@ def test_default_manifest_loads_and_contains_no_license_keys() -> None:
 
 
 def test_glaux_manifest_matches_codehash_lock_and_deploy_manifest() -> None:
-    """The E8 pins are the v0.4.0 values of ``codehash.lock`` and of the Nick DAG in the deploy manifest."""
+    """The E8 pins are the v0.5.0 values of ``codehash.lock`` and of the Nick DAG in the deploy manifest."""
     manifest = load_manifest()
     lock = json.loads((REPO_ROOT / "codehash.lock").read_text(encoding="utf-8"))
     lock_by_name = {entry["name"]: entry for entry in lock["contracts"]}
@@ -542,8 +542,9 @@ def test_verify_upstream_artifacts_fails_closed_on_git_and_blob_mismatch(tmp_pat
         verify_upstream_artifacts(plain_cache, _demo_upstream(commit))
 
 
-def test_cli_only_empty_selection_fails(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    cache_dir = tmp_path / "cache"
+def test_cli_only_empty_selection_fails(capsys: pytest.CaptureFixture[str]) -> None:
+    # Selection is rejected before the cache is used, even with an in-repo pytest basetemp.
+    cache_dir = REPO_ROOT.parent / "unused-e8-cache"
     for value in ("", ",", " , "):
         rc = cli_main(["--cache-dir", str(cache_dir), "--verify-only", "--only", value])
         assert rc == 1, value

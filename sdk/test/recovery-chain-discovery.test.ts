@@ -28,6 +28,7 @@ import {
   ANCHORED,
   CodecError,
   CommitmentError,
+  EMPTY_CODE_HASH,
   ENTRYPOINT,
   Eip5792Error,
   EquivocationError,
@@ -35,6 +36,11 @@ import {
   InMemorySlhCounterStore,
   LocalSlhSigner,
   MODE_PQ,
+  EVENT_UPGRADED,
+  PQ_SCHEME_SLOT,
+  PUBLISHED_SLOT,
+  PQ_SCHEME_HASH_SLOT,
+  UPGRADED,
   MULTICALL3,
   OP_INIT_RESERVE,
   OP_REPLACE,
@@ -98,6 +104,7 @@ import {
 import {
   type RpcLog,
   decodeConfiguredLog,
+  decodeUpgradedLog,
   decodeKeyChangedLog,
   decodePqChangedLog,
   decodeUserOpEventSuccess,
@@ -1163,7 +1170,9 @@ describe("Recovery chain reconstruction and authenticated discovery", () => {
           const topic0 = filter.topics?.[0];
           if (topic0 === TOPIC_DISCOVER) {
             const wanted = filter.topics?.[1] as readonly Hex32[];
-            return [discoverMineLog, discoverSpoofLog, discoverReplacementLog].filter((log) => wanted.includes(log.topics[1]!));
+            const secondSlot = { ...discoverMineLog, topics: [TOPIC_DISCOVER, f.s1.slotHash], logIndex: "0x2" };
+            return [discoverMineLog, discoverSpoofLog, discoverReplacementLog, secondSlot]
+              .filter((log) => wanted.includes(log.topics[1]!));
           }
           if (topic0 === TOPIC_CONFIGURED && filter.address === undefined) {
             return [configuredBirthLog, spoofConfiguredLog];
@@ -1199,6 +1208,57 @@ describe("Recovery chain reconstruction and authenticated discovery", () => {
     assert.equal(view.pqChanges[0]?.certificate, f.certificateHex);
     assert.equal(view.descriptor.pq_changes[0]?.certificate, f.certificateHex);
     assert.equal(validateRecoveryDescriptor(view.descriptor, { trustedManifest: TRUSTED_MANIFEST }).pqEpoch, 2);
+
+    // Distinct core and scheme records after upgrade; the last event must match the pinned core record.
+    const target = "0x1212121212121212121212121212121212121212";
+    const scheme = "0x3434343434343434343434343434343434343434";
+    const hash = bytesToHex(keccak_256(hexToBytes(IMPLEMENTATION_CODE)));
+    const coreRecord = bytesToHex(concatBytes(wordAddress(target), uintToBytes(12n, 32), hexToBytes(hash)));
+    const eventData = bytesToHex(concatBytes(uintToBytes(12n, 32), wordAddress(target), hexToBytes(hash)));
+    let claimed = eventData;
+    let targetCode = IMPLEMENTATION_CODE;
+    let packedScheme = bytesToHex(uintToBytes((9n << 160n) | BigInt(scheme), 32));
+    const upgraded: Eip1193Provider = { async request(req) {
+      if (req.method === "eth_getLogs") return [...await provider.request(req) as unknown[], {
+        address: account, topics: [EVENT_UPGRADED], data: claimed, blockNumber: "0x14", transactionHash: txSpoof, logIndex: "0x3",
+      }];
+      if (req.method === "eth_getCode" && req.params?.[0] === target) return targetCode;
+      if (req.method === "eth_getCode" && req.params?.[0] === scheme) return IMPLEMENTATION_CODE;
+      if (req.method === "eth_getStorageAt") {
+        assert.equal(req.params?.[0], account);
+        assert.equal(req.params?.[2], "0x14");
+        if (req.params?.[1] === PUBLISHED_SLOT) return bytesToHex(uintToBytes((1n << 48n) | 2n, 32));
+        if (req.params?.[1] === PQ_SCHEME_SLOT) return packedScheme;
+        assert.equal(req.params?.[1], PQ_SCHEME_HASH_SLOT);
+        return hash;
+      }
+      if (req.method === "eth_call") {
+        const [tx] = req.params as readonly [{ data: Hex }];
+        if (tx.data === ABI_STATE) return bytesToHex(uintToBytes(BigInt(liveStateWord) | MODE_PQ | UPGRADED, 32));
+        if (tx.data === ABI_MODULE) return coreRecord;
+      }
+      return provider.request(req);
+    } };
+    const options = { provider: upgraded, account, deployment, trustedManifest: TRUSTED_MANIFEST, toBlock: 20n };
+    const recovered = await reconstructChainState(options);
+    assert.ok(recovered.descriptor);
+    assert.equal(recovered.state.moduleAddress, target);
+    assert.equal(recovered.state.schemeAddress, scheme);
+    assert.equal(recovered.state.schemeEpoch, 9);
+    assert.equal(recovered.state.schemeAvailable, true);
+    assert.deepEqual(parseRecoveryDescriptor(serializeRecoveryDescriptor(recovered.descriptor)).snapshots[0]?.upgrade,
+      { epoch: 12, target, code_hash: hash, scheme, scheme_epoch: 9, scheme_code_hash: hash,
+        publication_key: bytesToHex(uintToBytes((1n << 48n) | 2n, 32)) });
+    targetCode = "0x";
+    const unavailable = await verifyCloneAtBlock(upgraded, account, deployment, TRUSTED_MANIFEST, "0x14");
+    assert.equal(unavailable.moduleAvailable, false);
+    assert.equal(unavailable.schemeAvailable, true);
+    claimed = bytesToHex(concatBytes(uintToBytes(13n, 32), wordAddress(target), hexToBytes(hash)));
+    await assert.rejects(reconstructChainState(options), /disagrees with the pinned core/);
+    packedScheme = bytesToHex(uintToBytes(1n << 192n, 32));
+    await assert.rejects(reconstructChainState(options), /reserved bits/);
+    packedScheme = "0x00";
+    await assert.rejects(reconstructChainState(options), /32 bytes/);
 
     // A glaux.migra call carries its certificates under a PqOpening already: the change is bound the same way.
     const migraCalldata = encodeMigraCalldata({
@@ -1256,7 +1316,7 @@ describe("Recovery chain reconstruction and authenticated discovery", () => {
       descriptor: view.descriptor,
     });
     assert.equal(mergedView.descriptor?.snapshots[0]?.pq_epoch, 2);
-    assert.equal(view.descriptor.protocol_version, "0.4.0");
+    assert.equal(view.descriptor.protocol_version, DEFAULT_PROTOCOL_VERSION);
     const legacy = { ...view.descriptor, protocol_version: "0.3.0" };
     assert.equal(parseRecoveryDescriptor(serializeRecoveryDescriptor(legacy)).protocol_version, "0.3.0");
     const historicalOptions = { provider, account, deployment, trustedManifest: TRUSTED_MANIFEST, toBlock: 11n };
@@ -1381,6 +1441,9 @@ describe("Recovery chain reconstruction and authenticated discovery", () => {
     });
     assert.equal(discovered.account, account);
     assert.equal(discovered.pqEpoch, 2);
+    const bounded = { ...discoveryOptions, maxCandidates: 1 };
+    assert.equal((await discoverAccount({ ...bounded, slotHashes: [f.candRep.slotHash] })).account, account);
+    await assert.rejects(discoverAccount({ ...bounded, slotHashes: [f.candRep.slotHash, f.s1.slotHash] }), /incomplete/i);
 
     // RPC error must propagate as GlauxError instead of counting as rejected spoofer
     failRpcOnAccount = true;
@@ -1674,6 +1737,7 @@ describe("Recovery chain reconstruction and authenticated discovery", () => {
         verifyCloneAtBlock(
           {
             async request({ method }) {
+              if (method === "eth_getBlockByNumber") return { number: "0x14" };
               if (method === "eth_getCode") return "0xef01";
               throw new Error("unexpected");
             },
@@ -2165,5 +2229,29 @@ describe("Recovery chain reconstruction and authenticated discovery", () => {
       (err: unknown) => err instanceof EquivocationError && /reorganized/.test(err.message),
     );
     reorgAfterFirstRead = false;
+  });
+});
+
+describe("Upgraded log", () => {
+  it("accepts exactly topic0 and three canonical data words", () => {
+    const target = TEST_MANIFEST.addresses.I;
+    const hash = TEST_MANIFEST.pins.COLD_HASH.value;
+    const word = (value: bigint) => bytesToHex(uintToBytes(value, 32));
+    const event = { address: TEST_MANIFEST.addresses.C, blockNumber: 8n, txHash: hash, logIndex: 2, topics: [EVENT_UPGRADED],
+      data: bytesToHex(concatBytes(uintToBytes(4n, 32), wordAddress(target), hexToBytes(hash))) };
+    assert.deepEqual(decodeUpgradedLog(event), { epoch: 4, target, codeHash: hash, blockNumber: 8n, txHash: hash, logIndex: 2 });
+    for (const invalid of [{ topics: [ZERO_WORD] }, { topics: [EVENT_UPGRADED, word(4n), word(BigInt(target))], data: hash },
+      { removed: true }, { data: hash }, { data: `${event.data}00` as Hex },
+      { data: `${word(1n << 32n)}${event.data.slice(66)}` as Hex },
+      { data: `${word(4n)}${word(1n << 160n).slice(2)}${hash.slice(2)}` as Hex }]) {
+      assert.throws(() => decodeUpgradedLog({ ...event, ...invalid }), CodecError);
+    }
+    for (const [epoch, destination, codeHash] of [
+      [0n, target, hash], [4n, ZERO_ADDRESS, hash], [4n, event.address, hash],
+      [4n, target, ZERO_WORD], [4n, target, EMPTY_CODE_HASH],
+    ] as const) {
+      const data = bytesToHex(concatBytes(uintToBytes(epoch, 32), wordAddress(destination), hexToBytes(codeHash)));
+      assert.throws(() => decodeUpgradedLog({ ...event, data }), CodecError);
+    }
   });
 });

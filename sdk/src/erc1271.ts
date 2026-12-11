@@ -37,11 +37,14 @@ import {
   abiBytesTail,
   abiUintWord,
   optionalRecord,
+  matchesClone,
+  pinBlockTag,
   readCode,
   requireBlockTag,
   requireChainId,
   requireKnownFields,
   requireProvider,
+  resolveInitHash,
   requireQuorum,
   requireRecord,
   requireValidUntil,
@@ -146,6 +149,9 @@ export async function signErc1271Message(params: SignErc1271MessageParams): Prom
 
 /** The block `verifyErc1271Onchain` reads. */
 export interface VerifyErc1271Options {
+  /** Pin a custom deployment family. Without a pin, the embedded candidate families are recognized. */
+  readonly impl?: BytesLike;
+  readonly initHash?: BytesLike;
   /** It defaults to `latest`. */
   readonly blockTag?: string;
 }
@@ -170,7 +176,7 @@ export interface Erc1271Verification {
   readonly reason?: string;
 }
 
-const VERIFY_OPTIONS = ["blockTag"] as const;
+const VERIFY_OPTIONS = ["blockTag", "impl", "initHash"] as const;
 
 /**
  * Ask an account whether a message signature is valid, by `eth_call`.
@@ -194,14 +200,18 @@ export async function verifyErc1271Onchain(
 ): Promise<Erc1271Verification> {
   const rpc = requireProvider(provider);
   const settings = optionalRecord(options, "options", VERIFY_OPTIONS);
-  const blockTag = requireBlockTag(settings["blockTag"]);
+  const tag = requireBlockTag(settings["blockTag"]);
   const target = toHex(account, "account", ADDRESS_LENGTH);
+  const expected = resolveInitHash(settings.initHash, settings.impl, "options");
   const data = encodeIsValidSignatureCalldata(hash, signature);
 
+  const blockTag = await pinBlockTag(rpc, tag);
   const code = await readCode(rpc, target, blockTag);
   if (code === "0x") {
     return verification(false, false, undefined, undefined, "NOT_DEPLOYED");
   }
+
+  if (!matchesClone(code, expected)) return verification(false, true, undefined, undefined, "WRONG_CLONE");
 
   let state: StateWord | undefined;
   const stateAnswer = await tryEthCall(rpc, { to: target, data: ABI_STATE }, blockTag);

@@ -14,7 +14,7 @@ import {ECall, GlauxEncoder} from "../lib/GlauxEncoder.sol";
 import {StateWordPlan} from "../base/fixtures/StateWordModule.sol";
 import {UpgradedKit, UpgradedGuardModel, WrappedSignatureGuardModel, PortCall, Photo} from "./UpgradedKit.sol";
 
-/// @dev Models the update module's rejection of repeated initialization and of a foreign 4337 caller.
+/// @dev Echoes the ABI result after checking the exact calldata and immediate caller.
 contract RefusingPortModule {
     address private immutable EXPECTED_CALLER;
     bytes32 private immutable EXPECTED_CALLDATA;
@@ -31,46 +31,6 @@ contract RefusingPortModule {
         if (msg.sig == IGlauxAccount.isValidSignature.selector) return abi.encode(msg.sig);
         if (msg.sig == IGlauxAccount.validateUserOp.selector) return abi.encode(uint256(1));
         revert BadState();
-    }
-}
-
-/// @dev A native spend calls the real EntryPoint once. Validation reads the lock that the spend holds.
-contract LockedValidationModule {
-    uint256 private constant STATE_SLOT = uint256(keccak256("glaux.account.state")) - 1;
-    uint256 private constant LOCK = 1 << 57;
-    address private immutable ENTRYPOINT;
-
-    constructor(address entryPoint) {
-        ENTRYPOINT = entryPoint;
-    }
-
-    function validateUserOp(PackedUserOperation calldata, bytes32, uint256) external view returns (uint256) {
-        require(msg.sender == ENTRYPOINT, "unexpected caller");
-        return (_state() & LOCK) == 0 ? 0 : 1;
-    }
-
-    fallback(bytes calldata data) external returns (bytes memory) {
-        require(msg.sig == GlauxEncoder.SPEND && bytes4(data[4:8]) == IEntryPoint.handleOps.selector, "unexpected call");
-        uint256 before = _state();
-        require((before & LOCK) == 0, "spend already locked");
-        uint256 slot = STATE_SLOT;
-        uint256 locked = before | LOCK;
-        assembly {
-            sstore(slot, locked)
-        }
-        (bool ok, bytes memory ret) = ENTRYPOINT.call(data[4:]);
-        require(_state() == locked, "lock changed during validation");
-        assembly {
-            sstore(slot, before)
-        }
-        return abi.encode(ok, ret);
-    }
-
-    function _state() private view returns (uint256 word) {
-        uint256 slot = STATE_SLOT;
-        assembly {
-            word := sload(slot)
-        }
     }
 }
 
@@ -117,14 +77,11 @@ contract NestedSpendModule {
     }
 }
 
-/// @notice Forwarding on an updated account (spec §5.9, §5.10, §8.1 points 2 to 4): with UPGRADED on and a qualified
-/// module (code present, code hash equal to MODULE_HASH_SLOT) every port reaches the module before the guards of
-/// the base branches, with one forward and the module's bytes returned verbatim; an absent, empty or mismatching
-/// module fails closed; the unknown branch applies one rule at every callvalue and keeps the refusal under LOCK;
-/// SEL_EXEC4337 is never forwarded; with UPGRADED off no base port reads the module slots.
-/// @dev Both PQ modes forward the known operational selectors. The update module rejects repeated initialization
-/// with BadState() and leaves the account untouched (spec §8.1). For validateUserOp the head rule of the dispatch
-/// (spec §7.3) comes before the forward: an admitted head is forwarded whatever its inner fields hold.
+/// @notice In both upgraded modes, admitted compact and unknown calls reach the replacement core before base
+/// parsing, with calldata, sender and value preserved. The EntryPoint gate covers both ERC-4337 ports.
+/// ERC-1271 reaches the replacement core statically through CHECKS, which becomes its immediate caller.
+/// Admitted frames propagate raw returndata. Invalid module records give port-specific closed answers.
+/// @dev validateUserOp still applies the Solidity ABI head check before routing.
 contract UpgradedForwardTest is UpgradedKit {
     bytes private constant OUT = hex"c0ffee00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff0011";
 
@@ -162,27 +119,13 @@ contract UpgradedForwardTest is UpgradedKit {
         _singlePort(true, PORT_VALIDATE);
     }
 
-    /// @notice Spec §5.10 and §7.2: SEL_EXEC4337 is never forwarded. In PQ mode it is BadState() from the core,
-    /// before the module pair is read; the EntryPoint reaches the module of a migrated account through a module
-    /// selector, which the unknown branch forwards with the original calldata and caller.
-    function test_FWD_execute4337_neverForwarded_modePqOff() public {
-        _exec4337Closed(false);
+    /// @notice The EntryPoint can forward execute4337 in both upgraded modes.
+    function test_FWD_execute4337_entryPointForwarded_modePqOff() public {
+        _singlePort(false, PORT_EXEC4337);
     }
 
-    function test_FWD_execute4337_closed_moduleSelectorFromEntryPointReachesTheModule_modePqOn() public {
-        _exec4337Closed(true);
-    }
-
-    function _exec4337Closed(bool modePq) private {
-        if (!modePq) {
-            _assertUpgradedBlocked(false);
-            return;
-        }
-        (address acct, address module) = _account(true, conformantPlan(OUT));
-        expectExec4337Closed(acct, module, "execute4337");
-        _closedPort(acct, PortCall(ENTRYPOINT, abi.encodePacked(SEL_EXEC4337)), false, false, errBadState(), "bare");
-        PortCall memory pc = PortCall(ENTRYPOINT, abi.encodePacked(UNKNOWN_SEL, randBytes(41)));
-        _expectReached(acct, module, pc, 0, "module selector from the EntryPoint");
+    function test_FWD_execute4337_entryPointForwarded_modePqOn() public {
+        _singlePort(true, PORT_EXEC4337);
     }
 
     /// @notice Spec §8.1 point 4 and §7.3: isValidSignature reaches the module by CALL at value zero and by
@@ -205,58 +148,30 @@ contract UpgradedForwardTest is UpgradedKit {
         _unknownForwarded(true);
     }
 
-    function test_FWD_foreignCaller_validateUserOp_reachesTheModule_modePqOff() public {
+    function test_FWD_foreignCaller_validateUserOp_returnsFailure_modePqOff() public {
         _foreignCaller(false, PORT_VALIDATE);
     }
 
-    function test_FWD_foreignCaller_validateUserOp_reachesTheModule_modePqOn() public {
+    function test_FWD_foreignCaller_validateUserOp_returnsFailure_modePqOn() public {
         _foreignCaller(true, PORT_VALIDATE);
     }
 
-    function test_FWD_foreignCaller_execute4337_reachesTheModule_modePqOff() public {
+    function test_FWD_foreignCaller_execute4337_revertsBadState_modePqOff() public {
         _foreignCaller(false, PORT_EXEC4337);
     }
 
-    function test_FWD_foreignCaller_execute4337_reachesTheModule_modePqOn() public {
+    function test_FWD_foreignCaller_execute4337_revertsBadState_modePqOn() public {
         _foreignCaller(true, PORT_EXEC4337);
     }
 
     function _foreignCaller(bool modePq, uint8 port) private {
-        address acct = modePq ? migratedAccount() : upgradedAccount(false);
+        address acct = upgradedAccount(modePq);
         PortCall memory pc = port == PORT_VALIDATE ? validateCall(acct, PREFUND) : portCall(acct, port);
         pc.from = CALLER;
         address module = address(new RefusingPortModule(pc.from, pc.data));
         installModule(acct, module, 2);
         bool isVal = port == PORT_VALIDATE;
         _closedPort(acct, pc, false, isVal, isVal ? abi.encode(uint256(1)) : errBadState(), "foreign caller");
-    }
-
-    function _assertUpgradedBlocked(bool modePq) private {
-        address acct = upgradedAccount(modePq);
-        address module = deployModule(conformantPlan(OUT));
-        installModule(acct, module, 2);
-        for (uint8 port = 0; port < PORT_COUNT; port++) {
-            Photo memory before = photo(acct);
-            startDiff();
-            (bool ok, bytes memory ret) = send(acct, portCall(acct, port), 0);
-            Vm.AccountAccess[] memory a = stopDiff();
-            assertEq(delegateCallsTo(a, module), 0, string.concat(portName(port), ": UPGRADED delegated"));
-            assertEq(moduleSlotAccesses(a, acct), 0, string.concat(portName(port), ": UPGRADED read module slots"));
-            if (port == PORT_VALIDATE) {
-                assertTrue(ok);
-                assertEq(ret, abi.encode(uint256(1)));
-            } else if (port == PORT_1271) {
-                assertTrue(ok);
-                assertEq(ret, abi.encode(NOT_MAGIC_WORD));
-            } else if (port == PORT_UNKNOWN) {
-                assertFalse(ok);
-                assertEq(ret, errNoModule());
-            } else {
-                assertFalse(ok);
-                assertEq(ret, errBadState());
-            }
-            assertPhoto(acct, before, portName(port));
-        }
     }
 
     function test_FWD_isValidSignature_callContext_noStateChange_modePqOff() public {
@@ -268,17 +183,13 @@ contract UpgradedForwardTest is UpgradedKit {
     }
 
     function _signatureCall(bool modePq) private {
-        if (!modePq) {
-            _assertUpgradedBlocked(false);
-            return;
-        }
         StateWordPlan memory silent;
         silent.out = abi.encode(MAGIC_WORD);
-        (address acct, address module) = _account(true, silent);
-        assertEq(_signatureEffects(acct, module), 0, "signature check had side effects");
+        (address acct, address module) = _account(modePq, silent);
+        assertEq(_signatureEffects(acct, module, true), 0, "signature check had side effects");
     }
 
-    function _signatureEffects(address acct, address module) private returns (uint256 effects) {
+    function _signatureEffects(address acct, address module, bool relayed) private returns (uint256 effects) {
         PortCall memory pc = portCall(acct, PORT_1271);
         pc.from = CALLER;
         Photo memory before = photo(acct);
@@ -286,7 +197,8 @@ contract UpgradedForwardTest is UpgradedKit {
         vm.recordLogs();
         Vm.AccountAccess[] memory a = expectPropagated(acct, module, pc, 0, false, abi.encode(MAGIC_WORD), "ERC-1271");
         Vm.Log[] memory logs = vm.getRecordedLogs();
-        assertEq(delegateCalls(a), 2);
+        assertEq(delegateCalls(a), relayed ? 3 : 2);
+        if (relayed) expectSignatureRelay(a, acct, pc.data);
         if (countWrites(a, acct, true) != 0) effects |= 1;
         if (logs.length != 0) effects |= 2;
         if (_callsWithValue(a) != 0) effects |= 4;
@@ -294,21 +206,16 @@ contract UpgradedForwardTest is UpgradedKit {
         assertEq(CALLER.balance, balance, "caller balance");
     }
 
-    /// @notice Qualify each ERC-1271 effect separately on a MODE_PQ clone (spec §7.3).
-    function test_FWD_effectfulSignature_failsQualificationAndStaticcall() public {
-        address acct = migratedAccount();
-        PortCall memory pc = portCall(acct, PORT_1271);
-        for (uint8 i; i < 3; ++i) {
-            address module = address(new Writing1271Module(Writing1271Module.Effect(i)));
-            installModule(acct, module, 1);
-            assertEq(_signatureEffects(acct, module), uint256(1) << i);
-            startDiff();
-            vm.prank(CALLER);
-            (bool ok, bytes memory ret) = acct.staticcall{gas: HALT_GAS}(pc.data);
-            Vm.AccountAccess[] memory a = stopDiff();
-            assertEq(delegateCallsTo(a, module), 1);
-            assertFalse(ok, "static signature check allowed an effect");
-            assertEq(ret, bytes(""));
+    /// @notice Confirm that SSTORE, LOG and value-carrying CALL fault in both upgraded modes.
+    function test_FWD_effectfulSignature_faultsUnderCallAndStaticcall() public {
+        for (uint256 mode; mode < 2; ++mode) {
+            address acct = upgradedAccount(mode != 0);
+            for (uint8 i; i < 3; ++i) {
+                address module = address(new Writing1271Module(Writing1271Module.Effect(i)));
+                installModule(acct, module, 1);
+                expectStaticSignatureFault(acct, module, false, "ordinary signature call");
+                expectStaticSignatureFault(acct, module, true, "static signature call");
+            }
         }
     }
 
@@ -320,11 +227,11 @@ contract UpgradedForwardTest is UpgradedKit {
         silent.out = abi.encode(MAGIC_WORD);
         address reader = deployModule(silent);
         installModule(acct, reader, 1);
-        assertEq(_signatureEffects(acct, reader), 0, "silent control");
+        assertEq(_signatureEffects(acct, reader, false), 0, "silent control");
         for (uint8 i; i < 3; ++i) {
             address module = address(new Writing1271Module(Writing1271Module.Effect(i)));
             installModule(acct, module, 1);
-            assertEq(_signatureEffects(acct, module), uint256(1) << i, "missing or unrelated side effect");
+            assertEq(_signatureEffects(acct, module, false), uint256(1) << i, "missing or unrelated side effect");
         }
     }
 
@@ -463,20 +370,16 @@ contract UpgradedForwardTest is UpgradedKit {
         assertEq(ret, errBadState());
     }
 
-    function test_FWD_nestedHandleOps_underLock_reachesTheModule_modePqOff() public {
+    function test_FWD_nestedHandleOps_underLock_refusesValidation_modePqOff() public {
         _nestedHandleOps(false);
     }
 
-    function test_FWD_nestedHandleOps_underLock_reachesTheModule_modePqOn() public {
+    function test_FWD_nestedHandleOps_underLock_refusesValidation_modePqOn() public {
         _nestedHandleOps(true);
     }
 
     function _nestedHandleOps(bool modePq) private {
-        if (!modePq) {
-            _assertUpgradedBlocked(false);
-            return;
-        }
-        address acct = migratedAccount();
+        address acct = upgradedAccount(modePq);
         PackedUserOperation[] memory ops = new PackedUserOperation[](1);
         ops[0] = flowUserOp(acct);
         bytes memory handleOps = abi.encodeCall(IEntryPoint.handleOps, (ops, payable(COINBASE)));
@@ -492,7 +395,7 @@ contract UpgradedForwardTest is UpgradedKit {
         Photo memory before = photo(acct);
         bytes memory reason = abi.encodeWithSelector(IEntryPoint.FailedOp.selector, uint256(0), "AA24 signature error");
         startDiff();
-        (bool ok, bytes memory ret) = acct.call(abi.encodePacked(UNKNOWN_SEL, handleOps));
+        (bool ok, bytes memory ret) = acct.call(abi.encodePacked(SEL_SPEND, handleOps));
         Vm.AccountAccess[] memory a = stopDiff();
         assertTrue(ok, "outer call");
         assertEq(ret, abi.encode(false, reason), "nested handleOps outcome");
@@ -504,11 +407,8 @@ contract UpgradedForwardTest is UpgradedKit {
 
     // ============================================================ validateUserOp: head rule and malformed fields
 
-    /// @notice Spec §7.3 on an updated account, foreign caller. With a head that the dispatch admits, calldata whose
-    /// inner fields are malformed is forwarded once to the update module, untouched, and the module's answer, the
-    /// word 1, comes back: the core follows no inner offset and reads no inner length. With a module that is not
-    /// admissible the core answers the word 1 itself. A head that the dispatch refuses reverts before the body
-    /// for a foreign caller and for the EntryPoint, whatever the module, and nothing stays.
+    /// @notice An admitted ABI head preserves malformed inner fields for the module when the EntryPoint calls.
+    /// The caller and module gates return word 1. ABI head failures revert before either gate.
     function test_FWD_validateUserOp_headRule_malformedFields_foreignCaller_modePqOff() public {
         _validateHeadAndFields(false);
     }
@@ -518,7 +418,7 @@ contract UpgradedForwardTest is UpgradedKit {
     }
 
     function _validateHeadAndFields(bool modePq) private {
-        address acct = modePq ? migratedAccount() : upgradedAccount(false);
+        address acct = upgradedAccount(modePq);
         bytes memory canonical = validateCall(acct, PREFUND).data;
         assertEq(_word(canonical, 4), 0x60, "canonical offset of the user operation");
         bytes[] memory admitted = _admittedHeads(canonical);
@@ -530,7 +430,16 @@ contract UpgradedForwardTest is UpgradedKit {
             _closedPort(acct, PortCall(CALLER, admitted[i]), false, true, abi.encode(uint256(1)), "foreign caller");
         }
 
-        // Inadmissible modules: EntryPoint also gets word 1 with no forward.
+        // The EntryPoint reaches the same module with each admitted head and the original inner bytes.
+        for (uint256 i = 0; i < admitted.length; i++) {
+            address reader = address(new RefusingPortModule(ENTRYPOINT, admitted[i]));
+            installModule(acct, reader, 2);
+            expectPropagated(
+                acct, reader, PortCall(ENTRYPOINT, admitted[i]), 0, false, abi.encode(uint256(1)), "admitted head"
+            );
+        }
+
+        // Inadmissible modules: EntryPoint gets word 1 with no forward.
         for (uint256 kind = 0; kind < 4; kind++) {
             string memory tag = _installInvalid(acct, good, kind);
             for (uint256 i = 0; i < admitted.length; i++) {
@@ -645,9 +554,7 @@ contract UpgradedForwardTest is UpgradedKit {
         _verbatim(true, true);
     }
 
-    /// @notice Spec §5.10 (value): in PQ mode, value on a payable port that delegates is credited and the operation
-    /// keeps its meaning: the module is reached with that value. The ports are validateUserOp and a module selector,
-    /// from the EntryPoint and from any caller.
+    /// @notice Payable forwards credit the clone and preserve msg.value on the replacement core.
     function test_FWD_value_onPayablePorts_creditedAndForwarded_modePqOff() public {
         _valueForwarded(false);
     }
@@ -658,8 +565,7 @@ contract UpgradedForwardTest is UpgradedKit {
 
     // ================================================================================== the module reverts
 
-    /// @notice Spec §5.10 and §7.10: a module that writes and then reverts leaves the pre-state, and the account
-    /// propagates the module's revert bytes.
+    /// @notice Mutable frames propagate revert bytes and roll back writes. The signature frame faults at SSTORE.
     function test_FWD_moduleRevertsAfterWrites_rollback_childBytes_modePqOff() public {
         _revertAfterWrites(false, 1);
     }
@@ -668,8 +574,7 @@ contract UpgradedForwardTest is UpgradedKit {
         _revertAfterWrites(true, 1);
     }
 
-    /// @notice Spec §11.3 S-30: a module that turns LOCK on and then reverts gets its own bytes propagated, not
-    /// BadState(): the failed module frame already undid the write.
+    /// @notice Reverting after taking LOCK restores the entry word, so the mutable frame preserves the revert bytes.
     function test_FWD_moduleTurnsLockOnThenReverts_childBytes_notBadState_modePqOff() public {
         _revertAfterWrites(false, LOCK);
     }
@@ -703,9 +608,9 @@ contract UpgradedForwardTest is UpgradedKit {
     // ================================================================================== unknown branch, §5.9 kept
 
     /// @notice Spec §5.9, §5.10 and §8.1 point 3: with value, the unknown branch applies the same rule as at value
-    /// zero, for lengths 1 to 3 as well. In PQ mode with LOCK off the module is reached with the value, which is
-    /// credited; under LOCK, and outside PQ mode, NoModule() before any read of the module slots, nothing credited.
-    function test_FWD_unknown_valuePositive_notPqMode_NoModule_noCredit_modePqOff() public {
+    /// zero, for lengths 1 to 3 as well. Both upgraded modes forward value with LOCK clear, and refuse with
+    /// NoModule() before reading the module record under LOCK.
+    function test_FWD_unknown_valuePositive_forwardedWithValue_NoModuleUnderLock_modePqOff() public {
         _unknownWithValue(false);
     }
 
@@ -735,7 +640,7 @@ contract UpgradedForwardTest is UpgradedKit {
 
     // ================================================================================== UPGRADED off
 
-    /// @notice Spec §8.1 point 3: on an account never updated no base port reads MODULE_SLOT or MODULE_HASH_SLOT.
+    /// @notice On a classical account, ordinary operations leave the module record unread.
     /// Valid spend, 4337 execution, 4337 validation and ERC-1271 check on a born account.
     function test_FWD_bitOff_validOperations_readNoModuleSlot() public {
         BBirth memory b = makeBirth(3, [uint8(3), 4, 1, 0], 0xB17);
@@ -833,7 +738,7 @@ contract UpgradedForwardTest is UpgradedKit {
     }
 
     function _account(bool modePq, StateWordPlan memory p) private returns (address acct, address module) {
-        acct = modePq ? migratedAccount() : upgradedAccount(false);
+        acct = upgradedAccount(modePq);
         module = deployModule(p);
         installModule(acct, module, 2);
     }
@@ -845,48 +750,32 @@ contract UpgradedForwardTest is UpgradedKit {
         for (uint256 i = 0; i < sels.length; i++) {
             address from = sels[i] == SEL_EXEC4337 ? ENTRYPOINT : address(this);
             PortCall memory pc = PortCall(from, abi.encodePacked(sels[i], randBytes(60 + i)));
-            Photo memory before = photo(acct);
-            startDiff();
-            (bool ok, bytes memory ret) = send(acct, pc, 0);
-            Vm.AccountAccess[] memory a = stopDiff();
-            assertFalse(ok, "compact selector under UPGRADED succeeded");
-            assertEq(delegateCallsTo(a, module), 0, "UPGRADED delegated compact selector");
-            assertEq(moduleSlotAccesses(a, acct), 0, "UPGRADED read module slots");
-            if (sels[i] != SEL_PUBLISH) {
-                assertEq(ret, errBadState(), "compact selector under UPGRADED must revert BadState");
-            }
-            assertPhoto(acct, before, "compact selector under UPGRADED");
+            _expectReached(acct, module, pc, 0, "upgraded compact selector");
         }
     }
 
     function _singlePort(bool modePq, uint8 port) private {
-        if (!modePq) {
-            _assertUpgradedBlocked(false);
-            return;
-        }
-        (address acct, address module) = _account(true, conformantPlan(OUT));
+        (address acct, address module) = _account(modePq, conformantPlan(OUT));
         _expectReached(acct, module, portCall(acct, port), 0, portName(port));
     }
 
     function _isValidSignature(bool modePq) private {
-        if (!modePq) {
-            _assertUpgradedBlocked(false);
-            return;
-        }
-        address acct = migratedAccount();
+        address acct = upgradedAccount(modePq);
         PortCall memory pc = portCall(acct, PORT_1271);
         pc.from = CALLER;
-        address module = address(new RefusingPortModule(pc.from, pc.data));
+        address module = address(new RefusingPortModule(CHECKS_ADDR, pc.data));
         installModule(acct, module, 2);
         Photo memory before = photo(acct);
         vm.recordLogs();
         Vm.AccountAccess[] memory a =
             expectPropagated(acct, module, pc, 0, false, abi.encode(MAGIC_WORD), "isValidSignature by CALL");
         assertNoLogs(vm.getRecordedLogs());
-        assertEq(delegateCalls(a), 2, "forwards beyond clone -> implementation -> module");
+        expectCoreDelegations(a, 2, 0, "isValidSignature by CALL");
+        expectSignatureRelay(a, acct, pc.data);
+        assertEq(delegateCalls(a), 3, "two implementation delegations and one module delegation");
         assertPhoto(acct, before, "isValidSignature by CALL");
 
-        // Under STATICCALL the module must not log: a second module, silent, with another answer.
+        // A second read-only module supplies the negative answer to the outer STATICCALL.
         StateWordPlan memory silent;
         silent.out = abi.encode(NOT_MAGIC_WORD);
         address quiet = deployModule(silent);
@@ -899,15 +788,14 @@ contract UpgradedForwardTest is UpgradedKit {
         assertTrue(ok, "isValidSignature by STATICCALL reverted");
         assertEq(ret, abi.encode(NOT_MAGIC_WORD), "isValidSignature by STATICCALL: not the module's bytes");
         assertEq(delegateCallsTo(a, quiet), 1, "isValidSignature by STATICCALL: module not reached once");
+        expectCoreDelegations(a, 2, 0, "isValidSignature by STATICCALL");
+        expectSignatureRelay(a, acct, pc.data);
+        assertEq(delegateCalls(a), 3, "two implementation delegations and one module delegation");
         assertPhoto(acct, before, "isValidSignature by STATICCALL");
     }
 
     function _unknownForwarded(bool modePq) private {
-        if (!modePq) {
-            _assertUpgradedBlocked(false);
-            return;
-        }
-        (address acct, address module) = _account(true, conformantPlan(OUT));
+        (address acct, address module) = _account(modePq, conformantPlan(OUT));
         bytes[] memory cds = _unknownCalldatas();
         for (uint256 i = 0; i < cds.length; i++) {
             _expectReached(
@@ -917,41 +805,36 @@ contract UpgradedForwardTest is UpgradedKit {
     }
 
     function _verbatim(bool modePq, bool reverts) private {
-        if (!modePq) {
-            _assertUpgradedBlocked(false);
-            return;
-        }
-        address acct = migratedAccount();
+        address acct = upgradedAccount(modePq);
         uint256[7] memory lens = [uint256(0), 1, 31, 32, 33, 96, 1000];
         for (uint256 i = 0; i < lens.length; i++) {
-            StateWordPlan memory p = conformantPlan(randBytes(lens[i]));
+            StateWordPlan memory p;
+            p.out = randBytes(lens[i]);
             p.exitRevert = reverts;
             address module = deployModule(p);
             installModule(acct, module, 2);
             Photo memory before = photo(acct);
-            for (uint8 port = PORT_VALIDATE; port < PORT_COUNT; port++) {
+            for (uint8 port = 0; port < PORT_COUNT; port++) {
                 string memory tag = string.concat(portName(port), ", ", vm.toString(lens[i]), " bytes");
-                if (port == PORT_EXEC4337) {
-                    expectExec4337Closed(acct, module, tag);
-                    continue;
+                PortCall memory pc = portCall(acct, port);
+                Vm.AccountAccess[] memory a = expectPropagated(acct, module, pc, 0, reverts, p.out, tag);
+                if (port == PORT_1271) {
+                    expectSignatureRelay(a, acct, pc.data);
+                    expectCoreDelegations(a, 2, 0, tag);
                 }
-                expectPropagated(acct, module, portCall(acct, port), 0, reverts, p.out, tag);
                 assertPhoto(acct, before, tag);
             }
         }
     }
 
     function _valueForwarded(bool modePq) private {
-        if (!modePq) {
-            _assertUpgradedBlocked(false);
-            return;
-        }
-        (address acct, address module) = _account(true, conformantPlan(OUT));
+        (address acct, address module) = _account(modePq, conformantPlan(OUT));
         uint256[2] memory values = [uint256(3), 1 ether];
-        PortCall[] memory pcs = new PortCall[](3);
+        PortCall[] memory pcs = new PortCall[](4);
         pcs[0] = portCall(acct, PORT_VALIDATE);
-        pcs[1] = PortCall(ENTRYPOINT, abi.encodePacked(UNKNOWN_SEL, randBytes(41)));
+        pcs[1] = portCall(acct, PORT_EXEC4337);
         pcs[2] = portCall(acct, PORT_UNKNOWN);
+        pcs[3] = portCall(acct, PORT_COMPACT);
         for (uint256 k = 0; k < pcs.length; k++) {
             string memory tag = string.concat("port ", vm.toString(k), " + value");
             for (uint256 v = 0; v < values.length; v++) {
@@ -961,16 +844,13 @@ contract UpgradedForwardTest is UpgradedKit {
     }
 
     function _revertAfterWrites(bool modePq, uint256 flip) private {
-        if (!modePq) {
-            _assertUpgradedBlocked(false);
-            return;
-        }
         StateWordPlan memory p = flipPlan(flip, OUT);
+        p.log = false;
         p.exitRevert = true;
-        (address acct, address module) = _account(true, p);
-        for (uint8 port = PORT_VALIDATE; port < PORT_COUNT; port++) {
-            if (port == PORT_EXEC4337) {
-                expectExec4337Closed(acct, module, portName(port));
+        (address acct, address module) = _account(modePq, p);
+        for (uint8 port = 0; port < PORT_COUNT; port++) {
+            if (port == PORT_1271) {
+                expectStaticSignatureFault(acct, module, false, portName(port));
                 continue;
             }
             Photo memory before = photo(acct);
@@ -1010,7 +890,7 @@ contract UpgradedForwardTest is UpgradedKit {
     }
 
     function _invalidUnknown(bool modePq) private {
-        address acct = modePq ? migratedAccount() : upgradedAccount(false);
+        address acct = upgradedAccount(modePq);
         address good = deployModule(conformantPlan(OUT));
         bytes[] memory cds = _unknownCalldatas();
         for (uint256 kind = 0; kind < 4; kind++) {
@@ -1030,22 +910,18 @@ contract UpgradedForwardTest is UpgradedKit {
     }
 
     function _invalidKnown(bool modePq) private {
-        if (!modePq) {
-            _assertUpgradedBlocked(false);
-            return;
-        }
-        address acct = migratedAccount();
+        address acct = upgradedAccount(modePq);
         address good = deployModule(conformantPlan(OUT));
         for (uint256 kind; kind < 4; ++kind) {
             string memory tag = _installInvalid(acct, good, kind);
-            // SEL_EXEC4337 is closed in PQ mode whatever the module pair holds (spec §7.2).
-            _closedPort(acct, PortCall(ENTRYPOINT, abi.encodePacked(SEL_EXEC4337)), false, false, errBadState(), tag);
+            _closedPort(acct, PortCall(ENTRYPOINT, abi.encodePacked(SEL_EXEC4337)), false, false, errNoModule(), tag);
+            _closedPort(acct, portCall(acct, PORT_COMPACT), false, false, errNoModule(), tag);
             _closedPort(
                 acct,
                 PortCall(ENTRYPOINT, abi.encodePacked(SEL_EXEC4337, randBytes(10))),
                 false,
                 false,
-                errBadState(),
+                errNoModule(),
                 tag
             );
             _closedPort(
@@ -1080,8 +956,15 @@ contract UpgradedForwardTest is UpgradedKit {
         assertEq(ok, success, tag);
         assertEq(ret, expected, tag);
         if (ok) assertNoLogsFrom(logs, acct);
-        _assertSingleCore(a, closedCore);
-        assertEq(_callsIssuedByAccount(a, acct), 0, "unexpected child call");
+        if (closedCore == IMPL_ADDR && bytes4(pc.data) == IGlauxAccount.isValidSignature.selector) {
+            expectCoreDelegations(a, 2, 0, tag);
+            expectSignatureRelay(a, acct, pc.data);
+            assertEq(delegateCalls(a), 2, "only the implementation delegates on either pass");
+        } else {
+            _assertSingleCore(a, closedCore);
+            assertEq(_callsIssuedByAccount(a, acct), 0, "unexpected child call");
+            if (pc.from == CALLER) assertEq(moduleSlotAccesses(a, acct), 0, "foreign caller read the module");
+        }
         _assertNoStorageWrites(a);
         assertEq(_callsWithValue(a), 0, "unexpected payment");
         assertPhoto(acct, before, tag);
@@ -1151,7 +1034,7 @@ contract UpgradedForwardTest is UpgradedKit {
             if (lock == 1) setWord(acct, stateOf(acct) | LOCK);
             for (uint256 i = 0; i < cds.length; i++) {
                 string memory tag = string.concat(lock == 1 ? "LOCK on, " : "LOCK off, ", vm.toString(cds[i].length));
-                if (modePq && lock == 0) {
+                if (lock == 0) {
                     _expectReached(acct, module, PortCall(address(this), cds[i]), values[i % 2], tag);
                     continue;
                 }

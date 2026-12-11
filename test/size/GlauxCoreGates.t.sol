@@ -72,21 +72,20 @@ contract GlauxCoreGatesTest is CurveFixture {
         assertGt(_count(_immutableWords(CHECKS_ARTIFACT, CHECKS), verifier), 0, "control: verifier site not seen");
     }
 
-    // ------------------------------------------------------------------------------------- single reading sites
+    // ----------------------------------------------------------------------------------- immutable address loads
 
-    /// @notice The account reads the cold address at one site, its cold helper, and the cold runtime reads the
-    /// address of the checks contract at one site, its bridge helper (spec §4.1).
-    function test_GATE_coldAndChecks_singleReadingSite() public view {
+    /// @notice The account loads COLD once. It loads CHECKS for the bridge, the ERC-1271 sender gate and the
+    /// relay call. The cold runtime loads CHECKS for its bridge and its upgrade target exclusion.
+    function test_GATE_coldAndChecks_immutableReadingSites() public view {
         bytes32[] memory account = _immutableWords(ACCOUNT_ARTIFACT, IMPL);
         assertEq(_count(account, _word(COLD)), 1, "account: sites that read the cold address");
         assertEq(_occurrences20(IMPL.code, COLD), 1, "account: raw occurrences of the cold address");
-        // The account reads the checks address at its post-quantum spend bridge (spec §4.1).
-        assertEq(_count(account, _word(CHECKS)), 1, "account: sites that read the checks address");
-        assertEq(_occurrences20(IMPL.code, CHECKS), 1, "account: raw occurrences of the checks address");
+        assertEq(_count(account, _word(CHECKS)), 3, "account: sites that read the checks address");
+        assertEq(_occurrences20(IMPL.code, CHECKS), 3, "account: raw occurrences of the checks address");
 
         bytes32[] memory cold = _immutableWords(COLD_ARTIFACT, COLD);
-        assertEq(_count(cold, _word(CHECKS)), 1, "cold runtime: sites that read the checks address");
-        assertEq(_occurrences20(COLD.code, CHECKS), 1, "cold runtime: raw occurrences of the checks address");
+        assertEq(_count(cold, _word(CHECKS)), 2, "cold runtime: sites that read the checks address");
+        assertEq(_occurrences20(COLD.code, CHECKS), 2, "cold runtime: raw occurrences of the checks address");
     }
 
     // ----------------------------------------------------------------------------------------------- constructor

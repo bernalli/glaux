@@ -3,6 +3,7 @@ pragma solidity =0.8.28;
 
 import {GlauxSlhVerifier} from "./GlauxSlhVerifier.sol";
 import "./lib/GlauxConstants.sol" as G;
+import {GlauxAccount} from "./GlauxAccount.sol";
 import {GlauxCommit} from "./lib/GlauxCommit.sol";
 import {GlauxCodec} from "./lib/GlauxCodec.sol";
 import {GlauxDigest} from "./lib/GlauxDigest.sol";
@@ -131,6 +132,68 @@ contract GlauxChecks {
         bytes32 digest = GlauxDigest.pqSpendDigestFor(msg.sender, root, nonce, expiry, callsHash);
         _requirePqPair(pair, opening.keyIds, digest, limit);
         return digest;
+    }
+
+    /// @notice Authenticate a deferred, chain-independent replacement against the caller's full reserve.
+    function checkUpgrade(uint256, bytes32 root, bytes32, bytes calldata body)
+        external
+        view
+        returns (address, bytes32)
+    {
+        (uint256 p, uint256 end) = _bodyBounds(body);
+        GlauxCodec.UpgradeHead memory h = GlauxCodec.upgradeHead(p, end);
+        GlauxCodec.PqOpening memory opening = GlauxCodec.pqOpening(p + 61, end);
+        GlauxCodec.PqPair memory pair = GlauxCodec.pqPair(opening.end, end);
+        if (pair.end != end) revert G.BadEncoding();
+        GlauxCommit.requirePqRoot(opening.pqRoot, root);
+        _requireCertKeys(opening.keyIds);
+        bytes32 digest = _upgradeDigest(h, root);
+        _requirePqPair(pair, opening.keyIds, digest, end);
+        return (h.target, h.codeHash);
+    }
+
+    function _upgradeDigest(GlauxCodec.UpgradeHead memory h, bytes32 root) private view returns (bytes32) {
+        return GlauxDigest.upgradeDigestFor(msg.sender, h.target, h.codeHash, h.epoch, h.expiry, root);
+    }
+
+    /// @notice Admit only nonempty, unknown inner calldata. The cold runtime supplies its length and prefix.
+    function classify(uint256 length, bytes32 prefix, bytes32 reserved, bytes calldata body)
+        external
+        pure
+        returns (uint256)
+    {
+        _bodyBounds(body);
+        if (body.length != 0 || reserved != 0 || length == 0) revert G.BadEncoding();
+        bytes4 sel = bytes4(prefix);
+        if (length >= 4 && (G.isCompactSelector(sel) || _isAccountAbi(sel))) revert G.BadEncoding();
+        return 1;
+    }
+
+    function _isAccountAbi(bytes4 selector) private pure returns (bool) {
+        uint32 sel = uint32(selector);
+        return sel == uint32(GlauxAccount.supportsInterface.selector)
+            || sel == uint32(GlauxAccount.onERC721Received.selector)
+            || sel == uint32(GlauxAccount.onERC1155Received.selector)
+            || sel == uint32(GlauxAccount.onERC1155BatchReceived.selector)
+            || sel == uint32(GlauxAccount.tokensReceived.selector)
+            || sel == uint32(GlauxAccount.validateUserOp.selector)
+            || sel == uint32(GlauxAccount.isValidSignature.selector)
+            || sel == uint32(GlauxAccount.decodeValidation.selector) || sel == uint32(GlauxAccount.state.selector)
+            || sel == uint32(GlauxAccount.module.selector) || sel == uint32(GlauxAccount.initHash.selector)
+            || sel == uint32(GlauxAccount.pqRoot.selector) || sel == uint32(GlauxAccount.isPqMode.selector);
+    }
+
+    /// @notice Re-enter the calling account with the static flag set, preserving its raw ERC-1271 outcome.
+    function relaySignature(bytes calldata payload) external view {
+        if (bytes4(payload) != GlauxAccount.isValidSignature.selector) revert G.BadEncoding();
+        assembly ("memory-safe") {
+            let buf := mload(0x40)
+            calldatacopy(buf, payload.offset, payload.length)
+            let ok := staticcall(gas(), caller(), buf, payload.length, 0, 0)
+            returndatacopy(buf, 0, returndatasize())
+            if iszero(ok) { revert(buf, returndatasize()) }
+            return(buf, returndatasize())
+        }
     }
 
     /// @notice Authenticate the next module and its epoch for the calling account (spec §7.8).
