@@ -1008,7 +1008,7 @@ describe("votes and proofs of possession", () => {
       const p = vector.pre;
       const { voterIndex, voterSlotHash } = seatOf(vector, position);
       const fields = [Number(p.updateNonce), Number(p.op), Number(p.index), p.subject, p.newSalt] as const;
-      if (Number(p.op) === 4) {
+      if (Number(p.op) === 4 || Number(p.op) === 5) {
         assert.throws(() => configBallot(p.account, ...fields), SignerError, vector.id);
         return;
       }
@@ -1169,7 +1169,7 @@ describe("EIP-712 typed data of kind 4", () => {
         assert.throws(() => eip712StructHash({ primaryType: "GlauxConfig", message }), SignerError);
       }
       const vote = { ...message, ...seat };
-      if (op !== 4) {
+      if (op !== 4 && op !== 5) {
         checkPayload(p.account, { primaryType: "GlauxConfigVote", message: vote }, vector.id);
         assert.equal(
           eip712StructHash({ primaryType: "GlauxConfigVote", message: vote }),

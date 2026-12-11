@@ -101,7 +101,6 @@ import {
   rebuildUpdateBlockTransport,
 } from "../src/index.js";
 
-import { withInitialPolicy } from "./fixtures/module-wire.js";
 
 const HERE: string = import.meta.dirname ?? path.join(process.cwd(), "test");
 const VECTOR_ROOT = path.resolve(HERE, "..", "..", "test", "vectors", "codec");
@@ -335,9 +334,7 @@ describe("top-level operation vectors across codec-operation-1..11", () => {
 
     for (let i = 1; i <= 11; i++) {
       for (const v of loadCodec(`codec-operation-${i}.json`)) {
-        const isModuleFixture = v.expected.status === "ok"
-          && (v.expected.selector === "SEL_MIGRA" || v.expected.selector === "SEL_PQ_MODULE");
-        const data = hexToBytes(isModuleFixture ? withInitialPolicy(v.calldata) : v.calldata);
+        const data = hexToBytes(v.calldata);
         const form = v.pre.form as string;
         const modePq = Boolean(v.pre.modePq);
 
@@ -380,10 +377,6 @@ describe("top-level operation vectors across codec-operation-1..11", () => {
           }
         };
 
-        if (isModuleFixture) {
-          const decode = v.expected.selector === "SEL_MIGRA" ? decodeMigraCalldata : decodePqSetModuleCalldata;
-          assert.throws(() => decode(v.calldata), `${v.id} lacks the v0.6 policy word`);
-        }
         if (v.id === "codec-operation/pq-module/zero-root/00012") {
           // The v0.5 syntax vector detaches the module with a nonzero code hash.
           assert.throws(runDecodeAndRoundTrip, CommitmentError, v.id);
@@ -434,7 +427,7 @@ describe("top-level operation vectors across codec-operation-1..11", () => {
       (v) => v.expected.status === "ok" && v.expected.selector === "SEL_MIGRA",
     )?.calldata;
     assert.ok(migraHex, "found SEL_MIGRA vector");
-    const migra = decodeMigraCalldata(withInitialPolicy(migraHex));
+    const migra = decodeMigraCalldata(migraHex);
     assert.throws(
       () => encodeMigraCalldata({ ...migra, opening: hashOpening as unknown as Encodable<PqOpening> }),
       CodecError,
@@ -444,7 +437,7 @@ describe("top-level operation vectors across codec-operation-1..11", () => {
       (v) => v.expected.status === "ok" && v.expected.selector === "SEL_PQ_MODULE",
     )?.calldata;
     assert.ok(pqModHex, "found SEL_PQ_MODULE vector");
-    const pqMod = decodePqSetModuleCalldata(withInitialPolicy(pqModHex));
+    const pqMod = decodePqSetModuleCalldata(pqModHex);
     assert.throws(
       () => encodePqSetModuleCalldata({ ...pqMod, opening: hashOpening as unknown as Encodable<PqOpening> }),
       CodecError,
