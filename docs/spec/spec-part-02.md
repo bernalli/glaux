@@ -784,14 +784,16 @@ The account snapshots all eight core-guarded storage slots before delegated modu
 
 #### Sender-aware adapter and bootstrap
 
-`Glaux7579Adapter.isValidSignature(bytes32 hash, bytes calldata signature)` requires `msg.sender == CHECKS` and `msg.data.length >= 20`. It extracts `address originalSender = address(bytes20(msg.data[msg.data.length - 20:]))` and passes `(originalSender, hash, signature)` to `validator.isValidSignatureWithSender(...)`. Solidity's ABI decoder obtains `signature` from its explicit length word, leaving the trailing sender outside `signature`.
+`Glaux7579Adapter.isValidSignature(bytes32 hash, bytes calldata signature)` requires `msg.sender == CHECKS`, `msg.data.length >= 20`, and `signature.length >= 20`. It extracts `address originalSender = address(bytes20(msg.data[msg.data.length - 20:]))`, decodes the validator prefix `validator[20] || validatorSignature` from `signature`, verifies `validator` is an installed validator in the current namespace, and passes `(originalSender, hash, validatorSignature)` to `validator.isValidSignatureWithSender(...)`. Solidity's ABI decoder obtains `signature` from its explicit length word, leaving the trailing 20-byte authenticated sender suffix outside `signature`.
 
 ```text
 ns = keccak256(abi.encode("erc7579.glaux.v1", isPq, epoch, sload(INIT_POLICY_SLOT)))
 initPolicyHash = keccak256(abi.encode("glaux.7579.bootstrap.v1", salt, keccak256(abi.encode(inits))))
 ```
 
-`bootstrapModules(bytes32 salt, ModuleInit[] calldata inits)` is permissionless and one-shot per `ns`. It requires `sload(INIT_POLICY_SLOT) != bytes32(0)`, equality with the recomputed `initPolicyHash`, and `!_bootstrapped[ns]`. An epoch rotation or module revocation takes effect on each copy upon delivery. Use a fresh policy hash for a new activation to invalidate adapter state written in advance for a predictable future epoch.
+`bootstrapModules(bytes32 salt, ModuleInit[] calldata inits)` is permissionless and one-shot per `ns`. It requires `UPGRADED == 0`, `sload(INIT_POLICY_SLOT) != bytes32(0)`, equality with the recomputed `initPolicyHash`, and `!_bootstrapped[ns]`. An epoch rotation or module revocation takes effect on each copy upon delivery. Use a fresh policy hash for a new activation to invalidate adapter state written in advance for a predictable future epoch.
+
+During `_install`, the adapter probes `IGlauxNamespaceAware.supportsGlauxNamespace()`. Modules that return `true` may be reinstalled across namespaces or generations and receive `onInstallWithNamespace(ns, generation, data)` directly without calling back into the account, so they install cleanly under `installModule` even while `LOCK` is set (for example inside `spend`, `updateAndSpend`, or `pqSpend`). Modules that do not advertise `IGlauxNamespaceAware` receive standard `IModule.onInstall(data)`; third-party modules whose `onInstall` calls back into the account must therefore be installed while `LOCK` is clear (via `bootstrapModules` in classical or PQ mode, or via classical `SEL_EXEC4337`).
 
 ---
 

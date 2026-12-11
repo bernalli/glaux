@@ -29,8 +29,8 @@ The current [candidate manifest](../deploy/glaux-k1-testnet-candidate.json) comp
 | `V` | `GlauxSlhVerifier` | — | `0x8E54Ce06A80620061bf0c54251F5F888b800CAf9` |
 | `C` | `GlauxChecks` | `F`, `V` | `0xD09dfd9DAEF8A1c6b89b54c759351913917D3a2d` |
 | `R` | `GlauxCold` | `F`, `C` | `0x3b7A0Ba150d21F5081Ad382E325D26a9536882da` |
-| `I` | `GlauxAccount` | `F`, `R`, `C` | `0x30c249e6bFF8BdE41599F3510227CE45d6182345` |
-| `E` | `GlauxEntry` | `I` | `0x57cB5161a4b22CB8cECB3766b185e12aa990370f` |
+| `I` | `GlauxAccount` | `F`, `R`, `C` | `0x91cc8B13A3860F6b35DDb2E6860825E833b0dC06` |
+| `E` | `GlauxEntry` | `I` | `0x1338667649bBfb818ee6d9F938CF34C3f722b79f` |
 
 Before any Anvil process starts, the runner hashes every compiled artifact against its pin and rebuilds each constructor-argument initcode and CREATE2 address. After each deployment it compares the runtime code hash at the address with the manifest, and after the last one it checks `GlauxAccount.initHash()` against the clone init hash of the implementation. The DAG gas is one-time infrastructure and is reported in the result notes, not in the Chain B totals.
 

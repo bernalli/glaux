@@ -194,6 +194,16 @@ STALE_CLAIMS: tuple[tuple[str, re.Pattern[str], frozenset[str]], ...] = (
         UPGRADE_STALE_RE,
         frozenset({"CHANGELOG.md"}),
     ),
+    (
+        "stale claim that glaux does not implement ERC-7579 (opt-in Glaux7579Adapter shipped in v0.6.0)",
+        re.compile(r"\bdoes not implement\s+(?:EIP-7702\s+or\s+)?ERC-7579\b", re.IGNORECASE),
+        frozenset({"CHANGELOG.md"}),
+    ),
+    (
+        "stale SDK version 0.1.0-alpha.0 outside CHANGELOG.md (current SDK version is in sdk/package.json)",
+        re.compile(r"\b0\.1\.0-alpha\.0\b"),
+        frozenset({"CHANGELOG.md"}),
+    ),
 )
 
 # Retired client-kit negations, enforced only once the TypeScript SDK package exists (sdk/package.json).

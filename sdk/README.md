@@ -1,6 +1,6 @@
 # `@glaux-eth/sdk`
 
-> **Unaudited, non-production alpha (`0.1.0-alpha.0`). Do not use it to hold real funds.** The embedded `TESTNET_CANDIDATE_K1_MANIFEST` describes the unbroadcast Glaux v0.6.0 candidate. Loading it with `loadDeploymentManifest` requires `{ allowNonCanonical: true }`.
+> **Unaudited, non-production release (`0.6.0`). Do not use it to hold real funds.** The embedded `TESTNET_CANDIDATE_K1_MANIFEST` describes the unbroadcast Glaux v0.6.0 candidate. Loading it with `loadDeploymentManifest` requires `{ allowNonCanonical: true }`.
 
 TypeScript client SDK for [glaux](https://github.com/glaux-eth/glaux), a 2-of-3 / 2-of-4 EVM smart account with a dormant post-quantum reserve. The SDK computes everything a wallet needs off chain: the account address, the signing digests, the compact calldata and the ERC-4337, ERC-1271, ERC-6492 and EIP-5792 wire formats. It holds no keys of its own and sends nothing unless you hand it a provider and a sender.
 
@@ -11,7 +11,7 @@ The full technical reference is in [docs/sdk.md](https://github.com/glaux-eth/gl
 Build the SDK from the matching repository checkout for the Glaux v0.6.0 interfaces and candidate pins. The MIT-licensed npm alpha was originally published for Glaux v0.4.0.
 
 ```bash
-npm install @glaux-eth/sdk@0.1.0-alpha.0
+npm --prefix sdk run build
 ```
 
 Node.js 20 or later. The package is dual ESM + CommonJS with TypeScript declarations, has no side effects on import, and depends only on `@noble/hashes` and `@noble/curves`.
@@ -56,7 +56,7 @@ The EIP-5792 adapter checks the clone at a pinned block on discovery and submiss
 
 ## Quickstart
 
-Derive the counterfactual address of a fresh 2-of-3 account offline. The candidate implementation is `0x30c249e6bff8bde41599f3510227ce45d6182345` and its entry contract is `0x57cb5161a4b22cb8cecb3766b185e12aa990370f`. Both `CANDIDATE_INIT_HASH` and `deploymentInitHash(manifest)` give `0x1d5c6df05a9a8e4d1cc106e752f92a7f1b0a1289804033a861ee312b9c440da3` for this candidate.
+Derive the counterfactual address of a fresh 2-of-3 account offline. The candidate implementation is `0x91cc8b13a3860f6b35ddb2e6860825e833b0dc06` and its entry contract is `0x1338667649bbfb818ee6d9f938cf34c3f722b79f`. Both `CANDIDATE_INIT_HASH` and `deploymentInitHash(manifest)` give `0xe46e8393505d2e4d70c85f124d903ff3495b6c509212720aa7326754cf74894b` for this candidate.
 
 ```ts
 import {
