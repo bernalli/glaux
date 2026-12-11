@@ -184,14 +184,21 @@ def _world(account: bytes) -> world.WorldState:
     entries = {}
     for address, kind in kinds.items():
         size = 0 if kind == "eoa" else 1
-        code_hash = ECHO_HASH if address == MODULE else digest.keccak(kind.encode() if size else b"")
-        fixture = {"behavior": "echo"} if address == MODULE else {}
+        code_hash = digest.keccak(kind.encode() if size else b"")
+        fixture = {}
         slots = {}
+        runtime_code = None
         if address == account:
             slots = dict.fromkeys(SLOTS.values(), 0)
             fixture = {"impl": IMPL}
             size, code_hash = 52, machine.clone_code_hash(IMPL)
-        entries[address] = world.AccountEntry(kind, FUNDS, int(bool(size)), size, code_hash, slots, fixture)
+        elif address == MODULE:
+            size, code_hash = len(ECHO_RUNTIME), ECHO_HASH
+            fixture = {"behavior": "echo"}
+            runtime_code = ECHO_RUNTIME
+        entries[address] = world.AccountEntry(
+            kind, FUNDS, int(bool(size)), size, code_hash, slots, fixture, runtime_code=runtime_code
+        )
     return world.WorldState(components, entries)
 
 
@@ -916,7 +923,10 @@ TYPE_TEXT = {
     "MIGRA": "GlauxMigra(bytes32 pqRoot,address module,bytes32 moduleCodeHash)",
     "PQSPEND": "GlauxPqSpend(bytes32 pqRoot,uint256 chainId,uint64 nonce,uint40 validUntil,bytes32 callsHash)",
     "PQMODULE": "GlauxPqModule(bytes32 pqRoot,uint32 moduleEpoch,address module,bytes32 moduleCodeHash)",
-    "UPGRADE": "GlauxUpgrade(address destination,bytes32 codeHash,uint32 n,bytes32 pqRoot,bytes32 curveConfig)",
+    "UPGRADE": (
+        "GlauxUpgrade(address destination,bytes32 codeHash,uint32 n,uint40 validUntil,"
+        "bytes32 pqRoot,bytes32 curveConfig)"
+    ),
     "BIRTH": "GlauxBirth(bytes32 config,uint8 index,bytes32 subject)",
     "BIRTHPQ": "GlauxBirthPq(bytes32 config,uint8 index,bytes32 subject)",
     "PQCERTKEY": "GlauxPqCertKey(bytes32 oldPqRoot,bytes32 newPqRoot,uint8 index,bytes32 subject)",
@@ -962,13 +972,13 @@ def type_catalog() -> Doc:
         return [dict(name=name, text=text, typehash=hx(digest.keccak(text=text))) for name, text in names.items()]
 
     account, destination = bytes.fromhex("11" * 20), bytes.fromhex("22" * 20)
-    code, n = bytes.fromhex("33" * 32), 0x01020304
+    code, n, valid_until = bytes.fromhex("33" * 32), 0x01020304, 0x0102030405
     upgrade = []
     for root, curve in ((ZERO, bytes.fromhex("44" * 32)), (bytes.fromhex("55" * 32), ZERO)):
         struct = digest.keccak(
             abi_encode(
-                ["bytes32", "address", "bytes32", "uint32", "bytes32", "bytes32"],
-                [digest.keccak(text=TYPE_TEXT["UPGRADE"]), destination, code, n, root, curve],
+                ["bytes32", "address", "bytes32", "uint32", "uint40", "bytes32", "bytes32"],
+                [digest.keccak(text=TYPE_TEXT["UPGRADE"]), destination, code, n, valid_until, root, curve],
             )
         )
         upgrade.append(
@@ -977,6 +987,7 @@ def type_catalog() -> Doc:
                 destination=hx(destination),
                 codeHash=hx(code),
                 n=n,
+                validUntil=valid_until,
                 pqRoot=hx(root),
                 curveConfig=hx(curve),
                 structHash=hx(struct),
@@ -1590,7 +1601,9 @@ def _initial_world(wd: Doc, slots: Doc) -> world.WorldState:
         a: world.AccountEntry(kind, 0, 1, 1, digest.keccak(kind.encode()), {}, {}) for a, kind in INFRASTRUCTURE.items()
     }
     if echo != EMPTY:
-        entries[echo] = world.AccountEntry("module", 0, 1, len(ECHO_RUNTIME), ECHO_HASH, {}, {"behavior": "echo"})
+        entries[echo] = world.AccountEntry(
+            "module", 0, 1, len(ECHO_RUNTIME), ECHO_HASH, {}, {"behavior": "echo"}, runtime_code=ECHO_RUNTIME
+        )
     storage = {slot: int(slots[name], 16) for name, slot in SLOTS.items()}
     entries[account] = world.AccountEntry(
         "glaux_account", wd["balance"], 1, 52, machine.clone_code_hash(IMPL), storage, {"impl": IMPL}

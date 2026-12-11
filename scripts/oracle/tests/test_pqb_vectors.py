@@ -975,14 +975,16 @@ def _world_state(
         entries.setdefault(address, world.AccountEntry("eoa", 0, 0, 0, g.digest.keccak(b""), {}, {}))
     echo = raw(wd["echoModule"])
     if any(echo):
+        runtime = raw(wd["echoRuntime"])
         entries[echo] = world.AccountEntry(
             "module",
             0,
             1,
-            len(raw(wd["echoRuntime"])),
-            g.digest.keccak(raw(wd["echoRuntime"])),
+            len(runtime),
+            g.digest.keccak(runtime),
             {},
             {"behavior": "echo"},
+            runtime_code=runtime,
         )
     entries[account] = world.AccountEntry(
         "glaux_account", wd["balance"], 1, 52, machine.clone_code_hash(impl), storage, {"impl": impl}
@@ -2307,14 +2309,15 @@ def test_type_catalog_independent_hashes(bank: g.Signer) -> None:
             + raw(case["destination"]).rjust(32, b"\x00")
             + raw(case["codeHash"])
             + case["n"].to_bytes(32, "big")
+            + case["validUntil"].to_bytes(32, "big")
             + raw(case["pqRoot"])
             + raw(case["curveConfig"])
         )
         assert raw(case["structHash"]) == struct
         assert raw(case["base"]) == keccak(b"\x19\x00" + raw(case["account"]) + struct)
     assert [r["base"] for r in catalog["upgrade"]] == [
-        "0xa82fadee75fae5e851f2b0dba6f24e52783f2c800adf3e7488ff2369049b1c32",
-        "0x35de9658f60032ff29495a033d55c5fbea04a534a7561936535211bb5d2cda5a",
+        "0x09368f0f7b10aaf6d01dda769c505eb51d0d7c71be567eef02085c34d466510a",
+        "0x5a90fff7602dd0cd0bfc00ede38b673e3b9565486da258e7c2fbfcff152c0efb",
     ]
 
 
@@ -2424,6 +2427,7 @@ def test_new_schema_rejects_malformed_fields(bank: g.Signer, family: str) -> Non
             _invalid_field(doc, (field, 0), doc[field][1])
         _invalid_field(doc, ("types", 0, "typehash"), doc["types"][1]["typehash"])
         _invalid_field(doc, ("upgrade", 0, "n"), 2**32)
+        _invalid_field(doc, ("upgrade", 0, "validUntil"), 2**40)
         _invalid_field(doc, ("upgrade", 0, "base"), doc["upgrade"][1]["base"])
         return
     _invalid_field(doc, ("steps", 0, "expected", "slots", "state"), _hex(bytes(32)))

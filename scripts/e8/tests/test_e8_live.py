@@ -448,7 +448,7 @@ def test_run_all_fixtures_dispatches_sub_scenarios_and_reports_dag_pins(
     assert set(report["pins"]) == {"glaux", "coinbase"}
     glaux_pins = report["pins"]["glaux"]
     assert set(glaux_pins) == {"release", "canonical", "deployer", "dag"}
-    assert glaux_pins["release"] == manifest.glaux.release == "v0.4.0"
+    assert glaux_pins["release"] == manifest.glaux.release == "v0.5.0"
     assert glaux_pins["canonical"] is False
     assert glaux_pins["deployer"] == NICK_ADDRESS
     assert list(glaux_pins["dag"]) == [node.key for node in manifest.glaux.dag]
@@ -491,7 +491,7 @@ def test_e8_live_two_chain_comparative_fixtures() -> None:
     # Glaux runs from its Nick CREATE2 DAG at the manifest addresses; every contract is pinned (none unpinned).
     assert set(report["pins"]) == {"glaux", "sequence", "safe", "coinbase"}
     glaux_pins = report["pins"]["glaux"]
-    assert glaux_pins["release"] == manifest.glaux.release == "v0.4.0"
+    assert glaux_pins["release"] == manifest.glaux.release == "v0.5.0"
     assert glaux_pins["canonical"] is False
     assert glaux_pins["deployer"] == NICK_ADDRESS
     assert list(glaux_pins["dag"]) == [node.key for node in manifest.glaux.dag]
