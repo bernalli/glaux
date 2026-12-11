@@ -38,11 +38,8 @@ abstract contract GlauxChecksBridge {
             if padded { mstore(add(add(scratch, 164), sub(padded, 32)), 0) }
             calldatacopy(add(scratch, 164), body.offset, body.length)
             let totalLen := add(164, padded)
-            // Keep enough gas for the error path even if a cold callee consumes its entire allowance.
-            let available := gas()
-            let forward := 0
-            if gt(available, 5000) { forward := sub(available, 5000) }
-            ok := staticcall(forward, checks, scratch, totalLen, 0, 0)
+            // EIP-150 retains 1/64 of remaining gas for the error path even if a cold callee exhausts its allowance.
+            ok := staticcall(gas(), checks, scratch, totalLen, 0, 0)
             length := returndatasize()
         }
         if (!ok) {

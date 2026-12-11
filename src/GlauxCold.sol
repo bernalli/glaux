@@ -151,19 +151,15 @@ contract GlauxCold is GlauxChecksBridge {
     }
 
     /// @dev The creation hash is an immutable of the account implementation: read it through the account.
-    function _initHash() private view returns (bytes32) {
-        (bool ok, bytes32 hash) = _staticWord(address(this), bytes4(keccak256("initHash()")), gasleft());
-        if (!ok) revert G.BadState();
-        return hash;
-    }
-
-    function _staticWord(address target, bytes4 selector, uint256 budget) private view returns (bool ok, bytes32 word) {
+    function _initHash() private view returns (bytes32 hash) {
+        bool ok;
+        bytes4 selector = bytes4(keccak256("initHash()"));
         assembly ("memory-safe") {
             mstore(0, selector)
-            ok := staticcall(budget, target, 0, 4, 0, 32)
-            ok := and(ok, eq(returndatasize(), 32))
-            word := mload(0)
+            ok := and(staticcall(gas(), address(), 0, 4, 0, 32), eq(returndatasize(), 32))
+            hash := mload(0)
         }
+        if (!ok) revert G.BadState();
     }
 
     /// @dev Step 7 of a birth with at least one fingerprint. The account ran steps 1 to 6 on this calldata before
