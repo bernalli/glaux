@@ -490,7 +490,7 @@ describe("deployment manifest", () => {
   const file = (): Record<string, any> => JSON.parse(text) as Record<string, any>;
   const optIn = { allowNonCanonical: true } as const;
   const roles = ["F", "V", "C", "R", "I", "Entry"] as const;
-  const pinnedInitHash = "0xe7aa4c93f7865c4eabfa5d1c7c58b2daea3024f58bb060142f3e83c6b274bd7a";
+  const pinnedInitHash = "0x1d5c6df05a9a8e4d1cc106e752f92a7f1b0a1289804033a861ee312b9c440da3";
   /** Flip the case of the first hex letter of an EIP-55 address: the checksum no longer holds. */
   const breakChecksum = (address: string): string => {
     const index = address.slice(2).search(/[a-fA-F]/) + 2;
@@ -504,7 +504,11 @@ describe("deployment manifest", () => {
     assert.equal(deploymentInitHash(loadDeploymentManifest(legacy, optIn)), "0xe69d9c52a1a0b2399091e19a04441cd563c78e1dba278dd28cebdb5b5e428952");
     assert.deepEqual(Object.values(legacy.chains).map((chain) => chain.chain_id), [421614, 84532, 11155111]);
     assert.throws(() => loadDeploymentManifest({ ...legacy, canonical: true }), /known non-canonical/);
-    assert.equal(sdk.TESTNET_CANDIDATE_MANIFESTS["0.5.0"], TESTNET_CANDIDATE_K1_MANIFEST);
+    const previous = sdk.TESTNET_CANDIDATE_MANIFESTS["0.5.0"];
+    assert.equal(deploymentInitHash(loadDeploymentManifest(previous, optIn)), "0xe7aa4c93f7865c4eabfa5d1c7c58b2daea3024f58bb060142f3e83c6b274bd7a");
+    assert.deepEqual(previous.chains, {});
+    assert.throws(() => loadDeploymentManifest({ ...previous, canonical: true }), /known non-canonical/);
+    assert.equal(sdk.TESTNET_CANDIDATE_MANIFESTS["0.6.0"], TESTNET_CANDIDATE_K1_MANIFEST);
   });
 
   it("checks candidate creation templates against the frozen compiler lock", () => {
@@ -580,8 +584,8 @@ describe("deployment manifest", () => {
       assert.equal(node.initcode_keccak, source.nick_dag.nodes[index].initcode_keccak, role);
       assert.equal(node.runtime_codehash, source.nick_dag.nodes[index].runtime_codehash, role);
     });
-    assert.equal(manifest.addresses.I, "0x00f477c6169b84121a27a1e79c17ba127f370576");
-    assert.equal(manifest.addresses.Entry, "0xf383e8d0c2ecef63454f75f27b69086c3fc8de0b");
+    assert.equal(manifest.addresses.I, "0x30c249e6bff8bde41599f3510227ce45d6182345");
+    assert.equal(manifest.addresses.Entry, "0x57cb5161a4b22cb8cecb3766b185e12aa990370f");
     assert.deepEqual(manifest.nick_dag.nodes[5]?.args, [manifest.addresses.I]);
     // The file states no salt scheme, and the constant repeats none.
     assert.equal(source.nick_dag.salt_scheme, undefined);

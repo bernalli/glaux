@@ -271,5 +271,6 @@ def test_live_classifier_inventory_and_layout_probe():
     compact = constants.split("function isCompactSelector", 1)[1].split("}", 1)[0]
     assert set(re.findall(r"sel == (SEL_\w+)", compact)) == set(consts.SELECTORS_BY_NAME)
 
-    cold = (src / "GlauxCold.sol").read_text()
-    assert "_staticWord(target, G.SEL_LAYOUT, 30_000)" in cold
+    account = (src / "GlauxAccount.sol").read_text()
+    assert "bytes4 probe = G.SEL_LAYOUT;" in account
+    assert "staticcall(30000, target, 0, 4, 0, 32)" in account

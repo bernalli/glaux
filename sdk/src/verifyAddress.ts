@@ -8,7 +8,7 @@ import {
 } from "./codec/index.js";
 import { commitX, create2Address, initHash, keyId, pqRoot, slotHash, slotMaterialLength } from "./commitment.js";
 import { EMPTY_CODE_HASH, KIND_SECP256K1_EIP712, NICK, ZERO_ADDRESS, ZERO_WORD } from "./constants.js";
-import { CANDIDATE_INIT_HASH, V040_CANDIDATE_INIT_HASH, loadDeploymentManifest } from "./deployments.js";
+import { CANDIDATE_INIT_HASH, V040_CANDIDATE_INIT_HASH, V050_CANDIDATE_INIT_HASH, loadDeploymentManifest } from "./deployments.js";
 import { birthStructHash, birthpqDigest, wrap } from "./digests.js";
 import { NonCanonicalManifestError } from "./errors.js";
 import { DESCRIPTOR_SCHEMA, JsonScanner } from "./recovery/descriptor.js";
@@ -187,7 +187,7 @@ function deploymentPins(input: unknown, allowNonCanonical: boolean) {
   const impl = optionalHex(doc.implementation, "implementation", 20);
   const hash = agree("INIT_HASH_MISMATCH", optionalHex(doc.init_hash, "init_hash", 32), impl === undefined ? undefined : initHash(impl));
   if (!hash) bad("manifest lacks an implementation or init hash");
-  if (doc.canonical && (hash === CANDIDATE_INIT_HASH || hash === V040_CANDIDATE_INIT_HASH)) {
+  if (doc.canonical && (hash === CANDIDATE_INIT_HASH || hash === V050_CANDIDATE_INIT_HASH || hash === V040_CANDIDATE_INIT_HASH)) {
     throw new NonCanonicalManifestError("known test deployment labelled canonical");
   }
   return { canonical: doc.canonical, deployer: optionalHex(doc.deployer, "deployer", 20), impl, hash, addresses: undefined };

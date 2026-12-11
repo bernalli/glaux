@@ -1,6 +1,6 @@
 # `@glaux-eth/sdk`
 
-> **Unaudited, non-production alpha (`0.1.0-alpha.0`). Do not use it to hold real funds.** The embedded `TESTNET_CANDIDATE_K1_MANIFEST` describes the unbroadcast Glaux v0.5.0 candidate. Loading it with `loadDeploymentManifest` requires `{ allowNonCanonical: true }`.
+> **Unaudited, non-production alpha (`0.1.0-alpha.0`). Do not use it to hold real funds.** The embedded `TESTNET_CANDIDATE_K1_MANIFEST` describes the unbroadcast Glaux v0.6.0 candidate. Loading it with `loadDeploymentManifest` requires `{ allowNonCanonical: true }`.
 
 TypeScript client SDK for [glaux](https://github.com/glaux-eth/glaux), a 2-of-3 / 2-of-4 EVM smart account with a dormant post-quantum reserve. The SDK computes everything a wallet needs off chain: the account address, the signing digests, the compact calldata and the ERC-4337, ERC-1271, ERC-6492 and EIP-5792 wire formats. It holds no keys of its own and sends nothing unless you hand it a provider and a sender.
 
@@ -8,7 +8,7 @@ The full technical reference is in [docs/sdk.md](https://github.com/glaux-eth/gl
 
 ## Installation
 
-Build the SDK from the matching repository checkout for the Glaux v0.5.0 interfaces and candidate pins. The MIT-licensed npm alpha was originally published for Glaux v0.4.0.
+Build the SDK from the matching repository checkout for the Glaux v0.6.0 interfaces and candidate pins. The MIT-licensed npm alpha was originally published for Glaux v0.4.0.
 
 ```bash
 npm install @glaux-eth/sdk@0.1.0-alpha.0
@@ -56,7 +56,7 @@ The EIP-5792 adapter checks the clone at a pinned block on discovery and submiss
 
 ## Quickstart
 
-Derive the counterfactual address of a fresh 2-of-3 account offline. The candidate implementation is `0x00f477c6169b84121a27a1e79c17ba127f370576` and its entry contract is `0xf383e8d0c2ecef63454f75f27b69086c3fc8de0b`. Both `CANDIDATE_INIT_HASH` and `deploymentInitHash(manifest)` give `0xe7aa4c93f7865c4eabfa5d1c7c58b2daea3024f58bb060142f3e83c6b274bd7a` for this candidate.
+Derive the counterfactual address of a fresh 2-of-3 account offline. The candidate implementation is `0x30c249e6bff8bde41599f3510227ce45d6182345` and its entry contract is `0x57cb5161a4b22cb8cecb3766b185e12aa990370f`. Both `CANDIDATE_INIT_HASH` and `deploymentInitHash(manifest)` give `0x1d5c6df05a9a8e4d1cc106e752f92a7f1b0a1289804033a861ee312b9c440da3` for this candidate.
 
 ```ts
 import {
@@ -104,7 +104,7 @@ const initCode = buildGlauxInitCode(manifest.addresses.Entry, birth, account);
 
 With CommonJS, use `const { loadDeploymentManifest } = require("@glaux-eth/sdk");`.
 
-From the repository’s `sdk/` directory, install the development dependencies and build the package to run the multichain demo. The v0.5.0 candidate has empty `manifest.chains`, so the demo uses simulated network records to exercise ERC-6492 signatures, codecs, sweep planning and EIP-5792 capabilities offline. [Demo source](https://github.com/glaux-eth/glaux/blob/main/sdk/examples/multi-testnet-demo.ts)
+From the repository’s `sdk/` directory, install the development dependencies and build the package to run the multichain demo. The v0.6.0 candidate has empty `manifest.chains`, so the demo uses simulated network records to exercise ERC-6492 signatures, codecs, sweep planning and EIP-5792 capabilities offline. [Demo source](https://github.com/glaux-eth/glaux/blob/main/sdk/examples/multi-testnet-demo.ts)
 
 ```bash
 npm ci --ignore-scripts
@@ -133,7 +133,7 @@ Use `validatePqSeedEnvelope` to parse a stored envelope, `unsealPqSeed` to recov
 
 ## Security and status
 
-- **Unbroadcast candidate.** The v0.5.0 manifest records zero deployments, including on Sepolia. EIP-5792 requires a manifest with a deployment record for the configured network.
+- **Unbroadcast candidate.** The v0.6.0 manifest records zero deployments, including on Sepolia. EIP-5792 requires a manifest with a deployment record for the configured network.
 - **SLH-DSA counter uniqueness.** `LocalSlhSigner` counts every signature in a `SlhCounterStore` and persists the new count before it uses the key. Never copy an SLH-DSA secret key or its counter state to a second device, process or backup that can sign on its own. Never restore an older copy of the counter store. Treat the key and its count like one-time-signature (OTS/WOTS+) state: two copies that sign independently lose track of the key's cumulative use. `InMemorySlhCounterStore` is for tests only.
 - **Journal before signing.** Route every configuration change, post-quantum certificate, MIGRA, post-quantum module change and core upgrade through `guardBeforeSign` with a durable `JournalStore`. Two different authorizations for the same counter or root fork the account across networks.
 - **Message signatures are authorizations.** An ERC-1271 or ERC-6492 signature leaves no nonce on chain and stays valid until its `validUntil`. Keep expiries short and show the user what they sign.

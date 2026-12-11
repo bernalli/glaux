@@ -254,7 +254,8 @@ DOMAIN_PREFIX = DOMAIN + keccak256(b"Glaux") + keccak256(b"1")
 KNOWN_TEST_INIT_HASHES = frozenset(
     bytes.fromhex(value)
     for value in (
-        "e7aa4c93f7865c4eabfa5d1c7c58b2daea3024f58bb060142f3e83c6b274bd7a",  # testnet candidate (v0.5.0+)
+        "1d5c6df05a9a8e4d1cc106e752f92a7f1b0a1289804033a861ee312b9c440da3",  # testnet candidate (v0.6.0+)
+        "e7aa4c93f7865c4eabfa5d1c7c58b2daea3024f58bb060142f3e83c6b274bd7a",  # v0.5.0 candidate
         "e69d9c52a1a0b2399091e19a04441cd563c78e1dba278dd28cebdb5b5e428952",  # v0.4.0 Sepolia candidate
         "8447dabf3bee9808548b9786b3c393767b54c849979d11fe8a23300f36d0efe9",  # v0.3.0 candidate
     )

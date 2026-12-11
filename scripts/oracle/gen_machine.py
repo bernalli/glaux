@@ -115,8 +115,8 @@ def at(number: int) -> bytes:
 
 
 IMPL, ENTRY = at(0xA001), at(0xA002)
-COLD = bytes.fromhex("f787c1aa21a75352b7f72dba97bdbd3811db4a80")
-CHECKS = bytes.fromhex("7eeb55a568a267465a1744b24c2b7c78c388be7c")
+COLD = bytes.fromhex("3b7a0ba150d21f5081ad382e325d26a9536882da")
+CHECKS = bytes.fromhex("d09dfd9daef8a1c6b89b54c759351913917d3a2d")
 CORE = at(0xC006)
 P256_SOFT = bytes.fromhex("a8aa7d6525ab427d1a4a51ce2a4b2ad7d97d6ef3")
 SLH_VERIFIER = bytes.fromhex("8e54ce06a80620061bf0c54251f5f888b800caf9")

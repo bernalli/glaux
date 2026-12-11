@@ -206,6 +206,7 @@ test("the Python verifier independently agrees on the entire birth corpus", { sk
     [native, ["--address", ZERO_ADDRESS], 1], [{ ...native, birthSegment: change(native.birthSegment, 249) }, [], 1],
     [{ ...native, birthSegment: change(native.birthSegment, 250) }, [], 1],
     [{ ...native, birthSegment: change(native.birthSegment, -1) }, [], 1],
+    [native, ["--address", native.address, ...pqPublicKeys.flatMap(pk => ["--expect-pq-pk", pk])], 0],
   ] as const) {
     const input = JSON.stringify(birth);
     const flags = ["--json", "--init-hash", hash, ...args];
