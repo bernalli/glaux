@@ -425,7 +425,7 @@ def test_noncanonical_relay_signature_is_model_error(ready_for_upgrade):
     from scripts.oracle.glaux_oracle.errors import OracleModelError
 
     _, pre = ready_for_upgrade
-    data = w.abi_call("relaySignature(bytes)", ["bytes"], [consts.ABI_IS_VALID_SIGNATURE])
+    data = w.abi_call("relaySignature(bytes,address)", ["bytes", "address"], [consts.ABI_IS_VALID_SIGNATURE, w.ORIGIN])
     with pytest.raises(OracleModelError, match="non-canonical ABI input"):
         w.run(pre, data + b"x", to=w.CHECKS)
 

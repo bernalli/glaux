@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Final, Protocol, runtime_checkable
 
 from cryptography.hazmat.primitives import hashes
@@ -278,12 +278,15 @@ def build_birth_segment(
     deployment: descriptor.DeploymentRef,
     key_ids: Sequence[bytes] = (crypto.ZERO_WORD,) * crypto.PQ_SLOTS,
     pq_proofs: Sequence[codec.PqSig] = (),
+    module_config: crypto.ModuleConfig = crypto.ModuleConfig(),
 ) -> tuple[bytes, bytes, codec.BirthSegment]:
     """Build and sign a deterministic `BirthSegment`, returning `(account, commitment, BirthSegment)`."""
     descriptor.validate_deployment(deployment)
     n = len(curve_signers)
-    if n not in (3, 4):
-        raise SignerError(f"birth requires 3 or 4 classical signers, got {n}")
+    if n not in (0, 3, 4):
+        raise SignerError(f"birth requires 0, 3 or 4 classical signers, got {n}")
+    if n and module_config != crypto.ModuleConfig():
+        raise SignerError("classical birth cannot set a module")
     for first in range(n):
         s_a = curve_signers[first]
         if s_a.kind in (crypto.KIND_SECP256K1_RAW, crypto.KIND_SECP256K1_EIP712) and (
@@ -301,6 +304,8 @@ def build_birth_segment(
     nonzero_ids = [w for w in key_ids_tuple if w != crypto.ZERO_WORD]
     if len(set(nonzero_ids)) != len(nonzero_ids):
         raise SignerError("birth PQ fingerprints must be distinct")
+    if not n and len(nonzero_ids) < 2:
+        raise SignerError("PQ-only birth requires at least two reserve keys")
     pq_epoch = 1 if nonzero_ids else 0
     expected_pq_positions = [idx for idx, w in enumerate(key_ids_tuple) if w != crypto.ZERO_WORD]
     if [p.index for p in pq_proofs] != expected_pq_positions:
@@ -312,7 +317,7 @@ def build_birth_segment(
     slot_hashes = tuple(s.slot_hash for s in curve_signers)
     pq_r = crypto.pq_root(pq_epoch, key_ids_tuple)
     x_val = crypto.x_hash(pq_r, crypto.ZERO_WORD)
-    c0 = crypto.config_commitment(n, slot_hashes, x_val)
+    c0 = crypto.config_commitment(n, slot_hashes, x_val) if n else crypto.pq_birth_commitment(module_config, x_val)
     account = crypto.create2_address(c0, deployment.init_hash, deployment.deployer)
 
     opening = codec.HashOpening(
@@ -332,7 +337,7 @@ def build_birth_segment(
         curve_proofs.append(
             codec.BirthCurveProof(kind=signer.kind, key=signer.public_key, slot_hash=signer.slot_hash, sig=sig)
         )
-    segment = codec.BirthSegment(opening=opening, curve_proofs=tuple(curve_proofs), pq_proofs=tuple(pq_proofs))
+    segment = codec.BirthSegment(opening, tuple(curve_proofs), tuple(pq_proofs), module_config)
     return account, c0, segment
 
 
@@ -376,15 +381,18 @@ def build_update_block(
     index: int,
     new_salt: bytes,
     new_signer: CurveSigner | None = None,
+    module_config: crypto.ModuleConfig | None = None,
     before_sign: Callable[[UpdateIntent], None] | None = None,
 ) -> tuple[codec.UpdateBlock, descriptor.DerivedAccountState]:
-    """Build and sign a classical `REPLACE`, `ADD`, or `REMOVE` `UpdateBlock`.
+    """Build and sign a key change or a module configuration update.
 
     `before_sign`, when given, receives the `UpdateIntent` after every input check and before the first signature.
     An exception it raises aborts the update with nothing signed.
     """
-    if op not in (crypto.OP_REPLACE, crypto.OP_ADD, crypto.OP_REMOVE):
+    if op not in (crypto.OP_REPLACE, crypto.OP_ADD, crypto.OP_REMOVE, crypto.OP_SET_MODULE):
         raise SignerError(f"unsupported classical update op {op}")
+    if (op == crypto.OP_SET_MODULE) != (module_config is not None):
+        raise SignerError("module configuration is required only for SET_MODULE")
     crypto.require_bytes("new_salt", new_salt, crypto.WORD_LEN)
     if state.update_nonce >= crypto.MAX_UPDATE_NONCE:
         raise SignerError("update_nonce overflow")
@@ -394,7 +402,11 @@ def build_update_block(
     new_hashes = list(state.slot_hashes)
     new_n = state.n
 
-    if op == crypto.OP_REMOVE:
+    if module_config is not None:
+        if index != 0 or new_signer is not None:
+            raise SignerError("SET_MODULE requires index zero and no new signer")
+        subject = crypto.keccak(module_config.packed)
+    elif op == crypto.OP_REMOVE:
         if state.n != 4 or index != 3:
             raise SignerError("REMOVE requires n == 4 and index == 3")
         if new_signer is not None:
@@ -445,12 +457,17 @@ def build_update_block(
         )
 
     def _vote(voter_index: int, voter: CurveSigner) -> codec.CurveSig:
-        # Kinds 1–3 sign the slot-bound vote over the operation digest; kind 4 signs the readable `GlauxConfigVote`.
+        # Kind 4 signs the typed operation fields. Other voters sign the slot-bound vote.
+        typed_hash = (
+            crypto.module_config_vote_struct_hash(next_nonce, module_config, new_salt, voter_index, voter.slot_hash)
+            if module_config is not None else
+            crypto.config_vote_struct_hash(next_nonce, op, index, subject, new_salt, voter_index, voter.slot_hash)
+        )
         return _sign_payload(
             voter,
             state.account,
             crypto.vote_digest(state.account, op_digest, voter_index, voter.slot_hash),
-            crypto.config_vote_struct_hash(next_nonce, op, index, subject, new_salt, voter_index, voter.slot_hash),
+            typed_hash,
         )
 
     sig0 = _vote(i0, s0)
@@ -479,11 +496,14 @@ def build_update_block(
         new_kind=0 if new_signer is None else new_signer.kind,
         new_key=b"" if new_signer is None else new_signer.public_key,
         possession_sig=possession_sig,
+        module_config=module_config or crypto.ModuleConfig(),
     )
     next_x = crypto.x_hash(state.pq_root, new_salt)
     next_c = crypto.config_commitment(new_n, new_hashes, next_x)
-    next_state = descriptor.DerivedAccountState(
-        account=state.account,
+    next_state = replace(
+        state,
+        module_config=module_config or state.module_config,
+        module_epoch=state.module_epoch + int(module_config is not None),
         n=new_n,
         slot_hashes=tuple(new_hashes),
         pq_epoch=state.pq_epoch,
@@ -581,6 +601,8 @@ def _birth_derived_state(account: bytes, birth_seg: codec.BirthSegment) -> descr
         salt=opening.salt,
         commitment=opening.c,
         update_nonce=0,
+        module_config=birth_seg.module_config,
+        module_epoch=int(birth_seg.module_config.module != crypto.ZERO_ADDRESS),
     )
 
 
@@ -599,6 +621,8 @@ def _start_state(
     ran on this copy that the history lacks: every stored opening is then stale.
     """
     if birth_seg is not None:
+        if classical and birth_seg.opening.n == 0:
+            raise SignerError("PQ-only birth forbids classical updates and spends")
         return _birth_derived_state(view.account, birth_seg)
     live = view.state
     if live is None or not view.deployed or not live.anchored:
@@ -823,7 +847,7 @@ def build_catchup_transactions(
     start_nonce = 0 if birth_seg is not None or view.state is None else view.state.update_nonce
     steps = _interleave_steps(start_nonce, tuple(updates), tuple(pq_changes))
     met = _require_operations_chain(view, deployment, birth_seg, steps, spend)
-    mode_pq = birth_seg is None and view.state is not None and view.state.mode_pq
+    mode_pq = birth_seg.opening.n == 0 if birth_seg is not None else view.state is not None and view.state.mode_pq
     txs: list[PreparedTx] = []
     needs_birth = view.needs_birth
 
@@ -846,11 +870,14 @@ def build_catchup_transactions(
             _emit_entry_or_direct(_pq_cert_calldata(met[position], step.change, mode_pq=mode_pq), step.label)
 
     if spend is not None:
-        # `updateAndSpend` carries update blocks only: everything up to the last certificate goes out first.
-        last_cert = max((pos for pos, step in enumerate(steps) if step.change is not None), default=-1)
-        for position in range(last_cert + 1):
+        # A certificate or module change must be delivered separately before batching the remaining updates.
+        last_separate = max(
+            (pos for pos, step in enumerate(steps) if step.block is None or step.block.op == crypto.OP_SET_MODULE),
+            default=-1,
+        )
+        for position in range(last_separate + 1):
             _emit_step(position)
-        tail = list(range(last_cert + 1, len(steps)))
+        tail = list(range(last_separate + 1, len(steps)))
         if not tail:
             _emit_entry_or_direct(codec.encode_spend_calldata(spend), "spend")
         else:

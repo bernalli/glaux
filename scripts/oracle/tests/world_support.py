@@ -43,6 +43,7 @@ STATE_SLOT, ROOT_SLOT, MODULE_SLOT, MODULE_HASH_SLOT = (
 SCHEME_SLOT, SCHEME_HASH_SLOT = (
     int.from_bytes(keccak(text="glaux.account." + name), "big") - 1 for name in ("pqScheme", "pqSchemeHash")
 )
+INIT_POLICY_SLOT = int.from_bytes(keccak(text="glaux.account.initPolicy"), "big") - 1
 PUBLISHED_SLOT = 0x950E3542763B5B6397DCE247DF4262E41D629B8AC6F68D02015A578F47699B6F
 MODE_PQ, LOCK, ROTATED, UPGRADED, ANCHORED = (1 << i for i in range(56, 61))
 MAX_NONCE, MAX_UPDATE = (1 << 40) - 1, (1 << 16) - 1
@@ -683,6 +684,7 @@ def make_world(
             MODULE_SLOT: 0,
             MODULE_HASH_SLOT: 0,
             PUBLISHED_SLOT: 0,
+            INIT_POLICY_SLOT: 0,
             SCHEME_SLOT: 0,
             SCHEME_HASH_SLOT: 0,
         },
@@ -875,9 +877,11 @@ def frame_json(value: Any) -> dict[str, Any]:
 
 
 PQ_CERT_TYPE = "GlauxPqCert(bytes32 oldPqRoot,bytes32 newPqRoot)"
-MIGRA_TYPE = "GlauxMigra(bytes32 pqRoot,address module,bytes32 moduleCodeHash)"
+MIGRA_TYPE = "GlauxMigra(bytes32 pqRoot,address module,bytes32 moduleCodeHash,bytes32 initPolicyHash)"
 PQ_SPEND_TYPE = "GlauxPqSpend(bytes32 pqRoot,uint256 chainId,uint64 nonce,uint40 validUntil,bytes32 callsHash)"
-PQ_MODULE_TYPE = "GlauxPqModule(bytes32 pqRoot,uint32 moduleEpoch,address module,bytes32 moduleCodeHash)"
+PQ_MODULE_TYPE = (
+    "GlauxPqModule(bytes32 pqRoot,uint32 moduleEpoch,address module,bytes32 moduleCodeHash,bytes32 initPolicyHash)"
+)
 MAX_PQ_EPOCH = (1 << 32) - 1
 
 
@@ -1010,10 +1014,19 @@ def pq_migra(
     module: bytes = ZERO_ADDRESS,
     module_hash: bytes = ZERO,
     pair: tuple[int, int] = (0, 1),
+    init_policy_hash: bytes = ZERO,
+    *, v04: bool = False,
 ) -> bytes:
     """Sign migration on the final root, preserving the supplied certificate bytes."""
     account = cfg.address if account is None else account
-    d = digest(MIGRA_TYPE, account, ["bytes32", "address", "bytes32"], [cfg.pq_root, module, module_hash])
+    if v04:
+        old_type = "GlauxMigra(bytes32 pqRoot,address module,bytes32 moduleCodeHash)"
+        d = digest(old_type, account, ["bytes32", "address", "bytes32"], [cfg.pq_root, module, module_hash])
+    else:
+        d = digest(
+            MIGRA_TYPE, account, ["bytes32", "address", "bytes32", "bytes32"],
+            [cfg.pq_root, module, module_hash, init_policy_hash],
+        )
     return (
         sel("migra")
         + bytes([len(certificates)])
@@ -1021,6 +1034,7 @@ def pq_migra(
         + pq_opening(cfg)
         + module
         + module_hash
+        + (b"" if v04 else init_policy_hash)
         + _sign_config_pair(cfg, signer, d, pair)
     )
 
@@ -1072,16 +1086,18 @@ def pq_module(
     module_hash: bytes = keccak(b"module"),
     module_epoch: int = 1,
     pair: tuple[int, int] = (0, 1),
+    init_policy_hash: bytes = ZERO,
 ) -> bytes:
     """Encode a module authorization with its explicitly supplied next epoch."""
     account = cfg.address if account is None else account
     d = digest(
         PQ_MODULE_TYPE,
         account,
-        ["bytes32", "uint32", "address", "bytes32"],
-        [cfg.pq_root, module_epoch, module, module_hash],
+        ["bytes32", "uint32", "address", "bytes32", "bytes32"],
+        [cfg.pq_root, module_epoch, module, module_hash, init_policy_hash],
     )
-    return sel("pqSetModule") + pq_opening(cfg) + module + module_hash + _sign_config_pair(cfg, signer, d, pair)
+    prefix = sel("pqSetModule") + pq_opening(cfg) + module + module_hash + init_policy_hash
+    return prefix + _sign_config_pair(cfg, signer, d, pair)
 
 
 def assert_pq(

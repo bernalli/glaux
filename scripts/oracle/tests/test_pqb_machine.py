@@ -97,14 +97,14 @@ class Packet:
             )
         if self.mode in ("migra", "prefix"):
             storage[w.STATE_SLOT] |= w.MODE_PQ
-            events.append(((keccak(text="Migrated(address,bytes32)"),), bytes(64)))
+            events.append(((keccak(text="Migrated(address,bytes32,bytes32)"),), bytes(96)))
         elif self.mode == "module":
             storage[w.MODULE_SLOT] = (1 << 160) | int.from_bytes(w.MODULE)
             storage[w.MODULE_HASH_SLOT] = int.from_bytes(keccak(b"module"))
             events.append(
                 (
-                    (keccak(text="ModuleChanged(uint32,address,bytes32)"),),
-                    w.word(1) + w.MODULE.rjust(32, b"\0") + keccak(b"module"),
+                    (keccak(text="ModuleChanged(uint32,address,bytes32,bytes32)"),),
+                    w.word(1) + w.MODULE.rjust(32, b"\0") + keccak(b"module") + w.ZERO,
                 )
             )
         elif self.mode == "spend":
@@ -142,16 +142,17 @@ def packet(mode: str, k: int = 0, mask: int = 6) -> Packet:
             wire += w.DEADLINE.to_bytes(5, "big") + w.pq_opening(current)
             d = w.pq_spend_digest(current, ACCOUNT, calls=CALLS)
         elif mode == "module":
-            wire += w.pq_opening(current) + w.MODULE + keccak(b"module")
+            wire += w.pq_opening(current) + w.MODULE + keccak(b"module") + w.ZERO
             d = w.digest(
                 w.PQ_MODULE_TYPE,
                 ACCOUNT,
-                ["bytes32", "uint32", "address", "bytes32"],
-                [current.pq_root, 1, w.MODULE, keccak(b"module")],
+                ["bytes32", "uint32", "address", "bytes32", "bytes32"],
+                [current.pq_root, 1, w.MODULE, keccak(b"module"), w.ZERO],
             )
         else:
-            wire += w.pq_opening(current) + bytes(52)
-            d = w.digest(w.MIGRA_TYPE, ACCOUNT, ["bytes32", "address", "bytes32"], [current.pq_root, bytes(20), w.ZERO])
+            wire += w.pq_opening(current) + bytes(84)
+            d = w.digest(w.MIGRA_TYPE, ACCOUNT, ["bytes32", "address", "bytes32", "bytes32"],
+                         [current.pq_root, bytes(20), w.ZERO, w.ZERO])
         sites.append(Site(len(wire), d))
         wire += SIGNER.pair(d, pair)
         if mode == "spend":
@@ -382,9 +383,10 @@ def test_migration_precedence(steps: str, error: str) -> None:
     elif steps == "6-7":
         # Single structural auth fault, independent of the invalid module/hash combination.
         invalid_hash = b"\1" + bytes(31)
-        d = w.digest(w.MIGRA_TYPE, ACCOUNT, ["bytes32", "address", "bytes32"], [p.cfg.pq_root, bytes(20), invalid_hash])
+        d = w.digest(w.MIGRA_TYPE, ACCOUNT, ["bytes32", "address", "bytes32", "bytes32"],
+                     [p.cfg.pq_root, bytes(20), invalid_hash, w.ZERO])
         signed = SIGNER.pair(d, (1, 2))
-        wire = wire[: 5 + 132 + 20] + invalid_hash + signed[LEG:] + signed[:LEG]
+        wire = wire[: 5 + 132 + 20] + invalid_hash + w.ZERO + signed[LEG:] + signed[:LEG]
     else:
         raise ValueError(steps)
     reject(pre, wire, error)
@@ -449,7 +451,7 @@ MODULE_ORDER = (
     ("2-3", "BadEncoding"),
     ("3-4", "BadConfig"),
     ("4-5", "BadConfig"),
-    ("5-6", "Overflow"),
+    ("5-6", "BadState"),
 )
 
 
@@ -601,13 +603,13 @@ def test_all_truncated_prefixes(mode: str, monkeypatch: pytest.MonkeyPatch) -> N
             )
             wire = w.pq_migra(end, SIGNER, account=ACCOUNT, certificates=(block, second), pair=(1, 2))
             widths += [4] + [32] * 8 + [1, 32, 7856] * 2
-            widths += [4] + [32] * 4 + [20, 32] + [1, 32, 7856] * 2
+            widths += [4] + [32] * 4 + [20, 32, 32] + [1, 32, 7856] * 2
         else:
             wire = w.pq_certs((block,))
     else:
         wire = p.wire
         if mode != "spend":
-            widths += [20, 32]
+            widths += [20, 32, 32]
         widths += [1, 32, 7856] * 2
         if mode == "spend":
             widths += [1, 20, 1, 4, 3]
@@ -629,7 +631,7 @@ def test_all_truncated_prefixes(mode: str, monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setattr(slh, "verify", lambda *args: True)
     for cut in range(4, len(wire)):
         with pytest.raises(GlauxError) as caught:
-            machine.plan_call(pre, ctx, ACCOUNT, wire[:cut], 0, w.ORIGIN, profile=machine.Profile.V04)
+            machine.plan_call(pre, ctx, ACCOUNT, wire[:cut], 0, w.ORIGIN, profile=machine.Profile.SPEC)
         assert caught.value.code is ErrorCode.BAD_ENCODING, cut
 
 
@@ -790,7 +792,7 @@ def test_proof_grammar_for_every_new_subset(mode: str, monkeypatch: pytest.Monke
         positions = [i for i in range(4) if mask & (1 << i)]
         proofs = [bytes([i]) + public[i] + sig for i in positions]
         final_pk = tuple(public[i] if i in positions else SIGNER.public(i) for i in (0, 1))
-        migra_tail = w.pq_opening(end) + bytes(52) + b"".join(bytes([i]) + pk + sig for i, pk in enumerate(final_pk))
+        migra_tail = w.pq_opening(end) + bytes(84) + b"".join(bytes([i]) + pk + sig for i, pk in enumerate(final_pk))
         header = w.sel(NAMES[mode]) + b"\1" + block
         tail = migra_tail if mode == "prefix" else b""
         data = header + b"".join(proofs) + tail

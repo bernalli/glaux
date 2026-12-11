@@ -81,7 +81,7 @@ def _module(monkeypatch, writes: tuple[tuple[int, int], ...], *, reverts: bool =
 def test_raw_unknown_value_obeys_the_forwarding_gate(data: bytes) -> None:
     pre = _world(0)
     storage = pre.accounts[_ACCOUNT].storage
-    for flags in (0, w.ANCHORED, _READY | w.LOCK):
+    for flags in (0, w.ANCHORED | w.LOCK, _READY | w.LOCK):
         storage[w.STATE_SLOT] = flags
         result = w.run(pre, data, value=1)
         w.assert_revert(result, pre, "NoModule")
@@ -99,7 +99,7 @@ def test_raw_unknown_value_obeys_the_forwarding_gate(data: bytes) -> None:
         (0, False),
         (w.MODE_PQ, False),
         (w.UPGRADED, False),
-        (w.ANCHORED, False),
+        (w.ANCHORED, True),
         (_READY | w.LOCK, False),
         (w.ANCHORED | w.UPGRADED | w.LOCK, False),
         (_READY, True),
@@ -127,12 +127,13 @@ def test_ready_ports_forward_and_lock_closes_all_but_erc1271(port: str, lock: in
     pre = _world(_READY | lock)
     data, sender = _port(port)
     result = w.run(pre, data, sender=sender)
-    if port == "execute4337" or (lock and port != "isValidSignature"):
+    if port in ("execute4337", "validateUserOp") or (lock and port != "isValidSignature"):
         _assert_closed(result, pre, port, sender)
         return
-    assert (result.status, result.returndata) == ("success", data)
+    forwarded = data + sender if port == "isValidSignature" else data
+    assert (result.status, result.returndata) == ("success", forwarded)
     assert (result.frames[-1].kind, result.frames[-1].code_address, result.frames[-1].input) == (
-        "DELEGATECALL", w.MODULE, data
+        "DELEGATECALL", w.MODULE, forwarded
     )
     if port == "isValidSignature":
         assert [(f.kind, f.sender, f.to) for f in result.frames[1:]] == [
@@ -160,7 +161,7 @@ def test_v04_upgraded_fails_closed_without_delegating(monkeypatch, port: str, ba
 
 
 @pytest.mark.parametrize(
-    "state", [w.MODE_PQ, _READY | w.LOCK, w.ANCHORED, w.UPGRADED, _READY | w.LOCK | w.UPGRADED]
+    "state", [w.MODE_PQ, _READY | w.LOCK, w.ANCHORED | w.LOCK, w.UPGRADED, _READY | w.LOCK | w.UPGRADED]
 )
 def test_state_rejection_precedes_module_slots(state: int) -> None:
     pre = _world(state)
@@ -213,25 +214,26 @@ def test_forbidden_return_rolls_back_successful_child(monkeypatch, bit: int, ini
 
 @pytest.mark.parametrize("delta", [0, 1, 1 << 40, 1 << 255, (1 << 255) | (1 << 40) | 1])
 @pytest.mark.parametrize("reverts", [False, True])
-def test_unlocked_pq_frame_enforces_nonce_only_and_allows_nonzero_root(monkeypatch, delta: int, reverts: bool) -> None:
+@pytest.mark.parametrize("root", [1, 123])
+def test_unlocked_pq_frame_protects_root_and_nonce(monkeypatch, delta: int, reverts: bool, root: int) -> None:
     pre = _world(_READY)
     after = _READY ^ delta
-    _module(monkeypatch, ((w.STATE_SLOT, after), (w.ROOT_SLOT, 123)), reverts=reverts)
+    _module(monkeypatch, ((w.STATE_SLOT, after), (w.ROOT_SLOT, root)), reverts=reverts)
     result = w.run(pre, b"unknown")
-    fault = not reverts and delta >> 40 != 0
+    fault = not reverts and (root != 1 or delta >> 40 != 0)
     if fault:
         w.assert_revert(result, pre, "BadState")
     else:
         assert (result.status, result.returndata) == ("revert" if reverts else "success", _OUTPUT)
     assert [(item.slot, item.value, item.reverted) for item in result.writes] == [
         (w.STATE_SLOT, after, reverts or fault),
-        (w.ROOT_SLOT, 123, reverts or fault),
+        (w.ROOT_SLOT, root, reverts or fault),
     ]
     if reverts:
         w.assert_rollback(result, pre)
     elif not fault:
         storage = result.world.accounts[_ACCOUNT].storage
-        assert (storage[w.STATE_SLOT], storage[w.ROOT_SLOT]) == (after, 123)
+        assert (storage[w.STATE_SLOT], storage[w.ROOT_SLOT]) == (after, root)
 
 
 def test_child_revert_discards_lock_before_comparison(monkeypatch) -> None:
@@ -365,7 +367,7 @@ def test_unknown_callback_during_spend_calls_meets_the_lock(pq_signer: w.PqSigne
 
 
 @pytest.mark.parametrize("field", tuple(ModuleFrame.__dataclass_fields__))
-def test_locked_frame_checks_all_seven_words(field):
+def test_locked_frame_checks_all_eight_words(field):
     from dataclasses import replace
 
     # A locked frame compares every full word, even if the root is zero and the epoch has high bits.
@@ -390,7 +392,8 @@ def test_locked_frame_checks_all_seven_words(field):
         ("Q hash at same epoch", True, True),
         ("root changed", False, True),
         ("root cleared", True, True),
-        ("published", False, False),
+        ("policy", True, True),
+        ("published", False, True),
     ],
 )
 def test_upgraded_core_and_scheme_frame_matrix(monkeypatch, scheme, change, core_reverts, scheme_reverts):
@@ -414,6 +417,7 @@ def test_upgraded_core_and_scheme_frame_matrix(monkeypatch, scheme, change, core
         "root changed": (w.ROOT_SLOT, 2),
         "root cleared": (w.ROOT_SLOT, 0),
         "published": (w.PUBLISHED_SLOT, 1 << 48),
+        "policy": (w.INIT_POLICY_SLOT, 42),
     }[change]
     pre.accounts[w.MODULE].fixture.update(behavior="write", slot=slot, value=value)
     data = w.sel("upgrade") + b"\x01" + b"inner" if scheme else b"outer"
@@ -446,14 +450,40 @@ def test_static_erc1271_relay_keeps_raw_outcomes_and_blocks_effects(monkeypatch,
             raise Revert(_OUTPUT)
         return magic
 
-    _scripted(monkeypatch, {message: verify})
+    _scripted(monkeypatch, {message + w.ORIGIN: verify})
     result = w.run(pre, message)
     expected = {"read": ("success", magic), "revert": ("revert", _OUTPUT)}.get(operation, ("revert", b""))
     assert (result.status, result.returndata) == expected
     assert [f.kind for f in result.frames] == ["CALL", "STATICCALL", "STATICCALL", "DELEGATECALL"]
-    assert result.frames[1].input == w.abi_call("relaySignature(bytes)", ["bytes"], [message])
+    relay = w.abi_call("relaySignature(bytes,address)", ["bytes", "address"], [message, w.ORIGIN])
+    assert result.frames[1].input == relay
     w.assert_rollback(result, pre)
     assert not result.writes
+
+
+def test_classical_erc1271_falls_back_to_sender_aware_module():
+    cfg = w.Config()
+    pre = _world(w.pq_state(cfg))
+    signature = w.wrapper(cfg, w.message_digest(cfg.address, 1, w.ZERO))
+    native = w.run(pre, w.message_call(w.ZERO, signature))
+    assert native.returndata == bytes.fromhex("1626ba7e") + bytes(28)
+    assert not any(frame.kind == "DELEGATECALL" for frame in native.frames)
+    payload = w.message_call(w.ZERO, b"module signature")
+    relayed = w.run(pre, payload, sender=w.BENEFICIARY)
+    assert relayed.returndata == payload + w.BENEFICIARY
+    assert relayed.frames[-1].sender == w.CHECKS
+
+
+@pytest.mark.parametrize("operation", ["installModule", "uninstallModule"])
+def test_locked_classical_module_admin_accepts_only_self(operation):
+    from eth_utils import keccak
+
+    pre = _world(w.ANCHORED | w.LOCK)
+    data = keccak(text=operation + "(uint256,address,bytes)")[:4]
+    w.assert_revert(w.run(pre, data), pre, "NoModule")
+    result = w.run(pre, data, sender=_ACCOUNT)
+    assert result.status == "success"
+    assert result.frames[-1].kind == "DELEGATECALL"
 
 
 @pytest.mark.parametrize("catch", [True, False])
@@ -474,7 +504,7 @@ def test_pq_spend_reentrant_erc1271_cannot_write_under_lock(monkeypatch, pq_sign
         ex.sstore(ctx, w.PUBLISHED_SLOT, 1 << 48)
         return _OUTPUT
 
-    _scripted(monkeypatch, {message: verify})
+    _scripted(monkeypatch, {message + w.CALLER: verify})
     spend = w.pq_spend(cfg, pq_signer, calls=((w.CALLER, 0, b"go"),))
     result = w.run(pre, spend)
     assert (result.frames[-1].kind, result.frames[-1].status, result.frames[-1].output) == (

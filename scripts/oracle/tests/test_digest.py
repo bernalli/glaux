@@ -31,12 +31,13 @@ FAMILIES = [
         [keccak(b"root"), (1 << 256) - 1, (1 << 64) - 1, (1 << 40) - 1, keccak(b"calls")],
     ),
     ("pqcert", "PQCERT", ["bytes32", "bytes32"], [keccak(b"old"), keccak(b"new")]),
-    ("migra", "MIGRA", ["bytes32", "address", "bytes32"], [keccak(b"root"), ACCOUNT, keccak(b"code")]),
+    ("migra", "MIGRA", ["bytes32", "address", "bytes32", "bytes32"],
+     [keccak(b"root"), ACCOUNT, keccak(b"code"), keccak(b"policy")]),
     (
         "pqmodule",
         "PQMODULE",
-        ["bytes32", "uint32", "address", "bytes32"],
-        [keccak(b"root"), (1 << 32) - 1, ACCOUNT, keccak(b"code")],
+        ["bytes32", "uint32", "address", "bytes32", "bytes32"],
+        [keccak(b"root"), (1 << 32) - 1, ACCOUNT, keccak(b"code"), keccak(b"policy")],
     ),
 ]
 
@@ -237,8 +238,8 @@ def test_digest_v19_four_pq_families_are_pairwise_distinct(root: bytes) -> None:
         ("PQCERT", ["bytes32", "bytes32"], [root, root], digest.pqcert_digest(ACCOUNT, root, root)),
         (
             "MIGRA",
-            ["bytes32", "address", "bytes32"],
-            [root, module, code_hash],
+            ["bytes32", "address", "bytes32", "bytes32"],
+            [root, module, code_hash, ZERO],
             digest.migra_digest(ACCOUNT, root, module, code_hash),
         ),
         (
@@ -249,8 +250,8 @@ def test_digest_v19_four_pq_families_are_pairwise_distinct(root: bytes) -> None:
         ),
         (
             "PQMODULE",
-            ["bytes32", "uint32", "address", "bytes32"],
-            [root, 1, module, code_hash],
+            ["bytes32", "uint32", "address", "bytes32", "bytes32"],
+            [root, 1, module, code_hash, ZERO],
             digest.pqmodule_digest(ACCOUNT, root, 1, module, code_hash),
         ),
     ]

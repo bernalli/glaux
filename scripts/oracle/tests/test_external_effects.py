@@ -573,14 +573,23 @@ def test_UNKNOWN_2_module_revert_bubbles() -> None:
     _revert(w.run(before, b"revert now", to=cfg.address), before, b"module revert")
 
 
-@pytest.mark.parametrize("failure", ["mode", "zero", "no_code", "wrong_hash"])
+def test_anchored_classical_account_forwards_to_installed_module() -> None:
+    cfg = w.Config()
+    before = _module_world(cfg, state=w.ANCHORED, root=0)
+    result = w.run(before, b"unknown", to=cfg.address)
+    w.assert_core(result, before, cfg.address)
+    assert result.returndata == b"unknown"
+    assert result.frames[-1].kind == "DELEGATECALL"
+
+
+@pytest.mark.parametrize("failure", ["unanchored", "zero", "no_code", "wrong_hash"])
 def test_UNKNOWN_3_noModule_exact(failure: str) -> None:
     """Every independent forwarding guard denies unknown calldata without value."""
     cfg = w.Config()
     before = _module_world(cfg)
     storage = before.accounts[cfg.address].storage
-    if failure == "mode":
-        storage[w.STATE_SLOT] = w.ANCHORED
+    if failure == "unanchored":
+        storage[w.STATE_SLOT] = w.MODE_PQ
     elif failure == "zero":
         storage[w.MODULE_SLOT] = 0
     elif failure == "no_code":
@@ -825,7 +834,7 @@ def test_generic_fixture_nonpayable_value_rejected(target: bytes) -> None:
     _revert(result, before, b"")
 
 
-_PQMOD_PAIR_START = 4 + 132 + 20 + 32
+_PQMOD_PAIR_START = 4 + 132 + 84
 _MODULE_EPOCH_MAX = (1 << 32) - 1
 
 
@@ -851,16 +860,17 @@ def _pqmod_data(
     """Sign even deliberately invalid authority vectors without inferring a zero fingerprint key."""
     account = cfg.address if account is None else account
     d = w.digest(
-        "GlauxPqModule(bytes32 pqRoot,uint32 moduleEpoch,address module,bytes32 moduleCodeHash)",
+        "GlauxPqModule(bytes32 pqRoot,uint32 moduleEpoch,address module,bytes32 moduleCodeHash,bytes32 initPolicyHash)",
         account,
-        ["bytes32", "uint32", "address", "bytes32"],
-        [cfg.pq_root, epoch, module, module_hash],
+        ["bytes32", "uint32", "address", "bytes32", "bytes32"],
+        [cfg.pq_root, epoch, module, module_hash, w.ZERO],
     )
     return (
         w.sel("pqSetModule")
         + w.pq_opening(cfg)
         + module
         + module_hash
+        + w.ZERO
         + signer.pair(d, indices=indices, key_indices=key_indices)
     )
 
@@ -888,13 +898,14 @@ def _module_changed(
         cfg.address,
         expected_state=before.accounts[cfg.address].storage[w.STATE_SLOT],
         expected_root=cfg.pq_root,
-        allowed_slots=(w.MODULE_SLOT, w.MODULE_HASH_SLOT),
+        allowed_slots=(w.MODULE_SLOT, w.MODULE_HASH_SLOT, w.INIT_POLICY_SLOT),
     )
     packed = int.from_bytes(module) | (epoch << 160)
     assert result.returndata == b""
     assert [(item.frame_index, item.address, item.slot, item.value, item.reverted) for item in result.writes] == [
         (0, cfg.address, w.MODULE_SLOT, packed, False),
         (0, cfg.address, w.MODULE_HASH_SLOT, int.from_bytes(module_hash), False),
+        (0, cfg.address, w.INIT_POLICY_SLOT, 0, False),
     ]
     assert not any(item.slot == w.STATE_SLOT for item in result.writes)
     expected = deepcopy(before)
@@ -915,9 +926,9 @@ def _module_changed(
         cfg.address,
         [
             _log(
-                "ModuleChanged(uint32,address,bytes32)",
+                "ModuleChanged(uint32,address,bytes32,bytes32)",
                 (),
-                encode(["uint32", "address", "bytes32"], [epoch, module, module_hash]),
+                encode(["uint32", "address", "bytes32", "bytes32"], [epoch, module, module_hash, w.ZERO]),
             )
         ],
     )
@@ -1005,7 +1016,7 @@ def test_PQMOD_5_overflow_module_epoch(pq_signer: w.PqSigner) -> None:
     """The maximum stored epoch is rejected before attempting an unrepresentable successor."""
     cfg = w.pq_config(pq_signer)
     data = _pqmod_data(cfg, pq_signer, epoch=_MODULE_EPOCH_MAX)
-    _pqmod_rejected(_pqmod_world(cfg, epoch=_MODULE_EPOCH_MAX), cfg, data, "Overflow")
+    _pqmod_rejected(_pqmod_world(cfg, epoch=_MODULE_EPOCH_MAX), cfg, data, "BadState")
 
 
 @pytest.mark.parametrize(
@@ -1084,7 +1095,7 @@ def test_PQMOD_5_overflow_precedes_6_badAuth(pq_signer: w.PqSigner) -> None:
     cfg = w.pq_config(pq_signer)
     data = bytearray(_pqmod_data(cfg, pq_signer, epoch=_MODULE_EPOCH_MAX))
     data[-1] ^= 1
-    _pqmod_rejected(_pqmod_world(cfg, epoch=_MODULE_EPOCH_MAX), cfg, bytes(data), "Overflow")
+    _pqmod_rejected(_pqmod_world(cfg, epoch=_MODULE_EPOCH_MAX), cfg, bytes(data), "BadState")
 
 
 def test_S20_module_removal_reinstallation_and_replay(pq_signer: w.PqSigner) -> None:
@@ -1148,4 +1159,4 @@ def test_S21_module_epoch_last_increment_then_overflow(pq_signer: w.PqSigner) ->
     data = _pqmod_data(cfg, pq_signer, epoch=_MODULE_EPOCH_MAX)
     last = w.run(before, data, to=cfg.address)
     _module_changed(last, before, cfg, w.MODULE, keccak(b"module"), _MODULE_EPOCH_MAX)
-    _pqmod_rejected(last.world, cfg, data, "Overflow")
+    _pqmod_rejected(last.world, cfg, data, "BadState")

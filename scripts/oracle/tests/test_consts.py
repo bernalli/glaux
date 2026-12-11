@@ -29,8 +29,8 @@ ABI_SIGNATURES = {
 EVENTS = {
     "KEY_CHANGED": "KeyChanged(uint16,uint8,uint8,bytes32,bytes32)",
     "PQ_CHANGED": "PqChanged(uint32,bytes32[4])",
-    "MIGRATED": "Migrated(address,bytes32)",
-    "MODULE_CHANGED": "ModuleChanged(uint32,address,bytes32)",
+    "MIGRATED": "Migrated(address,bytes32,bytes32)",
+    "MODULE_CHANGED": "ModuleChanged(uint32,address,bytes32,bytes32)",
     "CONFIGURED": "Configured(uint8,bytes32[4],uint32,bytes32[4],bytes32)",
     "DISCOVER": "Discover(bytes32)",
 }
@@ -57,6 +57,7 @@ INTEGERS = {
     "OP_ADD": 2,
     "OP_REMOVE": 3,
     "OP_INIT_RESERVE": 4,
+    "OP_SET_MODULE": 5,
     "MAX_NONCE": (1 << 40) - 1,
     "MAX_UPDATE_NONCE": (1 << 16) - 1,
     "MAX_PQ_EPOCH": (1 << 32) - 1,
@@ -115,7 +116,8 @@ def test_constants_event_known_answer(name: str, text: str) -> None:
 @pytest.mark.parametrize(
     "name,text",
     [("STATE", "state"), ("PQ_ROOT", "pqRoot"), ("MODULE", "module"), ("MODULE_HASH", "moduleHash"),
-     ("PQ_SCHEME", "pqScheme"), ("PQ_SCHEME_HASH", "pqSchemeHash")],
+     ("PQ_SCHEME", "pqScheme"), ("PQ_SCHEME_HASH", "pqSchemeHash"), ("PUBLISHED", "published"),
+     ("INIT_POLICY", "initPolicy")],
 )
 def test_constants_storage_slot_known_answer(name: str, text: str) -> None:
     """Each slot uses the hash minus one, not the hash itself."""
@@ -199,11 +201,11 @@ def test_constants_v14_typehash_distinction() -> None:
     """Custom families are disjoint from the enumerated third-party typehashes.
 
     The latest standard-list requirement concerns the custom family strings:
-    ten account families, the five readable vote structs of kind 4, the
+    ten account families, the six readable vote structs of kind 4, the
     birth, PQ birth, certificate-key and reserve-key families, and the
     UPGRADE family. The earlier request to include the standard domain itself
     in the external disjointness test is impossible: its literal is exactly
-    the no-chainId EIP712Domain below. Preserve twenty-one-way internal
+    the no-chainId EIP712Domain below. Preserve twenty-two-way internal
     uniqueness and explicitly assert that intended standard-domain equality.
     The third-party list is the complete nine-string list of spec §11.2 V-14.
     """
@@ -217,8 +219,8 @@ def test_constants_v14_typehash_distinction() -> None:
             consts.UPGRADE_TYPEHASH,
         )
     )
-    assert len(families) == 20
-    assert len(set([*families, consts.EIP712_DOMAIN_TYPEHASH])) == 21
+    assert len(families) == 21
+    assert len(set([*families, consts.EIP712_DOMAIN_TYPEHASH])) == 22
     assert not hasattr(consts, "AUTHORIZE_TYPEHASH")
     third_party_strings = (
         "EIP712Domain(string name,string version,address verifyingContract)",
@@ -255,7 +257,7 @@ def test_constants_clone_init_runtime_hash(impl: bytes) -> None:
 def test_upgrade_bridge_constants() -> None:
     assert consts.UPGRADED_TOPIC.hex() == "cf40e0194af93e523d7283c0380ffa8508f40bea7c662d303930da2cdedaffe6"
     assert consts.CORE_LAYOUT.hex() == "42fae702b1dea5707e529161be538b334fa8bf9db538f6cf8b35afaeba5bd95e"
-    assert consts.RELAY_SIGNATURE_SELECTOR.hex() == "03381589"
+    assert consts.RELAY_SIGNATURE_SELECTOR == keccak(text="relaySignature(bytes,address)")[:4]
 
 
 def test_live_classifier_inventory_and_layout_probe():

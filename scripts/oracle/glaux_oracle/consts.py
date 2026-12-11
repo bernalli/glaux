@@ -61,7 +61,7 @@ SEL_LAYOUT: Final = _selector("glauxCoreUpgradeLayout()")
 CORE_LAYOUT: Final = keccak(text="glaux.coreUpgrade.layout.v1")
 SEL_CHECK_UPGRADE: Final = _selector("checkUpgrade(uint256,bytes32,bytes32,bytes)")
 SEL_CLASSIFY: Final = _selector("classify(uint256,bytes32,bytes32,bytes)")
-RELAY_SIGNATURE_SELECTOR: Final = _selector("relaySignature(bytes)")
+RELAY_SIGNATURE_SELECTOR: Final = _selector("relaySignature(bytes,address)")
 
 COMPACT_SELECTORS: Final = (
     SEL_SPEND,
@@ -103,12 +103,18 @@ CONFIG_TYPEHASH: Final = keccak(
     text="GlauxConfig(uint16 updateNonce,uint8 op,uint8 index,bytes32 subject,bytes32 newSalt)"
 )
 PQCERT_TYPEHASH: Final = keccak(text="GlauxPqCert(bytes32 oldPqRoot,bytes32 newPqRoot)")
-MIGRA_TYPEHASH: Final = keccak(text="GlauxMigra(bytes32 pqRoot,address module,bytes32 moduleCodeHash)")
+V04_MIGRA_TYPEHASH: Final = keccak(text="GlauxMigra(bytes32 pqRoot,address module,bytes32 moduleCodeHash)")
+V04_PQMODULE_TYPEHASH: Final = keccak(
+    text="GlauxPqModule(bytes32 pqRoot,uint32 moduleEpoch,address module,bytes32 moduleCodeHash)"
+)
+MIGRA_TYPEHASH: Final = keccak(
+    text="GlauxMigra(bytes32 pqRoot,address module,bytes32 moduleCodeHash,bytes32 initPolicyHash)"
+)
 PQSPEND_TYPEHASH: Final = keccak(
     text="GlauxPqSpend(bytes32 pqRoot,uint256 chainId,uint64 nonce,uint40 validUntil,bytes32 callsHash)"
 )
 PQMODULE_TYPEHASH: Final = keccak(
-    text="GlauxPqModule(bytes32 pqRoot,uint32 moduleEpoch,address module,bytes32 moduleCodeHash)"
+    text="GlauxPqModule(bytes32 pqRoot,uint32 moduleEpoch,address module,bytes32 moduleCodeHash,bytes32 initPolicyHash)"
 )
 BIRTH_TYPEHASH: Final = keccak(text="GlauxBirth(bytes32 config,uint8 index,bytes32 subject)")
 BIRTHPQ_TYPEHASH: Final = keccak(text="GlauxBirthPq(bytes32 config,uint8 index,bytes32 subject)")
@@ -126,6 +132,12 @@ CONFIG_VOTE_TYPEHASH: Final = keccak(
     text=(
         "GlauxConfigVote(uint16 updateNonce,uint8 op,uint8 index,bytes32 subject,bytes32 newSalt,"
         "uint8 voterIndex,bytes32 voterSlotHash)"
+    )
+)
+MODULE_CONFIG_VOTE_TYPEHASH: Final = keccak(
+    text=(
+        "GlauxModuleConfigVote(uint16 updateNonce,address module,bytes32 moduleCodeHash,bytes32 initPolicyHash,"
+        "bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)"
     )
 )
 RESERVE_CONFIG_VOTE_TYPEHASH: Final = keccak(
@@ -163,6 +175,7 @@ MODULE_SLOT: Final = _slot("glaux.account.module")
 MODULE_HASH_SLOT: Final = _slot("glaux.account.moduleHash")
 PQ_SCHEME_SLOT: Final = _slot("glaux.account.pqScheme")
 PQ_SCHEME_HASH_SLOT: Final = _slot("glaux.account.pqSchemeHash")
+INIT_POLICY_SLOT: Final = _slot("glaux.account.initPolicy")
 PUBLISHED_SLOT: Final = _slot("glaux.account.published")
 
 TAG_COMMIT: Final = 0x10
@@ -211,7 +224,8 @@ OP_REPLACE: Final = 1
 OP_ADD: Final = 2
 OP_REMOVE: Final = 3
 OP_INIT_RESERVE: Final = 4
-OPS: Final = (OP_REPLACE, OP_ADD, OP_REMOVE, OP_INIT_RESERVE)
+OP_SET_MODULE: Final = 5
+OPS: Final = (OP_REPLACE, OP_ADD, OP_REMOVE, OP_INIT_RESERVE, OP_SET_MODULE)
 
 
 def key_length(kind: int) -> int:
@@ -389,9 +403,11 @@ V050_SELECTORS: Final = frozenset((SEL_UPGRADE, SEL_IS_PQ_MODE))
 
 TOPIC_KEY_CHANGED: Final = keccak(text="KeyChanged(uint16,uint8,uint8,bytes32,bytes32)")
 TOPIC_PQ_CHANGED: Final = keccak(text="PqChanged(uint32,bytes32[4])")
-TOPIC_MIGRATED: Final = keccak(text="Migrated(address,bytes32)")
+V04_TOPIC_MIGRATED: Final = keccak(text="Migrated(address,bytes32)")
+V04_TOPIC_MODULE_CHANGED: Final = keccak(text="ModuleChanged(uint32,address,bytes32)")
+TOPIC_MIGRATED: Final = keccak(text="Migrated(address,bytes32,bytes32)")
 UPGRADED_TOPIC: Final = keccak(text="Upgraded(uint32,address,bytes32)")
-TOPIC_MODULE_CHANGED: Final = keccak(text="ModuleChanged(uint32,address,bytes32)")
+TOPIC_MODULE_CHANGED: Final = keccak(text="ModuleChanged(uint32,address,bytes32,bytes32)")
 TOPIC_CONFIGURED: Final = keccak(text="Configured(uint8,bytes32[4],uint32,bytes32[4],bytes32)")
 #: `Discover(bytes32 indexed slotHash)`: topic0 of a LOG2 whose second topic is the slot hash; the data is empty.
 TOPIC_DISCOVER: Final = keccak(text="Discover(bytes32)")

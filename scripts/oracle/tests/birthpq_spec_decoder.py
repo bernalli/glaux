@@ -111,14 +111,25 @@ class Reader:
         return tuple(result)
 
     def birth(self):
-        opening = self.hash_opening()
+        module, code_hash, policy = bytes(20), ZERO, ZERO
+        if self.wire[self.pos:self.pos + 1] == b"\x00":
+            self.take(1)
+            pq = self.pq_opening()
+            salt = self.take(32)
+            x = keccak(b"\x11" + pq["pq_root"] + salt)
+            module, code_hash, policy = self.take(20), self.take(32), self.take(32)
+            c = keccak(b"\x10\x00" + module + code_hash + policy + x)
+            opening = dict(**pq, salt=salt, x=x, c=c, n=0, slot_hashes=())
+        else:
+            opening = self.hash_opening()
         curves = []
         for _ in range(opening["n"]):
             kind, key, slot = self.typed_key()
             curves.append(dict(kind=kind, key=key, slot_hash=slot, sig=self.sig(kind)))
         positions = [i for i, key in enumerate(opening["key_ids"]) if key != ZERO]
         return dict(
-            opening=opening, curve_proofs=tuple(curves), pq_mask=mask(positions), pq_proofs=self.proofs(positions)
+            opening=opening, curve_proofs=tuple(curves), pq_mask=mask(positions), pq_proofs=self.proofs(positions),
+            initial_module=module, initial_module_code_hash=code_hash, init_policy_hash=policy,
         )
 
     def certificate(self, mode_pq):
@@ -134,16 +145,19 @@ class Reader:
             proofs=self.proofs(positions),
         )
 
-    def update(self):
+    def update(self, *, bundled=False):
         auth = self.curve_auth()
         op, index = self.number(), self.number()
         # D interface v1.8 lines 158-163: n-dependent checks belong to applyUpdate.
-        require(op in (1, 2, 3, 4) and (op != 4 or index == 0))
+        require(op in ((1, 2, 3, 4) if bundled else (1, 2, 3, 4, 5)) and (op < 4 or index == 0))
         root, old_salt, new_salt = self.take(32), self.take(32), self.take(32)
         ids = proofs = ()
         old = possession = None
         kind, key = 0, b""
-        if op == 4:
+        module, code_hash, policy = bytes(20), ZERO, ZERO
+        if op == 5:
+            module, code_hash, policy = self.take(20), self.take(32), self.take(32)
+        elif op == 4:
             old = self.pq_opening()
             ids = self.ids()
             proofs = self.proofs(i for i in range(4) if old["key_ids"][i] == ZERO and ids[i] != ZERO)
@@ -163,6 +177,7 @@ class Reader:
             old_pq_opening=old,
             new_key_ids=ids,
             reserve_proofs=proofs,
+            module=module, module_code_hash=code_hash, init_policy_hash=policy,
         )
 
     def spend(self):
@@ -200,7 +215,7 @@ def decode(wire, *, mode_pq=False):
     elif selector == UPDATE_SPEND:
         count = r.number()
         require(count > 0)
-        result = dict(blocks=tuple(r.update() for _ in range(count)), spend=r.spend())
+        result = dict(blocks=tuple(r.update(bundled=True) for _ in range(count)), spend=r.spend())
     elif selector == CERT:
         count = r.number()
         require(1 <= count <= 4)

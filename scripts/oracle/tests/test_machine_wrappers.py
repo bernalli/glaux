@@ -239,7 +239,7 @@ def test_EIP1271_anchored_positive_and_S24_zero_state_rejected(kind: int, flags:
 
 @pytest.mark.parametrize("flag", [ws.MODE_PQ, ws.UPGRADED, 1])
 def test_EIP1271_R4_forbidden_state_returns_fail(flag: int) -> None:
-    """An anchored account with a missing delegate returns the failure word through the relay."""
+    """An anchored account with a missing delegate returns the failure word before the relay."""
     cfg = ws.Config()
     before = ws.make_world(cfg, state=1) if flag == 1 else _world(cfg, flag)
     result = _message(cfg, ws.wrapper(cfg, _message_digest(cfg.address)), before=before)
@@ -247,11 +247,7 @@ def test_EIP1271_R4_forbidden_state_returns_fail(flag: int) -> None:
     if flag == 1:
         assert inner == [("STATICCALL", cfg.address, "revert", ws.error("BadState"))]
     else:
-        failure_word = encode(["bytes4"], [FAIL])
-        assert inner == [
-            ("STATICCALL", ws.CHECKS, "success", failure_word),
-            ("STATICCALL", cfg.address, "success", failure_word),
-        ]
+        assert inner == []
 
 
 @pytest.mark.parametrize(
@@ -806,7 +802,7 @@ def test_S11_actual_migration_disables_all_curve_paths(pq_signer: ws.PqSigner) -
         cfg.address,
         state | ws.MODE_PQ,
         cfg.pq_root,
-        (ws.STATE_SLOT, ws.MODULE_SLOT, ws.MODULE_HASH_SLOT),
+        (ws.STATE_SLOT, ws.MODULE_SLOT, ws.MODULE_HASH_SLOT, ws.INIT_POLICY_SLOT),
     )
     expected = deepcopy(before)
     expected.accounts[ws.ORIGIN] = replace(expected.accounts[ws.ORIGIN], nonce=before.accounts[ws.ORIGIN].nonce + 1)
@@ -815,8 +811,8 @@ def test_S11_actual_migration_disables_all_curve_paths(pq_signer: ws.PqSigner) -
     assert len(migration.events) == 1
     event = migration.events[0]
     assert event.address == cfg.address
-    assert event.topics == (keccak(text="Migrated(address,bytes32)"),)
-    assert event.data == encode(["address", "bytes32"], [ws.ZERO_ADDRESS, ws.ZERO])
+    assert event.topics == (keccak(text="Migrated(address,bytes32,bytes32)"),)
+    assert event.data == encode(["address", "bytes32", "bytes32"], [ws.ZERO_ADDRESS, ws.ZERO, ws.ZERO])
     assert event.unmodelled_words == ()
     block, following = ws.update(cfg, update_nonce=10)
     calls = ((ws.RECIPIENT, 1, b""),)
@@ -878,7 +874,7 @@ def _delegated(result: world.ActionResult) -> list[tuple[bytes, bytes, bytes]]:
 @pytest.mark.parametrize(
     "state,sender,forwarded",
     [
-        (_PQ_READY, ws.EP, True),
+        (_PQ_READY, ws.EP, False),
         (_PQ_READY, ws.ORIGIN, False),
         (_PQ_READY | ws.LOCK, ws.EP, False),
         (ws.MODE_PQ, ws.EP, False),
@@ -929,8 +925,9 @@ def test_EIP1271_mode_pq_forwards_when_anchored_with_lock_included(state: int, f
     data = ws.message_call(MESSAGE, ws.wrapper(cfg, _message_digest(cfg.address)))
     result = ws.run(before, data, to=cfg.address)
     _unchanged(result, before, ws.ORIGIN)
-    assert result.returndata == (data if forwarded else encode(["bytes4"], [FAIL]))
-    assert _delegated(result) == ([(ws.MODULE, data, data)] if forwarded else [])
+    relayed = data + ws.ORIGIN
+    assert result.returndata == (relayed if forwarded else encode(["bytes4"], [FAIL]))
+    assert _delegated(result) == ([(ws.MODULE, relayed, relayed)] if forwarded else [])
     assert len(result.frames) == (4 if forwarded else 1)
     valued = ws.run(before, data, to=cfg.address, value=1)
     assert valued.status == "revert" and valued.returndata == b""
@@ -951,7 +948,7 @@ def test_EIP1271_mode_pq_module_revert_bubbles_and_inadmissible_module_fails_clo
     closed = ws.run(stale, data, to=cfg.address)
     _unchanged(closed, stale, ws.ORIGIN)
     assert closed.returndata == encode(["bytes4"], [FAIL])
-    assert len(closed.frames) == 3
+    assert len(closed.frames) == 1
 
 
 @pytest.mark.parametrize(

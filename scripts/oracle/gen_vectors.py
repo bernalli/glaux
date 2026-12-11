@@ -9,7 +9,7 @@ Usage::
 
 The pure-layer op ids are built here; the state-transition vectors (`machine.tx`) and the
 `glaux.sequence/1` files come from `gen_machine`, generated under `CORPUS_PROFILE`
-(`machine.Profile.SPEC`: the corpus replays against the v0.5.0 runtime, and the reader
+(`machine.Profile.SPEC`: new vectors replay against the current runtime, and the reader
 recomputes it under the same profile). Machine and sequence vector contexts carry `"profile": "spec"`.
 
 Every file records the seed of its op: the first 8 bytes of
@@ -274,7 +274,7 @@ class Material:
         An INIT_RESERVE block carries `tail`, or a random reserve tail with at most `additions` proofs.
         """
         sig0, sig1 = self.curve_sig(opening.kind0), self.curve_sig(opening.kind1)
-        index = 0 if op == consts.OP_INIT_RESERVE else self.rng.randrange(opening.n + 1)
+        index = 0 if op in (consts.OP_INIT_RESERVE, consts.OP_SET_MODULE) else self.rng.randrange(opening.n + 1)
         tail_kind, key, possession = 0, b"", None
         new_ids: tuple[bytes, ...] = ()
         old: encoding.PqOpening | None = None
@@ -299,6 +299,9 @@ class Material:
             new_ids,
             old,
             proofs,
+            module=self.address() if op == consts.OP_SET_MODULE else consts.ZERO_ADDRESS,
+            module_code_hash=self.word() if op == consts.OP_SET_MODULE else ZERO,
+            init_policy_hash=self.word() if op == consts.OP_SET_MODULE else ZERO,
         )
 
     def key_ids(self, count: int, duplicate: bool = False) -> tuple[bytes, ...]:
@@ -511,7 +514,7 @@ def _variants(leaf: str, path: str, raw: bytes, op: int | None) -> Iterator[tupl
     elif leaf == "dlen":
         yield from (("plus1", (value + 1).to_bytes(3, "big")), ("max", b"\xff\xff\xff"))
     elif leaf == "op":
-        for new in (0, 5, 255, *consts.OPS):
+        for new in (0, 6, 255, *consts.OPS):
             yield f"op{new}", bytes([new])
     elif leaf == "index" and _PROOF_INDEX.search(path) is not None:
         for new in INDEX_FAULTS:
@@ -1032,6 +1035,16 @@ def gen_birth_segment() -> list[Group]:
 
     builder.value_with("n3/mask-f/boundaries", m.birth_segment((2, 1, 3), 0b1111), boundaries)
     builder.value("n4/offset", m.birth_segment((3, 1, 4, 2), 0b0010), offset=6, suffix=b"\x00\x01", mutate=3)
+    for mask in (0b1001, 0b1101, 0b1111):
+        ids = m.vector_with(mask)
+        root = commitment.pq_root(1, ids)
+        x = commitment.x_value(root, ZERO)
+        module, code, policy = consts.ZERO_ADDRESS, ZERO, ZERO
+        if mask != 0b1101:
+            module, code, policy = m.address(), m.word(), m.word()
+        c = commitment.pq_birth_commitment(x, module, code, policy)
+        opening = encoding.HashOpening(0, (), 1, ids, ZERO, root, x, c)
+        builder.value(f"n0/mask{mask:x}", BirthSegment(opening, (), mask, m.proofs(mask), module, code, policy))
     builder.value("n4/sampled", m.birth_segment((1, 2, 3, 4), 0), mutate=12)
     return builder.groups
 
@@ -1242,11 +1255,12 @@ class OperationCorpus:
         sig0, sig1 = material.curve_sig(kind0), material.curve_sig(kind1)
         return encoding.WrapperSignature(self.rng.randrange(1 << 40), opening, sig0, sig1)
 
-    def block(self) -> encoding.UpdateBlock:
+    def block(self, *, bundled: bool = True) -> encoding.UpdateBlock:
         """A random grammatical update block."""
         n, i0, i1 = self.rng.choice(valid_pairs())
         kind0, kind1 = self.rng.choice(kind_pairs())
-        op, new_kind = self.rng.choice(consts.OPS), self.rng.choice(consts.KINDS)
+        allowed = tuple(op for op in consts.OPS if not bundled or op != consts.OP_SET_MODULE)
+        op, new_kind = self.rng.choice(allowed), self.rng.choice(consts.KINDS)
         return self.material.update_block(self.material.opening(n, i0, i1, kind0, kind1), op, new_kind)
 
     def user_op(self, n: int, i0: int, i1: int, kind0: int, kind1: int, pq_mask: int | None) -> UserOpSignature:
@@ -1364,7 +1378,7 @@ class OperationCorpus:
             elif form == "wrapper":
                 value = self.wrapper(n, i0, i1, kind0, kind1)
             elif form == "config":
-                value = encoding.Config(self.block())
+                value = encoding.Config(self.block(bundled=False))
             elif form == "exec4337":
                 calls = material.calls(self.rng.choice((0, 1, 2)))
                 value = encoding.Execute4337(material.word(), self.rng.randrange(1 << 16), calls)
@@ -1410,7 +1424,7 @@ UINT_WIDTHS = {
     "preVerificationGas": 256,
 }
 #: Enumerated `pre` fields: the value a mutation moves to (kinds keep their key length).
-ENUM_NEXT = {"kind": {1: 2, 2: 1, 3: 4, 4: 3}, "op": {1: 2, 2: 3, 3: 4, 4: 1}}
+ENUM_NEXT = {"kind": {1: 2, 2: 1, 3: 4, 4: 3}, "op": {1: 2, 2: 3, 3: 4, 4: 1, 5: 1}}
 #: Fields tied to another field's length: never mutated alone.
 TIED = frozenset({"n"})
 
@@ -1791,6 +1805,7 @@ def gen_digest_migra() -> list[Group]:
             "pqRoot": hb(m.word()),
             "module": hb(module),
             "moduleCodeHash": hb(code_hash),
+            "initPolicyHash": hb(m.word()),
         }
         builder.family(label, pre)
     return builder.groups
@@ -1826,6 +1841,7 @@ def gen_digest_pq_module() -> list[Group]:
             "moduleEpoch": hx(epoch),
             "module": hb(m.address()),
             "moduleCodeHash": hb(m.word()),
+            "initPolicyHash": hb(m.word()),
         }
         builder.family(f"case-{index}", pre)
     return builder.groups
@@ -2632,7 +2648,7 @@ class Coverage:
         op = "codec.birthSegment"
         ok, errors = self.ok(op), self.errors(op)
         values = [row["expected"]["value"] for row in ok]
-        self.need({_uint(v["opening"]["n"]) for v in values} >= {3, 4}, f"{op}: n 3 and 4 accepted")
+        self.need({_uint(v["opening"]["n"]) for v in values} >= {0, 3, 4}, f"{op}: native and hybrid births accepted")
         self.need({_uint(v["pqMask"]) for v in values} >= set(range(16)), f"{op}: every pqMask 0..15 accepted")
         epochs = {_uint(v["opening"]["pqEpoch"]) for v in values if v["pqMask"] != "0x0"}
         self.need({2, consts.MAX_PQ_EPOCH} <= epochs, f"{op}: epochs 2 and 2^32-1 with a non-zero vector accepted")

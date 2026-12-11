@@ -30,13 +30,14 @@ def signature_append_matches(raw: bytes) -> bool:
     return historical_hash == SIG_APPEND["historicalSha256"] and appended == SIG_APPEND["appended"]
 
 
-def preservation(tree: dict[str, bytes]) -> list[str]:
+def preservation(tree: dict[str, bytes], *, current: bool = False) -> list[str]:
     """Compare path set, exact bytes via locked hashes, and complete manifest entries separately."""
     manifest = json.loads(tree["MANIFEST.json"])["files"]
-    entries = {x["path"]: x for x in manifest if x["op"] not in CHANGED}
-    locked = {x["path"]: x for x in FROZEN}
+    changed = CHANGED | ({"digest.config", "digest.migra", "digest.pqModule"} if current else set())
+    entries = {x["path"]: x for x in manifest if x["op"] not in changed}
+    locked = {x["path"]: x for x in FROZEN if x["op"] not in changed}
     actual = {
-        path for path, raw in tree.items() if path != "MANIFEST.json" and json.loads(raw).get("op") not in CHANGED
+        path for path, raw in tree.items() if path != "MANIFEST.json" and json.loads(raw).get("op") not in changed
     }
     differences = ["paths"] if actual != set(locked) or set(entries) != set(locked) else []
     for path, expected in locked.items():
@@ -172,7 +173,7 @@ def test_generator_has_each_new_operation(generated: dict[str, bytes], op: str) 
 
 def test_generator_preserves_frozen_unaffected_corpus(generated: dict[str, bytes]) -> None:
     """Regeneration must preserve untouched paths, bytes and every manifest field."""
-    assert preservation(generated) == []
+    assert preservation(generated, current=True) == []
 
 
 @pytest.mark.parametrize(

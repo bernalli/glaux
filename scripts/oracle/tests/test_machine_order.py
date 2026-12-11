@@ -1336,7 +1336,7 @@ def test_MIGRA_8_success_zeroToFourCertificates(
         current, pq_signer, account=cfg.address, certificates=blocks, module=module, module_hash=module_hash
     )
     result = w.run(pre, data, value=17)
-    slots = (w.STATE_SLOT, w.MODULE_SLOT, w.MODULE_HASH_SLOT) + ((w.ROOT_SLOT,) if count else ())
+    slots = (w.STATE_SLOT, w.MODULE_SLOT, w.MODULE_HASH_SLOT, w.INIT_POLICY_SLOT) + ((w.ROOT_SLOT,) if count else ())
     w.assert_pq(result, pre, cfg.address, state | w.MODE_PQ, current.pq_root, slots)
     stored = result.world.accounts[cfg.address].storage
     assert stored[w.MODULE_SLOT] == (int.from_bytes(module, "big") | (1 << 160) if install else 0)
@@ -1345,12 +1345,27 @@ def test_MIGRA_8_success_zeroToFourCertificates(
         _pq_log("PqChanged(uint32,bytes32[4])", ["uint32", "bytes32[4]"], [epoch, cfg.key_ids])
         for epoch in range(2, count + 2)
     ]
-    expected_logs.append(_pq_log("Migrated(address,bytes32)", ["address", "bytes32"], [module, module_hash]))
+    expected_logs.append(
+        _pq_log("Migrated(address,bytes32,bytes32)", ["address", "bytes32", "bytes32"], [module, module_hash, w.ZERO])
+    )
     assert [(e.topics, e.data) for e in result.events] == expected_logs
     assert result.returndata == b""
     assert result.world.accounts[cfg.address].balance == pre.accounts[cfg.address].balance + 17
     assert result.world.accounts[w.ORIGIN].balance == pre.accounts[w.ORIGIN].balance - 17
     assert result.world.accounts[w.TOKEN].fixture == pre.accounts[w.TOKEN].fixture
+
+
+def test_migration_bumps_existing_module_epoch_or_reverts_on_overflow(pq_signer: w.PqSigner) -> None:
+    cfg = w.pq_config(pq_signer)
+    pre = _world(cfg)
+    migration = w.pq_migra(cfg, pq_signer)
+    maximum = (1 << 32) - 1
+    pre.accounts[cfg.address].storage[w.MODULE_SLOT] = (maximum - 1) << 160
+    result = w.run(pre, migration)
+    assert result.status == "success"
+    assert result.world.accounts[cfg.address].storage[w.MODULE_SLOT] == maximum << 160
+    pre.accounts[cfg.address].storage[w.MODULE_SLOT] = maximum << 160
+    _bad(pre, migration, "Overflow")
 
 
 def _migra_case(signer: w.PqSigner, defect: str) -> tuple[Any, bytes, str]:
@@ -1398,7 +1413,7 @@ def _migra_case(signer: w.PqSigner, defect: str) -> tuple[Any, bytes, str]:
     elif defect == "5_hash":
         data = data[: 137 + 20 + 31]
     elif defect == "5_pair":
-        data = data[:189] + b"\x04" + data[190:]
+        data = data[:221] + b"\x04" + data[222:]
     elif defect == "5_short":
         data = data[:-1]
     elif defect == "5_trailing":
@@ -1473,7 +1488,7 @@ def test_MIGRA_adjacent_errorPrecedence(pq_signer: w.PqSigner, earlier: str, lat
     elif later == "4_root":
         pre.accounts[cfg.address].storage[w.ROOT_SLOT] ^= 1
     elif later == "5_pair":
-        data = data[:189] + b"\x04" + data[190:]
+        data = data[:221] + b"\x04" + data[222:]
     elif later == "6_zero_module":
         data = data[:157] + w.word(1) + data[189:]
     else:
@@ -1485,7 +1500,8 @@ def test_V13_MIGRA_7_wrongRootDigest_isBadAuth(pq_signer: w.PqSigner) -> None:
     """A real signature over a different root fails after the current opening passed its anchor check."""
     cfg = w.pq_config(pq_signer)
     pre = _world(cfg)
-    wrong = w.digest(w.MIGRA_TYPE, cfg.address, ["bytes32", "address", "bytes32"], [w.word(77), w.ZERO_ADDRESS, w.ZERO])
+    wrong = w.digest(w.MIGRA_TYPE, cfg.address, ["bytes32", "address", "bytes32", "bytes32"],
+                     [w.word(77), w.ZERO_ADDRESS, w.ZERO, w.ZERO])
     data = w.pq_migra(cfg, pq_signer)
     data = data[:-15778] + pq_signer.pair(wrong)
     _bad(pre, data, "BadAuth")
@@ -1703,7 +1719,7 @@ def test_PQ_authority_conditions_at_machine_auth(
         block, _ = w.pq_cert_block(cfg, cfg.key_ids, pq_signer, mode_pq=True)
         data, offset = w.pq_certs([block]), 5 + 132 + 128
     elif operation == "migration":
-        data, offset = w.pq_migra(cfg, pq_signer), 5 + 132 + 52
+        data, offset = w.pq_migra(cfg, pq_signer), 5 + 132 + 84
     else:
         data, offset = w.pq_spend(cfg, pq_signer), 4 + 5 + 132
     pre = w.make_world(cfg, state=w.pq_state(cfg, mode_pq=operation != "migration"))
@@ -1734,18 +1750,19 @@ def _pq_family_case(signer: w.PqSigner, family: str) -> tuple[w.Config, bytes, b
         return cfg, d, w.pq_certs([block]), 5 + 132 + 128
     if family == "migration":
         d = w.digest(
-            w.MIGRA_TYPE, cfg.address, ["bytes32", "address", "bytes32"], [cfg.pq_root, w.ZERO_ADDRESS, w.ZERO]
+            w.MIGRA_TYPE, cfg.address, ["bytes32", "address", "bytes32", "bytes32"],
+            [cfg.pq_root, w.ZERO_ADDRESS, w.ZERO, w.ZERO],
         )
-        return cfg, d, w.pq_migra(cfg, signer), 5 + 132 + 52
+        return cfg, d, w.pq_migra(cfg, signer), 5 + 132 + 84
     if family == "spend":
         return cfg, w.pq_spend_digest(cfg, cfg.address), w.pq_spend(cfg, signer), 4 + 5 + 132
     d = w.digest(
         w.PQ_MODULE_TYPE,
         cfg.address,
-        ["bytes32", "uint32", "address", "bytes32"],
-        [cfg.pq_root, 1, w.MODULE, keccak(b"module")],
+        ["bytes32", "uint32", "address", "bytes32", "bytes32"],
+        [cfg.pq_root, 1, w.MODULE, keccak(b"module"), w.ZERO],
     )
-    return cfg, d, w.pq_module(cfg, signer), 4 + 132 + 52
+    return cfg, d, w.pq_module(cfg, signer), 4 + 132 + 84
 
 
 @pytest.mark.parametrize("source,target", [(s, t) for s in _PQ_FAMILIES for t in _PQ_FAMILIES if s != t])

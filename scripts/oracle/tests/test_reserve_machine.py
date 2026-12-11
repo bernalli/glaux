@@ -222,7 +222,7 @@ def test_IR1_T02_replace_then_single_reserve_remains_curve_spendable() -> None:
     w.assert_core(spent, adopted.world, cfg.address, nonce_delta=1, allowed_slots=(w.STATE_SLOT,))
     denied = w.run(
         adopted.world,
-        s.selector("MIGRA") + b"\0" + w.pq_opening(following) + bytes(52) + s.pq_pair_bytes(),
+        s.selector("MIGRA") + b"\0" + w.pq_opening(following) + bytes(84) + s.pq_pair_bytes(),
         to=cfg.address,
     )
     w.assert_revert(denied, adopted.world, "BadAuth")
@@ -286,12 +286,7 @@ def test_PQCERT_3g_T3_all_new_position_subsets(mode: str, pattern: int, signer: 
         block += b.proof(i, signer.public(4 + i), dk)
     before = w.make_world(cfg, state=w.pq_state(cfg, mode_pq=mode == "pq", rotated=True))
     if mode == "migra":
-        # Migration itself uses the two retained old keys only when available;
-        # build the final real pair explicitly for the actual final positions.
-        md = w.digest(w.MIGRA_TYPE, account, ["bytes32", "address", "bytes32"], [following.pq_root, bytes(20), s.ZERO])
-        keys = tuple(4 + i if pattern & (1 << i) else (i + 1) % 4 for i in (0, 1))
-        tail = w.pq_opening(following) + bytes(52) + signer.pair(md, (0, 1), keys)
-        data = w.sel("migra") + b"\1" + block + tail
+        data = w.pq_migra(following, signer, account=account, certificates=(block,))
     else:
         data = w.pq_certs((block,))
     result = w.run(before, data)
@@ -370,7 +365,7 @@ def test_IR1_T10_prequorum_authority_cannot_migrate_or_certify(count: int, signe
     cert = cfg.hash_opening() + b"".join(signer.key_ids) + pair
     result = w.run(before, w.pq_certs((cert,)))
     w.assert_revert(result, before, "BadConfig" if not count else "BadAuth")
-    migration = w.sel("migra") + b"\0" + w.pq_opening(cfg) + bytes(52) + s.pq_pair_bytes()
+    migration = w.sel("migra") + b"\0" + w.pq_opening(cfg) + bytes(84) + s.pq_pair_bytes()
     w.assert_revert(w.run(before, migration), before, "BadConfig" if not count else "BadAuth")
     for selector in ("pqSpend", "pqSetModule"):
         w.assert_revert(w.run(before, w.sel(selector)), before, "BadState")
@@ -443,9 +438,10 @@ def test_IR1_T16_single_key_replacement_routes(scenario: str, signer: w.PqSigner
         # Only the newly adopted key is available: using it for both positions
         # cannot satisfy the two-distinct-current-key predicate.
         message = w.digest(
-            w.MIGRA_TYPE, cfg.address, ["bytes32", "address", "bytes32"], [adopted.pq_root, bytes(20), s.ZERO]
+            w.MIGRA_TYPE, cfg.address, ["bytes32", "address", "bytes32", "bytes32"],
+            [adopted.pq_root, w.ZERO_ADDRESS, s.ZERO, s.ZERO],
         )
-        raw = w.sel("migra") + b"\0" + w.pq_opening(adopted) + bytes(52) + signer.pair(message, (0, 1), (1, 1))
+        raw = w.sel("migra") + b"\0" + w.pq_opening(adopted) + bytes(84) + signer.pair(message, (0, 1), (1, 1))
         w.assert_revert(w.run(result.world, raw, to=cfg.address), result.world, "BadAuth")
         blocked, _ = b.reserve_update(adopted, ids, account=cfg.address, update_nonce=2)
         w.assert_revert(w.run(result.world, w.sel("config") + blocked, to=cfg.address), result.world, "BadConfig")

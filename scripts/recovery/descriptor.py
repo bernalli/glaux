@@ -15,7 +15,7 @@ from . import codec, crypto, signatures
 
 DESCRIPTOR_SCHEMA: Final = "glaux.recovery-descriptor.v1"
 # Protocol version written into a descriptor that is built without an explicit one.
-DEFAULT_PROTOCOL_VERSION: Final = "0.5.0"
+DEFAULT_PROTOCOL_VERSION: Final = "0.6.0"
 # Schema of the deployment manifest a release publishes: the CREATE2 addresses and runtime code hashes of its
 # components.
 RELEASE_MANIFEST_SCHEMA: Final = "create2-dag-manifest/1"
@@ -213,6 +213,8 @@ class DerivedAccountState:
     salt: bytes
     commitment: bytes
     update_nonce: int
+    module_config: crypto.ModuleConfig = crypto.ModuleConfig()
+    module_epoch: int = 0
 
 
 def _reject_duplicate_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -560,6 +562,8 @@ def update_identity(block_bytes: bytes) -> tuple[int | bytes | tuple[bytes, ...]
         raise DescriptorError(f"invalid UpdateBlock: {exc}") from exc
     if consumed != len(block_bytes):
         raise DescriptorError("UpdateBlock has trailing bytes")
+    if block.op == crypto.OP_SET_MODULE:
+        return block.op, block.index, crypto.keccak(block.module_config.packed), block.new_salt
     if block.op == crypto.OP_REMOVE:
         return block.op, block.index, crypto.ZERO_WORD, block.new_salt
     if block.op in (crypto.OP_REPLACE, crypto.OP_ADD):
@@ -871,7 +875,9 @@ def _verify_update_signatures(
     opening = block.opening
     label = f"update_nonce={update_nonce}"
     is_reserve = block.op == crypto.OP_INIT_RESERVE
-    if is_reserve:
+    if block.op == crypto.OP_SET_MODULE:
+        subject = crypto.keccak(block.module_config.packed)
+    elif is_reserve:
         subject = new_pq_root
     elif block.op == crypto.OP_REMOVE:
         subject = crypto.ZERO_WORD
@@ -885,7 +891,11 @@ def _verify_update_signatures(
     )
     for voter_index, kind, key, sig in voters:
         voter_slot_hash = opening.slot_hashes[voter_index]
-        if is_reserve:
+        if block.op == crypto.OP_SET_MODULE:
+            vote_struct = crypto.module_config_vote_struct_hash(
+                update_nonce, block.module_config, block.new_salt, voter_index, voter_slot_hash
+            )
+        elif is_reserve:
             vote_struct = crypto.reserve_config_vote_struct_hash(
                 update_nonce,
                 state.pq_root,
@@ -980,6 +990,8 @@ def _validate_birth(descriptor: RecoveryDescriptor, *, verify_signatures: bool) 
         salt=opening.salt,
         commitment=opening.c,
         update_nonce=0,
+        module_config=birth_seg.module_config,
+        module_epoch=int(birth_seg.module_config.module != crypto.ZERO_ADDRESS),
     )
 
 
@@ -1025,7 +1037,7 @@ def _apply_update_record(
             raise DescriptorError(f"REMOVE requires n=4 and index=3 at update_nonce={record.update_nonce}")
         new_n = 3
         new_hashes = new_hashes[:3]
-    else:
+    elif block.op == crypto.OP_INIT_RESERVE:
         if block.old_pq_opening is None:
             raise DescriptorError("INIT_RESERVE missing old_pq_opening")
         if (block.old_pq_opening.pq_epoch, block.old_pq_opening.key_ids, block.old_pq_opening.pq_root) != (
@@ -1066,8 +1078,10 @@ def _apply_update_record(
 
     new_x = crypto.x_hash(new_pq_root, block.new_salt)
     new_c = crypto.config_commitment(new_n, new_hashes, new_x)
-    return DerivedAccountState(
-        account=state.account,
+    return replace(
+        state,
+        module_config=block.module_config if block.op == crypto.OP_SET_MODULE else state.module_config,
+        module_epoch=state.module_epoch + int(block.op == crypto.OP_SET_MODULE),
         n=new_n,
         slot_hashes=tuple(new_hashes),
         pq_epoch=new_pq_epoch,
@@ -1181,18 +1195,10 @@ def _apply_pq_change(
         _check_certificate_binding(state, cert, key_ids, label)
         if verify_signatures:
             _verify_certificate_signatures(state.account, state.pq_root, new_pq_root, cert, label)
-    new_commitment = crypto.config_commitment(state.n, state.slot_hashes, crypto.x_hash(new_pq_root, state.salt))
-    return DerivedAccountState(
-        account=state.account,
-        n=state.n,
-        slot_hashes=state.slot_hashes,
-        pq_epoch=epoch,
-        key_ids=key_ids,
-        pq_root=new_pq_root,
-        salt=state.salt,
-        commitment=new_commitment,
-        update_nonce=state.update_nonce,
-    )
+    commitment = state.commitment
+    if state.n:
+        commitment = crypto.config_commitment(state.n, state.slot_hashes, crypto.x_hash(new_pq_root, state.salt))
+    return replace(state, pq_epoch=epoch, key_ids=key_ids, pq_root=new_pq_root, commitment=commitment)
 
 
 def _validate_pq_change_positions(pq_changes: object, updates_count: int) -> tuple[PqChangeRecord, ...]:
@@ -1343,7 +1349,10 @@ def _check_migrations(
     reserves = {epoch: state for states in history.values() for epoch, state in states.items()}
     for payload in payloads:
         try:
-            migration = codec.parse_migra_calldata(payload)
+            if history[0][min(history[0])].n == 0:
+                raise DescriptorError("PQ-only accounts cannot migrate")
+            legacy = re.fullmatch(r"0\.[0-5]\.\d+", descriptor.protocol_version) is not None
+            migration = codec.parse_migra_calldata(payload, legacy=legacy)
         except ValueError as exc:
             raise DescriptorError(f"invalid MIGRA calldata: {exc}") from exc
         epoch = migration.opening.pq_epoch - len(migration.certificates)
@@ -1362,7 +1371,9 @@ def _check_migrations(
             raise DescriptorError("MIGRA module and code hash disagree")
         if migration.pair.a.index >= migration.pair.b.index:
             raise DescriptorError("MIGRA requires two ordered reserve keys")
-        digest = crypto.migra_digest(descriptor.account, state.pq_root, migration.module, migration.module_code_hash)
+        digest = crypto.migra_digest(
+            descriptor.account, state.pq_root, migration.module, migration.module_code_hash, migration.init_policy_hash
+        )
         for leg in (migration.pair.a, migration.pair.b):
             if crypto.key_id(leg.pk) != state.key_ids[leg.index]:
                 raise DescriptorError("MIGRA key is outside the reserve")
@@ -1416,6 +1427,8 @@ def validate_descriptor(descriptor: RecoveryDescriptor, *, verify_signatures: bo
         if snap.pq_root != ref.pq_root:
             raise DescriptorError(f"snapshot chain_id={snap.chain_id} pq_root disagrees with derived state")
         # The curve commitment is not maintained under MODE_PQ (Specification §5.4).
+        if ref.n == 0 and not snap.mode_pq:
+            raise DescriptorError("a PQ-only birth requires MODE_PQ on every initialized copy")
         if not snap.mode_pq and snap.commitment != ref.commitment:
             raise DescriptorError(f"snapshot chain_id={snap.chain_id} disagrees with derived state")
 

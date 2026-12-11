@@ -249,7 +249,7 @@ def pq_sig_json(value: PqSig) -> dict[str, Any]:
 
 def update_block_json(value: UpdateBlock) -> dict[str, Any]:
     """The `UpdateBlock` object."""
-    return {
+    row = {
         "opening": curve_opening_json(value.opening),
         "sig0": curve_sig_json(value.sig0),
         "sig1": curve_sig_json(value.sig1),
@@ -265,6 +265,11 @@ def update_block_json(value: UpdateBlock) -> dict[str, Any]:
         "oldPqOpening": None if value.old_pq_opening is None else pq_opening_json(value.old_pq_opening),
         "reserveProofs": [pq_sig_json(proof) for proof in value.reserve_proofs],
     }
+
+    if value.op == consts.OP_SET_MODULE:
+        row.update(module=hex_bytes(value.module), moduleCodeHash=hex_bytes(value.module_code_hash),
+                   initPolicyHash=hex_bytes(value.init_policy_hash))
+    return row
 
 
 def reserve_tail_json(value: ReserveTail) -> dict[str, Any]:
@@ -289,12 +294,20 @@ def birth_curve_proof_json(value: BirthCurveProof) -> dict[str, Any]:
 
 def birth_segment_json(value: BirthSegment) -> dict[str, Any]:
     """The `BirthSegment` object."""
-    return {
+    row = {
         "opening": hash_opening_json(value.opening),
         "curveProofs": [birth_curve_proof_json(proof) for proof in value.curve_proofs],
         "pqMask": hex_uint(value.pq_mask),
         "pqProofs": [pq_sig_json(proof) for proof in value.pq_proofs],
     }
+
+    if value.opening.n == 0:
+        row.update(
+            initialModule=hex_bytes(value.initial_module),
+            initialModuleCodeHash=hex_bytes(value.initial_module_code_hash),
+            initPolicyHash=hex_bytes(value.init_policy_hash),
+        )
+    return row
 
 
 def entry_prefix_json(value: EntryPrefix) -> dict[str, Any]:
@@ -618,6 +631,8 @@ def _check_calls(node: object, path: _JsonPath) -> Calls:
 
 def _check_update_block(node: object, path: _JsonPath) -> None:
     """`UpdateBlock` with the conditional tail of its `op`."""
+    has_module = isinstance(node, dict) and node.get("op") == hex_uint(consts.OP_SET_MODULE)
+    triple = ("module", "moduleCodeHash", "initPolicyHash") if has_module else ()
     value = _object(
         node,
         path,
@@ -636,6 +651,7 @@ def _check_update_block(node: object, path: _JsonPath) -> None:
             "newKeyIds",
             "oldPqOpening",
             "reserveProofs",
+            *triple,
         ),
     )
     _check_curve_opening(value["opening"], (*path, "opening"))
@@ -645,6 +661,10 @@ def _check_update_block(node: object, path: _JsonPath) -> None:
     _uint(value["index"], (*path, "index"), 8)
     for name in ("pqRoot", "oldSalt", "newSalt"):
         _word(value[name], (*path, name))
+    if op == consts.OP_SET_MODULE:
+        _address(value["module"], (*path, "module"))
+        for name in ("moduleCodeHash", "initPolicyHash"):
+            _word(value[name], (*path, name))
     with_tail = op in (consts.OP_REPLACE, consts.OP_ADD)
     if with_tail:
         new_kind = _uint_in(value["newKind"], (*path, "newKind"), 8, consts.KINDS)
@@ -699,10 +719,10 @@ def _check_proof_list(node: object, path: _JsonPath, mask: int | None) -> int:
     return len(items)
 
 
-def _check_hash_opening(node: object, path: _JsonPath) -> tuple[int, tuple[bytes, ...]]:
-    """`HashOpening`; returns `n` and its key ids."""
+def _check_hash_opening(node: object, path: _JsonPath, *, birth: bool = False) -> tuple[int, tuple[bytes, ...]]:
+    """Return n and the four identifiers. Only a birth segment may omit all curve slots."""
     value = _object(node, path, ("n", "slotHashes", "pqEpoch", "keyIds", "salt", "pqRoot", "x", "c"))
-    n = _uint_in(value["n"], (*path, "n"), 8, (3, 4))
+    n = _uint_in(value["n"], (*path, "n"), 8, (0, 3, 4) if birth else (3, 4))
     _words(value["slotHashes"], (*path, "slotHashes"), n)
     _uint(value["pqEpoch"], (*path, "pqEpoch"), 32)
     key_ids = _words(value["keyIds"], (*path, "keyIds"), consts.PQ_SLOTS)
@@ -811,9 +831,17 @@ def _check_birth_curve_proofs_value(node: object, path: _JsonPath, n: int) -> No
 
 def _check_birth_segment(node: object, path: _JsonPath) -> int:
     """`BirthSegment`: n curve proofs, pqMask = nonzeroMask(keyIds), one proof per set bit. Returns its length."""
-    value = _object(node, path, ("opening", "curveProofs", "pqMask", "pqProofs"))
-    n, key_ids = _check_hash_opening(value["opening"], (*path, "opening"))
-    length = consts.HASH_OPENING_LEN_3 if n == 3 else consts.HASH_OPENING_LEN_4
+    head = node.get("opening") if isinstance(node, dict) else None
+    native = isinstance(head, dict) and head.get("n") == "0x0"
+    triple = ("initialModule", "initialModuleCodeHash", "initPolicyHash") if native else ()
+    value = _object(node, path, ("opening", "curveProofs", "pqMask", "pqProofs", *triple))
+    n, key_ids = _check_hash_opening(value["opening"], (*path, "opening"), birth=True)
+    length = 165 + 32 * n
+    if native:
+        _address(value["initialModule"], (*path, "initialModule"))
+        for name in ("initialModuleCodeHash", "initPolicyHash"):
+            _word(value[name], (*path, name))
+        length += 84
     length += _check_birth_curve_proof_list(value["curveProofs"], (*path, "curveProofs"), n)
     mask = _uint(value["pqMask"], (*path, "pqMask"), 8)
     expected = encoding.nonzero_mask(key_ids)
@@ -1515,11 +1543,12 @@ _CHECKERS.update(
             digest.pqcert_struct_hash,
         ),
         "digest.migra": _family(
-            ("pqRoot", "module", "moduleCodeHash"),
+            ("pqRoot", "module", "moduleCodeHash", "initPolicyHash"),
             lambda pre, path: (
                 _word(pre["pqRoot"], (*path, "pqRoot")),
                 _address(pre["module"], (*path, "module")),
                 _word(pre["moduleCodeHash"], (*path, "moduleCodeHash")),
+                _word(pre["initPolicyHash"], (*path, "initPolicyHash")),
             ),
             digest.migra_struct_hash,
         ),
@@ -1535,12 +1564,13 @@ _CHECKERS.update(
             digest.pqspend_struct_hash,
         ),
         "digest.pqModule": _family(
-            ("pqRoot", "moduleEpoch", "module", "moduleCodeHash"),
+            ("pqRoot", "moduleEpoch", "module", "moduleCodeHash", "initPolicyHash"),
             lambda pre, path: (
                 _word(pre["pqRoot"], (*path, "pqRoot")),
                 _uint(pre["moduleEpoch"], (*path, "moduleEpoch"), 32),
                 _address(pre["module"], (*path, "module")),
                 _word(pre["moduleCodeHash"], (*path, "moduleCodeHash")),
+                _word(pre["initPolicyHash"], (*path, "initPolicyHash")),
             ),
             digest.pqmodule_struct_hash,
         ),

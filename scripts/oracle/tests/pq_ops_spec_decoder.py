@@ -84,8 +84,9 @@ class Reader:
             proofs=self.proofs(positions),
         )
 
-    def module(self):
-        return dict(opening=self.pq_opening(), module=self.take(20), module_code_hash=self.take(32), pair=self.pair())
+    def module(self, v04):
+        return dict(opening=self.pq_opening(), module=self.take(20), module_code_hash=self.take(32),
+                    init_policy_hash=ZERO_ID if v04 else self.take(32), pair=self.pair())
 
     def call(self):
         to = self.take(20)
@@ -109,18 +110,18 @@ class Reader:
         return dict(valid_until=until, opening=opening, pair=pair, calls=dict(calls=calls))
 
 
-def decode(data: bytes, *, mode_pq: bool):
+def decode(data: bytes, *, mode_pq: bool, v04=False):
     reader = Reader(data)
     selector = reader.take(4)
     if selector == CERT:
         fields = dict(certificates=tuple(reader.certificate(mode_pq) for _ in range(reader.count(1))))
     elif selector == MIGRA:
         certificates = tuple(reader.certificate(True) for _ in range(reader.count(0)))
-        fields = dict(certificates=certificates, **reader.module())
+        fields = dict(certificates=certificates, **reader.module(v04))
     elif selector == SPEND:
         fields = reader.spend()
     elif selector == MODULE:
-        fields = reader.module()
+        fields = reader.module(v04)
     else:
         raise BadEncoding("unknown PQ selector")
     if reader.offset != len(data):

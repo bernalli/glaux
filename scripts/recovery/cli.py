@@ -96,11 +96,21 @@ def _release_report(release: descriptor.ReleaseManifest | None) -> dict[str, obj
     return {"deployment_pinned": True, "release_canonical": release.canonical}
 
 
+def _module_report(config: crypto.ModuleConfig | None, epoch: int | None) -> dict[str, object]:
+    return {
+        "module": None if config is None else "0x" + config.module.hex(),
+        "module_code_hash": None if config is None else "0x" + config.module_code_hash.hex(),
+        "init_policy_hash": None if config is None else "0x" + config.init_policy_hash.hex(),
+        "module_epoch": epoch,
+    }
+
+
 def _view_report(view: chain.ChainAccountView) -> dict[str, object]:
     """Return the authenticity fields of a view for a command result and print its warnings."""
     for warning in view.warnings:
         _warn(warning)
     return {
+        **_module_report(view.module_config, view.module_epoch),
         "curve_view_authenticated": view.curve_view_authenticated,
         "indirect_publications": view.indirect_publications,
         "unauthenticated_configured_logs": view.unauthenticated_configured_logs,
@@ -168,6 +178,7 @@ def _cmd_validate_descriptor(args: argparse.Namespace) -> int:
             "schema": desc.schema,
             "account": "0x" + derived.account.hex(),
             "n": derived.n,
+            **_module_report(derived.module_config, derived.module_epoch),
             "update_nonce": derived.update_nonce,
             "pq_epoch": derived.pq_epoch,
             "commitment": "0x" + derived.commitment.hex(),
@@ -467,10 +478,23 @@ def _cmd_sign_update(args: argparse.Namespace) -> int:
     state = descriptor.validate_descriptor(desc)
     op_code = crypto.NAME_TO_OP.get(args.op.upper())
     if op_code is None or op_code == crypto.OP_INIT_RESERVE:
-        raise signers.SignerError(f"unsupported op {args.op!r}; choose REPLACE, ADD, or REMOVE")
+        raise signers.SignerError(f"unsupported op {args.op!r}")
     new_salt = _parse_hex(args.new_salt, "new_salt", crypto.WORD_LEN)
     if op_code == crypto.OP_REMOVE and (args.new_kind is not None or args.new_key_env):
         raise signers.SignerError("REMOVE takes no candidate key: drop --new-kind and --new-key-env")
+
+    module_config = None
+    module_args = (args.module, args.module_code_hash, args.init_policy_hash)
+    if op_code == crypto.OP_SET_MODULE:
+        if None in module_args or args.new_kind is not None or args.new_key_env:
+            raise signers.SignerError("SET_MODULE requires --module, --module-code-hash, --init-policy-hash and no key")
+        module_config = crypto.ModuleConfig(
+            _parse_hex(args.module, "module", 20),
+            _parse_hex(args.module_code_hash, "module_code_hash", 32),
+            _parse_hex(args.init_policy_hash, "init_policy_hash", 32),
+        )
+    elif any(value is not None for value in module_args):
+        raise signers.SignerError("only SET_MODULE takes module fields")
 
     journal_path = _sign_journal_path(args)
     out_path = Path(args.out)
@@ -500,6 +524,7 @@ def _cmd_sign_update(args: argparse.Namespace) -> int:
         index=args.index,
         new_salt=new_salt,
         new_signer=new_signer,
+        module_config=module_config,
         before_sign=_journal_before_sign,
     )
     if journal_status != [journal.STATUS_RECORDED] and journal_status != [journal.STATUS_ALREADY_RECORDED]:
@@ -632,12 +657,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_plan.add_argument("--release-manifest", default=None, help=_RELEASE_MANIFEST_HELP)
     p_plan.add_argument("--accept-reorg", action="store_true", help=_ACCEPT_REORG_HELP)
 
-    p_sign = sub.add_parser("sign-update", help="Sign a REPLACE/ADD/REMOVE update using env-var keys.")
+    p_sign = sub.add_parser("sign-update", help="Sign a classical config update using env-var keys.")
     p_sign.add_argument("--descriptor", required=True)
     p_sign.add_argument("--out", required=True)
     p_sign.add_argument("--journal", default=None, help=_SIGN_JOURNAL_HELP)
     p_sign.add_argument("--release-manifest", default=None, help=_RELEASE_MANIFEST_HELP)
-    p_sign.add_argument("--op", required=True, choices=("REPLACE", "ADD", "REMOVE"))
+    p_sign.add_argument("--op", required=True, choices=("REPLACE", "ADD", "REMOVE", "SET_MODULE"))
+    p_sign.add_argument("--module")
+    p_sign.add_argument("--module-code-hash")
+    p_sign.add_argument("--init-policy-hash")
     p_sign.add_argument("--index", type=int, required=True)
     p_sign.add_argument("--new-salt", required=True)
     kinds = sorted(crypto.VALID_KINDS)

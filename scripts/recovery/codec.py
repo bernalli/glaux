@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from . import crypto
 
@@ -121,11 +121,12 @@ class BirthCurveProof:
 
 @dataclass(frozen=True, slots=True)
 class BirthSegment:
-    """Full atomic creation payload (`HashOpening || BirthCurveProofs || BirthPqProofs`)."""
+    """Atomic creation payload for a classical or native PQ account."""
 
     opening: HashOpening
     curve_proofs: tuple[BirthCurveProof, ...]
     pq_proofs: tuple[PqSig, ...]
+    module_config: crypto.ModuleConfig = crypto.ModuleConfig()
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,6 +147,7 @@ class UpdateBlock:
     new_key_ids: tuple[bytes, ...] = ()
     old_pq_opening: PqOpening | None = None
     reserve_proofs: tuple[PqSig, ...] = ()
+    module_config: crypto.ModuleConfig = crypto.ModuleConfig()
 
 
 @dataclass(frozen=True, slots=True)
@@ -183,9 +185,7 @@ class PqCertPayload:
 class MigraPayload:
     """Decoded `glaux.migra` body (Specification §7.8).
 
-    `k(1) || PqCertificate × k || PqOpening || module(20) || moduleCodeHash(32) || PqPair`, `k` in [0, 4]. Every
-    certificate opens a `PqOpening`. The tail opening opens the root the certificates leave, and its pair signs
-    `GlauxMigra(pqRoot, module, moduleCodeHash)`.
+    The certificates open the reserve. The final pair signs its root, the module, its code hash and initial policy.
     """
 
     certificates: tuple[PqCertificate, ...]
@@ -193,6 +193,7 @@ class MigraPayload:
     module: bytes
     module_code_hash: bytes
     pair: PqPair
+    init_policy_hash: bytes | None = crypto.ZERO_WORD
 
 
 @dataclass(frozen=True, slots=True)
@@ -661,8 +662,33 @@ def rebuild_certificate_opening(cert: PqCertificate, opening: HashOpening | PqOp
     return PqCertificate(opening=opening, new_key_ids=cert.new_key_ids, pair=cert.pair, proofs=cert.proofs)
 
 
+def _read_module(cur: _Cursor) -> crypto.ModuleConfig:
+    try:
+        return crypto.ModuleConfig(
+            cur.take(20, "module"), cur.take(32, "moduleCodeHash"), cur.take(32, "initPolicyHash")
+        )
+    except ValueError as exc:
+        raise CodecError(str(exc)) from exc
+
+
+def _pq_birth_opening(vector: PqOpening, salt: bytes, config: crypto.ModuleConfig) -> HashOpening:
+    active = [key for key in vector.key_ids if key != crypto.ZERO_WORD]
+    if vector.pq_epoch != 1 or salt != crypto.ZERO_WORD or len(active) < 2 or len(active) != len(set(active)):
+        raise CodecError("PQ-only birth requires epoch 1, zero salt, and at least two distinct fingerprints")
+    x = crypto.x_hash(vector.pq_root, salt)
+    return HashOpening(0, (), 1, vector.key_ids, salt, vector.pq_root, x, crypto.pq_birth_commitment(config, x))
+
+
 def _read_birth_segment(cur: _Cursor) -> BirthSegment:
-    opening = _read_hash_opening(cur)
+    config = crypto.ModuleConfig()
+    if cur.data[cur.pos : cur.pos + 1] == b"\x00":
+        cur.pos += 1
+        vector = _read_pq_opening(cur)
+        salt = cur.take(32, "salt")
+        config = _read_module(cur)
+        opening = _pq_birth_opening(vector, salt, config)
+    else:
+        opening = _read_hash_opening(cur)
     curve_proofs: list[BirthCurveProof] = []
     for idx in range(opening.n):
         kind = _read_kind(cur, f"birth{idx}.kind")
@@ -671,7 +697,7 @@ def _read_birth_segment(cur: _Cursor) -> BirthSegment:
         curve_proofs.append(BirthCurveProof(kind=kind, key=key, slot_hash=crypto.slot_hash(kind, key), sig=sig))
     pq_mask = sum(1 << idx for idx, word in enumerate(opening.key_ids) if word != crypto.ZERO_WORD)
     pq_proofs = _read_pq_proofs(cur, pq_mask)
-    return BirthSegment(opening=opening, curve_proofs=tuple(curve_proofs), pq_proofs=pq_proofs)
+    return BirthSegment(opening=opening, curve_proofs=tuple(curve_proofs), pq_proofs=pq_proofs, module_config=config)
 
 
 def parse_birth_segment(data: bytes, offset: int = 0) -> tuple[BirthSegment, int]:
@@ -686,7 +712,16 @@ def encode_birth_segment(segment: BirthSegment) -> bytes:
         raise TypeError(f"expected BirthSegment, got {type(segment).__name__}")
     if len(segment.curve_proofs) != segment.opening.n:
         raise ValueError("curve_proofs count disagrees with opening.n")
-    parts = [encode_hash_opening(segment.opening)]
+    opening = segment.opening
+    if opening.n == 0:
+        vector = PqOpening(opening.pq_epoch, opening.key_ids, opening.pq_root)
+        if _pq_birth_opening(vector, opening.salt, segment.module_config) != opening:
+            raise ValueError("PQ-only birth opening disagrees with derived fields")
+        parts = [b"\x00" + encode_pq_opening(vector) + opening.salt + segment.module_config.packed]
+    else:
+        if segment.module_config != crypto.ModuleConfig():
+            raise ValueError("classical birth cannot set a module")
+        parts = [encode_hash_opening(opening)]
     for proof in segment.curve_proofs:
         if type(proof) is not BirthCurveProof:
             raise TypeError(f"expected BirthCurveProof, got {type(proof).__name__}")
@@ -731,7 +766,7 @@ def encode_entry_payload(payload: EntryPayload) -> bytes:
     return payload.c + len(birth_bytes).to_bytes(2, "big") + birth_bytes + payload.account_calldata
 
 
-def _read_update_block(cur: _Cursor) -> UpdateBlock:
+def _read_update_block(cur: _Cursor, *, allow_module: bool = True) -> UpdateBlock:
     opening = _read_curve_opening(cur)
     sig0 = _read_curve_sig(cur, opening.kind0)
     sig1 = _read_curve_sig(cur, opening.kind1)
@@ -739,8 +774,10 @@ def _read_update_block(cur: _Cursor) -> UpdateBlock:
     if op not in crypto.VALID_OPS:
         raise CodecError(f"invalid op {op}")
     index = cur.uint(1, "index")
-    if op == crypto.OP_INIT_RESERVE and index != 0:
-        raise CodecError(f"INIT_RESERVE requires index 0, got {index}")
+    if op == crypto.OP_SET_MODULE and not allow_module:
+        raise CodecError("SET_MODULE requires standalone config")
+    if op in (crypto.OP_INIT_RESERVE, crypto.OP_SET_MODULE) and index != 0:
+        raise CodecError(f"{crypto.OP_NAMES[op]} requires index 0, got {index}")
     pq_root_word = cur.take(crypto.WORD_LEN, "pqRoot")
     old_salt = cur.take(crypto.WORD_LEN, "oldSalt")
     new_salt = cur.take(crypto.WORD_LEN, "newSalt")
@@ -752,7 +789,10 @@ def _read_update_block(cur: _Cursor) -> UpdateBlock:
     old_pq_opening: PqOpening | None = None
     reserve_proofs: tuple[PqSig, ...] = ()
 
-    if op in (crypto.OP_REPLACE, crypto.OP_ADD):
+    config = crypto.ModuleConfig()
+    if op == crypto.OP_SET_MODULE:
+        config = _read_module(cur)
+    elif op in (crypto.OP_REPLACE, crypto.OP_ADD):
         new_kind = _read_kind(cur, "newKind")
         new_key = cur.take(crypto.key_length(new_kind), "newKey")
         possession_sig = _read_curve_sig(cur, new_kind)
@@ -777,6 +817,7 @@ def _read_update_block(cur: _Cursor) -> UpdateBlock:
         new_key_ids=new_key_ids,
         old_pq_opening=old_pq_opening,
         reserve_proofs=reserve_proofs,
+        module_config=config,
     )
 
 
@@ -792,8 +833,10 @@ def encode_update_block(block: UpdateBlock) -> bytes:
         raise TypeError(f"expected UpdateBlock, got {type(block).__name__}")
     if block.op not in crypto.VALID_OPS:
         raise ValueError(f"invalid op {block.op}")
-    if block.op == crypto.OP_INIT_RESERVE and block.index != 0:
-        raise ValueError("INIT_RESERVE requires index 0")
+    if block.op in (crypto.OP_INIT_RESERVE, crypto.OP_SET_MODULE) and block.index != 0:
+        raise ValueError(f"{crypto.OP_NAMES[block.op]} requires index 0")
+    if block.op != crypto.OP_SET_MODULE and block.module_config != crypto.ModuleConfig():
+        raise ValueError("only SET_MODULE carries a module")
     crypto.require_uint("index", block.index, 8)
     crypto.require_bytes("pq_root", block.pq_root, crypto.WORD_LEN)
     crypto.require_bytes("old_salt", block.old_salt, crypto.WORD_LEN)
@@ -815,7 +858,7 @@ def encode_update_block(block: UpdateBlock) -> bytes:
         if block.new_key_ids or block.old_pq_opening is not None or block.reserve_proofs:
             raise ValueError("REPLACE/ADD cannot carry reserve tail fields")
         parts.append(bytes([block.new_kind]) + block.new_key + encode_curve_sig(block.possession_sig))
-    elif block.op == crypto.OP_REMOVE:
+    elif block.op in (crypto.OP_REMOVE, crypto.OP_SET_MODULE):
         if (
             block.new_kind != 0
             or block.new_key
@@ -824,7 +867,9 @@ def encode_update_block(block: UpdateBlock) -> bytes:
             or block.old_pq_opening is not None
             or block.reserve_proofs
         ):
-            raise ValueError("REMOVE cannot carry tail fields")
+            raise ValueError(f"{crypto.OP_NAMES[block.op]} cannot carry key fields")
+        if block.op == crypto.OP_SET_MODULE:
+            parts.append(block.module_config.packed)
     else:
         if block.new_kind != 0 or block.new_key or block.possession_sig is not None:
             raise ValueError("INIT_RESERVE cannot carry curve tail fields")
@@ -863,19 +908,7 @@ def rebuild_update_block_opening(
         raise CodecError("revealed voters cannot change when rebuilding opening")
     if crypto.x_hash(new_pq_root, new_old_salt) != new_opening.x:
         raise CodecError("new_opening.x disagrees with new_pq_root and new_old_salt")
-    return UpdateBlock(
-        opening=new_opening,
-        sig0=block.sig0,
-        sig1=block.sig1,
-        op=block.op,
-        index=block.index,
-        pq_root=new_pq_root,
-        old_salt=new_old_salt,
-        new_salt=block.new_salt,
-        new_kind=block.new_kind,
-        new_key=block.new_key,
-        possession_sig=block.possession_sig,
-    )
+    return replace(block, opening=new_opening, pq_root=new_pq_root, old_salt=new_old_salt)
 
 
 def _require_selector(calldata: bytes, expected: bytes) -> _Cursor:
@@ -943,7 +976,7 @@ def parse_update_and_spend_calldata(calldata: bytes) -> UpdateAndSpendPayload:
     k = cur.uint(1, "k")
     if not 1 <= k <= 255:
         raise CodecError(f"updateAndSpend count k={k} out of [1, 255]")
-    updates = tuple(_read_update_block(cur) for _ in range(k))
+    updates = tuple(_read_update_block(cur, allow_module=False) for _ in range(k))
     spend = _read_spend_body(cur)
     _require_eof(cur)
     return UpdateAndSpendPayload(updates=updates, spend=spend)
@@ -953,6 +986,8 @@ def encode_update_and_spend_calldata(payload: UpdateAndSpendPayload) -> bytes:
     """Encode `glaux.updateAndSpend` calldata."""
     if type(payload) is not UpdateAndSpendPayload:
         raise TypeError(f"expected UpdateAndSpendPayload, got {type(payload).__name__}")
+    if any(block.op == crypto.OP_SET_MODULE for block in payload.updates):
+        raise ValueError("SET_MODULE requires standalone config")
     if not 1 <= len(payload.updates) <= 255:
         raise ValueError("updates count must be in [1, 255]")
     return (
@@ -972,6 +1007,8 @@ def parse_userop_signature(signature: bytes) -> UserOpSignature:
     sig1 = _read_curve_sig(cur, opening.kind1)
     birth: BirthSegment | None = None
     if cur.pos != len(signature):
+        if signature[cur.pos] == 0:
+            raise CodecError("a classical UserOp signature cannot initialize a PQ-only birth")
         birth = _read_birth_segment(cur)
         _require_eof(cur)
     return UserOpSignature(valid_until=valid_until, opening=opening, sig0=sig0, sig1=sig1, birth=birth)
@@ -981,6 +1018,8 @@ def encode_userop_signature(payload: UserOpSignature) -> bytes:
     """Encode an ERC-4337 `userOp.signature`."""
     if type(payload) is not UserOpSignature:
         raise TypeError(f"expected UserOpSignature, got {type(payload).__name__}")
+    if payload.birth is not None and payload.birth.opening.n == 0:
+        raise ValueError("a classical UserOp signature cannot initialize a PQ-only birth")
     return (
         _encode_uint(payload.valid_until, 5, "valid_until")
         + encode_curve_opening(payload.opening)
@@ -1070,17 +1109,25 @@ def encode_pq_cert_calldata(payload: PqCertPayload) -> bytes:
     )
 
 
-def parse_migra_calldata(calldata: bytes) -> MigraPayload:
-    """Parse `glaux.migra` calldata and require exact EOF; every certificate opens a `PqOpening`."""
+def parse_migra_calldata(calldata: bytes, *, legacy: bool | None = False) -> MigraPayload:
+    """Parse an exact MIGRA payload. For observed history, None identifies the layout by its fixed-size tail."""
     cur = _require_selector(calldata, crypto.SEL_MIGRA)
     certificates = _read_certificate_batch(cur, minimum=0, hash_opening=False)
     opening = _read_pq_opening(cur)
     module = cur.take(crypto.ADDRESS_LEN, "module")
     module_code_hash = cur.take(crypto.WORD_LEN, "moduleCodeHash")
+    if legacy is None:
+        legacy = len(calldata) - cur.pos == crypto.PQ_PAIR_LEN
+    policy = None if legacy else cur.take(crypto.WORD_LEN, "initPolicyHash")
+    try:
+        crypto.ModuleConfig(module, module_code_hash, policy if policy is not None else crypto.ZERO_WORD)
+    except ValueError as exc:
+        raise CodecError(str(exc)) from exc
     pair = _read_pq_pair(cur)
     _require_eof(cur)
     return MigraPayload(
-        certificates=certificates, opening=opening, module=module, module_code_hash=module_code_hash, pair=pair
+        certificates=certificates, opening=opening, module=module, module_code_hash=module_code_hash,
+        pair=pair, init_policy_hash=policy,
     )
 
 
@@ -1093,8 +1140,8 @@ def encode_migra_calldata(payload: MigraPayload) -> bytes:
         raise ValueError(f"migra carries a tuple of 0 to {crypto.MAX_CERTIFICATES} certificates")
     if any(type(getattr(cert, "opening", None)) is not PqOpening for cert in certificates):
         raise ValueError("every certificate of migra carries a PqOpening")
-    crypto.require_bytes("module", payload.module, crypto.ADDRESS_LEN)
-    crypto.require_bytes("module_code_hash", payload.module_code_hash, crypto.WORD_LEN)
+    policy = payload.init_policy_hash
+    crypto.ModuleConfig(payload.module, payload.module_code_hash, policy if policy is not None else crypto.ZERO_WORD)
     return (
         crypto.SEL_MIGRA
         + bytes([len(certificates)])
@@ -1102,5 +1149,6 @@ def encode_migra_calldata(payload: MigraPayload) -> bytes:
         + encode_pq_opening(payload.opening)
         + payload.module
         + payload.module_code_hash
+        + (policy if policy is not None else b"")
         + encode_pq_pair(payload.pair)
     )

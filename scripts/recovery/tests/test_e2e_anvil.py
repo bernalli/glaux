@@ -299,6 +299,9 @@ class _PrunedLogsRpcProxy:
     def get_code(self, address: bytes, *, block_number: int | None = None) -> bytes:
         return self._inner.get_code(address, block_number=block_number)
 
+    def storage_word(self, address: bytes, slot: int, block_number: int) -> bytes:
+        return self._inner.storage_word(address, slot, block_number)
+
     def eth_call(self, to: bytes, data: bytes, *, block_number: int | None = None) -> bytes:
         return self._inner.eth_call(to, data, block_number=block_number)
 

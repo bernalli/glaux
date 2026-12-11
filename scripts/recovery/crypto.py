@@ -22,8 +22,10 @@ OP_REPLACE: Final = 1
 OP_ADD: Final = 2
 OP_REMOVE: Final = 3
 OP_INIT_RESERVE: Final = 4
-VALID_OPS: Final = frozenset((OP_REPLACE, OP_ADD, OP_REMOVE, OP_INIT_RESERVE))
+OP_SET_MODULE: Final = 5
+VALID_OPS: Final = frozenset((OP_REPLACE, OP_ADD, OP_REMOVE, OP_INIT_RESERVE, OP_SET_MODULE))
 OP_NAMES: Final[dict[int, str]] = {
+    OP_SET_MODULE: "SET_MODULE",
     OP_REPLACE: "REPLACE",
     OP_ADD: "ADD",
     OP_REMOVE: "REMOVE",
@@ -130,7 +132,14 @@ PQCERT_TYPEHASH: Final = keccak(text="GlauxPqCert(bytes32 oldPqRoot,bytes32 newP
 PQCERTKEY_TYPEHASH: Final = keccak(
     text="GlauxPqCertKey(bytes32 oldPqRoot,bytes32 newPqRoot,uint8 index,bytes32 subject)"
 )
-MIGRA_TYPEHASH: Final = keccak(text="GlauxMigra(bytes32 pqRoot,address module,bytes32 moduleCodeHash)")
+_LEGACY_MIGRA_TYPEHASH: Final = keccak(text="GlauxMigra(bytes32 pqRoot,address module,bytes32 moduleCodeHash)")
+MIGRA_TYPEHASH: Final = keccak(
+    text="GlauxMigra(bytes32 pqRoot,address module,bytes32 moduleCodeHash,bytes32 initPolicyHash)"
+)
+MODULE_CONFIG_VOTE_TYPEHASH: Final = keccak(
+    text="GlauxModuleConfigVote(uint16 updateNonce,address module,bytes32 moduleCodeHash,bytes32 initPolicyHash,"
+    "bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)"
+)
 # `keccak256("")`: a module code hash that names no code (Specification §5.6).
 EMPTY_CODE_HASH: Final = keccak(b"")
 CONFIG_VOTE_TYPEHASH: Final = keccak(
@@ -163,8 +172,8 @@ DOMAIN_VERSION_HASH: Final = keccak(text="1")
 
 TOPIC_KEY_CHANGED: Final = keccak(text="KeyChanged(uint16,uint8,uint8,bytes32,bytes32)")
 TOPIC_PQ_CHANGED: Final = keccak(text="PqChanged(uint32,bytes32[4])")
-TOPIC_MIGRATED: Final = keccak(text="Migrated(address,bytes32)")
-TOPIC_MODULE_CHANGED: Final = keccak(text="ModuleChanged(uint32,address,bytes32)")
+TOPIC_MIGRATED: Final = keccak(text="Migrated(address,bytes32,bytes32)")
+TOPIC_MODULE_CHANGED: Final = keccak(text="ModuleChanged(uint32,address,bytes32,bytes32)")
 TOPIC_CONFIGURED: Final = keccak(text="Configured(uint8,bytes32[4],uint32,bytes32[4],bytes32)")
 TOPIC_DISCOVER: Final = keccak(text="Discover(bytes32)")
 
@@ -309,6 +318,30 @@ def valid_module_pair(module: bytes, module_code_hash: bytes) -> bool:
     if module == ZERO_ADDRESS:
         return module_code_hash == ZERO_WORD
     return module_code_hash not in (ZERO_WORD, EMPTY_CODE_HASH)
+
+
+@dataclass(frozen=True, slots=True)
+class ModuleConfig:
+    """The module identity and bootstrap policy committed by the account."""
+
+    module: bytes = ZERO_ADDRESS
+    module_code_hash: bytes = ZERO_WORD
+    init_policy_hash: bytes = ZERO_WORD
+
+    def __post_init__(self) -> None:
+        require_bytes("init_policy_hash", self.init_policy_hash, WORD_LEN)
+        if not valid_module_pair(self.module, self.module_code_hash) or (
+            self.module == ZERO_ADDRESS and self.init_policy_hash != ZERO_WORD
+        ):
+            raise ValueError("invalid module, code hash and initial policy hash")
+
+    @property
+    def packed(self) -> bytes:
+        return self.module + self.module_code_hash + self.init_policy_hash
+
+
+def pq_birth_commitment(config: ModuleConfig, x: bytes) -> bytes:
+    return keccak(bytes([TAG_COMMIT, 0]) + config.packed + _word("x", x))
 
 
 def x_hash(pq_root_word: bytes, salt: bytes) -> bytes:
@@ -496,15 +529,33 @@ def pq_cert_key_digest(
     return wrap_eip191(account, struct_hash)
 
 
-def migra_digest(account: bytes, pq_root_word: bytes, module: bytes, module_code_hash: bytes) -> bytes:
+def migra_digest(
+    account: bytes, pq_root_word: bytes, module: bytes, module_code_hash: bytes,
+    init_policy_hash: bytes | None = ZERO_WORD,
+) -> bytes:
     """Compute the `GlauxMigra` digest the pair of a `SEL_MIGRA` tail signs (`GlauxChecks._migraTail`)."""
     struct_hash = keccak(
-        MIGRA_TYPEHASH
+        (_LEGACY_MIGRA_TYPEHASH if init_policy_hash is None else MIGRA_TYPEHASH)
         + _word("pq_root_word", pq_root_word)
         + _addr_word("module", module)
         + _word("module_code_hash", module_code_hash)
+        + (b"" if init_policy_hash is None else _word("init_policy_hash", init_policy_hash))
     )
     return wrap_eip191(account, struct_hash)
+
+
+def module_config_vote_struct_hash(
+    update_nonce: int, config: ModuleConfig, new_salt: bytes, voter_index: int, voter_slot_hash: bytes
+) -> bytes:
+    return keccak(
+        MODULE_CONFIG_VOTE_TYPEHASH
+        + _uint_word("update_nonce", update_nonce, 16)
+        + _addr_word("module", config.module)
+        + config.module_code_hash + config.init_policy_hash
+        + _word("new_salt", new_salt)
+        + _uint_word("voter_index", voter_index, 8)
+        + _word("voter_slot_hash", voter_slot_hash)
+    )
 
 
 def config_struct_hash(update_nonce: int, op: int, index: int, subject: bytes, new_salt: bytes) -> bytes:

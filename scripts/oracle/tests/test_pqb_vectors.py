@@ -381,11 +381,11 @@ def test_every_mask_and_lost_subset(bank: g.Signer) -> None:
         g.validate(doc)
         name = doc["id"]
         if "-moved-" in name:
-            cert = encoding.parse_operation(raw(doc["steps"][-1]["calldata"])).certificates[0]
+            cert = encoding.parse_operation(raw(doc["steps"][-1]["calldata"]), v04=True).certificates[0]
             assert cert.proofs == () and cert.new_key_ids != cert.opening.key_ids
         if "-new-" in name:
             mask = int(name.split("-")[-2], 16)
-            cert = encoding.parse_operation(raw(doc["steps"][-1]["calldata"])).certificates[0]
+            cert = encoding.parse_operation(raw(doc["steps"][-1]["calldata"]), v04=True).certificates[0]
             assert [p.index for p in cert.proofs] == [i for i in range(4) if mask >> i & 1]
             seen.add(mask)
         elif "-lost-" in name:
@@ -638,7 +638,7 @@ def test_full_mutation_shards_cover_every_opening_byte(bank: g.Signer) -> None:
         for base in doc["bases"]:
             name = base["id"]
             wire = raw(base["steps"][-1]["calldata"])
-            op = encoding.parse_operation(wire, mode_pq=name == "vs-9-control-pq-det")
+            op = encoding.parse_operation(wire, mode_pq=name == "vs-9-control-pq-det", v04=True)
             pos = 0
             for field, data in encoding.layout(op):
                 if "opening/" in field:
@@ -674,7 +674,7 @@ def test_functional_migration_shapes_and_no_curve_votes(bank: g.Signer, monkeypa
     cells = set()
     for doc in g.migration_vectors(bank, "det"):
         g.validate(doc)
-        op = encoding.parse_operation(raw(doc["steps"][-1]["calldata"]))
+        op = encoding.parse_operation(raw(doc["steps"][-1]["calldata"]), v04=True)
         k, q = len(op.certificates), sum(len(c.proofs) for c in op.certificates)
         assert doc["slhVerifications"] == 4 + 2 * k + q + 2
         assert doc["steps"][-1]["expected"]["outcome"] == "success"
@@ -941,7 +941,7 @@ def _named_addresses(doc: g.Doc, wires: Iterable[bytes], snapshots: Iterable[g.D
         if wire[:4] not in (*spends, consts.SEL_PQ_MODULE, consts.SEL_MIGRA):
             continue
         try:
-            op = encoding.parse_operation(wire)
+            op = encoding.parse_operation(wire, v04=True)
         except (GlauxError, ValueError):
             continue
         if isinstance(op, (encoding.PqSetModule, encoding.Migra)):
@@ -2211,7 +2211,7 @@ def test_last_counter_increment_and_rollback(bank: g.Signer) -> None:
         g.validate(d)
         assert len(list(_replay(d))) == 2
         for i, step in enumerate(d["steps"]):
-            op = encoding.parse_operation(raw(step["calldata"]), mode_pq=True)
+            op = encoding.parse_operation(raw(step["calldata"]), mode_pq=True, v04=True)
             if isinstance(op, encoding.PqSpend):
                 msg = g.digest.pqspend_digest(
                     raw(d["world"]["account"]),
@@ -2299,7 +2299,8 @@ def test_type_catalog_independent_hashes(bank: g.Signer) -> None:
     assert len({r["typehash"] for r in rows}) == len(rows)
     for row in rows:
         assert raw(row["typehash"]) == keccak(row["text"].encode("ascii"))
-        known = getattr(consts, row["name"] + "_TYPEHASH", None)
+        prefix = "V04_" if row["name"] in ("MIGRA", "PQMODULE") else ""
+        known = getattr(consts, prefix + row["name"] + "_TYPEHASH", None)
         if known is not None:
             assert known == raw(row["typehash"])
     upgrade = next(raw(r["typehash"]) for r in rows if r["name"] == "UPGRADE")
@@ -2335,7 +2336,7 @@ def _exchange_witness(doc: g.Doc) -> None:
     """Recover the two target legs from the successful control, and change only their signature evidence."""
     x = doc["exchange"]
     bad, good = (raw(s["calldata"]) for s in doc["steps"])
-    op = encoding.parse_operation(good)
+    op = encoding.parse_operation(good, v04=True)
     if isinstance(op, encoding.Initialize):
         legs = op.segment.pq_proofs[:2]
         ids = op.segment.opening.key_ids
@@ -2367,12 +2368,12 @@ def _exchange_witness(doc: g.Doc) -> None:
             "PQCERT": g.digest.pqcert_digest(account, root, new),
             "PQCERTKEY": g.pq_proofs.pqcertkey_digest(account, old, new, i, ids[i]),
             "PQRESERVEKEY": g.pq_proofs.pqreservekey_digest(account, config, bytes(32), reserve, i, ids[i]),
-            "MIGRA": g.digest.migra_digest(account, root, bytes(20), bytes(32)),
+            "MIGRA": g.digest.migra_digest(account, root, bytes(20), bytes(32), v04=True),
             "PQSPEND": w.pq_spend_digest(cfg, account, chain_id=doc["chainId"]),
-            "PQMODULE": g.digest.pqmodule_digest(account, root, 1, bytes(20), bytes(32)),
+            "PQMODULE": g.digest.pqmodule_digest(account, root, 1, bytes(20), bytes(32), v04=True),
         }
         msg = digests[x["origin"]]
-        assert raw(encoded)[:32] == getattr(consts, x["origin"] + "_TYPEHASH")
+        assert raw(encoded)[:32] == g.digest.keccak(text=g.TYPE_TEXT[x["origin"]])
         assert g.digest.wrap(account, g.digest.keccak(raw(encoded))) == msg
         assert msg != digests[x["target"]] and slh.verify(p.pk, msg, p.sig)
         assert not slh.verify(p.pk, digests[x["target"]], p.sig)
