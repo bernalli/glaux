@@ -69,12 +69,11 @@ abstract contract PqaKit is InitMatrixKit, TrailKit {
     /// @dev Spec §5.7, lines 1395-1398 and 1401-1403. The other seven typehashes are declared by the birth kit.
     bytes32 internal constant PQCERT_TYPEHASH = keccak256("GlauxPqCert(bytes32 oldPqRoot,bytes32 newPqRoot)");
     bytes32 internal constant MIGRA_TYPEHASH =
-        keccak256("GlauxMigra(bytes32 pqRoot,address module,bytes32 moduleCodeHash,bytes32 initPolicyHash)");
+        keccak256("GlauxMigra(bytes32 pqRoot,address module,bytes32 moduleCodeHash)");
     bytes32 internal constant PQSPEND_TYPEHASH =
         keccak256("GlauxPqSpend(bytes32 pqRoot,uint256 chainId,uint64 nonce,uint40 validUntil,bytes32 callsHash)");
-    bytes32 internal constant PQMODULE_TYPEHASH = keccak256(
-        "GlauxPqModule(bytes32 pqRoot,uint32 moduleEpoch,address module,bytes32 moduleCodeHash,bytes32 initPolicyHash)"
-    );
+    bytes32 internal constant PQMODULE_TYPEHASH =
+        keccak256("GlauxPqModule(bytes32 pqRoot,uint32 moduleEpoch,address module,bytes32 moduleCodeHash)");
     bytes32 internal constant BIRTHPQ_TYPEHASH = keccak256("GlauxBirthPq(bytes32 config,uint8 index,bytes32 subject)");
     bytes32 internal constant PQCERTKEY_TYPEHASH =
         keccak256("GlauxPqCertKey(bytes32 oldPqRoot,bytes32 newPqRoot,uint8 index,bytes32 subject)");

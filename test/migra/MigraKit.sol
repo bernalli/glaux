@@ -148,13 +148,17 @@ abstract contract MigraKit is PqaKit {
         return migraDigest(account, root, module, moduleCodeHash, bytes32(0));
     }
 
-    /// @dev Spec §5.7 (v0.6.0): wrap(MIGRA_TYPEHASH, pqRoot, module, moduleCodeHash, initPolicyHash).
+    bytes32 internal constant V060_MIGRA_TYPEHASH =
+        keccak256("GlauxMigra(bytes32 pqRoot,address module,bytes32 moduleCodeHash,bytes32 initPolicyHash)");
+
+    /// @dev Spec §5.7 (v0.6.0): wrap(V060_MIGRA_TYPEHASH, pqRoot, module, moduleCodeHash, initPolicyHash).
     function migraDigest(address account, bytes32 root, address module, bytes32 moduleCodeHash, bytes32 initPolicyHash)
         internal
         pure
         returns (bytes32)
     {
-        return wrapFor(account, keccak256(abi.encode(MIGRA_TYPEHASH, root, module, moduleCodeHash, initPolicyHash)));
+        return
+            wrapFor(account, keccak256(abi.encode(V060_MIGRA_TYPEHASH, root, module, moduleCodeHash, initPolicyHash)));
     }
 
     /// @dev Spec §5.7: wrap(PQCERT_TYPEHASH, oldPqRoot, newPqRoot).

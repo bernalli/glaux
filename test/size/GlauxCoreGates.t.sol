@@ -19,12 +19,6 @@ contract GlauxCoreGatesTest is CurveFixture {
     /// @dev A second address for a curve backend: empty until a test places code there.
     address internal constant OTHER_SOFT = address(0xA013);
 
-    /// @dev One immutable site of a runtime, as the compiler reports it. Field order follows the JSON keys.
-    struct Ref {
-        uint256 length;
-        uint256 start;
-    }
-
     // ------------------------------------------------------------------------------------------------ SLH driver
 
     /// @notice Neither the account nor the cold runtime holds the selector of the SLH verifier entry.
@@ -307,14 +301,19 @@ contract GlauxCoreGatesTest is CurveFixture {
         bool[] memory site = new bool[](code.length);
         words = new bytes32[](0);
         for (uint256 i; i < ids.length; ++i) {
-            Ref[] memory refs = abi.decode(vm.parseJson(json, string.concat(root, "['", ids[i], "']")), (Ref[]));
-            bytes32[] memory grown = new bytes32[](words.length + refs.length);
+            string memory arrPath = string.concat(root, "['", ids[i], "']");
+            uint256 count;
+            while (vm.keyExistsJson(json, string.concat(arrPath, "[", vm.toString(count), "]"))) {
+                ++count;
+            }
+            bytes32[] memory grown = new bytes32[](words.length + count);
             for (uint256 j; j < words.length; ++j) {
                 grown[j] = words[j];
             }
-            for (uint256 j; j < refs.length; ++j) {
-                assertEq(refs[j].length, 32, "immutable site is not one word");
-                uint256 start = refs[j].start;
+            for (uint256 j; j < count; ++j) {
+                string memory item = string.concat(arrPath, "[", vm.toString(j), "]");
+                assertEq(vm.parseJsonUint(json, string.concat(item, ".length")), 32, "immutable site is not one word");
+                uint256 start = vm.parseJsonUint(json, string.concat(item, ".start"));
                 assertGt(start, 0, "immutable site at offset zero");
                 assertLe(start + 32, code.length, "immutable site past the end of the code");
                 assertEq(uint8(code[start - 1]), 0x7f, "immutable site not preceded by PUSH32");

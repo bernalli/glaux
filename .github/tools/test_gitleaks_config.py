@@ -76,11 +76,13 @@ def test_allowlist_scopes_exact_regex_and_target_rule() -> None:
     assert entry.get("regexTarget") == "secret"
     assert entry.get("regexes") == [
         r"^G\.KIND_SECP256K1_RAW$",
+        r"^G\.KIND_SECP256K1_EIP712$",
         r"^KIND_SECP256K1_RAW$",
         r"^KIND_SECP256K1_EIP712$",
         r"^erc4337_empty_recipient$",
         r"^defaults\.key[12]$",
         r"^OTHER_P256_KEY$",
+        r"^0x22ae6da6b482f9b1b19b0b897c3fd43884180a1c5ee361e1107a1bc635649dda$",
     ]
     assert set(entry) <= {"description", "targetRules", "regexTarget", "regexes"}
 
