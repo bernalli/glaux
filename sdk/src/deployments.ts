@@ -592,7 +592,7 @@ export function deploymentInitHash(manifest: DeploymentManifest): Hex32 {
 // ---------------------------------------------------------------------------------------------------------------
 
 /** Clone creation hashes of the testnet candidate families. */
-export const CANDIDATE_INIT_HASH: Hex32 = "0xe46e8393505d2e4d70c85f124d903ff3495b6c509212720aa7326754cf74894b";
+export const CANDIDATE_INIT_HASH: Hex32 = "0xbd6395082d01ccc117201e039861fec195ca8abc740682d61df84285839a6ce6";
 export const V050_CANDIDATE_INIT_HASH: Hex32 = "0xe7aa4c93f7865c4eabfa5d1c7c58b2daea3024f58bb060142f3e83c6b274bd7a";
 export const V040_CANDIDATE_INIT_HASH: Hex32 = "0xe69d9c52a1a0b2399091e19a04441cd563c78e1dba278dd28cebdb5b5e428952";
 

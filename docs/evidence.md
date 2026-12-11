@@ -45,7 +45,7 @@ The v0.6.0 deployment manifest records the six-node NICK CREATE2 DAG with `canon
 | `I` | `GlauxAccount` | `0x91cc8B13A3860F6b35DDb2E6860825E833b0dC06` |
 | `Entry` | `GlauxEntry` | `0x1338667649bBfb818ee6d9F938CF34C3f722b79f` |
 
-`initHash(I) = 0xe46e8393505d2e4d70c85f124d903ff3495b6c509212720aa7326754cf74894b`.
+`initHash(I) = 0xbd6395082d01ccc117201e039861fec195ca8abc740682d61df84285839a6ce6`.
 
 Constructor pins for the materialized candidate runtime are `CHECKS_HASH = 0xb08ebf8c79fb1ce79dd4013face5b96bc148674ab6a6b3a09df7d916bb5ec351`, `COLD_HASH = 0x52d43c7c23cb019b86bef9188ba50fcb8cdc098f630e9a5214e6647b273a4cba`, `P256_SOFT_HASH = 0x861fcab33b8882c3e9d109fdeaf29d2c8b62a06079561b1c0b106c1ce04575f4`, `SLH_VERIFIER_HASH = 0xe12f569992d5fe0c2c122e12f661ee1af45c14df882f3c4f37258f42b4207039`.
 

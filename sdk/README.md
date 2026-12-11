@@ -56,7 +56,7 @@ The EIP-5792 adapter checks the clone at a pinned block on discovery and submiss
 
 ## Quickstart
 
-Derive the counterfactual address of a fresh 2-of-3 account offline. The candidate implementation is `0x91cc8b13a3860f6b35ddb2e6860825e833b0dc06` and its entry contract is `0x1338667649bbfb818ee6d9f938cf34c3f722b79f`. Both `CANDIDATE_INIT_HASH` and `deploymentInitHash(manifest)` give `0xe46e8393505d2e4d70c85f124d903ff3495b6c509212720aa7326754cf74894b` for this candidate.
+Derive the counterfactual address of a fresh 2-of-3 account offline. The candidate implementation is `0x91cc8b13a3860f6b35ddb2e6860825e833b0dc06` and its entry contract is `0x1338667649bbfb818ee6d9f938cf34c3f722b79f`. Both `CANDIDATE_INIT_HASH` and `deploymentInitHash(manifest)` give `0xbd6395082d01ccc117201e039861fec195ca8abc740682d61df84285839a6ce6` for this candidate.
 
 ```ts
 import {

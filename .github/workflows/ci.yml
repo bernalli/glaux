@@ -406,7 +406,7 @@ jobs:
           } from "@glaux-eth/sdk";
           const manifest = loadDeploymentManifest(TESTNET_CANDIDATE_K1_MANIFEST, { allowNonCanonical: true });
           assert.equal(checksumAddress(manifest.addresses.Entry), "0x1338667649bBfb818ee6d9F938CF34C3f722b79f");
-          assert.equal(deploymentInitHash(manifest), "0xe46e8393505d2e4d70c85f124d903ff3495b6c509212720aa7326754cf74894b");
+          assert.equal(deploymentInitHash(manifest), "0xbd6395082d01ccc117201e039861fec195ca8abc740682d61df84285839a6ce6");
           NODE
 
           node -e '
@@ -416,7 +416,7 @@ jobs:
             } = require("@glaux-eth/sdk");
             const manifest = loadDeploymentManifest(TESTNET_CANDIDATE_K1_MANIFEST, { allowNonCanonical: true });
             assert.equal(checksumAddress(manifest.addresses.Entry), "0x1338667649bBfb818ee6d9F938CF34C3f722b79f");
-            assert.equal(deploymentInitHash(manifest), "0xe46e8393505d2e4d70c85f124d903ff3495b6c509212720aa7326754cf74894b");
+            assert.equal(deploymentInitHash(manifest), "0xbd6395082d01ccc117201e039861fec195ca8abc740682d61df84285839a6ce6");
           '
 
   checks:

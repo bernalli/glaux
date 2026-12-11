@@ -516,7 +516,7 @@ describe("deployment manifest", () => {
   const file = (): Record<string, any> => JSON.parse(text) as Record<string, any>;
   const optIn = { allowNonCanonical: true } as const;
   const roles = ["F", "V", "C", "R", "I", "Entry"] as const;
-  const pinnedInitHash = "0xe46e8393505d2e4d70c85f124d903ff3495b6c509212720aa7326754cf74894b";
+  const pinnedInitHash = "0xbd6395082d01ccc117201e039861fec195ca8abc740682d61df84285839a6ce6";
   /** Flip the case of the first hex letter of an EIP-55 address: the checksum no longer holds. */
   const breakChecksum = (address: string): string => {
     const index = address.slice(2).search(/[a-fA-F]/) + 2;
