@@ -302,18 +302,13 @@ contract GlauxCoreGatesTest is CurveFixture {
         words = new bytes32[](0);
         for (uint256 i; i < ids.length; ++i) {
             string memory arrPath = string.concat(root, "['", ids[i], "']");
-            uint256 count;
-            while (vm.keyExistsJson(json, string.concat(arrPath, "[", vm.toString(count), "]"))) {
-                ++count;
-            }
+            uint256 count = _refCount(json, arrPath);
             bytes32[] memory grown = new bytes32[](words.length + count);
             for (uint256 j; j < words.length; ++j) {
                 grown[j] = words[j];
             }
             for (uint256 j; j < count; ++j) {
-                string memory item = string.concat(arrPath, "[", vm.toString(j), "]");
-                assertEq(vm.parseJsonUint(json, string.concat(item, ".length")), 32, "immutable site is not one word");
-                uint256 start = vm.parseJsonUint(json, string.concat(item, ".start"));
+                uint256 start = _refStart(json, arrPath, j);
                 assertGt(start, 0, "immutable site at offset zero");
                 assertLe(start + 32, code.length, "immutable site past the end of the code");
                 assertEq(uint8(code[start - 1]), 0x7f, "immutable site not preceded by PUSH32");
@@ -322,11 +317,7 @@ contract GlauxCoreGatesTest is CurveFixture {
                     site[start + k] = true;
                 }
                 assertEq(_wordAt(template, start), bytes32(0), "the artifact placeholder of a site is not zero");
-                bytes32 word;
-                assembly ("memory-safe") {
-                    word := mload(add(add(code, 32), start))
-                }
-                grown[words.length + j] = word;
+                grown[words.length + j] = _wordAt(code, start);
             }
             words = grown;
         }
@@ -336,6 +327,18 @@ contract GlauxCoreGatesTest is CurveFixture {
         }
         assertEq(differences, 0, "deployed code differs from the artifact outside the immutable sites");
         assertGt(words.length, 0, "no immutable site found");
+    }
+
+    function _refCount(string memory json, string memory arrPath) private view returns (uint256 count) {
+        while (vm.keyExistsJson(json, string.concat(arrPath, "[", vm.toString(count), "]"))) {
+            ++count;
+        }
+    }
+
+    function _refStart(string memory json, string memory arrPath, uint256 index) private pure returns (uint256) {
+        string memory item = string.concat(arrPath, "[", vm.toString(index), "]");
+        assertEq(vm.parseJsonUint(json, string.concat(item, ".length")), 32, "immutable site is not one word");
+        return vm.parseJsonUint(json, string.concat(item, ".start"));
     }
 
     function _wordAt(bytes memory code, uint256 start) private pure returns (bytes32 word) {
