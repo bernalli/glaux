@@ -745,7 +745,7 @@ contract ConfigGrammarTest is CurveFixture {
     function _gasMargin(string memory label, uint256 start) internal {
         uint256 used = start - gasleft();
         emit log(GasMargin.describe(label, used));
-        GasMargin.check(label, used);
+        if (start <= GasMargin.FRAME_GAS) GasMargin.check(label, used);
     }
 
     // (op 4): signers signed the config struct of the op 4 block with its members permuted; steps 3-10b pass

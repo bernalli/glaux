@@ -59,10 +59,24 @@ abstract contract CoreTestBase is Test {
             PinnedVerifierFixture(vm.deployCode("GlauxV060Core.t.sol:PinnedVerifierFixture"));
         invoke(G.NICK, fixture.p256());
         invoke(G.NICK, fixture.slh());
-        C = deployCore("GlauxChecks.sol:GlauxChecks", "C", abi.encode(F, V));
-        R = deployCore("GlauxCold.sol:GlauxCold", "R", abi.encode(F, C));
-        IMPL = deployCore("GlauxAccount.sol:GlauxAccount", "I", abi.encode(F, R, C));
-        ENTRY = deployCore("GlauxEntry.sol:GlauxEntry", "E", abi.encode(IMPL));
+        if (V.codehash == G.SLH_VERIFIER_HASH) {
+            C = deployCore("GlauxChecks.sol:GlauxChecks", "C", abi.encode(F, V));
+            R = deployCore("GlauxCold.sol:GlauxCold", "R", abi.encode(F, C));
+            IMPL = deployCore("GlauxAccount.sol:GlauxAccount", "I", abi.encode(F, R, C));
+            ENTRY = deployCore("GlauxEntry.sol:GlauxEntry", "E", abi.encode(IMPL));
+        } else {
+            // Unoptimized coverage runs patch SLH_VERIFIER_HASH, CHECKS_HASH, and COLD_HASH in a temp copy;
+            // etch the unoptimized runtimes at the same pre-canonical addresses so pinned hashes and INIT_HASH match.
+            deployCodeTo("GlauxSlhVerifier.sol:GlauxSlhVerifier", V);
+            C = 0xD09dfd9DAEF8A1c6b89b54c759351913917D3a2d;
+            R = 0x3b7A0Ba150d21F5081Ad382E325D26a9536882da;
+            IMPL = 0x30c249e6bFF8BdE41599F3510227CE45d6182345;
+            ENTRY = 0x57cB5161a4b22CB8cECB3766b185e12aa990370f;
+            deployCodeTo("GlauxChecks.sol:GlauxChecks", abi.encode(F, V), C);
+            deployCodeTo("GlauxCold.sol:GlauxCold", abi.encode(F, C), R);
+            deployCodeTo("GlauxAccount.sol:GlauxAccount", abi.encode(F, R, C), IMPL);
+            deployCodeTo("GlauxEntry.sol:GlauxEntry", abi.encode(IMPL), ENTRY);
+        }
         vm.etch(MOD, address(new CoreModuleFixture(C)).code);
     }
 
