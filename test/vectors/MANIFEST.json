@@ -17,7 +17,7 @@
     },
     {
       "path": "codec/codec-birthSegment-2.json",
-      "sha256": "0x78f861057a8c06fda1ab496c516bb6b558cae066dce1d2638c681a16b2813486",
+      "sha256": "0x1e0934bc2f4199afa93858fd8af59fbdcb71c6e1638b58e44439305fb4da9f8f",
       "seed": "0x82b10f49dc1d2c36",
       "op": "codec.birthSegment",
       "count": "0x60"
