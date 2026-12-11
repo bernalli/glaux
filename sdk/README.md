@@ -8,7 +8,7 @@ The full technical reference is in [docs/sdk.md](https://github.com/glaux-eth/gl
 
 ## Installation
 
-The MIT-licensed SDK is published on npm under the alpha tag.
+Build the SDK from the matching repository checkout for the Glaux v0.5.0 interfaces and candidate pins. The MIT-licensed npm alpha was originally published for Glaux v0.4.0.
 
 ```bash
 npm install @glaux-eth/sdk@0.1.0-alpha.0

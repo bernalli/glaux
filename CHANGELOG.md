@@ -6,13 +6,42 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-11
+
+**Unaudited reference release.** The deterministic testnet candidate is for the local test bench only. The lock and manifest are marked `canonical: false`, and the SDK loads the manifest with `chains: {}`. The v0.5.0 candidate is unbroadcast. The 2026-12-10 broadcasts on Arbitrum Sepolia, Base Sepolia, and Ethereum Sepolia deployed `v0.4.0`. Do not use the candidate to hold real funds.
+
+### Added
+
+- **Wallet display and independent clear signing (#35).** `inspectAccountCalldata` decodes calls and presents signing risks. `verifyClearSigningIntent` reconstructs digests for comparison with independent expectations, including the operation-specific readable EIP-712 types. The SDK also adds encrypted recovery backups, passkey relying-party audits, and multichain catch-up planning.
+- **Encrypted post-quantum seed custody (#36).** `pqCustody.ts` adds encrypted reserve seed envelopes. Integrity checks sign fresh challenges in the `glaux.healthcheck.v1` FIPS 205 context, separate from the empty context used for operational signatures. The SDK also checks declared reserve key-source diversity.
+- **User-controlled core upgrades.** [Specification §8](docs/spec/spec-part-03.md#8-code-upgrades) defines `SEL_UPGRADE = 0x0a802238`. Tag `0x00` activates a core replacement at the same account address and emits `Upgraded(uint32,address,bytes32)`. Two distinct current SLH-DSA reserve keys sign the account, target, runtime code hash, increasing epoch, `validUntil`, and full PQ root. Activation checks the target layout, sets `UPGRADED`, and preserves `MODE_PQ`. Tag `0x01` transports calldata to the optional PQ scheme pinned in `PQ_SCHEME_SLOT` and `PQ_SCHEME_HASH_SLOT`. Execution of that transport requires `MODE_PQ | UPGRADED`. The return guards prevent a delegated frame from clearing those set flags or changing the active core record. A scheme frame also preserves its own routing record and the PQ root. `isPqMode()` and `pqRoot()` form ERC-165 interface `0xc73bddda`. Forwarded ERC-1271 verification runs in a static frame through `GlauxChecks.relaySignature`.
+
 ### Changed
 
-- On 2026-12-10, `deploy/glaux-k1-testnet-candidate.json` and `TESTNET_CANDIDATE_K1_MANIFEST` in `@glaux-eth/sdk` recorded the live `v0.4.0` candidate on Arbitrum Sepolia, Base Sepolia, and Ethereum Sepolia. The candidate remains `canonical: false` and for testing only. The MIT-licensed SDK is available on npm as `@glaux-eth/sdk@0.1.0-alpha.0` under the `alpha` tag.
+- **Repository and package metadata (#34).** Updated public repository links and added npm metadata.
+- **Brand assets (#37).** Refreshed the owl and wordmark and enlarged the README hero.
+- **SDK alignment with protocol v0.5.0.** The `@glaux-eth/sdk` package metadata remains `0.1.0-alpha.0`. This checkout embeds the new candidate pins and adds upgrade codecs and digests, mandatory `currentEpoch` and `currentPqRoot` for activation digest verification, and mandatory `currentEpoch` for `UpgradeJournalRecord`. Both activation verification and journal reservations enforce `u < n <= u + 2^16`, where `u` is the current core epoch. Recovery adds `decodeUpgradedLog` and reads the preserved scheme slots `Q,H`. EIP-5792 gates upgraded or migrated accounts on pinned live code and the relevant qualified core and scheme hashes. The SDK CI job checks the packed npm artifact.
+- **Solidity and oracle parity.** Aligned the upgrade dispatch, replay and coverage suites, the Python oracle and its vectors, and the comparative harness with the new core and deployment pins.
+- **Verification.** The release coverage run passed 3,498 of 3,498 tests and recorded 356/356 (100%) LCOV branches across 11 executable `src/` files. The committed parity manifest lists 76 vector files, with 15,005 vectors in 64 parity files exercised under Prague and Osaka, plus 12 machine files. The SDK release check recorded 488/488 tests across 52 suites. The docs gate rejects obsolete upgrade-channel claims outside this changelog.
+- **Frozen bytecode and candidate deployment.** [`codehash.lock`](codehash.lock) pins the compiler output. The [computed deployment manifest](deploy/glaux-k1-testnet-candidate.json) records the NICK CREATE2 DAG with salts `keccak256("glaux/deploy/v1/" || role)`. Initcode sizes below exclude constructor arguments.
 
-### Planned (public roadmap)
+| Role | Contract | Runtime | Initcode | Candidate address |
+|---|---|---:|---:|---|
+| `F` | `P256Verifier` | 3,470 B | 3,497 B | `0xA8Aa7d6525aB427D1A4a51cE2a4b2ad7D97d6EF3` |
+| `V` | `GlauxSlhVerifier` | 2,058 B | 2,086 B | `0x8E54Ce06A80620061bf0c54251F5F888b800CAf9` |
+| `C` | `GlauxChecks` | 20,378 B | 20,685 B | `0x7eeb55A568A267465A1744B24c2B7C78c388bE7C` |
+| `R` | `GlauxCold` | 17,796 B | 18,130 B | `0xF787C1aA21a75352B7F72Dba97bDbD3811db4a80` |
+| `I` | `GlauxAccount` | 22,464 B | 23,060 B | `0x00f477C6169B84121A27A1E79c17Ba127f370576` |
+| `Entry` | `GlauxEntry` | 5,428 B | 5,773 B | `0xf383e8D0C2ECEF63454F75f27b69086c3fC8DE0B` |
 
-- See the [cost comparison](docs/comparison.md#cost-comparison) for comparable-operation measurements (pending publication) and the [public roadmap](docs/milestones.md#open-items-after-v010) for planned work.
+The candidate constructors bind the following runtime hashes.
+
+- `CHECKS_HASH = 0x67fcb4dcdadac063835a74bc844ccae382dcc45c937a212eb34b4e02d6f2cce2`
+- `COLD_HASH = 0x091784fbcb8b821c9caef395cc47eee0a963516eee4cba6379a9ed6b4aaa1f00`
+- `P256_SOFT_HASH = 0x861fcab33b8882c3e9d109fdeaf29d2c8b62a06079561b1c0b106c1ce04575f4`
+- `SLH_VERIFIER_HASH = 0xe12f569992d5fe0c2c122e12f661ee1af45c14df882f3c4f37258f42b4207039`
+
+`GlauxEntry` verifies the clone creation hash `GlauxAccount.initHash() = 0xe7aa4c93f7865c4eabfa5d1c7c58b2daea3024f58bb060142f3e83c6b274bd7a`.
 
 ## [0.4.0] - 2026-12-10
 
@@ -30,6 +59,7 @@ Core contract hardening, TypeScript client SDK, and recovery tooling pre-release
 
 ### Changed
 
+- On 2026-12-10, `deploy/glaux-k1-testnet-candidate.json` and `TESTNET_CANDIDATE_K1_MANIFEST` in `@glaux-eth/sdk` recorded the live `v0.4.0` candidate on Arbitrum Sepolia, Base Sepolia, and Ethereum Sepolia. The candidate remains `canonical: false` and for testing only. The MIT-licensed SDK is available on npm as `@glaux-eth/sdk@0.1.0-alpha.0` under the `alpha` tag.
 - **`v0.4.0` core contract hardening and bytecode sizes.** [`src/GlauxAccount.sol`](src/GlauxAccount.sol) and [`src/GlauxEntry.sol`](src/GlauxEntry.sol) enforce `CALL_OVERHEAD_NEW_ACCOUNT` (`250,000` gas for value transfers to empty accounts), harden `MODE_PQ` execution and module-frame state-word guards, apply the same module-forwarding guards to unknown selectors at every call value, and verify `GlauxAccount.initHash()` in the `GlauxEntry` constructor. `GlauxAccount` is now `20,876 B` runtime (`+510 B` vs `v0.3.0`; unlinked initcode `21,458 B`) and `GlauxEntry` is `5,428 B` runtime (unlinked initcode `5,773 B`, `+63 B` vs `v0.3.0`), `GlauxChecks` retains its `18,121 B` runtime (`18,428 B` initcode, `+25 B` vs `v0.3.0` for the `SLH_VERIFIER_HASH` constructor pin), while `GlauxCold` (`15,276 B` / `15,596 B`), `GlauxSlhVerifier` (`2,058 B` / `2,086 B`), and `P256Verifier` (`3,470 B` / `3,497 B`) retain their sizes.
 - **Recovery, oracle, `E8`/`E9`, and tooling alignment.** [`scripts/recovery/`](scripts/recovery/) authenticates `pqCert`/`MIGRA` certificates, handles indirect and Multicall3-wrapped deliveries, and hardens reorg-safe anchoring; [`scripts/oracle/`](scripts/oracle/) models `CALL_OVERHEAD_NEW_ACCOUNT` and missing verifiers, removes dead `SEL_UPGRADE`, splits `SPEC`/`V04` profiles, and regenerates machine and parity vectors; [`scripts/e8/`](scripts/e8/) and [docs/e8-comparative-fixtures.md](docs/e8-comparative-fixtures.md) align with the `v0.4.0` NICK CREATE2 DAG (`glaux.e8-manifest.v2`, `glaux.e8-report.v2`); [docs/replay-cost-curve.md](docs/replay-cost-curve.md) updates the `E9` replay curves on `v0.4.0`; [`scripts/bundler/probe_bundler.py`](scripts/bundler/probe_bundler.py) hardens error classification and RPC URL redaction.
 - **Coverage, expected-reds, local `PqbProps`, and status banners.** `100%` `src/` Solidity branch coverage now covers `307/307` branches across `11` files (`3,472/3,472` coverage tests); [`test/tools/glaux_expected_reds.txt`](test/tools/glaux_expected_reds.txt) tracks `65` closed keys; `SignedCallGas` is calibrated for Osaka isolation; all `136/136` `PqbProps` tests (`3,262` VS-9 mutation cases) pass locally once the untracked PQB corpus is generated (CI still excludes `PqbPropsTest` because the corpus is untracked); documentation status banners and supported-version notices at the tag described the `v0.4.0` `canonical: false` candidate in `deploy/glaux-k1-testnet-candidate.json`, and [docs/evidence.md](docs/evidence.md#public-testnet-candidate-deployment-canonical-false) labels the `2026-12-08` Sepolia broadcast as an earlier pre-`v0.4.0` candidate DAG, distinct from both the `v0.3.0` tag build and the `v0.4.0` candidate.
@@ -157,7 +187,8 @@ First pre-release of the glaux reference implementation. **Unaudited; runs in th
 - Specific device compatibility, runtime ERC-4337 bundler acceptance of P-256 validation, and end-to-end ERC-6492 checks are not yet verified.
 - Formal post-quantum proofs and quorum-independence proof obligations for correlated or third-party keys remain declared work in [docs/milestones.md](docs/milestones.md).
 
-[Unreleased]: https://github.com/glaux-eth/glaux/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/glaux-eth/glaux/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/glaux-eth/glaux/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/glaux-eth/glaux/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/glaux-eth/glaux/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/glaux-eth/glaux/compare/v0.1.2...v0.2.0

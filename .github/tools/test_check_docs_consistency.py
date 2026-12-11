@@ -510,6 +510,14 @@ class DocsConsistencyGateTests(unittest.TestCase):
             ),
             ("docs/primitives.md", "`GlauxChecks` 18,121 B (initcode 18,403 B)."),
             ("docs/spec/spec-part-01.md", "`GlauxChecks` `18,121 B` / `18,403 B`."),
+            ("docs/primitives.md", "`GlauxChecks` has an initcode of `18,428 B`."),
+            ("docs/spec/spec-part-01.md", "`GlauxChecks` `18,121 B` / `18,428 B`."),
+            ("docs/faq.md", "`GlauxChecks` initcode is `18,428 B`."),
+            ("docs/faq.md", "The `GlauxChecks` initcode size is `18,428 B`."),
+            ("docs/faq.md", "`GlauxChecks` initcode is now 18,428 bytes."),
+            ("docs/faq.md", "`GlauxChecks` has `18,428 B` initcode."),
+            ("docs/faq.md", "| `GlauxChecks` | `18,121 B` | `18,428 B` |"),
+            ("docs/faq.md", "`GlauxChecks` initcode `18,428 B`. The applicable limit is `20,685 B`."),
             ("README.md", "`GlauxChecks` runtime 18,121 B, initcode 18,403 B."),
         )
         for rel, claim in cases:
@@ -520,6 +528,95 @@ class DocsConsistencyGateTests(unittest.TestCase):
                     page = root / rel
                     page.write_text(page.read_text(encoding="utf-8") + "\n" + claim + "\n", encoding="utf-8")
                     self.assertEqual([(f.code, f.path) for f in gate.check_repo(root)], [("STALE_CLAIM", rel)])
+
+    def test_rejects_stale_upgrade_channel_claims(self) -> None:
+        cases = (
+            "The code-update channel, which is specified as future design.",
+            "The code-update channel is a future design.",
+            "The code-update channel is a future-only feature.",
+            "The code upgrade channel is **inactive**.",
+            "The upgrade channel is still off.",
+            "`UPGRADED` remains reserved-zero.",
+            "`UPGRADED` is still reserved to zero.",
+            "The `UPGRADED` bit is reserved-zero.",
+            "`§8` is not implemented.",
+            "The code-update channel is\nnot yet implemented.",
+            "The code-update\nchannel is still\nnot implemented.",
+            "The code-update channel is specified but remains inactive.",
+            "The implementation does not support the upgrade channel.",
+            "This release does not implement core code updates.",
+            "Code updates are not implemented.",
+            "The code-update channel does not exist in this release.",
+            "The code-update channel is not live.",
+            "For the account API, the upgrade channel is inactive.",
+            "There is no code-update channel.",
+            "[Specification §8](spec/spec-part-01.md#12-requirements) is only a future design.",
+            "The upgrade channel is not currently implemented.",
+            "The upgrade channel is **not** yet available.",
+            "The [upgrade channel](spec/spec-part-01.md#12-requirements) is inactive.",
+            "Future-only upgrade channel.",
+            "The core upgrade channel will ship in a future release.",
+            "The code-update channel is planned for a future release.",
+            "`SEL_UPGRADE` is marked as future design.",
+            "The inactive code-update channel was excluded from the review.",
+            "| Upgrade channel | Unimplemented |",
+            "Routing for `UPGRADED` is absent.",
+            "No module can run while it is clear (the code-update channel being off).",
+            "The core upgrade channel has not shipped.",
+            "Code updates have not been implemented.",
+            "The upgrade channel has not yet been shipped.",
+            "The code-update channel has been disabled.",
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_clean_fixture(root)
+            page = root / "docs/faq.md"
+            base = page.read_text(encoding="utf-8") + "\n"
+            for claim in cases:
+                with self.subTest(claim=claim):
+                    page.write_text(base + claim + "\n", encoding="utf-8")
+                    findings = gate.check_repo(root)
+                    self.assertEqual([(f.code, f.path, f.line) for f in findings], [
+                        ("STALE_CLAIM", "docs/faq.md", base.count("\n") + 1),
+                    ])
+
+    def test_allows_upgrade_history_in_changelog_and_current_upgrade_docs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_clean_fixture(root)
+            changelog = root / "CHANGELOG.md"
+            changelog.write_text(
+                changelog.read_text(encoding="utf-8")
+                + "\n## [0.1.0] - 2026-12-01\n\n"
+                + "The code-update channel is inactive in `v0.1.0`. `UPGRADED` stays reserved-zero.\n",
+                encoding="utf-8",
+            )
+            page = root / "docs/faq.md"
+            page.write_text(
+                page.read_text(encoding="utf-8")
+                + "\nThe upgrade channel is implemented. `UPGRADED` is clear before activation.\n"
+                + "The upgrade channel routes calls to the active core. External qualification remains pending.\n"
+                + "`UPGRADED` and `MODE_PQ` are set together. Other flag bits remain reserved-zero.\n"
+                + "On a newly initialized account, the upgrade channel is inactive "
+                "until an authorized upgrade is delivered.\n"
+                + "The code-update channel is off on the selected account (`UPGRADED` clear).\n"
+                + "The core upgrade channel is off by default for new accounts.\n"
+                + "The upgrade channel has been implemented.\n"
+                + "The code-update channel has been off on this account since deployment.\n"
+                + "The core upgrade channel is inactive on accounts that have not yet been upgraded.\n"
+                + "For accounts awaiting an authorized upgrade, the code-update channel is inactive.\n"
+                + "Dependency upgrades are disabled by default.\n"
+                + "The Foundry dependency update channel is disabled in CI.\n"
+                + "The module's update channel is disabled pending qualification.\n"
+                + "\n- Upgrade channel\n* Future work on a new reserve algorithm.\n"
+                + "\n1. Upgrade channel\n2. Future work on a new reserve algorithm.\n"
+                + "\n## Upgrade channel\nFuture work on a new reserve algorithm.\n"
+                + "\nThe upgrade channel\n```text\nis off.\n```\n"
+                + "\n## 8. Cost measurement method\n\n"
+                + "[§8](#8-cost-measurement-method) is not implemented in the benchmark tooling.\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(gate.check_repo(root), [])
 
     def test_rejects_stale_claim_phrasing_and_inflection_variants(self) -> None:
         banner = "# Doc\n\nRelease `v0.1.1` runs in the local test bench only; do not use real funds.\n"
@@ -564,10 +661,15 @@ class DocsConsistencyGateTests(unittest.TestCase):
                     "- `GlauxChecks` 18,121 B (initcode 18,403 B).\n"
                     "- `GlauxChecks` refuses an SLH verifier address equal to the software P-256 verifier address.\n"
                 ),
-                # The evidence page records the v0.3.0 -> current initcode delta.
-                "docs/evidence.md": "Initcode grows (`18,403 B` -> `18,428 B`); at the tag: initcode 18,403 B.\n",
-                # A line that also states the current initcode is allowed anywhere.
-                "docs/overview.md": "`GlauxChecks` initcode 18,428 B (initcode 18,403 B at the tag).\n",
+                # The evidence page records the historical v0.3.0 -> v0.4.0 initcode delta.
+                "docs/evidence.md": (
+                    "## Release `v0.4.0` local measurements\n\n"
+                    "### Historical v0.4.0 contract sizes\n\n"
+                    "| `GlauxChecks` | `18,121 B` | `18,428 B` |\n"
+                    "The prior `GlauxChecks` initcode was `18,403 B`.\n"
+                ),
+                # The older size may appear with explicit historical context.
+                "docs/overview.md": "`GlauxChecks` initcode 20,685 B (initcode 18,428 B at the prior tag).\n",
                 # Fenced code blocks are not prose.
                 "docs/faq.md": "```text\nERC-6492 is not yet tested end to end; qualified account creation.\n```\n",
             }
@@ -576,12 +678,35 @@ class DocsConsistencyGateTests(unittest.TestCase):
                 page.write_text(page.read_text(encoding="utf-8") + "\n" + text, encoding="utf-8")
             self.assertEqual(gate.check_repo(root), [])
 
-            # CHANGELOG.md is exempt only from the initcode and constructor patterns.
+            # CHANGELOG.md is exempt from specific historical claims, with other stale-claim rules still active.
             changelog = root / "CHANGELOG.md"
             changelog.write_text(
                 changelog.read_text(encoding="utf-8") + "\nERC-6492 is not yet tested end to end.\n", encoding="utf-8"
             )
             self.assertEqual([(f.code, f.path) for f in gate.check_repo(root)], [("STALE_CLAIM", "CHANGELOG.md")])
+
+    def test_rejects_stale_initcode_in_current_evidence_sections(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_clean_fixture(root)
+            page = root / "docs/evidence.md"
+            base = page.read_text(encoding="utf-8")
+            page.write_text(
+                base
+                + "\n## v0.5.0 pre-canonical candidate\n\n"
+                + "| `GlauxChecks` | 20,378 B | 4,198 B | 18,428 B | 28,403 B |\n"
+                + "\n## Release `v0.4.0` local measurements\n\n"
+                + "### Historical v0.4.0 contract sizes\n\n"
+                + "| `GlauxChecks` | `18,121 B` | `18,428 B` |\n"
+                + "\n## Current CI scope and exclusions\n\n"
+                + "`GlauxChecks` initcode is `18,428 B`.\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                [(f.code, f.path, f.line) for f in gate.check_repo(root)],
+                [("STALE_CLAIM", "docs/evidence.md", base.count("\n") + 4),
+                 ("STALE_CLAIM", "docs/evidence.md", base.count("\n") + 14)],
+            )
 
     def test_rejects_stale_status_sections_but_allows_historical_lineage(self) -> None:
         stale_lines = (
@@ -591,13 +716,13 @@ class DocsConsistencyGateTests(unittest.TestCase):
             "- **What is not in `v0.3.0`:** canonical deployments.",
             "- **Status at `v0.3.0`.** Included since `v0.1.0`.",
             "Its status at tag `v0.3.0` is recorded below.",
-            "The code-update channel is inactive in `v0.3.0`.",
+            "The channel is inactive in `v0.3.0`.",
             "- **Limits.** Inactive in v0.3.0; future modules run via `DELEGATECALL`.",
             "Activation is off in `v0.3.0`.",
             "Activation is off through `v0.3.0`.",
             "The channel is not implemented in `v0.3.0` bytecode.",
             "The feature is not yet implemented in `v0.3.0`.",
-            "`UPGRADED` stays reserved-zero in `v0.3.0`.",
+            "The flag stays reserved-zero in `v0.3.0`.",
             "Current pre-release tag `v0.3.0` runs locally.",
             "Current pre-release tag `v0.1.1-rc.1` runs locally.",
             "The channel is absent from `v0.3.0`.",

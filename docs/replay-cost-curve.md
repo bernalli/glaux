@@ -1,8 +1,8 @@
-# Long-history replay cost curve (`E9`)
+# Long-history replay cost curve
 
 This page records local Foundry measurements for replaying `1`, `10`, `50`, `100`, and `255` sequential classical `REPLACE` transitions followed by a final ETH spend (`glaux.updateAndSpend`) on a four-key glaux account, both with the `0x100` P-256 precompile (Osaka profile) and with the software P-256 fallback (Prague profile), together with rotations in the longest WebAuthn change blocks of the grammar and multi-transaction catch-up splitting ([Specification §5.6](spec/spec-part-02.md#56-compact-calldata-format), [§7.4](spec/spec-part-03.md#74-key-replacement-and-deferred-delivery), [evidence](evidence.md)).
 
-> **Status:** glaux is an unaudited reference implementation. For release `v0.4.0`, `codehash.lock` marks its literals `canonical: false` for the local test bench only. The `chains` entries in `deploy/glaux-k1-testnet-candidate.json` (`canonical: false`) record the 2026-12-10 testnet candidate broadcast on Arbitrum Sepolia, Base Sepolia, and Ethereum Sepolia. Do not use the candidate to hold real funds. No network is qualified yet. These numbers come from local Foundry execution and do not include live rollup L1 data fees or public-network inclusion tests.
+> **Status:** glaux is an unaudited reference implementation. Release `v0.5.0` is an unbroadcast candidate for the local test bench only. The computed manifest in `deploy/glaux-k1-testnet-candidate.json` and the pins in `codehash.lock` are marked `canonical: false`. There are no chain deployment records (`chains: {}`). The 2026-12-10 broadcasts on Arbitrum Sepolia, Base Sepolia, and Ethereum Sepolia deployed `v0.4.0`. Do not use the candidate to hold real funds. No network is qualified yet. These numbers come from local Foundry execution and do not include live rollup L1 data fees or public-network inclusion tests.
 
 ## Measurement setup and accounting boundary
 
@@ -19,7 +19,7 @@ Each scenario creates a four-key clone through the deterministic deployment prox
 - **Required transaction gas limit (`requiredTxGasLimit`):** an upper bound of the least transaction gas limit under which the replay succeeds. The final transaction carries the signed `1 wei` call, whose budget is `1,000,000` gas: `GlauxAccount` refuses it unless the frame holds the call guard `39,456 + 1,000,000 + floor(999,999 / 63) = 1,055,329` gas, which the call does not consume, so no gas measurement contains it. The bound adds that guard to the execution gas (intermediate chunks carry no call and omit it), applies the EIP-150 hop `x + floor((x - 1) / 63) + 5,000` five times, once per frame below the clone on the deepest path (`GlauxAccount`, `GlauxCold`, `GlauxChecks`, the P-256 backend or `GlauxSlhVerifier`, and the precompile it calls; `5,000` is the gas `GlauxChecksBridge` keeps back on each call), adds the intrinsic gas once, and is raised to the EIP-7623 floor when that is higher. `test_e9_requiredTxGasLimit_chain` checks this arithmetic.
 - **Capped run:** every replay transaction also runs once on a snapshot under a transaction gas limit of exactly `16,777,216`. The test requires that run to succeed whenever `requiredTxGasLimit` fits the cap and to fail whenever the transaction gas exceeds it; between the two bounds the capped run alone decides.
 - **Single-transaction cap check (`Osaka Fits 16.77M?`):** Osaka total transaction gas compared against the EIP-7825 per-transaction gas cap (`16,777,216`).
-- **Not measured here (open under `E9`):** live rollup L1 data fees (blob/calldata pricing on Optimism, Base, Arbitrum) and recovery against pruned public-network RPC nodes without archive history.
+- **Pending measurements:** live rollup L1 data fees (blob/calldata pricing on Optimism, Base, Arbitrum) and recovery against pruned public-network RPC nodes without archive history.
 
 ### Warm and cold state, and the EIP-7623 floor
 

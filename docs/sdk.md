@@ -1,12 +1,12 @@
 # TypeScript SDK
 
-> **Status.** glaux is an unaudited reference implementation. For release `v0.4.0`, `codehash.lock` marks its literals `canonical: false` for the local test bench only. The `chains` entries in `deploy/glaux-k1-testnet-candidate.json` (`canonical: false`) record the 2026-12-10 testnet candidate broadcast on Arbitrum Sepolia, Base Sepolia, and Ethereum Sepolia. Do not use the candidate to hold real funds. No network is qualified yet.
+> **Status.** glaux is an unaudited reference implementation. Release `v0.5.0` is an unbroadcast candidate for the local test bench only. The computed manifest in `deploy/glaux-k1-testnet-candidate.json` and the pins in `codehash.lock` are marked `canonical: false`. There are no chain deployment records (`chains: {}`). The 2026-12-10 broadcasts on Arbitrum Sepolia, Base Sepolia, and Ethereum Sepolia deployed `v0.4.0`. Do not use the candidate to hold real funds. No network is qualified yet.
 
 This page is the technical reference for `@glaux-eth/sdk`, the TypeScript client library in [sdk/](../sdk/README.md). It covers the public interface exported from `sdk/src/index.ts`, the embedded testnet candidate manifest, the runnable multi-network example, and the CI job that guards the package. For the operational rules every wallet must follow, read [client guidance](client-guidance.md) first. This page describes the tools, and that page defines how to use them safely.
 
 ## Package
 
-Install the MIT-licensed, non-production SDK alpha from npm (dist-tag `alpha`).
+The MIT-licensed `0.1.0-alpha.0` package was published to npm under the `alpha` tag for `v0.4.0`. Build the SDK from this checkout for the `v0.5.0` interfaces and candidate pins. See [Development](#development).
 
 ```bash
 npm install @glaux-eth/sdk@0.1.0-alpha.0
@@ -40,24 +40,24 @@ Verification helpers do not throw on invalid signatures: `verifyErc1271Onchain` 
 
 A manifest is a JSON document of schema `create2-dag-manifest/1` (`DEPLOYMENT_MANIFEST_SCHEMA`) that lists the six contracts of one deployment, created in order by the deterministic deployment proxy `NICK`:
 
-| Role | Contract | Testnet candidate address |
+| Role | Contract | v0.5.0 candidate address |
 | --- | --- | --- |
 | `F` | `P256Verifier` | `0xA8Aa7d6525aB427D1A4a51cE2a4b2ad7D97d6EF3` |
 | `V` | `GlauxSlhVerifier` | `0x8E54Ce06A80620061bf0c54251F5F888b800CAf9` |
-| `C` | `GlauxChecks` | `0xe57C6AD3eAac7bf64b8D423aE6B80accD467D8C4` |
-| `R` | `GlauxCold` | `0xa334c6ca01C9747e2c831fc7eB2fEEB47dF23997` |
-| `I` | `GlauxAccount` | `0x196FEA1AB1653a28e51f38Ce4cC0d2EAbC3b9689` |
-| `Entry` | `GlauxEntry` | `0x54FF4E4c6AB4556A9dC7525948299c2E2BaD40f6` |
+| `C` | `GlauxChecks` | `0x7eeb55A568A267465A1744B24c2B7C78c388bE7C` |
+| `R` | `GlauxCold` | `0xF787C1aA21a75352B7F72Dba97bDbD3811db4a80` |
+| `I` | `GlauxAccount` | `0x00f477C6169B84121A27A1E79c17Ba127f370576` |
+| `Entry` | `GlauxEntry` | `0xf383e8D0C2ECEF63454F75f27b69086c3fC8DE0B` |
 
 `loadDeploymentManifest(raw, options)` accepts JSON text or a parsed value. It does not trust the document. It re-derives each node address from its salt and creation-code hash under `NICK`, checks constructor arguments against earlier nodes, checks the four code-hash pins (`CHECKS_HASH`, `COLD_HASH`, `P256_SOFT_HASH`, `SLH_VERIFIER_HASH`) against the runtime code hashes, checks every per-network `init_hash` against `initHash(addresses.I)`, and checks any creation calldata it carries. The `chains` member is optional: a manifest without it, or with an empty object, records no deployed network. `nick_dag.salt_scheme` is optional and kept only when present. Addresses are accepted in lowercase or valid EIP-55 form and returned in lowercase. The result is deeply frozen.
 
 The two outcomes have distinct static types. A call without options returns `CanonicalDeploymentManifest` and throws `NonCanonicalManifestError` for a test deployment. A call with `{ allowNonCanonical: true }` returns `DeploymentManifest`, whose `canonical` member must be checked before its addresses are treated as canonical.
 
-`TESTNET_CANDIDATE_K1_MANIFEST` embeds the candidate recorded in [deploy/glaux-k1-testnet-candidate.json](../deploy/glaux-k1-testnet-candidate.json), without the deployment steps and creation calldata of the file. Its type is `NonCanonicalDeploymentManifest`, so it cannot be passed where the canonical manifest is required.
+The [v0.5.0 deployment manifest](../deploy/glaux-k1-testnet-candidate.json) is pre-canonical and has no `chains` entries. Load it explicitly with `loadDeploymentManifest(raw, { allowNonCanonical: true })`. Its pins are `CHECKS_HASH = 0x67fcb4dcdadac063835a74bc844ccae382dcc45c937a212eb34b4e02d6f2cce2`, `COLD_HASH = 0x091784fbcb8b821c9caef395cc47eee0a963516eee4cba6379a9ed6b4aaa1f00`, `P256_SOFT_HASH = 0x861fcab33b8882c3e9d109fdeaf29d2c8b62a06079561b1c0b106c1ce04575f4`, `SLH_VERIFIER_HASH = 0xe12f569992d5fe0c2c122e12f661ee1af45c14df882f3c4f37258f42b4207039`.
 
-`TESTNET_CANDIDATE_K1_MANIFEST.chains` records Arbitrum Sepolia (`421614`), Base Sepolia (`84532`), and Ethereum Sepolia (`11155111`). Each entry contains `chain_id`, `date`, `init_hash`, and `nick`. All three deployments reuse the four supporting contracts from 2026-12-08. The `v0.4.0` implementation and entry contract were deployed on 2026-12-10. See the [deployment receipts and live checks](evidence.md#public-testnet-candidate-deployment-canonical-false).
+`TESTNET_CANDIDATE_K1_MANIFEST` has type `NonCanonicalDeploymentManifest` and contains the v0.5.0 pins with `canonical: false` and `chains: {}`. Use `TESTNET_CANDIDATE_MANIFESTS["0.4.0"]` for the historical DAG and the 2026-12-10 deployments on Arbitrum Sepolia, Base Sepolia, and Ethereum Sepolia. [Historical receipts and checks](evidence.md#public-testnet-candidate-deployment-canonical-false)
 
-The clone creation hash of every account is `initHash(I)`, the keccak-256 of the EIP-1167 creation code for `I = 0x196FEA1AB1653a28e51f38Ce4cC0d2EAbC3b9689` (`0xe69d9c52a1a0b2399091e19a04441cd563c78e1dba278dd28cebdb5b5e428952`). `deploymentInitHash(manifest)` returns it, and `checksumAddress` formats an address for display.
+`deploymentInitHash(manifest)` derives the clone creation hash for the supplied manifest. For v0.5.0, `I` is `0x00f477C6169B84121A27A1E79c17Ba127f370576` and `initHash(I)` is `0xe7aa4c93f7865c4eabfa5d1c7c58b2daea3024f58bb060142f3e83c6b274bd7a`.
 
 ## Account identity and commitments
 
@@ -81,14 +81,18 @@ The `BirthSegment` of an account is its opening plus one proof of possession per
 
 - **Ballots and votes.** `spendBallot`, `configBallot`, `useropBallot`, `messageBallot`, `reserveConfigBallot`, then `voteDigest` / `voterSigningHash` for one seat. Kinds 1 to 3 sign these 32-byte digests.
 - **Readable typed data (kind 4).** `buildEip712TypedData`, `eip712TypedDigest`, `EIP712_TYPES` and `domainSeparator` build the seven readable structs (`GlauxSpendVote`, `GlauxConfigVote`, `GlauxUserOpVote`, `GlauxMessageVote`, `GlauxReserveConfigVote`, `GlauxBirth`, `GlauxConfig`). The domain carries no `chainId`. The network is a field of the struct where it applies.
-- **Proofs and post-quantum families.** `birthDigest`, `birthpqDigest`, `configDigest`, `pqcertDigest`, `pqcertkeyDigest`, `pqreservekeyDigest`, `migraDigest`, `pqspendDigest`, `pqmoduleDigest`, plus the matching `*StructHash` functions.
+- **Proofs and post-quantum families.** `birthDigest`, `birthpqDigest`, `configDigest`, `pqcertDigest`, `pqcertkeyDigest`, `pqreservekeyDigest`, `migraDigest`, `pqspendDigest`, `pqmoduleDigest`, `upgradeDigest`, plus the matching `*StructHash` functions.
 - **WebAuthn.** `webAuthnChallengeBase64Url` and `buildWebAuthnClientDataJson` produce the challenge and `clientDataJSON` an authenticator must sign.
 
 ## Binary codec
 
-The account uses a compact, closed calldata format ([Specification §5.6](spec/spec-part-02.md#56-compact-calldata-format)). For every entry point the SDK exports an `encode*Calldata` / `decode*Calldata` pair: `Initialize`, `Spend`, `UpdateAndSpend`, `Config`, `PublishConfig`, `Execute4337`, `Migra`, `PqCert`, `PqSpend`, `PqSetModule`, and `GlauxEntry`. It also exports pairs for the embedded structures (`Hdr`, `CurveKey`, `CurveSig`, `CurveOpening`, `HashOpening`, `PqOpening`, `PqSig`, `PqPair`, `PqProofs`, `Calls`, `UpdateBlock`, `BirthSegment`, `UserOpSignature`, `Erc1271Signature`). `ByteReader` / `ByteWriter` and the `read*` / `write*` functions compose them. `encodePqCertificate` / `decodePqCertificate` handle a post-quantum certificate on its own, in the form whose opening is a `PqOpening`, as a Recovery Descriptor stores it.
+The account uses a compact, closed calldata format ([Specification §5.6](spec/spec-part-02.md#56-compact-calldata-format)). For every entry point the SDK exports an `encode*Calldata` / `decode*Calldata` pair: `Initialize`, `Spend`, `UpdateAndSpend`, `Config`, `PublishConfig`, `Execute4337`, `Migra`, `PqCert`, `PqSpend`, `PqSetModule`, `Upgrade`, and `GlauxEntry`. It also exports pairs for the embedded structures (`Hdr`, `CurveKey`, `CurveSig`, `CurveOpening`, `HashOpening`, `PqOpening`, `PqSig`, `PqPair`, `PqProofs`, `Calls`, `UpdateBlock`, `BirthSegment`, `UserOpSignature`, `Erc1271Signature`). `ByteReader` / `ByteWriter` and the `read*` / `write*` functions compose them. `encodePqCertificate` / `decodePqCertificate` handle a post-quantum certificate on its own, in the form whose opening is a `PqOpening`, as a Recovery Descriptor stores it.
 
 Decoders are strict. They require the exact length (no trailing bytes), canonical encodings, ordered and distinct positions, and WebAuthn flags with user presence and verification (`assertWebAuthnFlags`). They also reject the obsolete ERC-4337 selector (`OBSOLETE_SEL_EXEC4337`). `rebuildUpdateBlockTransport` re-encodes a signed configuration change for a lagging network without touching what the keys signed.
+
+## Core upgrade calldata
+
+`encodeUpgradeCalldata` and `decodeUpgradeCalldata` handle `SEL_UPGRADE` (`0x0a802238`). Tag `0x00` carries the proposed epoch, expiry (`validUntil`), target, runtime code hash, PQ opening and PQ signature pair. Two distinct current SLH-DSA reserve keys sign the chain-independent `upgradeDigest` or `upgradeDigestFor`, which also binds the account and full PQ root. Tag `0x01` carries nonempty inner calldata for delegation to the preserved PQ scheme. The account rejects reserved inner selectors. [Specification §8](spec/spec-part-03.md#8-code-upgrades)
 
 ## Signers
 
@@ -110,6 +114,8 @@ Kind 4 signs only readable typed data and refuses raw digests. Low-S normalizati
 `LocalSlhSigner` counts each signature in a `SlhCounterStore` and waits for `incrementAndPersist` to make the new count durable before it uses the key. A failing store stops the signature. **Counter uniqueness is a hard requirement.** Never copy an SLH-DSA secret key or its counter state to a second device, process, or backup that can sign independently, and never restore an older counter store. Treat the key and its count as one-time-signature (OTS/WOTS+) state: independent copies lose track of the key's cumulative use, which the contract cannot detect on chain ([Specification §10.4](spec/spec-part-04.md#104-limits-and-qualification-gates)). `InMemorySlhCounterStore` loses its counts with the process and is for tests only.
 
 ### Encrypted reserve seeds
+
+The SDK exports its seed custody functions from [`pqCustody.ts`](../sdk/src/signers/pqCustody.ts).
 
 `sealPqSeed(seed, { account, slotIndex, factorKind }, key)` returns a JSON-serializable version 1 envelope. The seed is a 48-byte `Uint8Array`. The account is 20 bytes, the slot index is 0 through 3, and the factor kind is `device-enclave`, `cloud-e2e`, `recovery-factor`, or `passphrase`. The envelope exposes the public key, its fingerprint and binding metadata. Keep it separate from the wrapping credential.
 
@@ -157,17 +163,21 @@ A message signature is `validUntil ‖ CurveOpening ‖ CurveSig ‖ CurveSig`: 
 
 ## Anti-equivocation journal
 
-Two different authorizations for the same `updateNonce`, post-quantum root, or module epoch fork the account across networks ([Specification §10.5](spec/spec-part-04.md#105-client-and-contract-obligations)). `guardBeforeSign(store, record, signFn)` reserves the record's position in a `JournalStore` and calls `signFn` only once the store has durably recorded this exact payload. A position that holds another payload raises `EquivocationError`, and nothing is signed. Re-signing the same payload is allowed. `journalPositionKey` names a position, and `InMemoryJournalStore` is a test store. A production store must make the check and the write one atomic, durable step. See [journal before signing](client-guidance.md#1-journal-before-signing-and-prevent-equivocation).
+Two different authorizations for the same `updateNonce`, post-quantum root, module epoch, or core upgrade epoch can fork the account across networks ([Specification §10.5](spec/spec-part-04.md#105-client-and-contract-obligations)). `guardBeforeSign(store, record, signFn)` reserves the record's position in a `JournalStore` and calls `signFn` only once the store has durably recorded this exact payload. A position that holds another payload raises `EquivocationError`, and nothing is signed. Re-signing the same payload is allowed. `journalPositionKey` names a position, and `InMemoryJournalStore` is a test store. A production store must make the check and the write one atomic, durable step. See [journal before signing](client-guidance.md#1-journal-before-signing-and-prevent-equivocation).
+
+An `UpgradeJournalRecord` uses `kind: "upgrade"` and records `account`, proposed epoch `n`, mandatory `currentEpoch`, `target`, `codeHash`, `validUntil`, and `pqRoot`. The journal requires `currentEpoch < n <= currentEpoch + 2^16`. A durable store reserves the position and updates the account's highest reserved upgrade epoch atomically, returning `highestUpgradeEpoch`.
 
 ## EIP-5792 wallet calls
 
 `GlauxEip5792Adapter` implements `wallet_getCapabilities`, `wallet_sendCalls`, and `wallet_getCallsStatus` at `EIP5792_VERSION` `2.0.0` for the accounts of one integrator. Every option is explicit:
 
-- `chains`: per network, a `chainId`, an EIP-1193 `provider` (its `eth_chainId` is checked before each use), a `manifest` that records a deployment on that network (`allowNonCanonical: true` is required for a non-canonical manifest), and optionally a paymaster. A manifest whose `chains` does not name the `chainId` is refused with `CodecError`. The candidate records chain IDs `421614`, `84532`, and `11155111`.
-- `getAccountStatus(account, chainId)`: whether the account is anchored, how many post-quantum fingerprints its birth holds, and whether the network lags the signing configuration. It returns `undefined` for accounts the adapter does not act for.
+- `chains`: per network, a `chainId`, an EIP-1193 `provider` (its `eth_chainId` is checked before each use), a `manifest` that records a deployment on that network (`allowNonCanonical: true` is required for a non-canonical manifest), and optionally a paymaster. A manifest whose `chains` does not name the `chainId` is refused with `CodecError`. The v0.5.0 candidate has `chains: {}`, so it cannot configure a live adapter. The historical v0.4.0 manifest records chain IDs `421614`, `84532`, and `11155111`.
+- `getAccountStatus(account, chainId)`: whether the account is anchored, how many post-quantum fingerprints its birth holds, and whether the network lags the signing configuration. It also supplies `qualifiedCoreHash` and `qualifiedSchemeHash` for supported replacement cores and PQ schemes. It returns `undefined` for accounts the adapter does not act for.
 - `sendNativeSpend`, `sendUpdateAndSpend`, `sendUserOperation`: integrator callbacks that sign and submit. At least one is required. The adapter itself holds no key and sends nothing.
 
-Every batch is atomic, so the adapter reports `atomic: { status: "supported" }`. It reports `paymasterService` only where a paymaster is configured and the account can use the ERC-4337 lane. A batch goes through the native lane (`SEL_SPEND`, or `SEL_UPDATE_SPEND` on a lagging network, with gas paid by an external submitter) or through the ERC-4337 lane (`SEL_EXEC4337`, with gas paid by the account's prefund or a paymaster). Status is read from the account's `Executed(digest)` log or the EntryPoint `UserOperationEvent`. Refusals throw `Eip5792RpcError` with the standard codes (`EIP5792_ERR_*`). Bundle ids derived by the adapter encode the network, the lane, and the transaction or user-operation hash (`encodeEip5792BundleId` / `decodeEip5792BundleId`). The registry of submitted batches lives in memory.
+Discovery and submission check clone state and live code at a pinned block. An upgraded clone needs an admissible replacement core matching `qualifiedCoreHash`. An upgraded clone in PQ mode also needs an admissible scheme matching `qualifiedSchemeHash`. An unupgraded migrated clone uses scheme-specific execution calldata, so the adapter does not offer atomic `wallet_sendCalls` for that clone.
+
+For eligible accounts the adapter reports `atomic: { status: "supported" }`. It reports `paymasterService` only where a paymaster is configured and the account can use the ERC-4337 lane. A batch goes through the native lane (`SEL_SPEND`, or `SEL_UPDATE_SPEND` on a lagging network, with gas paid by an external submitter) or through the ERC-4337 lane (`SEL_EXEC4337`, with gas paid by the account's prefund or a paymaster). Status is read from the account's `Executed(digest)` log or the EntryPoint `UserOperationEvent`. Refusals throw `Eip5792RpcError` with the standard codes (`EIP5792_ERR_*`). Bundle ids derived by the adapter encode the network, the lane, and the transaction or user-operation hash (`encodeEip5792BundleId` / `decodeEip5792BundleId`). The registry of submitted batches lives in memory.
 
 ## Migration from an externally owned account
 
@@ -196,7 +206,7 @@ A `PqChangeRecord` holds `after_update_nonce`, `pq_epoch`, `key_ids`, and an opt
 | `parseChangeCertificate(change)` | Decode the certificate of one `PqChangeRecord` to exact length: `CodecError` for malformed bytes, `CommitmentError` for a change without one. It checks nothing against a history. |
 | `mergeRecoveryDescriptors(base, incoming, options?)` | Merge two descriptors of one account into one validated, frozen descriptor, refusing equivocation. Two records of one `pq_epoch` must install the same `key_ids` (otherwise `EquivocationError`); the merge keeps the lower `after_update_nonce`, a signed certificate wins over none, and of two certificates the smaller encoding is kept. |
 
-**Chain evidence.** `resolvePinnedBlock(provider, toBlock?, expectedHash?)` returns the `PinnedBlock`. `verifyCloneAtBlock(provider, account, deployment, trustedManifest?, blockTag?)` checks that the account is a clone of the deployment and returns its `OnChainState`. `decodeConfiguredLog`, `decodeKeyChangedLog`, and `decodePqChangedLog` decode the account events of an `RpcLog`. `extractTxArtifacts(tx, account, deployment)` returns what an `RpcTx` carries for one account (`TxArtifacts`), the certificates of its post-quantum certificate (`SEL_PQ_CERT`) and MIGRA (`SEL_MIGRA`) calls included (`certificates`, each in the `PqOpening` form a descriptor stores), from direct calls, entry calls, Multicall3 batches (`extractMulticallInnerCalls`), and EntryPoint `handleOps` / `handleAggregatedOps`. For an EntryPoint transaction, `userOpOutcomes(logs, sender)` and `settleUserOps(artifacts, outcomes)` keep only the execution artifacts of user operations that succeeded (`decodeUserOpEventSuccess`).
+**Chain evidence.** `resolvePinnedBlock(provider, toBlock?, expectedHash?)` returns the `PinnedBlock`. `verifyCloneAtBlock(provider, account, deployment, trustedManifest?, blockTag?)` checks that the account is a clone of the deployment and returns its `OnChainState`. `decodeConfiguredLog`, `decodeKeyChangedLog`, `decodePqChangedLog`, and `decodeUpgradedLog` decode the account events of an `RpcLog`. `decodeUpgradedLog` reads the epoch, target and runtime code hash from `Upgraded(uint32,address,bytes32)`. On an upgraded account, the pinned storage read reports the active core through `moduleAddress`, `moduleEpoch`, and `moduleCodeHash` and reads the separate scheme record from `Q,H` (`PQ_SCHEME_SLOT` and `PQ_SCHEME_HASH_SLOT`) as `schemeAddress`, `schemeEpoch`, and `schemeCodeHash`. `extractTxArtifacts(tx, account, deployment)` returns what an `RpcTx` carries for one account (`TxArtifacts`), the certificates of its post-quantum certificate (`SEL_PQ_CERT`) and MIGRA (`SEL_MIGRA`) calls included (`certificates`, each in the `PqOpening` form a descriptor stores), from direct calls, entry calls, Multicall3 batches (`extractMulticallInnerCalls`), and EntryPoint `handleOps` / `handleAggregatedOps`. For an EntryPoint transaction, `userOpOutcomes(logs, sender)` and `settleUserOps(artifacts, outcomes)` keep only the execution artifacts of user operations that succeeded (`decodeUserOpEventSuccess`).
 
 **Reconstruction and discovery.**
 
@@ -246,18 +256,20 @@ The display recognizes native transfers, ERC-20 transfers and allowances, NFT op
 
 `verifyClearSigningIntent({ calldata, account, chainId, expectedSelector, expectedDigest, ...context })` recomputes digests with the SDK's signing primitives. Supply trusted current state from the independent signing device. A spend needs its current `nonce`, a configuration block needs the pre-update `updateNonce`, and a module change needs the pre-change `moduleEpoch`. ERC-4337 signing needs the full `userOperation` and its signed expiry (or `validUntil` for an unsigned operation). For a certificate batch, `modePq` selects the expected opening grammar.
 
+For tag `0x00` activation, pass both `currentEpoch` and `currentPqRoot` read from the same account state. The verifier checks the opening against the full root and enforces `currentEpoch < n <= currentEpoch + 2^16`. If either value is missing, it reports that field in `missingContext` and produces no activation digest. A supplied `expectedDigest` then fails verification. For tag `0x01`, use `expectedSchemePayload` to compare the exact inner bytes.
+
 The result includes `displayLines`, `risks`, the ordered `digests`, and `callsHash` for operations carrying calls. `missingContext` identifies inputs needed for digest reconstruction. A supplied `expectedDigest` requires a matching primary digest. For an update-and-spend or a migration carrying certificates, that primary digest covers the final spend or migration. Review each preceding authorization separately. A multi-certificate batch has one digest per certificate. As on chain, each certificate must open the PQ root left by the previous one (outside PQ mode, also the same slots and salt), and a migration's opening must open the root left by its certificates; otherwise `CommitmentError` is raised.
 
 ## Multi-testnet example
 
 [sdk/examples/multi-testnet-demo.ts](../sdk/examples/multi-testnet-demo.ts) runs from `sdk/` with `node --import tsx examples/multi-testnet-demo.ts`. By default it is fully offline and read-only:
 
-1. It loads `TESTNET_CANDIDATE_K1_MANIFEST` with an explicit non-canonical opt-in and prints the six contracts, the init hash, and the networks the manifest records. The offline steps use those three recorded networks.
+1. It loads `TESTNET_CANDIDATE_K1_MANIFEST` with an explicit non-canonical opt-in and prints the six contracts, the init hash, and the networks the manifest records. With empty chain records, the offline steps simulate the three Sepolia networks.
 2. It creates three throwaway keys from fresh random bytes (raw P-256, raw secp256k1, software WebAuthn). The keys are never printed or stored. It builds a 2-of-3 birth with proofs of possession and derives the counterfactual address, which is identical on `421614`, `84532`, and `11155111`. It round-trips the `BirthSegment` through the codec and builds the ERC-4337 `initCode`.
 3. For each network, it signs a fixed message hash with two keys, wraps it as ERC-6492, decodes the wrapper, entry calldata, and inner signature, and verifies it locally against a simulated provider. It then shows that the signature for one network is refused on another.
-4. It prints an EOA sweep plan without a provider, and it prints `wallet_getCapabilities` from an adapter whose senders always refuse. The adapter uses the recorded candidate manifest with simulated providers.
+4. It prints an EOA sweep plan without a provider, and it prints `wallet_getCapabilities` from an adapter whose senders always refuse. The adapter uses an in-memory copy of the manifest with simulated network records.
 
-Setting `GLAUX_RPC_421614`, `GLAUX_RPC_84532`, or `GLAUX_RPC_11155111` (or `GLAUX_TESTNET_RPCS="421614=https://…,84532=https://…"`, where a per-network variable wins) adds read-only checks for the recorded networks. The checks confirm the endpoint's chain id, compare the runtime code hash of every manifest contract with its pin, run the sweep planner's on-chain clone inspection, check the live entry contract's deployed code, chain id, and block timestamp over RPC before running the local ERC-6492 cryptographic check (`{ initHash, entry }`), and query `wallet_getCapabilities` through live providers. The example uses throwaway keys and sends no transactions. Endpoint URLs are never echoed, only their host. A failed live check sets a non-zero exit code.
+The unbroadcast v0.5.0 manifest skips live mode. With deployment records present, setting `GLAUX_RPC_421614`, `GLAUX_RPC_84532`, or `GLAUX_RPC_11155111` (or `GLAUX_TESTNET_RPCS="421614=https://…,84532=https://…"`, where a per-network variable wins) adds read-only checks for the recorded networks. The checks confirm the endpoint's chain id, compare the runtime code hash of every manifest contract with its pin, run the sweep planner's on-chain clone inspection, check the live entry contract's deployed code, chain id, and block timestamp over RPC before running the local ERC-6492 cryptographic check (`{ initHash, entry }`), and query `wallet_getCapabilities` through live providers. The example uses throwaway keys and sends no transactions. Endpoint URLs are never echoed, only their host. A failed live check sets a non-zero exit code.
 
 ## Continuous integration
 
@@ -267,8 +279,9 @@ The `sdk` job in `.github/workflows/ci.yml` runs on Node.js 22 from `sdk/`, with
 2. `npm ci --ignore-scripts`, then `npm run typecheck`, which runs `tsc` on the library and on the library plus tests.
 3. It type-checks the example with the compiler settings of `sdk/tsconfig.json`.
 4. `npm run build` produces the ESM, CommonJS, and declaration outputs.
-5. `npm test` runs `node --import tsx --test` over every file in `sdk/test/`. This covers the codecs against `test/vectors/codec/`, constants and deployment parity against the Solidity sources and the candidate manifest, the ESM and CommonJS builds (hence the build first), signers and SLH-DSA vectors, ERC-4337, ERC-1271, ERC-6492, the journal, EIP-5792, and recovery (descriptors, chain reconstruction, and discovery). `sdk/test/cross-language.test.ts` pipes TypeScript encodings through the Python oracle and recovery codecs. It finds the interpreter through `GLAUX_PYTHON`, which the job points at `.venv`. A missing package fails the test instead of skipping it.
-6. It runs the multi-testnet example offline. No RPC variables are set in CI, so the job never touches a network beyond package installation.
+5. `npm test` runs `node --import tsx --test` over every file in `sdk/test/`. The v0.5.0 release check recorded 488/488 tests across 52 suites. This covers the codecs against `test/vectors/codec/`, constants and deployment parity against the Solidity sources and the candidate manifest, the ESM and CommonJS builds (hence the build first), signers and SLH-DSA vectors, ERC-4337, ERC-1271, ERC-6492, the journal, EIP-5792, and recovery (descriptors, chain reconstruction, and discovery). `sdk/test/cross-language.test.ts` pipes TypeScript encodings through the Python oracle and recovery codecs. It finds the interpreter through `GLAUX_PYTHON`, which the job points at `.venv`. A missing package fails the test instead of skipping it.
+6. It runs the multi-testnet example offline with simulated providers.
+7. It checks the files in the npm tarball and loads the package from an external consumer directory.
 
 The aggregate `checks` job requires the `sdk` job to pass.
 
