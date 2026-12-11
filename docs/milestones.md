@@ -70,7 +70,7 @@ Release `v0.4.0` hardened the core contracts and the recovery, oracle, and quali
 
 ## v0.6.0 candidate
 
-The candidate specifies native PQ birth, opt-in ERC-7579 module configuration, a sender-aware ERC-1271 relay, and offline verification of counterfactual addresses and birth proofs. Deployment figures and verification counts are pending the release freeze. [Changelog](../CHANGELOG.md#060---2026-12-11), [candidate evidence](evidence.md#v060-pre-canonical-candidate)
+The `v0.6.0` candidate adds native PQ-only birth (`n = 0`), opt-in ERC-7579 module configuration (`OP_SET_MODULE = 5`, `Glaux7579Adapter`, `FalconSessionValidator`, 8-slot core frame guard, and `O(1)` `INIT_POLICY_SLOT`-bound kill-switch), a sender-aware ERC-1271 relay, and offline verification of counterfactual addresses and birth proofs (`scripts/tools/verify_address.py`). The candidate runtimes are `GlauxAccount` 22,972 B, `GlauxChecks` 21,687 B, `GlauxCold` 20,794 B, and `GlauxEntry` 6,250 B (plus optional `Glaux7579Adapter` 19,437 B and `FalconSessionValidator` 9,600 B). The branch coverage check records 475/475 (100%) branches across 13 executable `src/` files, and the SDK suite passes 521/521 tests across 53 suites. [Changelog](../CHANGELOG.md#060---2026-12-11), [candidate evidence](evidence.md#v060-pre-canonical-candidate)
 
 ## What v0.5.0 adds
 
@@ -78,7 +78,7 @@ The candidate specifies native PQ birth, opt-in ERC-7579 module configuration, a
 - **Wallet SDK support.** The TypeScript SDK adds an independent clear-signing verifier, encrypted reserve seed custody, upgrade codecs, journal checks, and recovery for upgraded accounts. [TypeScript SDK](sdk.md)
 - **New deployment pins and verification.** The v0.5.0 candidate runtimes are `GlauxAccount` 22,464 B, `GlauxChecks` 20,378 B, `GlauxCold` 17,796 B, and `GlauxEntry` 5,428 B. The branch coverage check records 356/356 branches across 11 executable `src/` files. [Candidate evidence](evidence.md#v050-pre-canonical-candidate)
 
-### Next steps after v0.5.0
+### Next steps after v0.6.0
 
 - **Testnet qualification.** Per-network qualification records and end-to-end multi-testnet recovery and delivery demonstrations remain open.
 - **Device and bundler qualification ([Issue #26](https://github.com/glaux-eth/glaux/issues/26)).** Qualification of commercial hardware wallets, FIDO2/WebAuthn passkeys, and ERC-4337 bundlers.
