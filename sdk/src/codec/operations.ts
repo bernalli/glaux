@@ -20,10 +20,10 @@
  *     Erc1271Sig      validUntil(5) || CurveOpening || CurveSig || CurveSig
  *     Certificate     HashOpening or PqOpening || newKeyId(32) x 4 || PqPair || proof list
  *     PqCert          SEL_PQ_CERT || k(1), 1 to 4 || Certificate x k
- *     Migra           SEL_MIGRA || k(1), 0 to 4 || Certificate x k || PqOpening || module(20) || moduleCodeHash(32)
+ *     Migra           SEL_MIGRA || k(1), 0 to 4 || Certificate x k || PqOpening || module(20) || moduleCodeHash(32) || initPolicyHash(32)
  *                     || PqPair
  *     PqSpend         SEL_PQ_SPEND || validUntil(5) || PqOpening || PqPair || Calls
- *     PqSetModule     SEL_PQ_MODULE || PqOpening || module(20) || moduleCodeHash(32) || PqPair       15,966 bytes
+ *     PqSetModule     SEL_PQ_MODULE || PqOpening || module(20) || moduleCodeHash(32) || initPolicyHash(32) || PqPair       15,998 bytes
  *     Upgrade         SEL_UPGRADE || 0(1) || epoch(4) || expiry(5) || target(20) || codeHash(32) || PqOpening || PqPair
  *     SchemeCall      SEL_UPGRADE || 1(1) || nonempty scheme calldata
  *
@@ -49,6 +49,8 @@ import {
   utf8ToBytes,
 } from "../bytes.js";
 import {
+  ZERO_WORD,
+  OP_SET_MODULE,
   OP_ADD,
   OP_INIT_RESERVE,
   OP_REMOVE,
@@ -66,6 +68,7 @@ import {
   SEL_UPDATE_SPEND,
   SEL_UPGRADE,
 } from "../constants.js";
+import { assertPqBirthKeyIds, assertModuleTriple, computePqBirthCommitment, keyId } from "../commitment.js";
 import { CodecError } from "../errors.js";
 import { ByteReader, ByteWriter } from "./cursor.js";
 import {
@@ -75,6 +78,7 @@ import {
   type DecodedCall,
   type Encodable,
   type HashOpening,
+  hashOpeningCommitment,
   type PqOpening,
   type PqPair,
   type PqSig,
@@ -126,8 +130,8 @@ export const UPDATE_BLOCKS_MAX = 255;
 export const CERTIFICATES_MAX = 4;
 /** Offset of the calls in the calldata of a `PqSpend`: 15,919. */
 export const PQ_CALLS_AT = SELECTOR_LENGTH + VALID_UNTIL_LENGTH + PQ_OPENING_LEN + PQ_PAIR_LEN;
-/** Exact length of the calldata of a `PqSetModule`: 15,966. */
-export const PQ_SET_MODULE_LEN = SELECTOR_LENGTH + PQ_OPENING_LEN + ADDRESS_LENGTH + WORD_LENGTH + PQ_PAIR_LEN;
+/** Exact length of the calldata of a `PqSetModule`: 15,998. */
+export const PQ_SET_MODULE_LEN = SELECTOR_LENGTH + PQ_OPENING_LEN + ADDRESS_LENGTH + 2 * WORD_LENGTH + PQ_PAIR_LEN;
 /** Exact length of a tag-0 core upgrade, including the selector and tag. */
 export const UPGRADE_LEN =
   SELECTOR_LENGTH + 1 + 4 + VALID_UNTIL_LENGTH + ADDRESS_LENGTH + WORD_LENGTH + PQ_OPENING_LEN + PQ_PAIR_LEN;
@@ -245,16 +249,66 @@ export interface BirthCurveProof {
  * `curveProofs` has one entry per slot, in slot order. `pqProofs` has one entry per nonzero fingerprint of
  * `opening.keyIds`, in increasing position, each with the index of its position. The proof list has no count.
  */
+export interface PqBirthOpening extends HashOpening {
+  readonly n: 0;
+  readonly initialModule: Address;
+  readonly initialModuleCodeHash: Hex32;
+  readonly initPolicyHash: Hex32;
+}
+
 export interface BirthSegment {
-  readonly opening: HashOpening;
+  readonly opening: HashOpening | PqBirthOpening;
   readonly curveProofs: readonly BirthCurveProof[];
   readonly pqProofs: readonly PqSig[];
+}
+
+export interface PqBirthSegment extends BirthSegment {
+  readonly opening: PqBirthOpening;
+}
+
+export function birthCommitment(segment: Encodable<BirthSegment>): Hex32 {
+  return "initialModule" in segment.opening
+    ? computePqBirthCommitment(segment.opening)
+    : hashOpeningCommitment(segment.opening);
+}
+
+function checkPqBirth(opening: Encodable<PqBirthOpening>, proofs: readonly Encodable<PqSig>[]): void {
+  requireArray(opening.slotHashes, "slotHashes");
+  if (opening.n !== 0 || smallUint(opening.pqEpoch, 32, "pqEpoch") !== 1 ||
+      bytesToHex(toBytes(opening.salt, "salt", WORD_LENGTH)) !== ZERO_WORD || opening.slotHashes.length !== 0) {
+    throw new CodecError("PQ birth requires zero classical slots, epoch one and zero salt");
+  }
+  assertPqBirthKeyIds(opening.keyIds);
+  requireArray(proofs, "pqProofs");
+  for (const proof of proofs) {
+    requireObject(proof, "proof");
+    const index = smallUint(proof.index, 8, "proof.index");
+    const id = opening.keyIds[index];
+    if (id === undefined || keyId(proof.pk) !== bytesToHex(toBytes(id, "keyId"))) {
+      throw new CodecError(`PQ birth proof at index ${index} has a different key fingerprint`);
+    }
+  }
+}
+
+export function encodePqBirthSegment(segment: Encodable<PqBirthSegment>): Uint8Array {
+  if (!("initialModule" in segment.opening)) throw new CodecError("missing PQ birth module triple");
+  return encodeBirthSegment(segment);
 }
 
 export function writeBirthSegment(writer: ByteWriter, segment: Encodable<BirthSegment>, name = "birth"): void {
   requireObject(segment, name);
   const opening = requireObject(segment.opening, `${name}.opening`);
-  writeHashOpening(writer, opening, `${name}.opening`);
+  if ("initialModule" in opening) {
+    checkPqBirth(opening, segment.pqProofs);
+    writer.uint8(0);
+    writePqOpening(writer, { pqEpoch: opening.pqEpoch, keyIds: opening.keyIds }, name);
+    writer.hex32(opening.salt);
+    writeTriple(writer, { module: opening.initialModule, moduleCodeHash: opening.initialModuleCodeHash,
+      initPolicyHash: opening.initPolicyHash }, name);
+  } else {
+    forbidFields(opening, ["initialModuleCodeHash", "initPolicyHash"], name, "a hybrid birth");
+    writeHashOpening(writer, opening, `${name}.opening`);
+  }
   const n = smallUint(opening.n, 8, `${name}.opening.n`);
   requireArray(segment.curveProofs, `${name}.curveProofs`);
   if (segment.curveProofs.length !== n) {
@@ -270,6 +324,17 @@ export function writeBirthSegment(writer: ByteWriter, segment: Encodable<BirthSe
 }
 
 export function readBirthSegment(reader: ByteReader, name = "birth"): BirthSegment {
+  if (reader.peekUint8(name) === 0) {
+    reader.uint8();
+    const vector = readPqOpening(reader, name);
+    const salt = reader.hex32(`${name}.salt`);
+    const triple = readTriple(reader, name);
+    const opening: PqBirthOpening = { n: 0, slotHashes: [], ...vector, salt, initialModule: triple.module,
+      initialModuleCodeHash: triple.moduleCodeHash, initPolicyHash: triple.initPolicyHash };
+    const pqProofs = readPqProofs(reader, nonzeroMask(vector.keyIds), `${name}.pqProofs`);
+    checkPqBirth(opening, pqProofs);
+    return { opening, curveProofs: [], pqProofs };
+  }
   const opening = readHashOpening(reader, `${name}.opening`);
   const curveProofs: BirthCurveProof[] = [];
   for (let position = 0; position < opening.n; position++) {
@@ -449,8 +514,12 @@ export interface InitReserveBlock extends UpdateBlockHead {
   readonly reserveProofs: readonly PqSig[];
 }
 
+export interface SetModuleBlock extends UpdateBlockHead, ModuleFields {
+  readonly op: typeof OP_SET_MODULE;
+}
+
 /** One configuration change, discriminated by `op`. */
-export type UpdateBlock = ReplaceBlock | AddBlock | RemoveBlock | InitReserveBlock;
+export type UpdateBlock = ReplaceBlock | AddBlock | RemoveBlock | InitReserveBlock | SetModuleBlock;
 
 const CURVE_TAIL_FIELDS = ["newKey", "newSig"] as const;
 const RESERVE_TAIL_FIELDS = ["oldPqOpening", "newKeyIds", "reserveProofs"] as const;
@@ -458,12 +527,13 @@ const RESERVE_TAIL_FIELDS = ["oldPqOpening", "newKeyIds", "reserveProofs"] as co
 export function writeUpdateBlock(writer: ByteWriter, block: Encodable<UpdateBlock>, name = "block"): void {
   requireObject(block, name);
   const op = block.op;
-  if (op !== OP_REPLACE && op !== OP_ADD && op !== OP_REMOVE && op !== OP_INIT_RESERVE) {
-    throw new CodecError(`${name}.op must be 1, 2, 3 or 4, got ${String(op)}`);
+  if (op !== OP_REPLACE && op !== OP_ADD && op !== OP_REMOVE && op !== OP_INIT_RESERVE && op !== OP_SET_MODULE) {
+    throw new CodecError(`${name}.op must be 1, 2, 3, 4 or 5, got ${String(op)}`);
   }
+  if (op !== OP_SET_MODULE) forbidFields(block, ["module", "moduleCodeHash", "initPolicyHash"], name, "a key or reserve update");
   const index = smallUint(block.index, 8, `${name}.index`);
-  if (op === OP_INIT_RESERVE && index !== 0) {
-    throw new CodecError(`${name}.index must be 0 for INIT_RESERVE, got ${index}`);
+  if ((op === OP_INIT_RESERVE || op === OP_SET_MODULE) && index !== 0) {
+    throw new CodecError(`${name}.index must be 0 for op ${op}, got ${index}`);
   }
   writeQuorum(writer, block, name);
   writer.uint8(op, `${name}.op`);
@@ -475,6 +545,9 @@ export function writeUpdateBlock(writer: ByteWriter, block: Encodable<UpdateBloc
     forbidFields(block, RESERVE_TAIL_FIELDS, name, "REPLACE or ADD");
     writeCurveKey(writer, block.newKey, `${name}.newKey`);
     writeSlotSig(writer, block.newSig, block.newKey, `${name}.newSig`, `${name}.newKey`);
+  } else if (block.op === OP_SET_MODULE) {
+    forbidFields(block, [...CURVE_TAIL_FIELDS, ...RESERVE_TAIL_FIELDS], name, "SET_MODULE");
+    writeTriple(writer, block, name);
   } else if (block.op === OP_REMOVE) {
     forbidFields(block, CURVE_TAIL_FIELDS, name, "REMOVE");
     forbidFields(block, RESERVE_TAIL_FIELDS, name, "REMOVE");
@@ -488,15 +561,16 @@ export function writeUpdateBlock(writer: ByteWriter, block: Encodable<UpdateBloc
   }
 }
 
-export function readUpdateBlock(reader: ByteReader, name = "block"): UpdateBlock {
+export function readUpdateBlock(reader: ByteReader, name = "block", allowSetModule = true): UpdateBlock {
   const quorum = readQuorum(reader, name);
   const op = reader.uint8(`${name}.op`);
-  if (op !== OP_REPLACE && op !== OP_ADD && op !== OP_REMOVE && op !== OP_INIT_RESERVE) {
-    throw new CodecError(`${name}.op must be 1, 2, 3 or 4, got ${op}`);
+  if (op === OP_SET_MODULE && !allowSetModule) throw new CodecError("SET_MODULE requires SEL_CONFIG");
+  if (op !== OP_REPLACE && op !== OP_ADD && op !== OP_REMOVE && op !== OP_INIT_RESERVE && op !== OP_SET_MODULE) {
+    throw new CodecError(`${name}.op must be 1, 2, 3, 4 or 5, got ${op}`);
   }
   const index = reader.uint8(`${name}.index`);
-  if (op === OP_INIT_RESERVE && index !== 0) {
-    throw new CodecError(`${name}.index must be 0 for INIT_RESERVE, got ${index}`);
+  if ((op === OP_INIT_RESERVE || op === OP_SET_MODULE) && index !== 0) {
+    throw new CodecError(`${name}.index must be 0 for op ${op}, got ${index}`);
   }
   const head: UpdateBlockHead = {
     opening: quorum.opening,
@@ -512,6 +586,7 @@ export function readUpdateBlock(reader: ByteReader, name = "block"): UpdateBlock
     const newSig = readCurveSig(reader, newKey.kind, `${name}.newSig`);
     return op === OP_REPLACE ? { ...head, op, newKey, newSig } : { ...head, op, newKey, newSig };
   }
+  if (op === OP_SET_MODULE) return { ...head, op, ...readTriple(reader, name) };
   if (op === OP_REMOVE) {
     return { ...head, op };
   }
@@ -586,6 +661,7 @@ export function encodeUpdateAndSpendCalldata(operation: Encodable<UpdateAndSpend
   const writer = operationWriter(SEL_UPDATE_SPEND);
   writer.uint8(requireCount(operation.blocks.length, 1, UPDATE_BLOCKS_MAX, "updateAndSpend.k"), "updateAndSpend.k");
   operation.blocks.forEach((block, index) => {
+    if (block.op === OP_SET_MODULE) throw new CodecError("SET_MODULE requires SEL_CONFIG");
     writeUpdateBlock(writer, block, `updateAndSpend.blocks[${index}]`);
   });
   writeSpendBody(writer, operation.spend, "updateAndSpend.spend");
@@ -598,7 +674,7 @@ export function decodeUpdateAndSpendCalldata(data: BytesLike): UpdateAndSpend {
   const k = requireCount(reader.uint8("updateAndSpend.k"), 1, UPDATE_BLOCKS_MAX, "updateAndSpend.k");
   const blocks: UpdateBlock[] = [];
   for (let index = 0; index < k; index++) {
-    blocks.push(readUpdateBlock(reader, `updateAndSpend.blocks[${index}]`));
+    blocks.push(readUpdateBlock(reader, `updateAndSpend.blocks[${index}]`, false));
   }
   const spend = readSpendBody(reader, "updateAndSpend.spend");
   reader.assertEof("updateAndSpend");
@@ -753,16 +829,20 @@ export type PqCert =
   | { readonly modePq: false; readonly certificates: readonly HashCertificate[] }
   | { readonly modePq: true; readonly certificates: readonly PqCertificate[] };
 
-/** `module(20) || moduleCodeHash(32) || PqPair`: a module, the hash of its code and the pair that signs both. */
-export interface ModuleChange {
+/** `module(20) || moduleCodeHash(32) || initPolicyHash(32) || PqPair`: a module, the hash of its code and the pair that signs both. */
+export interface ModuleFields {
   /** The module, or the zero address for none. */
   readonly module: Address;
   readonly moduleCodeHash: Hex32;
+  readonly initPolicyHash: Hex32;
+}
+
+export interface ModuleChange extends ModuleFields {
   readonly pair: PqPair;
 }
 
 /**
- * `SEL_MIGRA || k(1) || Certificate x k || PqOpening || module(20) || moduleCodeHash(32) || PqPair`, with 0 to 4
+ * `SEL_MIGRA || k(1) || Certificate x k || PqOpening || module(20) || moduleCodeHash(32) || initPolicyHash(32) || PqPair`, with 0 to 4
  * certificates. Every certificate opens a `PqOpening`, whatever the mode of the account.
  */
 export interface Migra extends ModuleChange {
@@ -780,7 +860,7 @@ export interface PqSpend {
   readonly calls: readonly DecodedCall[];
 }
 
-/** `SEL_PQ_MODULE || PqOpening || module(20) || moduleCodeHash(32) || PqPair`: exactly 15,966 bytes. */
+/** `SEL_PQ_MODULE || PqOpening || module(20) || moduleCodeHash(32) || initPolicyHash(32) || PqPair`: exactly 15,998 bytes. */
 export interface PqSetModule extends ModuleChange {
   readonly opening: PqOpening;
 }
@@ -856,17 +936,27 @@ export function decodePqCertificate(data: BytesLike): PqCertificate {
   return decodeExact(data, "certificate", (reader) => readPqCertificate(reader, "certificate"));
 }
 
-function writeModuleChange(writer: ByteWriter, change: Encodable<ModuleChange>, name: string): void {
+function writeTriple(writer: ByteWriter, change: Encodable<ModuleFields>, name: string): void {
+  assertModuleTriple(change);
   writer.address(change.module, `${name}.module`);
   writer.hex32(change.moduleCodeHash, `${name}.moduleCodeHash`);
+  writer.hex32(change.initPolicyHash, `${name}.initPolicyHash`);
+}
+
+function readTriple(reader: ByteReader, name: string): ModuleFields {
+  const triple = { module: reader.address(`${name}.module`), moduleCodeHash: reader.hex32(`${name}.moduleCodeHash`),
+    initPolicyHash: reader.hex32(`${name}.initPolicyHash`) };
+  assertModuleTriple(triple);
+  return triple;
+}
+
+function writeModuleChange(writer: ByteWriter, change: Encodable<ModuleChange>, name: string): void {
+  writeTriple(writer, change, name);
   writePqPair(writer, change.pair, `${name}.pair`);
 }
 
 function readModuleChange(reader: ByteReader, name: string): ModuleChange {
-  const moduleAddress = reader.address(`${name}.module`);
-  const moduleCodeHash = reader.hex32(`${name}.moduleCodeHash`);
-  const pair = readPqPair(reader, `${name}.pair`);
-  return { module: moduleAddress, moduleCodeHash, pair };
+  return { ...readTriple(reader, name), pair: readPqPair(reader, `${name}.pair`) };
 }
 
 /** Encode the calldata of a certificate batch. The opening of every certificate must be the one `modePq` selects. */
@@ -930,15 +1020,27 @@ export function encodeMigraCalldata(migra: Encodable<Migra>): Uint8Array {
   return writer.toBytes();
 }
 
+function readMigraHead(data: BytesLike) {
+  const reader = operationReader(data, SEL_MIGRA, "migra");
+  const count = requireCount(reader.uint8("migra.k"), 0, CERTIFICATES_MAX, "migra.k");
+  const certificates: PqCertificate[] = [];
+  for (let i = 0; i < count; i++) certificates.push(readPqCertificate(reader, `migra.certificates[${i}]`));
+  return { reader, certificates, opening: readPqOpening(reader, "migra.opening") };
+}
+
+/** @internal Recovery of archived migrations predating the policy word. */
+export function decodeLegacyMigra(data: BytesLike): Migra {
+  const { reader, certificates, opening } = readMigraHead(data);
+  const fields = { module: reader.address(), moduleCodeHash: reader.hex32(), initPolicyHash: ZERO_WORD };
+  assertModuleTriple(fields);
+  const pair = readPqPair(reader, "migra.pair");
+  reader.assertEof("migra");
+  return { certificates, opening, ...fields, pair };
+}
+
 /** Decode the calldata of MIGRA, exactly. */
 export function decodeMigraCalldata(data: BytesLike): Migra {
-  const reader = operationReader(data, SEL_MIGRA, "migra");
-  const k = requireCount(reader.uint8("migra.k"), 0, CERTIFICATES_MAX, "migra.k");
-  const certificates: PqCertificate[] = [];
-  for (let index = 0; index < k; index++) {
-    certificates.push(readPqCertificate(reader, `migra.certificates[${index}]`));
-  }
-  const opening = readPqOpening(reader, "migra.opening");
+  const { reader, certificates, opening } = readMigraHead(data);
   const change = readModuleChange(reader, "migra");
   reader.assertEof("migra");
   return { certificates, opening, ...change };
@@ -966,7 +1068,7 @@ export function decodePqSpendCalldata(data: BytesLike): PqSpend {
   return { validUntil, opening, pair, calls };
 }
 
-/** Encode the calldata of a module change: exactly 15,966 bytes. */
+/** Encode the calldata of a module change: exactly 15,998 bytes. */
 export function encodePqSetModuleCalldata(change: Encodable<PqSetModule>): Uint8Array {
   requireObject(change, "pqSetModule");
   const writer = operationWriter(SEL_PQ_MODULE);
@@ -975,7 +1077,7 @@ export function encodePqSetModuleCalldata(change: Encodable<PqSetModule>): Uint8
   return writer.toBytes();
 }
 
-/** Decode the calldata of a module change: exactly 15,966 bytes. */
+/** Decode the calldata of a module change: exactly 15,998 bytes. */
 export function decodePqSetModuleCalldata(data: BytesLike): PqSetModule {
   const reader = operationReader(data, SEL_PQ_MODULE, "pqSetModule");
   if (reader.length !== PQ_SET_MODULE_LEN) {

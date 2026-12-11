@@ -87,6 +87,8 @@ import {
   validateRecoveryDescriptor,
 } from "../src/recovery/descriptor.js";
 
+import { PQ_PAIR_HEX_LENGTH } from "./fixtures/module-wire.js";
+
 const HERE: string = import.meta.dirname ?? path.join(process.cwd(), "test");
 const REPO_ROOT = path.resolve(HERE, "..", "..");
 
@@ -205,6 +207,7 @@ interface BuiltHistory {
   readonly classicalDescriptor: RecoveryDescriptor;
   readonly pqReserveDescriptor: RecoveryDescriptor;
   readonly migration: Hex;
+  readonly legacyMigration: Hex;
   readonly replaceRewrittenBlock: Hex;
   /** The certificate of `pqReserveDescriptor.pq_changes[0]`, decoded. */
   readonly certificate: PqCertificate;
@@ -479,7 +482,23 @@ async function buildSignedHistories(): Promise<BuiltHistory> {
     ],
   };
 
-  const migrationDigest = migraDigest(account, pqRootCert2, ZERO_ADDRESS, ZERO_WORD);
+  const migrationDigest = migraDigest(account, pqRootCert2, ZERO_ADDRESS, ZERO_WORD, ZERO_WORD);
+  async function signedMigration(digest: Hex): Promise<Hex> {
+    return bytesToHex(encodeMigraCalldata({
+      certificates: [certificate],
+      opening: { pqEpoch: 2, keyIds: certKeyIds },
+      module: ZERO_ADDRESS,
+      moduleCodeHash: ZERO_WORD, initPolicyHash: ZERO_WORD,
+      pair: {
+        a: { index: 0, pk: pq0.pk, sig: await pq0.signDigest(digest) },
+        b: { index: 1, pk: pq2.pk, sig: await pq2.signDigest(digest) },
+      },
+    }));
+  }
+  // Archived v0.5 migrations sign the three-field type and omit the 32-byte initial policy.
+  const legacyType = keccak_256(Buffer.from("GlauxMigra(bytes32 pqRoot,address module,bytes32 moduleCodeHash)"));
+  const legacyHash = keccak_256(Buffer.concat([legacyType, hexToBytes(pqRootCert2), Buffer.alloc(64)]));
+  const legacy = await signedMigration(wrap(account, bytesToHex(legacyHash)));
   const pqReserveDescriptor: RecoveryDescriptor = {
     ...classicalDescriptor,
     updates: [
@@ -523,16 +542,8 @@ async function buildSignedHistories(): Promise<BuiltHistory> {
     account,
     classicalDescriptor,
     pqReserveDescriptor,
-    migration: bytesToHex(encodeMigraCalldata({
-      certificates: [certificate],
-      opening: { pqEpoch: 2, keyIds: certKeyIds },
-      module: ZERO_ADDRESS,
-      moduleCodeHash: ZERO_WORD,
-      pair: {
-        a: { index: 0, pk: pq0.pk, sig: await pq0.signDigest(migrationDigest) },
-        b: { index: 1, pk: pq2.pk, sig: await pq2.signDigest(migrationDigest) },
-      },
-    })),
+    migration: await signedMigration(migrationDigest),
+    legacyMigration: `${legacy.slice(0, -PQ_PAIR_HEX_LENGTH - 64)}${legacy.slice(-PQ_PAIR_HEX_LENGTH)}` as Hex,
     replaceRewrittenBlock: upd1Rewritten,
     certificate,
   };
@@ -596,20 +607,21 @@ describe("Recovery Descriptor (v1) parse, serialize, validate, merge", () => {
   });
 
   it("round-trips historical, base, migrated, upgraded and accumulated SDK snapshots through Python", async () => {
-    const { classicalDescriptor, pqReserveDescriptor, migration } = await getHistory();
+    const { classicalDescriptor, pqReserveDescriptor, migration, legacyMigration } = await getHistory();
     const base = { ...pqReserveDescriptor.snapshots[1]!, upgrade: null };
-    const migrated = { ...base, block_number: base.block_number + 1n, mode_pq: true, migra: migration };
+    const migrated = { ...base, block_number: base.block_number + 1n, mode_pq: true, migra: legacyMigration };
     const upgraded = {
       ...migrated, block_number: migrated.block_number + 1n,
       upgrade: { epoch: 1, target: pqReserveDescriptor.deployment.cold, code_hash: base.block_hash,
         scheme: ZERO_ADDRESS, scheme_epoch: 0, scheme_code_hash: ZERO_WORD, publication_key: base.pq_root },
     };
+    const historical = { ...pqReserveDescriptor, protocol_version: "0.5.0" };
     for (const desc of [
       { ...classicalDescriptor, protocol_version: "0.4.0" },
-      { ...pqReserveDescriptor, snapshots: [base] },
-      { ...pqReserveDescriptor, snapshots: [migrated], migra: migration },
-      { ...pqReserveDescriptor, snapshots: [upgraded] },
-      { ...pqReserveDescriptor, snapshots: [upgraded, base, migrated] },
+      { ...historical, snapshots: [base] },
+      { ...historical, snapshots: [migrated], migra: legacyMigration },
+      { ...historical, snapshots: [upgraded] },
+      { ...historical, snapshots: [upgraded, base, migrated] },
     ]) {
       const encoded = serializeRecoveryDescriptor(desc);
       const result = runPythonDescriptor(encoded, "validated-roundtrip");
@@ -619,12 +631,26 @@ describe("Recovery Descriptor (v1) parse, serialize, validate, merge", () => {
       assert.equal(validateRecoveryDescriptor(imported).updateNonce, desc.updates.length);
     }
 
-    const lastByte = migration.endsWith("00") ? "01" : "00";
-    const forged = (migration.slice(0, -2) + lastByte) as Hex;
-    const invalid = serializeRecoveryDescriptor({ ...pqReserveDescriptor, migra: forged });
-    const validation = runPythonDescriptor(invalid, "validate");
-    assert.notEqual(validation.status, 0);
-    assert.match(validation.stderr, /MIGRA signature/);
+    const current = { ...pqReserveDescriptor, protocol_version: "0.6.0", migra: migration,
+      snapshots: [{ ...migrated, migra: migration }] };
+    const encoded = serializeRecoveryDescriptor(current);
+    const roundtrip = runPythonDescriptor(encoded, "roundtrip");
+    assert.equal(roundtrip.status, 0, roundtrip.stderr);
+    assert.equal(roundtrip.stdout, encoded);
+    assert.equal(validateRecoveryDescriptor(parseRecoveryDescriptor(roundtrip.stdout)).updateNonce, current.updates.length);
+    assert.throws(() => validateRecoveryDescriptor({ ...current, migra: legacyMigration }));
+    assert.throws(() => validateRecoveryDescriptor({ ...historical, migra: migration }));
+
+    for (const [descriptor, payload] of [[historical, legacyMigration], [current, migration]] as const) {
+      const lastByte = payload.endsWith("00") ? "01" : "00";
+      const corrupted = { ...descriptor, migra: (payload.slice(0, -2) + lastByte) as Hex };
+      assert.throws(() => validateRecoveryDescriptor(corrupted), /MIGRA signature/);
+      if (descriptor === historical) {
+        const validation = runPythonDescriptor(serializeRecoveryDescriptor(corrupted), "validate");
+        assert.notEqual(validation.status, 0);
+        assert.match(validation.stderr, /MIGRA signature/);
+      }
+    }
   });
 
   it("strictly rejects duplicate JSON keys, malformed hex, floats, unknown fields, and bad options", async () => {

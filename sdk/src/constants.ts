@@ -136,18 +136,21 @@ export const PQCERT_TYPEHASH: Hex32 = hashOf("GlauxPqCert(bytes32 oldPqRoot,byte
 export const PQCERTKEY_TYPEHASH: Hex32 = hashOf(
   "GlauxPqCertKey(bytes32 oldPqRoot,bytes32 newPqRoot,uint8 index,bytes32 subject)",
 );
-export const MIGRA_TYPEHASH: Hex32 = hashOf("GlauxMigra(bytes32 pqRoot,address module,bytes32 moduleCodeHash)");
+export const MIGRA_TYPEHASH: Hex32 = hashOf("GlauxMigra(bytes32 pqRoot,address module,bytes32 moduleCodeHash,bytes32 initPolicyHash)");
 export const PQSPEND_TYPEHASH: Hex32 = hashOf(
   "GlauxPqSpend(bytes32 pqRoot,uint256 chainId,uint64 nonce,uint40 validUntil,bytes32 callsHash)",
 );
 export const PQMODULE_TYPEHASH: Hex32 = hashOf(
-  "GlauxPqModule(bytes32 pqRoot,uint32 moduleEpoch,address module,bytes32 moduleCodeHash)",
+  "GlauxPqModule(bytes32 pqRoot,uint32 moduleEpoch,address module,bytes32 moduleCodeHash,bytes32 initPolicyHash)",
 );
 export const UPGRADE_TYPEHASH: Hex32 = hashOf(
   "GlauxUpgrade(address destination,bytes32 codeHash,uint32 n,uint40 validUntil,bytes32 pqRoot,bytes32 curveConfig)",
 );
 export const CONFIG_VOTE_TYPEHASH: Hex32 = hashOf(
   "GlauxConfigVote(uint16 updateNonce,uint8 op,uint8 index,bytes32 subject,bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)",
+);
+export const MODULE_CONFIG_VOTE_TYPEHASH = hashOf(
+  "GlauxModuleConfigVote(uint16 updateNonce,address module,bytes32 moduleCodeHash,bytes32 initPolicyHash,bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)",
 );
 export const RESERVE_CONFIG_VOTE_TYPEHASH: Hex32 = hashOf(
   "GlauxReserveConfigVote(uint16 updateNonce,bytes32 oldPqRoot,uint32 newPqEpoch,bytes32[4] newKeyIds,bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)",
@@ -167,7 +170,7 @@ export const PQRESERVEKEY_TYPEHASH: Hex32 = hashOf(
   "GlauxPqReserveKey(bytes32 configDigest,bytes32 oldPqRoot,bytes32 newPqRoot,uint8 index,bytes32 keyId)",
 );
 
-/** The twenty operational typehashes by name. */
+/** The twenty-one operational typehashes by name. */
 export const TYPEHASHES = Object.freeze({
   VOTE_TYPEHASH,
   SPEND_TYPEHASH,
@@ -182,6 +185,7 @@ export const TYPEHASHES = Object.freeze({
   PQMODULE_TYPEHASH,
   UPGRADE_TYPEHASH,
   CONFIG_VOTE_TYPEHASH,
+  MODULE_CONFIG_VOTE_TYPEHASH,
   RESERVE_CONFIG_VOTE_TYPEHASH,
   SPEND_VOTE_TYPEHASH,
   USEROP_VOTE_TYPEHASH,
@@ -208,16 +212,18 @@ export const STATE_SLOT: Hex32 = slotOf("glaux.account.state");
 export const PQ_ROOT_SLOT: Hex32 = slotOf("glaux.account.pqRoot");
 export const MODULE_SLOT: Hex32 = slotOf("glaux.account.module");
 export const MODULE_HASH_SLOT: Hex32 = slotOf("glaux.account.moduleHash");
+export const INIT_POLICY_SLOT = slotOf("glaux.account.initPolicy");
 export const PUBLISHED_SLOT: Hex32 = slotOf("glaux.account.published");
 export const PQ_SCHEME_SLOT: Hex32 = slotOf("glaux.account.pqScheme");
 export const PQ_SCHEME_HASH_SLOT: Hex32 = slotOf("glaux.account.pqSchemeHash");
 
-/** The seven storage slots of the account by name. */
+/** The eight storage slots of the account by name. */
 export const STORAGE_SLOTS = Object.freeze({
   STATE_SLOT,
   PQ_ROOT_SLOT,
   MODULE_SLOT,
   MODULE_HASH_SLOT,
+  INIT_POLICY_SLOT,
   PUBLISHED_SLOT,
   PQ_SCHEME_SLOT,
   PQ_SCHEME_HASH_SLOT,
@@ -266,6 +272,7 @@ export const OP_REPLACE = 1;
 export const OP_ADD = 2;
 export const OP_REMOVE = 3;
 export const OP_INIT_RESERVE = 4;
+export const OP_SET_MODULE = 5;
 
 /** Length of a P-256 public point, `x || y`. */
 export const P256_POINT_LENGTH = 64;
@@ -313,8 +320,8 @@ export const EMPTY_CODE_HASH: Hex32 = hashOf("");
 
 export const TOPIC_KEY_CHANGED: Hex32 = hashOf("KeyChanged(uint16,uint8,uint8,bytes32,bytes32)");
 export const TOPIC_PQ_CHANGED: Hex32 = hashOf("PqChanged(uint32,bytes32[4])");
-export const TOPIC_MIGRATED: Hex32 = hashOf("Migrated(address,bytes32)");
-export const TOPIC_MODULE_CHANGED: Hex32 = hashOf("ModuleChanged(uint32,address,bytes32)");
+export const TOPIC_MIGRATED: Hex32 = hashOf("Migrated(address,bytes32,bytes32)");
+export const TOPIC_MODULE_CHANGED: Hex32 = hashOf("ModuleChanged(uint32,address,bytes32,bytes32)");
 export const TOPIC_CONFIGURED: Hex32 = hashOf("Configured(uint8,bytes32[4],uint32,bytes32[4],bytes32)");
 /** `Discover(bytes32 indexed slotHash)`: the slot hash is the second topic and the data is empty. */
 export const TOPIC_DISCOVER: Hex32 = hashOf("Discover(bytes32)");

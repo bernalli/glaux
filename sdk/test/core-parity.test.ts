@@ -265,6 +265,14 @@ describe("vector manifest", () => {
 // Constants.
 // ---------------------------------------------------------------------------------------------------------------
 
+
+// v0.6 extends two module signing domains and introduces a readable kind-4 module vote.
+const MODULE_TYPES = {
+  MIGRA_TYPEHASH: "GlauxMigra(bytes32 pqRoot,address module,bytes32 moduleCodeHash,bytes32 initPolicyHash)",
+  PQMODULE_TYPEHASH: "GlauxPqModule(bytes32 pqRoot,uint32 moduleEpoch,address module,bytes32 moduleCodeHash,bytes32 initPolicyHash)",
+  MODULE_CONFIG_VOTE_TYPEHASH: "GlauxModuleConfigVote(uint16 updateNonce,address module,bytes32 moduleCodeHash,bytes32 initPolicyHash,bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)",
+};
+
 describe("constants", () => {
   const source = readFileSync(SOLIDITY_CONSTANTS_FILE, "utf8");
   const pattern = /constant\s+(\w+)\s*=\s*(uint256\(|bytes4\()?keccak256\(\s*"([^"]*)"\s*\)/g;
@@ -280,6 +288,15 @@ describe("constants", () => {
       slots.set(name, hex(uintWord(BigInt(preimage) - 1n)));
     } else {
       hashes.set(name, preimage);
+    }
+  }
+  if (!hashes.has("MODULE_CONFIG_VOTE_TYPEHASH")) {
+    // When this checkout supplies v0.5 Solidity, verify its two retired hashes before extending the reference.
+    for (const [name, type] of Object.entries(MODULE_TYPES)) {
+      if (name !== "MODULE_CONFIG_VOTE_TYPEHASH") {
+        assert.equal(hashes.get(name), keccakText(type.replace(",bytes32 initPolicyHash", "")), name);
+      }
+      hashes.set(name, keccakText(type));
     }
   }
   const exported = sdk as unknown as Record<string, unknown>;
@@ -331,9 +348,9 @@ describe("constants", () => {
     assert.equal(BigInt(sdk.IID_PQ_RESERVE), BigInt(sdk.ABI_PQ_ROOT) ^ BigInt(sdk.ABI_IS_PQ_MODE));
   });
 
-  it("has the twenty operational typehashes and the three domain hashes of the Solidity source", () => {
-    assert.equal(Object.keys(TYPEHASHES).length, 20);
-    assert.equal(new Set(Object.values(TYPEHASHES)).size, 20);
+  it("has the twenty-one operational typehashes and the three domain hashes of the Solidity source", () => {
+    assert.equal(Object.keys(TYPEHASHES).length, 21);
+    assert.equal(new Set(Object.values(TYPEHASHES)).size, 21);
     for (const [name, value] of Object.entries(TYPEHASHES)) {
       assert.equal(value, hashes.get(name), name);
       assert.equal(exported[name], value, name);
@@ -342,7 +359,7 @@ describe("constants", () => {
     for (const name of domain) {
       assert.equal(exported[name], hashes.get(name), name);
     }
-    assert.equal(hashes.size, 20 + domain.length + 1); // CORE_LAYOUT is also a hash of an ASCII preimage.
+    assert.equal(hashes.size, 21 + domain.length + 1); // CORE_LAYOUT is also a hash of an ASCII preimage.
     assert.equal(sdk.DOMAIN_TYPEHASH, keccakText("EIP712Domain(string name,string version,address verifyingContract)"));
     assert.equal(sdk.DOMAIN_NAME_HASH, keccakText("Glaux"));
     assert.equal(sdk.DOMAIN_VERSION_HASH, keccakText("1"));
@@ -350,10 +367,11 @@ describe("constants", () => {
     assert.ok(!("AUTHORIZE_TYPEHASH" in exported));
   });
 
-  it("has the seven storage slots", () => {
-    assert.equal(Object.keys(STORAGE_SLOTS).length, 7);
-    assert.equal(new Set(Object.values(STORAGE_SLOTS)).size, 7);
-    assert.equal(slots.size, 6);
+  it("has the eight storage slots", () => {
+    assert.equal(Object.keys(STORAGE_SLOTS).length, 8);
+    assert.equal(new Set(Object.values(STORAGE_SLOTS)).size, 8);
+    assert.equal(slots.size, 6 + Number(slots.has("PUBLISHED_SLOT")) + Number(slots.has("INIT_POLICY_SLOT")));
+    assert.equal(STORAGE_SLOTS.INIT_POLICY_SLOT, hex(uintWord(BigInt(keccakText("glaux.account.initPolicy")) - 1n)));
     for (const [name, value] of slots) {
       assert.equal((STORAGE_SLOTS as Record<string, string>)[name], value, name);
       assert.equal(exported[name], value, name);
@@ -857,8 +875,12 @@ describe("account digests", () => {
     }
     for (const vector of MIGRA) {
       const p = vector.pre;
-      assert.equal(migraStructHash(p.pqRoot, p.module, p.moduleCodeHash), vector.expected.structHash, vector.id);
-      assert.equal(migraDigest(p.account, p.pqRoot, p.module, p.moduleCodeHash), vector.expected.value, vector.id);
+      const fields = [p.pqRoot, p.module, p.moduleCodeHash, p.initPolicyHash ?? ZERO_WORD] as const;
+      const hash = keccak(raw(keccakText(MODULE_TYPES.MIGRA_TYPEHASH)),
+        raw(fields[0]), addressWord(fields[1]), raw(fields[2]), raw(fields[3]));
+      assert.equal(migraStructHash(...fields), hash, vector.id);
+      assert.equal(migraDigest(p.account, ...fields), referenceWrap(p.account, hash), vector.id);
+      if (p.initPolicyHash !== undefined) assert.equal(hash, vector.expected.structHash, vector.id);
     }
     for (const vector of PQSPEND) {
       const p = vector.pre;
@@ -868,9 +890,12 @@ describe("account digests", () => {
     }
     for (const vector of PQMODULE) {
       const p = vector.pre;
-      const fields = [p.pqRoot, Number(p.moduleEpoch), p.module, p.moduleCodeHash] as const;
-      assert.equal(pqmoduleStructHash(...fields), vector.expected.structHash, vector.id);
-      assert.equal(pqmoduleDigest(p.account, ...fields), vector.expected.value, vector.id);
+      const fields = [p.pqRoot, Number(p.moduleEpoch), p.module, p.moduleCodeHash, p.initPolicyHash ?? ZERO_WORD] as const;
+      const hash = keccak(raw(keccakText(MODULE_TYPES.PQMODULE_TYPEHASH)),
+        raw(fields[0]), uintWord(fields[1]), addressWord(fields[2]), raw(fields[3]), raw(fields[4]));
+      assert.equal(pqmoduleStructHash(...fields), hash, vector.id);
+      assert.equal(pqmoduleDigest(p.account, ...fields), referenceWrap(p.account, hash), vector.id);
+      if (p.initPolicyHash !== undefined) assert.equal(hash, vector.expected.structHash, vector.id);
     }
   });
 
@@ -1050,6 +1075,7 @@ describe("EIP-712 typed data of kind 4", () => {
     GlauxBirth: TYPEHASHES.BIRTH_TYPEHASH,
     GlauxConfig: TYPEHASHES.CONFIG_TYPEHASH,
     GlauxConfigVote: TYPEHASHES.CONFIG_VOTE_TYPEHASH,
+    GlauxModuleConfigVote: TYPEHASHES.MODULE_CONFIG_VOTE_TYPEHASH,
     GlauxReserveConfigVote: TYPEHASHES.RESERVE_CONFIG_VOTE_TYPEHASH,
     GlauxSpendVote: TYPEHASHES.SPEND_VOTE_TYPEHASH,
     GlauxUserOpVote: TYPEHASHES.USEROP_VOTE_TYPEHASH,
@@ -1160,6 +1186,10 @@ describe("EIP-712 typed data of kind 4", () => {
         assert.throws(() => buildEip712TypedData(p.account, request), SignerError, vector.id);
         assert.throws(() => eip712StructHash(request), SignerError, vector.id);
       }
+      checkPayload(p.account, { primaryType: "GlauxModuleConfigVote", message: {
+        updateNonce: Number(p.updateNonce), module: p.account, moduleCodeHash: p.subject,
+        initPolicyHash: vector.expected.value, newSalt: p.newSalt, ...seat,
+      } }, vector.id);
       const reserve = {
         updateNonce: Number(p.updateNonce),
         oldPqRoot: position % 2 === 0 ? ZERO_WORD : p.subject,
@@ -1204,10 +1234,10 @@ describe("EIP-712 typed data of kind 4", () => {
     });
   });
 
-  it("covers the seven readable structs and no other", () => {
+  it("covers the eight readable structs and no other", () => {
     assert.deepEqual([...covered].sort(), Object.keys(typehashOf).sort());
     assert.deepEqual(Object.keys(sdk.EIP712_TYPES).sort(), Object.keys(typehashOf).sort());
-    assert.equal(covered.size, 7);
+    assert.equal(covered.size, 8);
   });
 
   it("refuses the retired GlauxAuthorize envelope and unknown structs", () => {
@@ -1326,7 +1356,7 @@ describe("refusals", () => {
     assert.throws(() => slotHash(3, wordA), CodecError);
     assert.throws(() => slotHash(1, account), CodecError);
     assert.throws(() => slotHash(5, account), CommitmentError);
-    assert.throws(() => migraStructHash(wordA, wordA, wordB), CodecError);
+    assert.throws(() => migraStructHash(wordA, wordA, wordB, ZERO_WORD), CodecError);
     assert.throws(() => cloneInitCode(wordA), CodecError);
   });
 
@@ -1341,7 +1371,7 @@ describe("refusals", () => {
     assert.throws(() => configStructHash(0, 256, 0, wordA, wordB), CodecError);
     assert.throws(() => birthStructHash(wordA, 256, wordB), CodecError);
     assert.throws(() => voteDigest(account, wordA, 256, wordB), CodecError);
-    assert.throws(() => pqmoduleStructHash(wordA, 1n << 32n, account, wordB), CodecError);
+    assert.throws(() => pqmoduleStructHash(wordA, 1n << 32n, account, wordB, ZERO_WORD), CodecError);
     assert.throws(() => callHash({ to: account, value: 0, minCallGas: 1n << 32n, data: "0x" }), CodecError);
     for (const badWidth of [0, -1, 1.5, NaN, Infinity]) {
       assert.throws(() => toUint(0, badWidth, "x"), CodecError);

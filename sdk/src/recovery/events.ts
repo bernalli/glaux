@@ -22,6 +22,7 @@ import {
   utf8ToBytes,
 } from "../bytes.js";
 import {
+  birthCommitment,
   type BirthSegment,
   type Certificate,
   type PqCertificate,
@@ -37,7 +38,6 @@ import {
   decodeUserOpSignature,
   encodeConfigCalldata,
   encodeInitializeCalldata,
-  hashOpeningCommitment,
 } from "../codec/index.js";
 import { cloneRuntime, create2Address, decodeStateWord } from "../commitment.js";
 import {
@@ -59,6 +59,9 @@ import {
   SEL_PUBLISH,
   SEL_UPDATE_SPEND,
   TOPIC_CONFIGURED,
+  OP_SET_MODULE,
+  TOPIC_MIGRATED,
+  TOPIC_MODULE_CHANGED,
   TOPIC_KEY_CHANGED,
   TOPIC_PQ_CHANGED,
   ZERO_ADDRESS,
@@ -469,11 +472,11 @@ export function decodeConfiguredLog(log: RpcLog): ConfiguredEvent {
   const data = logData(log, [TOPIC_CONFIGURED], 11, "Configured");
   const n = smallAt(data, 0, 0xff, "Configured.n");
   const slotHashes = fourAt(data, WORD_LENGTH, "Configured.slotHashes");
-  if (n !== 3 && n !== 4) {
-    throw new CodecError(`Configured.n must be 3 or 4, got ${n}`);
+  if (n !== 0 && n !== 3 && n !== 4) {
+    throw new CodecError(`Configured.n must be 0, 3 or 4, got ${n}`);
   }
-  if (n === 3 && slotHashes[3] !== ZERO_WORD) {
-    throw new CodecError("Configured.slotHashes[3] must be zero when n is 3");
+  if (slotHashes.slice(n).some(hash => hash !== ZERO_WORD)) {
+    throw new CodecError("unused Configured.slotHashes must be zero");
   }
   return {
     n,
@@ -483,6 +486,34 @@ export function decodeConfiguredLog(log: RpcLog): ConfiguredEvent {
     salt: hex32At(data, 10 * WORD_LENGTH, "Configured.salt"),
     ...positionOf(log),
   };
+}
+
+export interface MigratedEvent extends LogPosition {
+  readonly module: Address;
+  readonly moduleCodeHash: Hex32;
+  readonly initPolicyHash: Hex32;
+}
+
+export interface ModuleChangedEvent extends MigratedEvent {
+  readonly moduleEpoch: number;
+}
+
+function moduleFields(data: Uint8Array, offset: number) {
+  return {
+    module: addressAt(data, offset, "module"),
+    moduleCodeHash: hex32At(data, offset + WORD_LENGTH, "moduleCodeHash"),
+    initPolicyHash: hex32At(data, offset + 2 * WORD_LENGTH, "initPolicyHash"),
+  };
+}
+
+export function decodeMigratedLog(log: RpcLog): MigratedEvent {
+  const data = logData(log, [TOPIC_MIGRATED], 3, "Migrated");
+  return { ...positionOf(log), ...moduleFields(data, 0) };
+}
+
+export function decodeModuleChangedLog(log: RpcLog): ModuleChangedEvent {
+  const data = logData(log, [TOPIC_MODULE_CHANGED], 4, "ModuleChanged");
+  return { ...positionOf(log), moduleEpoch: smallAt(data, 0, 0xffffffff, "moduleEpoch"), ...moduleFields(data, WORD_LENGTH) };
 }
 
 /** The Solidity event has one signature topic and three non-indexed ABI words. */
@@ -508,13 +539,15 @@ export function decodeKeyChangedLog(log: RpcLog): KeyChangedEvent {
     throw new CodecError("KeyChanged.updateNonce must not be 0");
   }
   const op = smallAt(data, WORD_LENGTH, 0xff, "KeyChanged.op");
-  if (op < 1 || op > 4) {
-    throw new CodecError(`KeyChanged.op must be 1 to 4, got ${op}`);
+  if (op < 1 || op > 5) {
+    throw new CodecError(`KeyChanged.op must be 1 to 5, got ${op}`);
   }
+  const index = smallAt(data, 2 * WORD_LENGTH, 0xff, "KeyChanged.index");
+  if (op === OP_SET_MODULE && index !== 0) throw new CodecError("SET_MODULE index must be zero");
   return {
     updateNonce,
     op,
-    index: smallAt(data, 2 * WORD_LENGTH, 0xff, "KeyChanged.index"),
+    index,
     subject: hex32At(data, 3 * WORD_LENGTH, "KeyChanged.subject"),
     newSalt: hex32At(data, 4 * WORD_LENGTH, "KeyChanged.newSalt"),
     ...positionOf(log),
@@ -788,7 +821,7 @@ function collector(target: Address, deployment: DeploymentRef): Collector {
   const certificates: PqCertificate[] = [];
 
   const opens =(segment: BirthSegment): boolean =>
-    lower(create2Address(hashOpeningCommitment(segment.opening), deployment.init_hash)) === target;
+    lower(create2Address(birthCommitment(segment), deployment.init_hash)) === target;
   // Only a segment that opens the address can initialize the account: a call that failed in a batch, with a
   // segment of another account, never sets the birth.
   const offerBirth = (segment: BirthSegment): void => {

@@ -41,7 +41,9 @@ import {
 import {
   type PqCertificate,
   type UpdateBlock,
+  birthCommitment,
   decodeBirthSegment,
+  decodeLegacyMigra,
   decodeMigraCalldata,
   decodePqCertificate,
   decodeUpdateBlock,
@@ -51,9 +53,8 @@ import {
   type CurveSig,
   type PqSig,
   curveOpeningCommitment,
-  hashOpeningCommitment,
 } from "../codec/primitives.js";
-import { commitC, commitX, create2Address, initHash, keyId, pqRoot, slotHash } from "../commitment.js";
+import { moduleConfigSubject, commitC, commitX, create2Address, initHash, keyId, pqRoot, slotHash } from "../commitment.js";
 import {
   EPOCH_MAX,
   EMPTY_CODE_HASH,
@@ -62,6 +63,7 @@ import {
   KIND_SECP256K1_EIP712,
   KIND_SECP256K1_RAW,
   NICK,
+  OP_SET_MODULE,
   OP_ADD,
   OP_INIT_RESERVE,
   OP_REMOVE,
@@ -77,6 +79,8 @@ import {
   configDigest,
   configStructHash,
   configVoteStructHash,
+  moduleConfigVoteStructHash,
+  legacyMigraDigest,
   migraDigest,
   pqcertDigest,
   pqcertkeyDigest,
@@ -95,10 +99,10 @@ import { verifyCurveSig, verifyPqSig } from "../signers/index.js";
 /** The only descriptor schema this module reads and writes. */
 export const DESCRIPTOR_SCHEMA = "glaux.recovery-descriptor.v1";
 /** Protocol version written into a descriptor that is built without an explicit one. */
-export const DEFAULT_PROTOCOL_VERSION = "0.5.0";
+export const DEFAULT_PROTOCOL_VERSION = "0.6.0";
 
 /** Name of the operation of an update block, as a descriptor writes it. */
-export type UpdateOpName = "REPLACE" | "ADD" | "REMOVE" | "INIT_RESERVE";
+export type UpdateOpName = "REPLACE" | "ADD" | "REMOVE" | "INIT_RESERVE" | "SET_MODULE";
 
 /** The contracts of the deployment an account belongs to and the creation hash of its clones. */
 export interface DeploymentRef {
@@ -221,7 +225,7 @@ export interface RecoveryDescriptor {
  */
 export interface DerivedHistoryState {
   readonly account: Address;
-  /** Number of slots, 3 or 4. */
+  /** Number of classical slots, zero for native PQ accounts. */
   readonly n: number;
   readonly slotHashes: readonly Hex32[];
   readonly pqEpoch: number;
@@ -292,6 +296,7 @@ const OP_NAMES: Readonly<Record<UpdateBlock["op"], UpdateOpName>> = {
   [OP_REPLACE]: "REPLACE",
   [OP_ADD]: "ADD",
   [OP_REMOVE]: "REMOVE",
+  [OP_SET_MODULE]: "SET_MODULE",
   [OP_INIT_RESERVE]: "INIT_RESERVE",
 };
 const OP_NAME_LIST: readonly string[] = Object.values(OP_NAMES);
@@ -1228,7 +1233,7 @@ function replayBirth(descriptor: RecoveryDescriptor, verifySignatures: boolean):
   const { account, birth, deployment } = descriptor;
   const segment = decodeField("birth.segment_bytes", () => decodeBirthSegment(birth.segment_bytes));
   const opening = segment.opening;
-  const commitment = hashOpeningCommitment(opening);
+  const commitment = birthCommitment(segment);
   if (commitment !== birth.commitment) {
     throw new CommitmentError("birth.commitment is not the commitment that the birth segment opens");
   }
@@ -1354,7 +1359,9 @@ function verifyUpdateSignatures(
             voterIndex,
             voterSlotHash,
           )
-        : configVoteStructHash(
+        : block.op === OP_SET_MODULE
+          ? moduleConfigVoteStructHash(updateNonce, block, block.newSalt, voterIndex, voterSlotHash)
+          : configVoteStructHash(
             updateNonce,
             block.op,
             block.index,
@@ -1451,6 +1458,8 @@ function applyUpdate(
     subject = ZERO_WORD;
     slotHashes.pop();
     n = 3;
+  } else if (block.op === OP_SET_MODULE) {
+    subject = moduleConfigSubject(block);
   } else {
     const newKeyIds = block.newKeyIds;
     const old = block.oldPqOpening;
@@ -1652,7 +1661,7 @@ function applyPqChange(
     keyIds: [...change.key_ids],
     pqRoot: root,
     salt: state.salt,
-    commitment: commitC(state.n, state.slotHashes, commitX(root, state.salt)),
+    commitment: state.n === 0 ? state.commitment : commitC(state.n, state.slotHashes, commitX(root, state.salt)),
     updateNonce: state.updateNonce,
   });
 }
@@ -1710,6 +1719,8 @@ function signedCore(record: UpdateRecord): string {
   ];
   if (block.op === OP_REPLACE || block.op === OP_ADD) {
     core.push(block.newKey.kind, block.newKey.key, signatureCore(block.newSig));
+  } else if (block.op === OP_SET_MODULE) {
+    core.push(block.module, block.moduleCodeHash, block.initPolicyHash);
   } else if (block.op === OP_INIT_RESERVE) {
     core.push(
       block.pqRoot,
@@ -1810,12 +1821,14 @@ function checkMigrations(descriptor: RecoveryDescriptor, history: StateHistory, 
     if (snapshot.migra !== undefined) payloads.add(snapshot.migra);
   }
   if (payloads.size === 0) return;
+  if (history.get(0)?.get(1)?.n === 0) throw new CommitmentError("a native PQ birth cannot migrate");
   const reserves = new Map<number, DerivedHistoryState>();
   for (const states of history.values()) {
     for (const [epoch, state] of states) reserves.set(epoch, state);
   }
+  const legacy = ["0.3.0", "0.4.0", "0.5.0"].includes(descriptor.protocol_version);
   for (const payload of payloads) {
-    const migration = decodeMigraCalldata(payload);
+    const migration = legacy ? decodeLegacyMigra(payload) : decodeMigraCalldata(payload);
     let epoch = migration.opening.pqEpoch - migration.certificates.length;
     for (const certificate of migration.certificates) {
       const current = reserves.get(epoch);
@@ -1833,7 +1846,9 @@ function checkMigrations(descriptor: RecoveryDescriptor, history: StateHistory, 
       throw new CommitmentError("MIGRA module and code hash disagree");
     }
     if (pair.a.index >= pair.b.index) throw new CommitmentError("MIGRA requires two ordered reserve keys");
-    const digest = migraDigest(descriptor.account, state.pqRoot, module, moduleCodeHash);
+    const digest = legacy
+      ? legacyMigraDigest(descriptor.account, state.pqRoot, module, moduleCodeHash)
+      : migraDigest(descriptor.account, state.pqRoot, module, moduleCodeHash, migration.initPolicyHash);
     for (const leg of [pair.a, pair.b]) {
       const held = state.keyIds[leg.index];
       if (held === undefined || held === ZERO_WORD || keyId(leg.pk) !== held) {
@@ -1875,6 +1890,7 @@ function checkSnapshots(
       throw new CommitmentError(`${label}: pq_root disagrees with the history`);
     }
     // Under PQ mode the account no longer maintains the classical commitment, so it is compared outside it only.
+    if (reference.n === 0 && !snapshot.mode_pq) throw new CommitmentError(`${label}: native PQ birth requires PQ mode`);
     if (!snapshot.mode_pq && snapshot.commitment !== reference.commitment) {
       throw new CommitmentError(`${label}: commitment disagrees with the history`);
     }

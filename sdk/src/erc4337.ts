@@ -38,6 +38,7 @@ import {
   uintToBytes,
 } from "./bytes.js";
 import {
+  birthCommitment,
   type BirthSegment,
   type UserOpSig,
   decodeExecute4337Calldata,
@@ -52,7 +53,6 @@ import {
   type CurveOpening,
   type Encodable,
   curveOpeningCommitment,
-  hashOpeningCommitment,
   requireArray,
 } from "./codec/primitives.js";
 import { type StateWord, create2Address, decodeStateWord } from "./commitment.js";
@@ -329,7 +329,7 @@ function glauxInitCode(factory: Address, birth: BirthSegment, account: Address |
     requireAcceptedBirth(account, birth, name);
   }
   const calldata = encodeGlauxEntryCalldata({
-    c: hashOpeningCommitment(birth.opening),
+    c: birthCommitment(birth),
     birth,
     accountCallData: new Uint8Array(0),
   });
@@ -531,7 +531,7 @@ export function buildUserOperation(params: BuildUserOperationParams): BuiltUserO
       throw new CodecError("params.entry is required with params.birth");
     }
     const birth = zeroFingerprintBirth(fields["birth"], "params.birth");
-    if (hashOpeningCommitment(birth.opening) !== expectedConfig) {
+    if (birthCommitment(birth) !== expectedConfig) {
       throw new CommitmentError("params.expectedConfig is not the commitment of params.birth");
     }
     if (expectedUpdateNonce !== 0n) {
@@ -665,7 +665,7 @@ export async function signUserOperation(params: SignUserOperationParams): Promis
   let birth: BirthSegment | undefined;
   if (fields["birth"] !== undefined) {
     birth = zeroFingerprintBirth(fields["birth"], "params.birth");
-    if (hashOpeningCommitment(birth.opening) !== c) {
+    if (birthCommitment(birth) !== c) {
       throw new CommitmentError("params.opening does not open the commitment of params.birth");
     }
     // An account initialized by this birth has a configuration nonce of 0, and the account compares it.
@@ -903,7 +903,7 @@ export async function recoverFromAA10(
       );
     }
     const birth = zeroFingerprintBirth(found, source);
-    requireBirthAddress(hashOpeningCommitment(birth.opening), initHashValue, target, source);
+    requireBirthAddress(birthCommitment(birth), initHashValue, target, source);
     requireAcceptedBirth(target, birth, source);
     const signature =
       signed !== undefined && signed.birth === undefined

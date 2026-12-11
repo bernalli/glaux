@@ -46,6 +46,8 @@ import {
   upgradeDigestFor,
 } from "../src/index.js";
 
+import { withInitialPolicy } from "./fixtures/module-wire.js";
+
 const HERE: string = import.meta.dirname ?? path.join(process.cwd(), "test");
 const REPO_ROOT = path.resolve(HERE, "..", "..");
 const VECTOR_ROOT = path.join(REPO_ROOT, "test", "vectors", "codec");
@@ -75,8 +77,17 @@ function runPythonParity(payload: Record<string, unknown>): Record<string, any> 
     "for k, item in req.get('ops', {}).items():",
     "    raw = bytes.fromhex(item['hex'][2:])",
     "    mode_pq = bool(item.get('modePq', False))",
+    "    legacy_module = k in ('migra', 'pqMod') and 'init_policy_hash' not in oe.Migra.__dataclass_fields__",
+    "    if legacy_module:",
+    "        # Validate the shared fields with the v0.5 oracle and check the new policy independently.",
+    "        split = len(raw) - 2 * 7889",
+    "        policy = raw[split - 32:split]",
+    "        assert policy == bytes.fromhex(item['policy'][2:])",
+    "        raw = raw[:split - 32] + raw[split:]",
     "    op = oe.parse_operation(raw, mode_pq=mode_pq)",
     "    reenc = oe.encode_operation(op)",
+    "    if legacy_module:",
+    "        reenc = reenc[:-2 * 7889] + policy + reenc[-2 * 7889:]",
     "    out[k] = '0x' + reenc.hex()",
     "if 'upgrade' in req:",
     "    upgrade = req['upgrade']",
@@ -184,9 +195,10 @@ describe("TypeScript <-> Python round-trip parity", () => {
     const execHex = firstValidOp("codec-operation-3.json", "SEL_EXEC4337");
     const pqCertHashHex = firstValidOp("codec-operation-1.json", "SEL_PQ_CERT", false);
     const pqCertPqHex = firstValidOp("codec-operation-1.json", "SEL_PQ_CERT", true);
-    const migraHex = firstValidOp("codec-operation-2.json", "SEL_MIGRA");
+    const policy = `0x${"bc".repeat(32)}` as const;
+    const migraHex = withInitialPolicy(firstValidOp("codec-operation-2.json", "SEL_MIGRA"), policy.slice(2));
     const pqSpendHex = firstValidOp("codec-operation-2.json", "SEL_PQ_SPEND");
-    const pqModHex = firstValidOp("codec-operation-3.json", "SEL_PQ_MODULE");
+    const pqModHex = withInitialPolicy(firstValidOp("codec-operation-3.json", "SEL_PQ_MODULE"), policy.slice(2));
     const publishHex = firstValidOp("codec-operation-10.json", "SEL_PUBLISH");
     const initHex = firstValidOp("codec-operation-10.json", "SEL_INIT");
 
@@ -250,9 +262,9 @@ describe("TypeScript <-> Python round-trip parity", () => {
         config: { hex: `0x${Buffer.from(encodeConfigCalldata(cfg)).toString("hex")}` },
         pqCertHash: { hex: `0x${Buffer.from(encodePqCertCalldata(decodePqCertCalldata(pqCertHashHex, false))).toString("hex")}`, modePq: false },
         pqCertPq: { hex: `0x${Buffer.from(encodePqCertCalldata(decodePqCertCalldata(pqCertPqHex, true))).toString("hex")}`, modePq: true },
-        migra: { hex: `0x${Buffer.from(encodeMigraCalldata(decodeMigraCalldata(migraHex))).toString("hex")}`, modePq: true },
+        migra: { hex: `0x${Buffer.from(encodeMigraCalldata(decodeMigraCalldata(migraHex))).toString("hex")}`, policy, modePq: true },
         pqSpend: { hex: `0x${Buffer.from(encodePqSpendCalldata(decodePqSpendCalldata(pqSpendHex))).toString("hex")}`, modePq: true },
-        pqMod: { hex: `0x${Buffer.from(encodePqSetModuleCalldata(decodePqSetModuleCalldata(pqModHex))).toString("hex")}`, modePq: true },
+        pqMod: { hex: `0x${Buffer.from(encodePqSetModuleCalldata(decodePqSetModuleCalldata(pqModHex))).toString("hex")}`, policy, modePq: true },
         publish: { hex: `0x${Buffer.from(encodePublishConfigCalldata(decodePublishConfigCalldata(publishHex))).toString("hex")}` },
         init: { hex: `0x${Buffer.from(encodeInitializeCalldata(decodeInitializeCalldata(initHex))).toString("hex")}` },
       },

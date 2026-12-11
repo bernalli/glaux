@@ -25,6 +25,7 @@ import {
 import {
   type BirthCurveProof,
   type BirthSegment,
+  birthCommitment,
   decodeBirthSegment,
   encodeBirthSegment,
 } from "./codec/operations.js";
@@ -36,7 +37,6 @@ import {
   curveKeySlotHash,
   decodeCurveOpening,
   encodeCurveOpening,
-  hashOpeningCommitment,
   nonzeroMask,
   pqOpeningRoot,
 } from "./codec/primitives.js";
@@ -338,7 +338,7 @@ export function birthRejection(account: Address, birth: BirthSegment): string | 
       }
     }
   }
-  const c = hashOpeningCommitment(opening);
+  const c = birthCommitment(birth);
   for (const [index, proof] of proofs.entries()) {
     // A kind 4 seat signs the readable GlauxBirth struct; the other kinds sign its wrapped digest.
     const structHash = birthStructHash(c, index, curveKeySlotHash(proof.key));

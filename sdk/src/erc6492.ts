@@ -35,6 +35,7 @@ import {
   utf8ToBytes,
 } from "./bytes.js";
 import {
+  birthCommitment,
   type BirthSegment,
   type Erc1271Sig,
   type GlauxEntryCalldata,
@@ -42,7 +43,7 @@ import {
   decodeGlauxEntryCalldata,
   encodeGlauxEntryCalldata,
 } from "./codec/operations.js";
-import { type Encodable, curveOpeningCommitment, hashOpeningCommitment } from "./codec/primitives.js";
+import { type Encodable, curveOpeningCommitment } from "./codec/primitives.js";
 import { create2Address } from "./commitment.js";
 import { ZERO_WORD } from "./constants.js";
 import { messageBallot } from "./digests.js";
@@ -261,7 +262,7 @@ export function buildGlauxErc6492Signature(
     );
   }
   const factoryCalldata = encodeGlauxEntryCalldata({
-    c: hashOpeningCommitment(canonical.opening),
+    c: birthCommitment(canonical),
     birth: canonical,
     accountCallData: new Uint8Array(0),
   });
@@ -370,7 +371,7 @@ function localRejection(
   } catch {
     return "PQ_FINGERPRINTS_NOT_SUPPORTED";
   }
-  const c = hashOpeningCommitment(birth.opening);
+  const c = birthCommitment(birth);
   if (entry.c !== c) {
     return "BIRTH_COMMITMENT_MISMATCH";
   }

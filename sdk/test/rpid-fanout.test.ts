@@ -125,10 +125,10 @@ test("fanout replays INIT_RESERVE, an intervening certificate, REMOVE, then batc
   });
   assert.deepEqual(incomplete.missingUpdateNonces, [1]);
   assert.deepEqual(incomplete.missingPqEpochs, [1, 4]);
-  const digest = migraDigest(account, root(2), ZERO_ADDRESS, ZERO_WORD);
+  const digest = migraDigest(account, root(2), ZERO_ADDRESS, ZERO_WORD, ZERO_WORD);
   const migration = {
     certificates: [decodePqCertificate(changes[0]!.certificate!)], opening: { pqEpoch: 2, keyIds: ids },
-    module: ZERO_ADDRESS, moduleCodeHash: ZERO_WORD,
+    module: ZERO_ADDRESS, moduleCodeHash: ZERO_WORD, initPolicyHash: ZERO_WORD,
     pair: { a: await reserve[0]!.signPqLeg(0, digest), b: await reserve[1]!.signPqLeg(1, digest) },
   };
   const migra = bytesToHex(encodeMigraCalldata(migration));

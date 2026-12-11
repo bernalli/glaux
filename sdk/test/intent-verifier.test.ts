@@ -40,7 +40,7 @@ const pqOpening: PqOpening = { pqEpoch: 1, keyIds: [id, id2, ZERO_WORD, ZERO_WOR
 const proof = { index: 0, pk: id, sig: `0x${"00".repeat(7856)}` as Hex };
 const pair = { a: proof, b: { ...proof, index: 1 } };
 const cert = { opening: pqOpening, newKeyIds: [id2, id, ZERO_WORD, ZERO_WORD], pair, proofs: [] };
-const module = { opening: pqOpening, pair, module: recipient, moduleCodeHash: id2 };
+const module = { opening: pqOpening, pair, module: recipient, moduleCodeHash: id2, initPolicyHash: id };
 
 it("recomputes operation digests, displays all compact selectors and rejects trailing bytes", () => {
   const hash = callsHash(spend.calls);
@@ -55,9 +55,9 @@ it("recomputes operation digests, displays all compact selectors and rejects tra
     [SEL_PQ_SPEND, "glaux.pqSpend", encodePqSpendCalldata({ ...spend, opening: pqOpening, pair }),
       pqspendDigest(account, root, 1, 0, 100, hash), undefined],
     [SEL_PQ_MODULE, "glaux.pqSetModule", encodePqSetModuleCalldata(module),
-      pqmoduleDigest(account, root, 6, recipient, id2), "PQ_MODULE_CHANGE"],
+      pqmoduleDigest(account, root, 6, recipient, id2, id), "PQ_MODULE_CHANGE"],
     [SEL_MIGRA, "glaux.migra", encodeMigraCalldata({ ...module, certificates: [] }),
-      migraDigest(account, root, recipient, id2), "PQ_MIGRATION"],
+      migraDigest(account, root, recipient, id2, id), "PQ_MIGRATION"],
     [SEL_PQ_CERT, "glaux.pqCert", encodePqCertCalldata({ modePq: true, certificates: [cert] }),
       pqcertDigest(account, root, pqRoot(2, cert.newKeyIds)), "DEFERRED_CONFIG_CHANGE"],
     [SEL_EXEC4337, "glaux.execute4337WithCallGas",
@@ -140,7 +140,7 @@ it("requires the signed state to match and preserves the scope of each certifica
     { modePq: false }), CommitmentError);
   const migration = { ...module, certificates: [cert] };
   assert.equal(inspectAccountCalldata(encodeMigraCalldata({ ...migration, opening: second.opening }), { account }).digest,
-    migraDigest(account, pqRoot(2, cert.newKeyIds), recipient, id2));
+    migraDigest(account, pqRoot(2, cert.newKeyIds), recipient, id2, id));
   assert.throws(() => inspectAccountCalldata(encodeMigraCalldata(migration)), CommitmentError);
 });
 

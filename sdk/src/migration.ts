@@ -7,7 +7,7 @@
  * `planEoaSweep` writes those transactions and sends nothing. It writes them only once the clone is known to be
  * the account of a birth that the account accepts, so that no asset leaves for an address nobody can anchor:
  *
- *     targetClone = create2Address(hashOpeningCommitment(birth.opening), initHash)
+ *     targetClone = create2Address(birthCommitment(birth), initHash)
  *
  * An account never becomes a Glaux account by an EIP-7702 delegation, and nothing here writes one. Code that starts
  * with the delegation designator `0xef0100` is refused wherever it is found: on the swept account, on the clone, on
@@ -32,8 +32,8 @@ import {
   toUint,
   utf8ToBytes,
 } from "./bytes.js";
-import { type BirthSegment, decodeBirthSegment, encodeBirthSegment } from "./codec/operations.js";
-import { type Encodable, hashOpeningCommitment } from "./codec/primitives.js";
+import { birthCommitment, type BirthSegment, decodeBirthSegment, encodeBirthSegment } from "./codec/operations.js";
+import { type Encodable } from "./codec/primitives.js";
 import {
   create2Address,
   decodeStateWord,
@@ -451,7 +451,7 @@ async function inspectClone(
  *   - `params` is an object with no unknown field, and so is every transfer (`CodecError`);
  *   - `birthConfirmedPersisted` is exactly `true` (`CommitmentError`, or `CodecError` when it is not a boolean);
  *   - one of `initHash` and `impl` is given, and they agree when both are;
- *   - `targetClone` is `create2Address(hashOpeningCommitment(birth.opening), initHash)` (`CommitmentError`);
+ *   - `targetClone` is `create2Address(birthCommitment(birth), initHash)` (`CommitmentError`);
  *   - `birth` is one the clone accepts: the grammar of a birth segment, a zero salt, the first PQ epoch exactly when
  *     it has a fingerprint, distinct fingerprints, distinct keys seated at their slots, and every curve and
  *     post-quantum proof of possession valid for `targetClone` (`CommitmentError`, or `CodecError` for the grammar).
@@ -554,7 +554,7 @@ export async function planEoaSweep(params: PlanEoaSweepParams): Promise<EoaSweep
   const birth = decodeBirthSegment(
     encodeBirthSegment(requireRecord(fields["birth"], "params.birth") as unknown as Encodable<BirthSegment>),
   );
-  const commitment = hashOpeningCommitment(birth.opening);
+  const commitment = birthCommitment(birth);
   if (create2Address(commitment, initHashValue) !== targetClone) {
     throw new CommitmentError("params.targetClone is not the address that the commitment of params.birth gives");
   }
