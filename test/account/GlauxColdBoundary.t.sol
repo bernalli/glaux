@@ -21,6 +21,7 @@ import {
     SEL_PUBLISH,
     SEL_SPEND,
     SEL_UPDATE_SPEND,
+    SEL_UPGRADE,
     STATE_SLOT,
     UPGRADED
 } from "../../src/lib/GlauxConstants.sol";
