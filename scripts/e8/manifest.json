@@ -63,13 +63,13 @@
         "key": "account",
         "contract": "GlauxAccount",
         "path": "GlauxAccount.sol/GlauxAccount.json",
-        "runtime_keccak": "0x86fc6bccc3d6bee120cd5120218225333979a3ca1e044d839a1c2e0c829a513e",
-        "initcode_keccak": "0xc3379b2d4c7dbb289c48707f19e92c3a8e9bf3945222f5674b8a9759128f90aa",
+        "runtime_keccak": "0x29cd13d6f3338dc42293daa7a3ffb17645dd3153014715beaba5a267a196478e",
+        "initcode_keccak": "0x84e8539310037a8a19bc5f78b4cd5a2d854501783b5c863f4c97a95475b7d614",
         "args": ["F", "R", "C"],
         "salt": "0x002cb8d0084e0d49330ce00246cd1a4436188f30d1bad61877c317ef788bf201",
-        "address": "0x30c249e6bFF8BdE41599F3510227CE45d6182345",
-        "deployed_initcode_keccak": "0x246a962cf11b6d252a435b153b17e1d30f36779fae5c4afd786c510949761943",
-        "deployed_runtime_codehash": "0xb6eadb92bcecc61d66f7b5eaa05a9b1d6b9f89cfcabefc7088625caf1afe6738"
+        "address": "0x91cc8B13A3860F6b35DDb2E6860825E833b0dC06",
+        "deployed_initcode_keccak": "0x9df921c0e38113402e3b4ddab15ba3aa39de892fe13f8c603e5d8e3bc82e9467",
+        "deployed_runtime_codehash": "0x7364195c6178a99525a138d906bbf7b0b4d26da643dd40de376b0a082d5193ad"
       },
       {
         "role": "E",
@@ -80,9 +80,9 @@
         "initcode_keccak": "0xe2e75ea54bc57bad7809de07d3adff006324188867126f8a1fb8da0a485ceaf0",
         "args": ["I"],
         "salt": "0x7f11ddee9fc75786582c07bb58ed27dc6b005e362fb9f8433e9fc52c8503f66e",
-        "address": "0x57cB5161a4b22CB8cECB3766b185e12aa990370f",
-        "deployed_initcode_keccak": "0xaa65ae96c6800e90a494568124272f9b6816b8882582205ef61f98ed2d381faa",
-        "deployed_runtime_codehash": "0xaeac1b22c6d66088b0951689d7f15df11a142c97ccfadf2059b00ed608d78efd"
+        "address": "0x1338667649bBfb818ee6d9F938CF34C3f722b79f",
+        "deployed_initcode_keccak": "0x2e32595a298149dddcf64cae6cee197283bad96a17be83d4ce3394c46a0537e0",
+        "deployed_runtime_codehash": "0x21be2ac762724605878b58a633263d6a82656e4e6b310c70b08dd41fc37233a7"
       }
     ],
     "pins": {

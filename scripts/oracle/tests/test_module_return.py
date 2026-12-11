@@ -276,7 +276,7 @@ def test_callback_under_module_lock_is_rejected_before_the_module(monkeypatch) -
 
     def outer(ex: Execution, ctx: CallContext) -> bytes:
         ex.sstore(ctx, w.STATE_SLOT, _READY | w.LOCK)
-        inner = ex.call("CALL", ctx.address, ctx.address, 0, b"inner")
+        inner = ex.call("CALL", w.CALLER, ctx.address, 0, b"inner")
         seen.append((inner.success, inner.output))
         ex.sstore(ctx, w.STATE_SLOT, _READY)
         return _OUTPUT
