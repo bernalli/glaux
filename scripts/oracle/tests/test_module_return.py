@@ -494,6 +494,26 @@ def test_locked_classical_self_call_admits_any_unknown_selector():
     assert result.frames[-1].kind == "DELEGATECALL"
 
 
+def test_locked_upgraded_unknown_forwards_only_self_and_guards_all_eight_slots(monkeypatch) -> None:
+    pre = _world(w.ANCHORED | w.LOCK | w.UPGRADED)
+    data = b"unknown"
+    _assert_closed(w.run(pre, data), pre, "unknown", w.ORIGIN)
+
+    result = w.run(pre, data, sender=_ACCOUNT)
+    assert (result.status, result.returndata) == ("success", data)
+    assert (result.frames[-1].kind, result.frames[-1].code_address) == ("DELEGATECALL", w.MODULE)
+
+    storage = pre.accounts[_ACCOUNT].storage
+    for slot in (
+        w.STATE_SLOT, w.MODULE_SLOT, w.MODULE_HASH_SLOT, w.SCHEME_SLOT,
+        w.SCHEME_HASH_SLOT, w.ROOT_SLOT, w.PUBLISHED_SLOT, w.INIT_POLICY_SLOT,
+    ):
+        _module(monkeypatch, ((slot, storage[slot] ^ 1),))
+        result = w.run(pre, data, sender=_ACCOUNT)
+        assert (result.frames[-1].status, result.frames[-1].output) == ("success", _OUTPUT)
+        w.assert_revert(result, pre, "BadState", _ACCOUNT)
+
+
 @pytest.mark.parametrize("scheme", [False, True], ids=["core", "scheme"])
 def test_upgraded_frame_faults_on_any_published_word_change(scheme):
     before = ModuleFrame(_READY | w.UPGRADED, 1, 1, 1, 1, 1)

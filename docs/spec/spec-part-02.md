@@ -745,7 +745,7 @@ Creation gas is paid by the user with no project sponsor or paymaster; client-si
 
 - **Empty calldata:** the clone returns immediately without a `DELEGATECALL` (`transfer()` and `send()` at 2,300 gas succeed). Any `callvalue` is accepted.
 - **Hooks:** `onERC721Received` returns `0x150b7a02`; `onERC1155Received` returns `0xf23a6e61`; `onERC1155BatchReceived` returns `0xbc197c81`; `tokensReceived` (`0x0023de29`) is empty and `pure` and is not advertised; `supportsInterface` returns `true` for `0x01ffc9a7`, `0x150b7a02`, `0x4e2312e0`, and `0xc73bddda` (`pqRoot() ^ isPqMode()`). Hooks MUST NOT read `LOCK` and MUST NOT write state. Value acceptance obeys [§5.10](#510-dispatch-and-standard-interfaces), subject only to `pure`/`view` ABI constraints.
-- **Non-empty calldata without a known selector (including 1–3 bytes):** at any call value, the account requires `ANCHORED` and a clear `LOCK`, except that an account self-call on a base copy may route while locked. It tries the admissible module in `MODULE_SLOT` in either mode. Failure to reach a module reverts with `NoModule()`.
+- **Non-empty calldata without a known selector (including 1–3 bytes):** at any call value, the account requires `ANCHORED` and either a clear `LOCK` or `msg.sender == address(this)` (in reachable execution `LOCK` and `UPGRADED` never coexist; under a synthetic `ANCHORED | LOCK | UPGRADED` state word, an external call reverts with `NoModule()` before reading module slots while a direct self-call likewise routes under the locked eight-slot return guard). It tries the admissible target in `MODULE_SLOT` in either mode. Failure to reach an admissible target reverts with `NoModule()`.
 - ERC-1820 registration MUST NOT occur on any path.
 
 ### 5.10 Dispatch and standard interfaces

@@ -1252,7 +1252,7 @@ def check_unknown(
     st = _sload(world, account, consts.STATE_SLOT)
     ready = st & (consts.ANCHORED | consts.LOCK) == consts.ANCHORED
     if profile is Profile.SPEC:
-        self_admin = sender == account and not st & consts.UPGRADED
+        self_admin = sender == account
         ready = bool(st & consts.ANCHORED) and (ready or self_admin)
         active = bool(calldata)
     else:

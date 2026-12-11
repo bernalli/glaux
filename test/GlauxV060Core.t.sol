@@ -347,6 +347,34 @@ contract GlauxCoreRoutingTest is CoreTestBase {
             abi.encodeCall(CoreModuleFixture.writeWord, (G.STATE_SLOT, bytes32(G.ANCHORED + G.NONCE_MAX + 1))),
             G.BadState.selector
         );
+
+        // Synthetic ANCHORED | LOCK | UPGRADED: external call reverts before module-slot reads;
+        // direct self-call forwards under the locked 8-slot return guard.
+        setWord(acct, G.STATE_SLOT, G.ANCHORED | G.LOCK | G.UPGRADED);
+        vm.record();
+        failed(acct, getCaller, G.NoModule.selector);
+        (bytes32[] memory reads,) = vm.accesses(acct);
+        for (uint256 i; i < reads.length; ++i) {
+            assertNotEq(reads[i], bytes32(G.MODULE_SLOT));
+            assertNotEq(reads[i], bytes32(G.MODULE_HASH_SLOT));
+        }
+
+        vm.record();
+        vm.prank(acct);
+        assertEq(abi.decode(invoke(acct, getCaller), (address)), acct);
+        (bytes32[] memory selfReads,) = vm.accesses(acct);
+        bool sawModule;
+        for (uint256 i; i < selfReads.length; ++i) {
+            if (selfReads[i] == bytes32(G.MODULE_SLOT)) sawModule = true;
+        }
+        assertTrue(sawModule);
+
+        vm.prank(acct);
+        failed(
+            acct,
+            abi.encodeCall(CoreModuleFixture.writeWord, (G.STATE_SLOT, bytes32(G.ANCHORED | G.LOCK | G.UPGRADED | 1))),
+            G.BadState.selector
+        );
     }
 
     function validate(bytes memory data) private returns (uint256) {
