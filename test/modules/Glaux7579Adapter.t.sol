@@ -1,0 +1,785 @@
+// SPDX-License-Identifier: MIT
+pragma solidity =0.8.28;
+
+import {Test} from "forge-std/Test.sol";
+import {Vm} from "forge-std/Vm.sol";
+import "../../src/lib/GlauxConstants.sol" as G;
+import {GlauxState} from "../../src/lib/GlauxState.sol";
+import {PackedUserOperation} from "../../src/interfaces/PackedUserOperation.sol";
+import {Execution, ModuleInit, IERC7579Account, IUserOpExecution} from "../../src/interfaces/IERC7579Account.sol";
+import {Glaux7579Adapter, GlauxExecution} from "../../src/modules/Glaux7579Adapter.sol";
+import {FalconSessionValidator} from "../../src/modules/FalconSessionValidator.sol";
+
+interface ISignatureAccount {
+    function isValidSignature(bytes32 hash, bytes calldata signature) external view returns (bytes4);
+}
+
+contract ChecksRelay {
+    function relaySignature(bytes calldata payload, address sender) external view returns (bytes memory) {
+        (bool ok, bytes memory result) = msg.sender.staticcall(abi.encodePacked(payload, sender));
+        require(ok);
+        return result;
+    }
+}
+
+/// @dev The owner drives core transitions directly. All module entry points go through delegatecall.
+contract EightSlotAccount {
+    uint256 private constant POLICY = uint256(keccak256("glaux.account.initPolicy")) - 1;
+    uint256 private constant PUBLISHED = uint256(keccak256("glaux.account.published")) - 1;
+    address private immutable OWNER;
+    ChecksRelay private immutable CHECKS;
+
+    constructor(ChecksRelay checks) {
+        OWNER = msg.sender;
+        CHECKS = checks;
+    }
+
+    function configure(address adapter, uint32 epoch, bool pq, bytes32 policy) external {
+        require(msg.sender == OWNER);
+        GlauxState.storeState(G.ANCHORED | (pq ? G.MODE_PQ : 0));
+        GlauxState.storeModule(adapter, epoch, adapter == address(0) ? bytes32(0) : adapter.codehash);
+        uint256 slot = POLICY;
+        assembly ("memory-safe") { sstore(slot, policy) }
+    }
+
+    function upgrade(address next) external {
+        require(msg.sender == OWNER);
+        GlauxState.preservePqScheme();
+        GlauxState.storeModule(next, 0, next.codehash);
+        GlauxState.storeState(GlauxState.loadState() | G.UPGRADED);
+    }
+
+    function root(bytes calldata payload) external returns (bytes memory) {
+        require(msg.sender == OWNER);
+        uint256 state = GlauxState.loadState();
+        GlauxState.storeState(state | G.LOCK);
+        (bool ok, bytes memory result) = address(this).call(payload);
+        if (!ok) _bubble(result);
+        GlauxState.storeState(state);
+        return result;
+    }
+
+    function _snapshot() private view returns (bytes32) {
+        return keccak256(
+            abi.encode(
+                GlauxState.loadPqRoot(),
+                GlauxState.loadModuleWord(),
+                GlauxState.loadWord(G.MODULE_HASH_SLOT),
+                GlauxState.loadWord(G.PQ_SCHEME_SLOT),
+                GlauxState.loadWord(G.PQ_SCHEME_HASH_SLOT),
+                GlauxState.loadWord(PUBLISHED),
+                GlauxState.loadWord(POLICY)
+            )
+        );
+    }
+
+    fallback(bytes calldata data) external payable returns (bytes memory) {
+        if (msg.sig == ISignatureAccount.isValidSignature.selector && msg.sender != address(CHECKS)) {
+            return CHECKS.relaySignature(data, msg.sender);
+        }
+        uint256 state = GlauxState.loadState();
+        bool upgraded = state & G.UPGRADED != 0;
+        address adapter = address(uint160(uint256(GlauxState.loadWord(upgraded ? G.PQ_SCHEME_SLOT : G.MODULE_SLOT))));
+        require(
+            GlauxState.admissible(adapter, GlauxState.loadWord(upgraded ? G.PQ_SCHEME_HASH_SLOT : G.MODULE_HASH_SLOT))
+        );
+        bytes32 snapshot = _snapshot();
+        (bool ok, bytes memory result) = adapter.delegatecall(data);
+        if (!ok) _bubble(result);
+        uint256 afterState = GlauxState.loadState();
+        require(snapshot == _snapshot() && state >> 40 == afterState >> 40);
+        require(afterState >= state && afterState - state <= (state & G.LOCK == 0 ? 255 : 0));
+        return result;
+    }
+
+    receive() external payable {}
+
+    function _bubble(bytes memory result) private pure {
+        assembly ("memory-safe") { revert(add(result, 32), mload(result)) }
+    }
+}
+
+contract MockEntryPoint {
+    receive() external payable {}
+
+    function run(PackedUserOperation calldata op, bytes32 hash, uint256 funds) public returns (uint256 result) {
+        result = validate(op, hash, funds);
+        if (uint160(result) == 0) perform(op, hash);
+    }
+
+    function validate(PackedUserOperation calldata op, bytes32 hash, uint256 funds) public returns (uint256) {
+        return Glaux7579Adapter(payable(op.sender)).validateUserOp(op, hash, funds);
+    }
+
+    function perform(PackedUserOperation calldata op, bytes32 hash) public {
+        if (bytes4(op.callData) == IUserOpExecution.executeUserOp.selector) {
+            IUserOpExecution(op.sender).executeUserOp(op, hash);
+        } else {
+            (bool ok, bytes memory result) = op.sender.call(op.callData);
+            if (!ok) assembly ("memory-safe") { revert(add(result, 32), mload(result)) }
+        }
+    }
+
+    function bundle(PackedUserOperation calldata a, PackedUserOperation calldata b)
+        external
+        returns (uint256 first, uint256 second, bool executedA, bool executedB)
+    {
+        first = validate(a, bytes32(uint256(1)), 0);
+        second = validate(b, bytes32(uint256(2)), 0);
+        if (uint160(first) == 0) {
+            (executedA,) = address(this).call(abi.encodeCall(this.perform, (a, bytes32(uint256(1)))));
+        }
+        if (uint160(second) == 0) {
+            (executedB,) = address(this).call(abi.encodeCall(this.perform, (b, bytes32(uint256(2)))));
+        }
+    }
+
+    function tryPayload(PackedUserOperation calldata op, bytes32 hash, bytes calldata other) external returns (bool) {
+        require(validate(op, hash, 0) == 0);
+        (bool ok,) = op.sender.call(other);
+        perform(op, hash);
+        return ok;
+    }
+}
+
+contract SmartSessionsMock {
+    function isModuleType(uint256 id) external pure returns (bool) {
+        return id == 1 || id == 2;
+    }
+
+    function onInstall(bytes calldata) external view {
+        require(IERC7579Account(msg.sender).supportsModule(1));
+    }
+    function onUninstall(bytes calldata) external pure {}
+
+    function validateUserOp(PackedUserOperation calldata op, bytes32) external pure returns (uint256) {
+        if (op.signature.length != 1 || op.signature[0] != 0x42) return 1;
+        bytes calldata data = op.callData;
+        if (bytes4(data) == IUserOpExecution.executeUserOp.selector) data = data[4:];
+        return bytes4(data) == IERC7579Account.execute.selector ? 0 : 1;
+    }
+
+    function isValidSignatureWithSender(address sender, bytes32 hash, bytes calldata sig)
+        external
+        pure
+        returns (bytes4)
+    {
+        if (hash == keccak256("permit") && sig.length == 20 && sender == address(bytes20(sig))) {
+            return ISignatureAccount.isValidSignature.selector;
+        }
+        return 0xffffffff;
+    }
+}
+
+contract SpendingLimitHook {
+    bytes32 public lastPayload;
+    address public caller;
+    uint256 public checks;
+    bool public failPost;
+
+    function isModuleType(uint256 id) external pure returns (bool) {
+        return id == 4;
+    }
+    function onInstall(bytes calldata) external pure {}
+    function onUninstall(bytes calldata) external pure {}
+
+    function rejectPost() external {
+        failPost = true;
+    }
+
+    function preCheck(address sender, uint256, bytes calldata data) external returns (bytes memory) {
+        require(bytes4(data) == IERC7579Account.execute.selector);
+        (bytes32 mode, bytes calldata body,) = GlauxExecution.unpack(data);
+        Execution[] memory calls = GlauxExecution.decode(mode, body, msg.sender);
+        uint256 requested;
+        for (uint256 i; i < calls.length; ++i) {
+            requested += calls[i].value;
+        }
+        require(requested <= 100, "spending limit");
+        caller = sender;
+        lastPayload = keccak256(data);
+        return abi.encode(++checks);
+    }
+
+    function postCheck(bytes calldata context) external view {
+        require(!failPost && abi.decode(context, (uint256)) == checks);
+    }
+}
+
+abstract contract NonceFault {
+    /// @dev Fault injection isolates the module frame's state comparison from native signature handling.
+    function drift() external {
+        Vm vm = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
+        bytes32 slot = bytes32(G.STATE_SLOT);
+        vm.store(msg.sender, slot, bytes32(uint256(vm.load(msg.sender, slot)) + 1));
+    }
+}
+
+contract ModuleTarget is NonceFault {
+    uint256 public calls;
+
+    function ping() external payable {
+        ++calls;
+    }
+
+    function reject() external pure {
+        revert("target");
+    }
+
+    function permit(address validator) external {
+        bytes4 result = ISignatureAccount(msg.sender)
+            .isValidSignature(keccak256("permit"), abi.encodePacked(validator, address(this)));
+        require(result == ISignatureAccount.isValidSignature.selector);
+        ++calls;
+    }
+}
+
+contract HandlerMock is NonceFault {
+    address public lastSender;
+
+    function isModuleType(uint256 id) external pure returns (bool) {
+        return id == 3;
+    }
+    function onInstall(bytes calldata) external pure {}
+    function onUninstall(bytes calldata) external pure {}
+
+    function sender() external pure returns (address) {
+        return address(bytes20(msg.data[msg.data.length - 20:]));
+    }
+
+    function write() external {
+        lastSender = address(bytes20(msg.data[msg.data.length - 20:]));
+    }
+}
+
+contract FalconVerifierMock {
+    function verify(bytes32 digest, bytes calldata key, bytes calldata signature) external pure returns (bool) {
+        return key.length == 1024 && signature.length == 666 && bytes32(signature[:32]) == digest;
+    }
+}
+
+abstract contract ModuleFixture is Test {
+    Glaux7579Adapter internal impl;
+    Glaux7579Adapter internal account;
+    EightSlotAccount internal core;
+    ChecksRelay internal checks;
+    SmartSessionsMock internal smart;
+    ModuleTarget internal target;
+    MockEntryPoint internal ep = MockEntryPoint(payable(G.ENTRYPOINT));
+    bytes32 internal constant SALT = keccak256("salt");
+
+    function setUp() public virtual {
+        checks = ChecksRelay(vm.deployCode("Glaux7579Adapter.t.sol:ChecksRelay"));
+        impl = Glaux7579Adapter(payable(vm.deployCode("Glaux7579Adapter.sol:Glaux7579Adapter", abi.encode(checks))));
+        core = EightSlotAccount(payable(vm.deployCode("Glaux7579Adapter.t.sol:EightSlotAccount", abi.encode(checks))));
+        account = Glaux7579Adapter(payable(address(core)));
+        smart = SmartSessionsMock(vm.deployCode("Glaux7579Adapter.t.sol:SmartSessionsMock"));
+        target = ModuleTarget(vm.deployCode("Glaux7579Adapter.t.sol:ModuleTarget"));
+        vm.etch(G.ENTRYPOINT, vm.getDeployedCode("Glaux7579Adapter.t.sol:MockEntryPoint"));
+        vm.deal(address(core), 2 ether);
+    }
+
+    function _init(uint256 id, address module, bytes memory data) internal view returns (ModuleInit memory) {
+        return ModuleInit(id, module, module.codehash, data);
+    }
+
+    function _policy(bytes32 salt, ModuleInit[] memory inits) internal pure returns (bytes32) {
+        return keccak256(abi.encode("glaux.7579.bootstrap.v1", salt, keccak256(abi.encode(inits))));
+    }
+
+    function _configure(bool pq, uint32 epoch, ModuleInit[] memory inits) internal {
+        core.configure(address(impl), epoch, pq, _policy(SALT, inits));
+        account.bootstrapModules(SALT, inits);
+    }
+
+    function _native(bytes memory data, uint256 value) internal view returns (bytes memory) {
+        return abi.encodeCall(IERC7579Account.execute, (bytes32(0), abi.encodePacked(address(target), value, data)));
+    }
+
+    function _generic(bytes memory payload, bool wrap) internal view returns (PackedUserOperation memory op) {
+        (bytes32 ns, uint64 gen) = account.validatorContext(address(smart));
+        op.sender = address(core);
+        op.nonce = uint256(uint160(address(smart))) << 96;
+        op.callData = wrap ? abi.encodePacked(IUserOpExecution.executeUserOp.selector, payload) : payload;
+        op.signature = abi.encodePacked(smart, ns, gen, hex"42");
+    }
+}
+
+contract AdapterExecutionTest is ModuleFixture {
+    SpendingLimitHook internal hook;
+
+    function setUp() public override {
+        super.setUp();
+        hook = SpendingLimitHook(vm.deployCode("Glaux7579Adapter.t.sol:SpendingLimitHook"));
+        ModuleInit[] memory inits = new ModuleInit[](3);
+        inits[0] = _init(1, address(smart), "");
+        inits[1] = _init(2, address(smart), "");
+        inits[2] = _init(4, address(hook), "");
+        _configure(true, 1, inits);
+    }
+
+    function testNativeExecuteAndWrappedExecuteShareHookEncoding() public {
+        bytes memory payload = _native(abi.encodeCall(target.ping, ()), 7);
+        for (uint256 i; i < 2; ++i) {
+            PackedUserOperation memory op = _generic(payload, i == 1);
+            assertEq(ep.run(op, bytes32(i), 0), 0);
+            assertEq(hook.lastPayload(), keccak256(payload));
+            assertEq(hook.caller(), G.ENTRYPOINT);
+            vm.expectRevert(Glaux7579Adapter.InvalidTicket.selector);
+            ep.perform(op, bytes32(i));
+        }
+        assertEq(target.calls(), 2);
+        assertEq(address(target).balance, 14);
+    }
+
+    function testTicketBindsNativePayloadAndWrappedHash() public {
+        bytes memory payload = _native(abi.encodeCall(target.ping, ()), 0);
+        PackedUserOperation memory op = _generic(payload, false);
+        assertFalse(ep.tryPayload(op, bytes32(0), _native(abi.encodeCall(target.ping, ()), 1)));
+        op = _generic(payload, true);
+        assertFalse(
+            ep.tryPayload(op, bytes32(0), abi.encodeCall(IUserOpExecution.executeUserOp, (op, bytes32(uint256(1)))))
+        );
+        assertEq(target.calls(), 2);
+    }
+
+    function testSpendingLimitHookRejectsBothExecutionEntrypoints() public {
+        bytes memory payload = _native(abi.encodeCall(target.ping, ()), 101);
+        for (uint256 i; i < 2; ++i) {
+            PackedUserOperation memory op = _generic(payload, i == 1);
+            vm.expectRevert(bytes("spending limit"));
+            ep.run(op, bytes32(i), 0);
+        }
+        assertEq(target.calls(), 0);
+        assertEq(address(target).balance, 0);
+    }
+
+    function testIdenticalNativeOperationsRetainBothTickets() public {
+        PackedUserOperation memory a = _generic(_native(abi.encodeCall(target.ping, ()), 0), false);
+        PackedUserOperation memory b = _generic(a.callData, false);
+        ++b.nonce;
+        (uint256 x, uint256 y, bool first, bool second) = ep.bundle(a, b);
+        assertEq(x | y, 0);
+        assertTrue(first && second);
+        assertEq(target.calls(), 2);
+    }
+
+    function testDummySignaturePrefundsWithoutTicket() public {
+        PackedUserOperation memory op = _generic(_native("", 0), false);
+        op.signature[60] = 0;
+        uint256 beforeBalance = G.ENTRYPOINT.balance;
+        assertEq(ep.validate(op, bytes32(0), 27), 1);
+        assertEq(G.ENTRYPOINT.balance, beforeBalance + 27);
+        vm.expectRevert(Glaux7579Adapter.InvalidTicket.selector);
+        ep.perform(op, bytes32(0));
+    }
+
+    function testDirectEntryAdminAndInvalidRouting() public {
+        PackedUserOperation memory op = _generic(_native("", 0), false);
+        vm.expectRevert(Glaux7579Adapter.Unauthorized.selector);
+        account.validateUserOp(op, bytes32(0), 0);
+        vm.expectRevert(Glaux7579Adapter.Unauthorized.selector);
+        account.installModule(1, address(smart), "");
+        vm.expectRevert(Glaux7579Adapter.InvalidModule.selector);
+        account.executeFromExecutor(0, abi.encodePacked(address(target), uint256(0)));
+        op.nonce = 0;
+        assertEq(ep.validate(op, bytes32(0), 0), 1);
+        op = _generic(op.callData, false);
+        op.signature[52] = 0xff;
+        assertEq(ep.validate(op, bytes32(0), 0), 1);
+    }
+
+    function testSenderAwareRelayIncludingStaticCallbackDuringExecution() public {
+        bytes memory sig = abi.encodePacked(smart, address(this));
+        ISignatureAccount relay = ISignatureAccount(address(account));
+        assertEq(relay.isValidSignature(keccak256("permit"), sig), relay.isValidSignature.selector);
+        vm.prank(address(0x456));
+        assertEq(relay.isValidSignature(keccak256("permit"), sig), bytes4(0xffffffff));
+        (bool ok, bytes memory result) = address(account)
+            .staticcall(
+                abi.encodePacked(
+                    abi.encodeCall(
+                        relay.isValidSignature, (keccak256("permit"), abi.encodePacked(smart, address(0x456)))
+                    ),
+                    address(0x456)
+                )
+            );
+        assertTrue(ok);
+        assertEq(abi.decode(result, (bytes4)), bytes4(0xffffffff));
+        bytes memory payload = _native(abi.encodeCall(target.permit, (address(smart))), 0);
+        assertEq(ep.run(_generic(payload, false), bytes32(0), 0), 0);
+        assertEq(target.calls(), 1);
+    }
+
+    function testFrameRejectsNonceDriftAcrossExecutionPaths() public {
+        bytes memory body = abi.encodePacked(address(target), uint256(0), abi.encodeCall(target.drift, ()));
+        bytes memory payload = abi.encodeCall(IERC7579Account.execute, (bytes32(0), body));
+        bytes32 initial = vm.load(address(core), bytes32(G.STATE_SLOT));
+        for (uint256 i; i < 2; ++i) {
+            PackedUserOperation memory op = _generic(payload, i == 1);
+            vm.expectRevert(Glaux7579Adapter.FrameChanged.selector);
+            ep.run(op, bytes32(i), 0);
+        }
+        vm.prank(address(smart));
+        vm.expectRevert(Glaux7579Adapter.FrameChanged.selector);
+        account.executeFromExecutor(0, body);
+        assertEq(vm.load(address(core), bytes32(G.STATE_SLOT)), initial);
+        assertEq(hook.checks(), 0);
+    }
+
+    function testBatchCanonicalitySelfTargetAndTryEventLayout() public {
+        Execution[] memory calls = new Execution[](2);
+        calls[0] = Execution(address(target), 0, abi.encodeCall(target.ping, ()));
+        calls[1] = Execution(address(target), 0, abi.encodeCall(target.reject, ()));
+        bytes32 tryBatch = bytes32(bytes2(0x0101));
+        vm.recordLogs();
+        vm.prank(address(smart));
+        bytes[] memory results = account.executeFromExecutor(tryBatch, abi.encode(calls));
+        assertEq(results.length, 2);
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        assertEq(logs.length, 1);
+        assertEq(logs[0].topics.length, 1);
+        assertEq(logs[0].topics[0], keccak256("TryExecuteUnsuccessful(uint256,bytes)"));
+        assertEq(logs[0].data, abi.encode(uint256(1), results[1]));
+        vm.prank(address(smart));
+        vm.expectRevert(GlauxExecution.BadExecution.selector);
+        account.executeFromExecutor(tryBatch, bytes.concat(abi.encode(calls), hex"00"));
+        calls[1].target = address(core);
+        vm.prank(address(smart));
+        vm.expectRevert(GlauxExecution.SelfTarget.selector);
+        account.executeFromExecutor(tryBatch, abi.encode(calls));
+        assertEq(target.calls(), 1);
+    }
+
+    function testExecutionModeSurfaceAndPostHookRollback() public {
+        assertTrue(account.supportsExecutionMode(bytes32(0)));
+        assertTrue(account.supportsExecutionMode(bytes32(bytes2(0x0101))));
+        bytes32[4] memory bad =
+            [bytes32(bytes1(0xfe)), bytes32(bytes1(0xff)), bytes32(bytes2(0x0002)), bytes32(uint256(1))];
+        for (uint256 i; i < bad.length; ++i) {
+            assertFalse(account.supportsExecutionMode(bad[i]));
+            vm.expectRevert(GlauxExecution.UnsupportedMode.selector);
+            core.root(abi.encodeCall(IERC7579Account.execute, (bad[i], bytes(""))));
+        }
+        hook.rejectPost();
+        vm.expectRevert();
+        core.root(_native(abi.encodeCall(target.ping, ()), 1));
+        assertEq(target.calls(), 0);
+        assertEq(address(target).balance, 0);
+    }
+}
+
+contract AdapterLifecycleTest is ModuleFixture {
+    function testSaltAloneIsolatesPredictedNamespaceAtSameEpoch() public {
+        ModuleInit[] memory empty = new ModuleInit[](0);
+        _configure(true, 12, empty);
+        core.root(abi.encodeCall(IERC7579Account.installModule, (2, address(smart), bytes(""))));
+        bytes32 fresh = keccak256("new salt");
+        core.configure(address(impl), 12, true, _policy(fresh, empty));
+        assertFalse(account.isModuleInstalled(2, address(smart), ""));
+        vm.expectRevert(Glaux7579Adapter.InvalidPolicy.selector);
+        account.bootstrapModules(SALT, empty);
+        account.bootstrapModules(fresh, empty);
+    }
+
+    function testPermissionlessBootstrapAndRootExecuteInPq() public {
+        ModuleInit[] memory inits = new ModuleInit[](1);
+        inits[0] = _init(1, address(smart), "");
+        core.configure(address(impl), 1, true, _policy(SALT, inits));
+        vm.expectRevert(Glaux7579Adapter.InvalidPolicy.selector);
+        account.bootstrapModules(bytes32(0), inits);
+        vm.prank(address(0xcafe));
+        account.bootstrapModules(SALT, inits);
+        vm.expectRevert(Glaux7579Adapter.InvalidPolicy.selector);
+        account.bootstrapModules(SALT, inits);
+        core.root(_native(abi.encodeCall(target.ping, ()), 1));
+        assertEq(target.calls(), 1);
+    }
+
+    function testFreshPolicyIsolatesPredictedEpochAndBootstrappedMarker() public {
+        // Populate a namespace at the same numeric epoch, then switch only the signed policy.
+        ModuleInit[] memory old = new ModuleInit[](1);
+        old[0] = _init(2, address(smart), "");
+        _configure(false, 9, old);
+        ModuleInit[] memory fresh = new ModuleInit[](1);
+        fresh[0] = _init(1, address(smart), "");
+        bytes32 salt = keccak256("fresh");
+        core.configure(address(impl), 9, false, _policy(salt, fresh));
+        assertFalse(account.isModuleInstalled(2, address(smart), ""));
+        vm.expectRevert(Glaux7579Adapter.InvalidPolicy.selector);
+        account.bootstrapModules(SALT, old);
+        account.bootstrapModules(salt, fresh);
+        assertTrue(account.isModuleInstalled(1, address(smart), ""));
+        core.configure(address(impl), 9, true, _policy(salt, fresh));
+        assertFalse(account.isModuleInstalled(1, address(smart), ""));
+        vm.expectRevert(Glaux7579Adapter.InvalidModule.selector);
+        account.bootstrapModules(salt, fresh);
+    }
+
+    function testBootstrapAtomicityAndCodePin() public {
+        ModuleInit[] memory inits = new ModuleInit[](2);
+        inits[0] = _init(1, address(smart), "");
+        inits[1] = _init(2, address(smart), "");
+        inits[1].codeHash = bytes32(uint256(1));
+        core.configure(address(impl), 4, true, _policy(SALT, inits));
+        for (uint256 i; i < 2; ++i) {
+            vm.expectRevert(Glaux7579Adapter.InvalidModule.selector);
+            account.bootstrapModules(SALT, inits);
+            assertFalse(account.isModuleInstalled(1, address(smart), ""));
+        }
+    }
+
+    function testUpgradedContextUsesPreservedSchemeAndRuntimePin() public {
+        ModuleInit[] memory inits = new ModuleInit[](1);
+        inits[0] = _init(1, address(smart), "");
+        _configure(true, 13, inits);
+        core.upgrade(address(target));
+        (bytes32 ns, uint64 generation) = account.validatorContext(address(smart));
+        assertEq(ns, keccak256(abi.encode("erc7579.glaux.v1", true, uint32(13), _policy(SALT, inits))));
+        assertEq(generation, 1);
+        vm.etch(address(smart), hex"00");
+        assertFalse(account.isModuleInstalled(1, address(smart), ""));
+        core.root(abi.encodeCall(account.forceUninstallModule, (1, address(smart), bytes(""))));
+    }
+
+    function testStaticAndCallFallback() public {
+        HandlerMock read = HandlerMock(vm.deployCode("Glaux7579Adapter.t.sol:HandlerMock"));
+        HandlerMock write = HandlerMock(vm.deployCode("Glaux7579Adapter.t.sol:HandlerMock"));
+        ModuleInit[] memory inits = new ModuleInit[](2);
+        inits[0] = _init(3, address(read), abi.encodePacked(read.sender.selector, hex"fe"));
+        inits[1] = _init(3, address(write), abi.encodePacked(write.write.selector, hex"00"));
+        _configure(false, 2, inits);
+        assertTrue(account.isModuleInstalled(3, address(read), abi.encodePacked(read.sender.selector)));
+        assertFalse(account.isModuleInstalled(3, address(read), ""));
+        (bool ok, bytes memory result) = address(core).staticcall(abi.encodeCall(read.sender, ()));
+        assertTrue(ok);
+        assertEq(abi.decode(result, (address)), address(this));
+        HandlerMock(address(core)).write();
+        assertEq(write.lastSender(), address(this));
+        (ok,) = address(core).staticcall(abi.encodeCall(write.write, ()));
+        assertFalse(ok);
+        core.root(
+            abi.encodeCall(IERC7579Account.uninstallModule, (3, address(read), abi.encodePacked(read.sender.selector)))
+        );
+        assertFalse(account.isModuleInstalled(3, address(read), abi.encodePacked(read.sender.selector)));
+    }
+}
+
+contract FalconPolicyTest is ModuleFixture {
+    FalconSessionValidator internal falcon;
+    bytes32 internal constant SESSION = keccak256("session");
+    address internal constant SPONSOR = address(0x9876);
+    uint48 internal constant EXPIRY = 2_000_000_000;
+
+    function setUp() public override {
+        super.setUp();
+        FalconVerifierMock verifier = FalconVerifierMock(vm.deployCode("Glaux7579Adapter.t.sol:FalconVerifierMock"));
+        falcon = FalconSessionValidator(
+            vm.deployCode(
+                "FalconSessionValidator.sol:FalconSessionValidator", abi.encode(verifier, address(verifier).codehash)
+            )
+        );
+        _configure(true, 1, _inits(true));
+    }
+
+    function _inits(bool active) private view returns (ModuleInit[] memory inits) {
+        FalconSessionValidator.SessionConfig[] memory configs =
+            new FalconSessionValidator.SessionConfig[](active ? 1 : 0);
+        if (active) {
+            FalconSessionValidator.Permission[] memory perms = new FalconSessionValidator.Permission[](2);
+            perms[0] = FalconSessionValidator.Permission(address(target), target.ping.selector);
+            perms[1] = FalconSessionValidator.Permission(address(target), target.reject.selector);
+            configs[0] =
+                FalconSessionValidator.SessionConfig(SESSION, new bytes(1024), EXPIRY, 100, 150, SPONSOR, perms);
+        }
+        inits = new ModuleInit[](1);
+        inits[0] = _init(1, address(falcon), abi.encode(configs));
+    }
+
+    function _op(bytes memory payload, bool wrapped, uint256 hash)
+        private
+        view
+        returns (PackedUserOperation memory op)
+    {
+        (bytes32 ns, uint64 gen) = account.validatorContext(address(falcon));
+        op.sender = address(core);
+        op.callData = wrapped ? abi.encodePacked(IUserOpExecution.executeUserOp.selector, payload) : payload;
+        bytes32 digest = keccak256(
+            abi.encode(
+                "erc7579.glaux.falcon-session.v1",
+                block.chainid,
+                address(core),
+                address(falcon),
+                ns,
+                gen,
+                SESSION,
+                bytes32(hash)
+            )
+        );
+        op.signature = abi.encodePacked(falcon, ns, gen, SESSION, digest, new bytes(634));
+        op.accountGasLimits = bytes32((uint256(2) << 128) | 3);
+        op.preVerificationGas = 5;
+        op.gasFees = bytes32(uint256(1));
+    }
+
+    function testZeroValueGasBudgetAndLaneEnforced() public {
+        PackedUserOperation memory op = _op(_native(abi.encodeCall(target.ping, ()), 0), false, 1);
+        op.gasFees = bytes32(uint256(type(uint128).max));
+        assertEq(ep.validate(op, bytes32(uint256(1)), 0), 1);
+        op.preVerificationGas = type(uint256).max;
+        assertEq(ep.validate(op, bytes32(uint256(1)), 0), 1);
+        op.paymasterAndData = abi.encodePacked(address(0x8765), bytes32(0));
+        assertEq(ep.validate(op, bytes32(uint256(1)), 0), 1);
+        op.paymasterAndData = abi.encodePacked(SPONSOR, bytes32(0));
+        op.nonce = 1 << 64;
+        assertEq(ep.validate(op, bytes32(uint256(1)), 0), 1);
+        op.nonce = 0;
+        assertEq(ep.run(op, bytes32(uint256(1)), 0), uint256(EXPIRY) << 160);
+        assertEq(target.calls(), 1);
+    }
+
+    function testSessionStorageUsesAccountAsOutermostKey() public view {
+        (bytes32 ns, uint64 generation) = account.validatorContext(address(falcon));
+        bytes32 sessionKey = keccak256(abi.encode(ns, generation, SESSION));
+        bytes32 accountBase = keccak256(abi.encode(address(core), uint256(0)));
+        bytes32 sessionSlot = keccak256(abi.encode(sessionKey, accountBase));
+        // The first field is the dynamic 1,024-byte public key, stored out of line.
+        assertEq(uint256(vm.load(address(falcon), sessionSlot)), 2 * 1024 + 1);
+    }
+
+    function testValueAndBothGasLimitsChargedOnNativeAndWrappedCalls() public {
+        bytes memory payload = _native(abi.encodeCall(target.ping, ()), 60);
+        PackedUserOperation memory a = _op(payload, false, 1);
+        PackedUserOperation memory b = _op(payload, true, 2);
+        b.nonce = 1;
+        (uint256 x, uint256 y, bool first, bool second) = ep.bundle(a, b);
+        assertEq(x, uint256(EXPIRY) << 160);
+        assertEq(y, x);
+        assertTrue(first && second);
+        assertEq(address(target).balance, 120);
+        PackedUserOperation memory more = _op(_native(abi.encodeCall(target.ping, ()), 1), false, 3);
+        assertEq(ep.validate(more, bytes32(uint256(3)), 0), 1);
+    }
+
+    function testBundleReservesGasBeforeExecutionAndAcrossTargetRevert() public {
+        PackedUserOperation memory a = _op(_native(abi.encodeCall(target.reject, ()), 0), false, 1);
+        a.gasFees = bytes32(uint256(8));
+        PackedUserOperation memory b = _op(_native(abi.encodeCall(target.ping, ()), 0), false, 2);
+        b.gasFees = a.gasFees;
+        b.nonce = 1;
+        (uint256 x, uint256 y, bool first, bool second) = ep.bundle(a, b);
+        assertEq(x, uint256(EXPIRY) << 160);
+        assertEq(y, 1);
+        assertFalse(first || second);
+        assertEq(ep.validate(b, bytes32(uint256(2)), 0), 1);
+    }
+
+    function testExecutionRechecksRemainingValueAndExpiry() public {
+        bytes memory payload = _native(abi.encodeCall(target.ping, ()), 90);
+        PackedUserOperation memory a = _op(payload, false, 1);
+        PackedUserOperation memory b = _op(payload, true, 2);
+        b.nonce = 1;
+        (uint256 x, uint256 y, bool first, bool second) = ep.bundle(a, b);
+        assertEq(x, uint256(EXPIRY) << 160);
+        assertEq(y, x);
+        assertTrue(first);
+        assertFalse(second);
+        assertEq(target.calls(), 1);
+        vm.warp(EXPIRY + 1);
+        a = _op(_native(abi.encodeCall(target.ping, ()), 0), true, 3);
+        vm.expectRevert(FalconSessionValidator.BudgetExceeded.selector);
+        ep.run(a, bytes32(uint256(3)), 0);
+    }
+
+    function testChecksSelectorTargetSignatureAndVerifierPin() public {
+        PackedUserOperation memory op = _op(_native(abi.encodeCall(target.drift, ()), 0), false, 1);
+        assertEq(ep.validate(op, bytes32(uint256(1)), 0), 1);
+        bytes memory other = abi.encodePacked(address(this), uint256(0), target.ping.selector);
+        op = _op(abi.encodeCall(IERC7579Account.execute, (bytes32(0), other)), false, 1);
+        assertEq(ep.validate(op, bytes32(uint256(1)), 0), 1);
+        op = _op(_native(abi.encodeCall(target.ping, ()), 0), false, 1);
+        assertEq(ep.validate(op, bytes32(uint256(2)), 0), 1);
+        vm.etch(falcon.VERIFIER(), hex"00");
+        assertEq(ep.validate(op, bytes32(uint256(1)), 0), 1);
+    }
+
+    function testReinstallInFreshNamespaceAndNewGeneration() public {
+        PackedUserOperation memory old = _op(_native(abi.encodeCall(target.ping, ()), 0), false, 1);
+        core.configure(address(0), 2, true, 0);
+        ModuleInit[] memory fresh = _inits(false);
+        bytes32 salt = keccak256("reinstall");
+        core.configure(address(impl), 3, true, _policy(salt, fresh));
+        account.bootstrapModules(salt, fresh);
+        assertTrue(account.isModuleInstalled(1, address(falcon), ""));
+        assertEq(ep.validate(old, bytes32(uint256(1)), 0), 1);
+        PackedUserOperation memory absent = _op(old.callData, false, 1);
+        assertEq(ep.validate(absent, bytes32(uint256(1)), 0), 1);
+        core.root(abi.encodeCall(IERC7579Account.uninstallModule, (1, address(falcon), bytes(""))));
+        core.root(abi.encodeCall(IERC7579Account.installModule, (1, address(falcon), _inits(true)[0].initData)));
+        (, uint64 gen) = account.validatorContext(address(falcon));
+        assertEq(gen, 2);
+        assertEq(ep.validate(absent, bytes32(uint256(1)), 0), 1);
+        PackedUserOperation memory active = _op(old.callData, false, 1);
+        assertEq(ep.run(active, bytes32(uint256(1)), 0), uint256(EXPIRY) << 160);
+    }
+}
+
+contract BootstrapObserver {
+    bool public sawInstall;
+    bytes4 public nestedError;
+
+    function isModuleType(uint256 id) external pure returns (bool) {
+        return id == 2;
+    }
+
+    function onInstall(bytes calldata data) external {
+        Glaux7579Adapter adapter = Glaux7579Adapter(payable(msg.sender));
+        sawInstall = adapter.isModuleInstalled(2, address(this), "");
+        ModuleInit[] memory inits = new ModuleInit[](1);
+        inits[0] = ModuleInit(2, address(this), address(this).codehash, data);
+        try adapter.bootstrapModules(abi.decode(data, (bytes32)), inits) {}
+        catch (bytes memory reason) {
+            nestedError = bytes4(reason);
+        }
+    }
+}
+
+contract AdapterCallbackTest is ModuleFixture {
+    function testBootstrapMarkerAndReadOnlyIntrospectionDuringInstall() public {
+        BootstrapObserver observer = new BootstrapObserver();
+        ModuleInit[] memory inits = new ModuleInit[](1);
+        inits[0] = _init(2, address(observer), abi.encode(SALT));
+        _configure(true, 1, inits);
+        assertTrue(observer.sawInstall());
+        assertEq(observer.nestedError(), Glaux7579Adapter.Reentrant.selector);
+        vm.expectRevert(Glaux7579Adapter.InvalidPolicy.selector);
+        account.bootstrapModules(SALT, inits);
+    }
+
+    function testMutableFallbackStateInvariantAndStaticHandlerCannotWrite() public {
+        HandlerMock writer = new HandlerMock();
+        HandlerMock reader = new HandlerMock();
+        ModuleInit[] memory inits = new ModuleInit[](2);
+        inits[0] = _init(3, address(writer), abi.encodePacked(writer.drift.selector, hex"00"));
+        inits[1] = _init(3, address(reader), abi.encodePacked(reader.write.selector, hex"fe"));
+        _configure(true, 7, inits);
+        bytes32 initial = vm.load(address(core), bytes32(G.STATE_SLOT));
+        vm.expectRevert(Glaux7579Adapter.FrameChanged.selector);
+        HandlerMock(address(core)).drift();
+        assertEq(vm.load(address(core), bytes32(G.STATE_SLOT)), initial);
+        (bool ok,) = address(core).call{gas: 150_000}(abi.encodeCall(reader.write, ()));
+        assertFalse(ok);
+        assertEq(reader.lastSender(), address(0));
+    }
+
+    function testReservedFallbackSelectorAndCallTypeRejected() public {
+        HandlerMock handler = new HandlerMock();
+        core.configure(address(impl), 2, false, 0);
+        bytes memory reserved = abi.encodePacked(G.SEL_SPEND, hex"00");
+        vm.expectRevert(Glaux7579Adapter.InvalidModule.selector);
+        core.root(abi.encodeCall(IERC7579Account.installModule, (3, address(handler), reserved)));
+        bytes memory wrongType = abi.encodePacked(handler.write.selector, hex"ff");
+        vm.expectRevert(Glaux7579Adapter.InvalidModule.selector);
+        core.root(abi.encodeCall(IERC7579Account.installModule, (3, address(handler), wrongType)));
+    }
+}
