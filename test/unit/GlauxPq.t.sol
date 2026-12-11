@@ -1012,7 +1012,7 @@ contract GlauxPqTest is HarnessTest {
 
         // First index: module; MIGRA certificate; MIGRA final pair;
         // PQ_CERT HashOpening(n=3); PQ_CERT PqOpening.
-        uint256[5] memory offsets = [uint256(188), 265, 16227, 394, 265];
+        uint256[5] memory offsets = [uint256(220), 265, 16259, 394, 265];
         bytes4[2] memory tags = [HTAG_OP, HTAG_OP_MODE_PQ];
 
         for (uint256 path = 0; path < ops.length; path++) {

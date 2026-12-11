@@ -707,13 +707,18 @@ contract GlauxPublishVectorsTest is TrailKit {
         assertEq(issued, 0, _m(x, "unexpected child frame during publish"));
         assertEq(
             countCalls(o.accesses, address(0), address(0), VmSafe.AccountAccessKind.DelegateCall, true),
-            1,
-            _m(x, "expected exactly the clone's delegatecall")
+            2,
+            _m(x, "expected exactly the clone and cold delegatecalls")
         );
         assertEq(
             countCalls(o.accesses, address(0), IMPL_ADDR, VmSafe.AccountAccessKind.DelegateCall),
             1,
             _m(x, "the clone did not delegate exactly once to the implementation")
+        );
+        assertEq(
+            countCalls(o.accesses, address(0), COLD_ADDR, VmSafe.AccountAccessKind.DelegateCall),
+            1,
+            _m(x, "the implementation did not delegate exactly once to the cold runtime")
         );
     }
 

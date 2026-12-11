@@ -48,7 +48,7 @@ library ReplayExpectedReds {
     bytes32 private constant V050_CORPUS = 0xb69330d8a409931f613d9c0363524c15c076fc39ea3437dfbfce29c08f68c0da;
     // Pin both hashes to select the empty list for the v0.6.0 replay base.
     bytes32 private constant V060_IMPLEMENTATION = 0xce040b9e10f68f55cb7765fc1b5d201a07b3f677afced7643b9a8c1763fb3389;
-    bytes32 private constant V060_CORPUS = 0x89e4e73f9dcd2d9fb065625594b2802381f993d3f7716c8f17c95c2641851941;
+    bytes32 private constant V060_CORPUS = 0x6d9973d19d7ba8d74e2185c852e075ea57fc539bbc437b8b7deb151c19aa42f6;
 
     function text(bytes32 implementationHash, bytes32 corpusHash) external pure returns (string memory, uint256) {
         if (implementationHash == INITIAL_IMPLEMENTATION && corpusHash == INITIAL_CORPUS) {
