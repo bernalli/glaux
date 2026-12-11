@@ -129,8 +129,8 @@ contract SelfInitHashImpl {
 contract SrcBranchCoverageTest is Test {
     address internal constant P256_SOFT_ADDR = 0xA8Aa7d6525aB427D1A4a51cE2a4b2ad7D97d6EF3;
     address internal constant SLH_VERIFIER_ADDR = 0x8E54Ce06A80620061bf0c54251F5F888b800CAf9;
-    address internal constant CHECKS_ADDR = 0x7eeb55A568A267465A1744B24c2B7C78c388bE7C;
-    address internal constant COLD_ADDR = 0xF787C1aA21a75352B7F72Dba97bDbD3811db4a80;
+    address internal constant CHECKS_ADDR = 0xD09dfd9DAEF8A1c6b89b54c759351913917D3a2d;
+    address internal constant COLD_ADDR = 0x3b7A0Ba150d21F5081Ad382E325D26a9536882da;
 
     uint256 internal constant RESERVE_BODY_MAX = PQ_OPENING_LEN + 128 + 4 * PQ_PROOF_LEN;
 
@@ -508,14 +508,16 @@ contract SrcBranchCoverageTest is Test {
     function test_cold_pqSetModule_maxEpoch_and_wrongCalldataLength() public {
         ConfigurableChecksMock mock = _installChecksMock();
         vm.store(coldFrame, bytes32(STATE_SLOT), bytes32(ANCHORED | MODE_PQ));
-        mock.setReply(GlauxChecks.checkPqModule.selector, new bytes(96));
+        mock.setReply(GlauxChecks.checkPqModule.selector, new bytes(128));
 
-        // 1. epoch == type(uint32).max (GlauxCold.sol:416).
+        // 1. epoch == type(uint32).max: checked increment reverts with arithmetic overflow Panic(0x11).
         uint256 maxEpochWord = GlauxState.packModule(address(0x1234), type(uint32).max);
         vm.store(coldFrame, bytes32(MODULE_SLOT), bytes32(maxEpochWord));
-        _expectColdBadState(abi.encodePacked(SEL_PQ_MODULE, new bytes(10)));
+        (bool ok, bytes memory ret) = coldFrame.call(abi.encodePacked(SEL_PQ_MODULE, new bytes(10)));
+        assertFalse(ok, "expected arithmetic overflow panic");
+        assertEq(ret, abi.encodeWithSignature("Panic(uint256)", 0x11), "expected Panic(0x11)");
 
-        // 2. msg.data.length != 4 + PQ_OPENING_LEN + 52 + PQ_PAIR_LEN (GlauxCold.sol:419).
+        // 2. msg.data.length != 4 + PQ_OPENING_LEN + 84 + PQ_PAIR_LEN.
         uint256 epoch1Word = GlauxState.packModule(address(0x1234), 1);
         vm.store(coldFrame, bytes32(MODULE_SLOT), bytes32(epoch1Word));
         _expectColdBadState(abi.encodePacked(SEL_PQ_MODULE, new bytes(10)));

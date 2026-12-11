@@ -34,11 +34,35 @@ Every acceptance item below states a core protocol or ownership claim, the test 
 
 ## v0.6.0 pre-canonical candidate
 
-The candidate is unbroadcast. The release freeze will record the deterministic addresses and constructor pins in the [candidate manifest](../deploy/glaux-k1-testnet-candidate.json), and the runtime and initcode hashes in [`codehash.lock`](../codehash.lock). `Glaux7579Adapter` and `CompactModule v2` are optional modules outside the core deployment manifest and hash lock.
+The v0.6.0 deployment manifest records the six-node NICK CREATE2 DAG with `canonical: false` and no chain deployment entries (`chains: {}`). The salts are `keccak256("glaux/deploy/v1/" || role)`. The supporting `F` and `V` addresses carry forward from the historical DAG. The other four nodes have new addresses. `Glaux7579Adapter` and `FalconSessionValidator` are optional modules outside the six-node core DAG (their bytecode hashes are recorded in [`codehash.lock`](../codehash.lock)), and `CompactModule v2` lives in its companion repository.
+
+| Role | Contract | Candidate address |
+|---|---|---|
+| `F` | `P256Verifier` | `0xA8Aa7d6525aB427D1A4a51cE2a4b2ad7D97d6EF3` |
+| `V` | `GlauxSlhVerifier` | `0x8E54Ce06A80620061bf0c54251F5F888b800CAf9` |
+| `C` | `GlauxChecks` | `0xD09dfd9DAEF8A1c6b89b54c759351913917D3a2d` |
+| `R` | `GlauxCold` | `0x3b7A0Ba150d21F5081Ad382E325D26a9536882da` |
+| `I` | `GlauxAccount` | `0x30c249e6bFF8BdE41599F3510227CE45d6182345` |
+| `Entry` | `GlauxEntry` | `0x57cB5161a4b22CB8cECB3766b185e12aa990370f` |
+
+`initHash(I) = 0x1d5c6df05a9a8e4d1cc106e752f92a7f1b0a1289804033a861ee312b9c440da3`.
+
+Constructor pins for the materialized candidate runtime are `CHECKS_HASH = 0xb08ebf8c79fb1ce79dd4013face5b96bc148674ab6a6b3a09df7d916bb5ec351`, `COLD_HASH = 0x52d43c7c23cb019b86bef9188ba50fcb8cdc098f630e9a5214e6647b273a4cba`, `P256_SOFT_HASH = 0x861fcab33b8882c3e9d109fdeaf29d2c8b62a06079561b1c0b106c1ce04575f4`, `SLH_VERIFIER_HASH = 0xe12f569992d5fe0c2c122e12f661ee1af45c14df882f3c4f37258f42b4207039`.
 
 ### Candidate contract sizes
 
-Runtime and initcode sizes, headroom against EIP-170 and EIP-3860, and final verification and coverage counts are pending the integrated release freeze.
+The v0.6.0 runtime and unlinked initcode below are measured from pinned compiler output (`solc 0.8.28+commit.7893614a`, `optimizer_runs = 10000`, `via_ir = false`, `bytecode_hash = "none"`, identical under Prague and Osaka; `P256Verifier` with `solc 0.8.21`, `via_ir = true`). The [candidate manifest](../deploy/glaux-k1-testnet-candidate.json) records deployment inputs and hashes after constructor arguments and immutables are materialized.
+
+| Contract | Runtime | Margin below EIP-170 (24,576 B) | Initcode before arguments | Margin below EIP-3860 (49,152 B), including arguments |
+|---|---:|---:|---:|---:|
+| `GlauxAccount` | 22,972 B | 1,604 B | 23,568 B | 25,488 B |
+| `GlauxChecks` | 21,687 B | 2,889 B | 21,994 B | 27,094 B |
+| `GlauxCold` | 20,794 B | 3,782 B | 21,128 B | 27,960 B |
+| `GlauxEntry` | 6,250 B | 18,326 B | 6,595 B | 42,525 B |
+| `GlauxSlhVerifier` | 2,058 B | 22,518 B | 2,086 B | 47,066 B |
+| `P256Verifier` | 3,470 B | 21,106 B | 3,497 B | 45,655 B |
+| `Glaux7579Adapter` (optional) | 19,437 B | 5,139 B | 19,627 B | 29,525 B |
+| `FalconSessionValidator` (optional) | 9,600 B | 14,976 B | 9,907 B | 39,213 B |
 
 ## v0.5.0 pre-canonical candidate
 

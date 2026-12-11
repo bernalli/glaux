@@ -61,8 +61,8 @@ contract InitHashFrame {
 contract GlauxColdBoundaryTest is Test {
     address internal constant P256_SOFT_ADDR = 0xA8Aa7d6525aB427D1A4a51cE2a4b2ad7D97d6EF3;
     address internal constant SLH_VERIFIER_ADDR = 0x8E54Ce06A80620061bf0c54251F5F888b800CAf9;
-    address internal constant CHECKS_ADDR = 0x7eeb55A568A267465A1744B24c2B7C78c388bE7C;
-    address internal constant COLD_ADDR = 0xF787C1aA21a75352B7F72Dba97bDbD3811db4a80;
+    address internal constant CHECKS_ADDR = 0xD09dfd9DAEF8A1c6b89b54c759351913917D3a2d;
+    address internal constant COLD_ADDR = 0x3b7A0Ba150d21F5081Ad382E325D26a9536882da;
     address internal constant PROXY_ADDR = address(0xD001);
 
     /// @dev return(calldata[4:])
@@ -243,7 +243,7 @@ contract GlauxColdBoundaryTest is Test {
         vm.store(PROXY_ADDR, bytes32(STATE_SLOT), bytes32(ANCHORED));
 
         // Positive control: the served entries pass the dispatch and go on to their own checks (not BadState).
-        bytes4[6] memory served = _served();
+        bytes4[8] memory served = _served();
         for (uint256 i; i < served.length; ++i) {
             if (served[i] == SEL_PQ_MODULE) vm.store(frame, bytes32(STATE_SLOT), bytes32(ANCHORED | MODE_PQ));
             (bool okServed, bytes memory retServed) = frame.call(abi.encodePacked(served[i], hex"01"));
@@ -276,7 +276,7 @@ contract GlauxColdBoundaryTest is Test {
                 _assertBadState(ok, ret, "selector one bit away");
             }
         }
-        bytes4[4] memory unlisted = [SEL_SPEND, SEL_PQ_SPEND, SEL_PUBLISH, SEL_EXEC4337];
+        bytes4[3] memory unlisted = [SEL_SPEND, SEL_PQ_SPEND, SEL_EXEC4337];
         for (uint256 i; i < unlisted.length; ++i) {
             (ok, ret) = frame.call(abi.encodePacked(unlisted[i], body));
             _assertBadState(ok, ret, "a compact selector outside the list");
@@ -539,13 +539,13 @@ contract GlauxColdBoundaryTest is Test {
     }
 
     /// @dev The entries of the closed list of spec §5.1 that the cold runtime of this build serves.
-    function _served() private pure returns (bytes4[6] memory) {
-        return [SEL_PQ_CERT, SEL_CONFIG, SEL_UPDATE_SPEND, SEL_INIT, SEL_MIGRA, SEL_PQ_MODULE];
+    function _served() private pure returns (bytes4[8] memory) {
+        return [SEL_PQ_CERT, SEL_CONFIG, SEL_UPDATE_SPEND, SEL_INIT, SEL_MIGRA, SEL_PQ_MODULE, SEL_UPGRADE, SEL_PUBLISH];
     }
 
     function _isServed(bytes4 sel) private pure returns (bool) {
         return sel == SEL_PQ_CERT || sel == SEL_CONFIG || sel == SEL_UPDATE_SPEND || sel == SEL_INIT || sel == SEL_MIGRA
-            || sel == SEL_PQ_MODULE;
+            || sel == SEL_PQ_MODULE || sel == SEL_UPGRADE || sel == SEL_PUBLISH;
     }
 
     /// @dev `len` bytes of a reply carrying a spendable staged state (`ANCHORED`, root 0, cursor 36) with `first` in

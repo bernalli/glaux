@@ -26,7 +26,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Changed
 
 - **Public documentation overhaul.** Updated [`README.md`](README.md), [docs/overview.md](docs/overview.md), [docs/comparison.md](docs/comparison.md), and [docs/client-guidance.md](docs/client-guidance.md) for `v0.6.0`, covering opt-in ERC-7579 (`Glaux7579Adapter`, 8-slot `_moduleFrameFault` guard, `O(1)` `INIT_POLICY_SLOT`-bound kill-switch), coexistence of hybrid birth + `MIGRA` and native `n = 0` `100% PQ-only` birth with optional `CompactModule v2`, single-device everyday UX without a mandatory second daily hardware device (`A+B` everyday vs disjoint `C+D` exit), principled rejection of EIP-7702 as a root authority, offline counterfactual verification (`verify_address.py --proofs all`), and updated comparisons against Safe, ZeroDev Kernel, Coinbase Smart Wallet, Biconomy Nexus, and EIP-7702.
-- **Frozen bytecode, candidate deployment, and verification.** The [candidate evidence](docs/evidence.md#v060-pre-canonical-candidate) tracks the release freeze for runtime and initcode sizes, deterministic addresses, constructor pins, and verification counts. [`codehash.lock`](codehash.lock) records bytecode hashes. The [candidate manifest](deploy/glaux-k1-testnet-candidate.json) records deterministic addresses and constructor pins.
+- **Frozen bytecode, candidate deployment, and verification.** [`codehash.lock`](codehash.lock) locks the compiled `src/` artifacts (`14` contracts, identical under Prague and Osaka). The [computed deployment manifest](deploy/glaux-k1-testnet-candidate.json) records the six-node NICK CREATE2 DAG with salts `keccak256("glaux/deploy/v1/" || role)` (`Glaux7579Adapter` 19,437 B runtime / 19,627 B initcode and `FalconSessionValidator` 9,600 B runtime / 9,907 B initcode are optional modules outside the six-node core DAG). Initcode sizes below exclude constructor arguments.
+
+| Role | Contract | Runtime | Initcode | Candidate address |
+|---|---|---:|---:|---|
+| `F` | `P256Verifier` | 3,470 B | 3,497 B | `0xA8Aa7d6525aB427D1A4a51cE2a4b2ad7D97d6EF3` |
+| `V` | `GlauxSlhVerifier` | 2,058 B | 2,086 B | `0x8E54Ce06A80620061bf0c54251F5F888b800CAf9` |
+| `C` | `GlauxChecks` | 21,687 B | 21,994 B | `0xD09dfd9DAEF8A1c6b89b54c759351913917D3a2d` |
+| `R` | `GlauxCold` | 20,794 B | 21,128 B | `0x3b7A0Ba150d21F5081Ad382E325D26a9536882da` |
+| `I` | `GlauxAccount` | 22,972 B | 23,568 B | `0x30c249e6bFF8BdE41599F3510227CE45d6182345` |
+| `Entry` | `GlauxEntry` | 6,250 B | 6,595 B | `0x57cB5161a4b22CB8cECB3766b185e12aa990370f` |
+
+The candidate constructors bind the following runtime hashes: `CHECKS_HASH = 0xb08ebf8c79fb1ce79dd4013face5b96bc148674ab6a6b3a09df7d916bb5ec351`, `COLD_HASH = 0x52d43c7c23cb019b86bef9188ba50fcb8cdc098f630e9a5214e6647b273a4cba`, `P256_SOFT_HASH = 0x861fcab33b8882c3e9d109fdeaf29d2c8b62a06079561b1c0b106c1ce04575f4`, `SLH_VERIFIER_HASH = 0xe12f569992d5fe0c2c122e12f661ee1af45c14df882f3c4f37258f42b4207039`. `GlauxEntry` verifies the clone creation hash `GlauxAccount.initHash() = 0x1d5c6df05a9a8e4d1cc106e752f92a7f1b0a1289804033a861ee312b9c440da3`. See [candidate evidence](docs/evidence.md#v060-pre-canonical-candidate).
 - **Module wire and relay changes.** Module configuration commits `initPolicyHash`. Native PQ birth, `MIGRA`, and `pqSetModule` encode the module triple. The static ERC-1271 relay preserves the original sender for sender-aware validators. The cold runtime handles `publishConfig`.
 
 ## [0.5.0] - 2026-12-11

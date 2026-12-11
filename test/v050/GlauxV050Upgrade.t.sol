@@ -70,8 +70,8 @@ interface V050FrameSampler {
 abstract contract V050Fixture is Test, V050FrameSampler {
     address internal constant F = 0xA8Aa7d6525aB427D1A4a51cE2a4b2ad7D97d6EF3;
     address internal constant V = 0x8E54Ce06A80620061bf0c54251F5F888b800CAf9;
-    address internal constant C = 0x7eeb55A568A267465A1744B24c2B7C78c388bE7C;
-    address internal constant R = 0xF787C1aA21a75352B7F72Dba97bDbD3811db4a80;
+    address internal constant C = 0xD09dfd9DAEF8A1c6b89b54c759351913917D3a2d;
+    address internal constant R = 0x3b7A0Ba150d21F5081Ad382E325D26a9536882da;
     uint40 internal constant EXPIRY = 5000;
     uint256 internal constant INITIAL = (uint256(0x1234) << 64) | G.ANCHORED | G.ROTATED | (3 << 40) | 9;
     bytes32 internal constant PK0 = bytes32("v050 seat 0");

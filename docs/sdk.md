@@ -40,24 +40,24 @@ Verification helpers do not throw on invalid signatures: `verifyErc1271Onchain` 
 
 A manifest is a JSON document of schema `create2-dag-manifest/1` (`DEPLOYMENT_MANIFEST_SCHEMA`) that lists the six contracts of one deployment, created in order by the deterministic deployment proxy `NICK`:
 
-| Role | Contract | v0.5.0 candidate address |
+| Role | Contract | v0.6.0 candidate address |
 | --- | --- | --- |
 | `F` | `P256Verifier` | `0xA8Aa7d6525aB427D1A4a51cE2a4b2ad7D97d6EF3` |
 | `V` | `GlauxSlhVerifier` | `0x8E54Ce06A80620061bf0c54251F5F888b800CAf9` |
-| `C` | `GlauxChecks` | `0x7eeb55A568A267465A1744B24c2B7C78c388bE7C` |
-| `R` | `GlauxCold` | `0xF787C1aA21a75352B7F72Dba97bDbD3811db4a80` |
-| `I` | `GlauxAccount` | `0x00f477C6169B84121A27A1E79c17Ba127f370576` |
-| `Entry` | `GlauxEntry` | `0xf383e8D0C2ECEF63454F75f27b69086c3fC8DE0B` |
+| `C` | `GlauxChecks` | `0xD09dfd9DAEF8A1c6b89b54c759351913917D3a2d` |
+| `R` | `GlauxCold` | `0x3b7A0Ba150d21F5081Ad382E325D26a9536882da` |
+| `I` | `GlauxAccount` | `0x30c249e6bFF8BdE41599F3510227CE45d6182345` |
+| `Entry` | `GlauxEntry` | `0x57cB5161a4b22CB8cECB3766b185e12aa990370f` |
 
 `loadDeploymentManifest(raw, options)` accepts JSON text or a parsed value. It does not trust the document. It re-derives each node address from its salt and creation-code hash under `NICK`, checks constructor arguments against earlier nodes, checks the four code-hash pins (`CHECKS_HASH`, `COLD_HASH`, `P256_SOFT_HASH`, `SLH_VERIFIER_HASH`) against the runtime code hashes, checks every per-network `init_hash` against `initHash(addresses.I)`, and checks any creation calldata it carries. The `chains` member is optional: a manifest without it, or with an empty object, records no deployed network. `nick_dag.salt_scheme` is optional and kept only when present. Addresses are accepted in lowercase or valid EIP-55 form and returned in lowercase. The result is deeply frozen.
 
 The two outcomes have distinct static types. A call without options returns `CanonicalDeploymentManifest` and throws `NonCanonicalManifestError` for a test deployment. A call with `{ allowNonCanonical: true }` returns `DeploymentManifest`, whose `canonical` member must be checked before its addresses are treated as canonical.
 
-The [v0.5.0 deployment manifest](../deploy/glaux-k1-testnet-candidate.json) is pre-canonical and has no `chains` entries. Load it explicitly with `loadDeploymentManifest(raw, { allowNonCanonical: true })`. Its pins are `CHECKS_HASH = 0x67fcb4dcdadac063835a74bc844ccae382dcc45c937a212eb34b4e02d6f2cce2`, `COLD_HASH = 0x091784fbcb8b821c9caef395cc47eee0a963516eee4cba6379a9ed6b4aaa1f00`, `P256_SOFT_HASH = 0x861fcab33b8882c3e9d109fdeaf29d2c8b62a06079561b1c0b106c1ce04575f4`, `SLH_VERIFIER_HASH = 0xe12f569992d5fe0c2c122e12f661ee1af45c14df882f3c4f37258f42b4207039`.
+The [v0.6.0 deployment manifest](../deploy/glaux-k1-testnet-candidate.json) is pre-canonical and has no `chains` entries. Load it explicitly with `loadDeploymentManifest(raw, { allowNonCanonical: true })`. Its pins are `CHECKS_HASH = 0xb08ebf8c79fb1ce79dd4013face5b96bc148674ab6a6b3a09df7d916bb5ec351`, `COLD_HASH = 0x52d43c7c23cb019b86bef9188ba50fcb8cdc098f630e9a5214e6647b273a4cba`, `P256_SOFT_HASH = 0x861fcab33b8882c3e9d109fdeaf29d2c8b62a06079561b1c0b106c1ce04575f4`, `SLH_VERIFIER_HASH = 0xe12f569992d5fe0c2c122e12f661ee1af45c14df882f3c4f37258f42b4207039`.
 
-`TESTNET_CANDIDATE_K1_MANIFEST` has type `NonCanonicalDeploymentManifest` and contains the v0.5.0 pins with `canonical: false` and `chains: {}`. Use `TESTNET_CANDIDATE_MANIFESTS["0.4.0"]` for the historical DAG and the 2026-12-10 deployments on Arbitrum Sepolia, Base Sepolia, and Ethereum Sepolia. [Historical receipts and checks](evidence.md#public-testnet-candidate-deployment-canonical-false)
+`TESTNET_CANDIDATE_K1_MANIFEST` has type `NonCanonicalDeploymentManifest` and contains the v0.6.0 pins with `canonical: false` and `chains: {}`. Use `TESTNET_CANDIDATE_MANIFESTS["0.5.0"]` for the historical v0.5.0 candidate DAG and `TESTNET_CANDIDATE_MANIFESTS["0.4.0"]` for the historical v0.4.0 DAG and the 2026-12-10 deployments on Arbitrum Sepolia, Base Sepolia, and Ethereum Sepolia. [Historical receipts and checks](evidence.md#public-testnet-candidate-deployment-canonical-false)
 
-`deploymentInitHash(manifest)` derives the clone creation hash for the supplied manifest. For v0.5.0, `I` is `0x00f477C6169B84121A27A1E79c17Ba127f370576` and `initHash(I)` is `0xe7aa4c93f7865c4eabfa5d1c7c58b2daea3024f58bb060142f3e83c6b274bd7a`.
+`deploymentInitHash(manifest)` derives the clone creation hash for the supplied manifest. For v0.6.0, `I` is `0x30c249e6bFF8BdE41599F3510227CE45d6182345` and `initHash(I)` is `0x1d5c6df05a9a8e4d1cc106e752f92a7f1b0a1289804033a861ee312b9c440da3`.
 
 ## Account identity and commitments
 

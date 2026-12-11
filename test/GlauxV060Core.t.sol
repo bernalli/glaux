@@ -220,14 +220,14 @@ contract GlauxCoreBirthTest is CoreTestBase {
 
     function testRuntimeIdentity() public view {
         assertLe(IMPL.code.length, 23076);
-        assertEq(IMPL.code.length, 23023);
-        assertEq(R.code.length, 20864);
+        assertEq(IMPL.code.length, 22972);
+        assertEq(R.code.length, 20794);
         assertEq(C.code.length, 21687);
         assertEq(ENTRY.code.length, 6250);
-        assertEq(IMPL.codehash, 0x6319075117b994dcce2f17b515a44df6377def73d717cb329fa104aae09a1c12);
-        assertEq(R.codehash, 0x1446d96577ebc7f0a2660781fdc47fc4ccc5c8d72d282796b3e4a3f1e5f8a044);
+        assertEq(IMPL.codehash, 0xb6eadb92bcecc61d66f7b5eaa05a9b1d6b9f89cfcabefc7088625caf1afe6738);
+        assertEq(R.codehash, 0x52d43c7c23cb019b86bef9188ba50fcb8cdc098f630e9a5214e6647b273a4cba);
         assertEq(C.codehash, 0xb08ebf8c79fb1ce79dd4013face5b96bc148674ab6a6b3a09df7d916bb5ec351);
-        assertEq(ENTRY.codehash, 0x612fffbd97b19d933307d0a6519753d05a9cefdb1c74fa93f2b754594f0a681c);
+        assertEq(ENTRY.codehash, 0xaeac1b22c6d66088b0951689d7f15df11a142c97ccfadf2059b00ed608d78efd);
     }
 }
 

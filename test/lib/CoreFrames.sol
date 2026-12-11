@@ -29,8 +29,8 @@ library CoreFrames {
     address internal constant IMPL = address(uint160(0xA001));
     address internal constant P256_SOFT = 0xA8Aa7d6525aB427D1A4a51cE2a4b2ad7D97d6EF3;
     address internal constant SLH_VERIFIER = 0x8E54Ce06A80620061bf0c54251F5F888b800CAf9;
-    address internal constant CHECKS = 0x7eeb55A568A267465A1744B24c2B7C78c388bE7C;
-    address internal constant COLD = 0xF787C1aA21a75352B7F72Dba97bDbD3811db4a80;
+    address internal constant CHECKS = 0xD09dfd9DAEF8A1c6b89b54c759351913917D3a2d;
+    address internal constant COLD = 0x3b7A0Ba150d21F5081Ad382E325D26a9536882da;
 
     /// @dev A frame of the core. NONE: no frame of the core of the account (the test, the clone's proxy code, a
     /// backend, a callee of a signed call). SELF_READ: GlauxAccount in the clone, serving initHash() to R.
