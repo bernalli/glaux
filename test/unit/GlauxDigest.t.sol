@@ -27,9 +27,11 @@ contract GlauxDigestTest is HarnessTest {
     bytes32 internal constant CONFIG_TH =
         keccak256("GlauxConfig(uint16 updateNonce,uint8 op,uint8 index,bytes32 subject,bytes32 newSalt)");
     bytes32 internal constant PQCERT_TH = keccak256("GlauxPqCert(bytes32 oldPqRoot,bytes32 newPqRoot)");
-    bytes32 internal constant MIGRA_TH = keccak256("GlauxMigra(bytes32 pqRoot,address module,bytes32 moduleCodeHash)");
-    bytes32 internal constant PQMODULE_TH =
-        keccak256("GlauxPqModule(bytes32 pqRoot,uint32 moduleEpoch,address module,bytes32 moduleCodeHash)");
+    bytes32 internal constant MIGRA_TH =
+        keccak256("GlauxMigra(bytes32 pqRoot,address module,bytes32 moduleCodeHash,bytes32 initPolicyHash)");
+    bytes32 internal constant PQMODULE_TH = keccak256(
+        "GlauxPqModule(bytes32 pqRoot,uint32 moduleEpoch,address module,bytes32 moduleCodeHash,bytes32 initPolicyHash)"
+    );
     bytes32 internal constant DOMAIN_TH =
         keccak256("EIP712Domain(string name,string version,address verifyingContract)");
 
@@ -186,18 +188,18 @@ contract GlauxDigestTest is HarnessTest {
     }
 
     function test_D4_migraDigest_knownAnswer() public view {
-        // Python: wrap(keccak(MIGRA_TYPEHASH + k("pqRoot") + pad32(MOD) + k("moduleCode")))
+        // Python: wrap(keccak(MIGRA_TYPEHASH + k("pqRoot") + pad32(MOD) + k("moduleCode") + k("initPolicy")))
         assertEq(
-            h.migraDigest(keccak256("pqRoot"), MOD, keccak256("moduleCode")),
-            0x90cec43c6a171738573f07bcd2271fd57a7e0c9ce668e3c53979465c462233ca
+            h.migraDigest(keccak256("pqRoot"), MOD, keccak256("moduleCode"), keccak256("initPolicy")),
+            0x661577a49387f61bcd1ce777add0ceaea297879fc20dd5e9002e1605a4db3e77
         );
     }
 
     function test_D4_pqModuleDigest_knownAnswer() public view {
-        // Python: wrap(keccak(PQMODULE_TYPEHASH + k("pqRoot") + w(5) + pad32(MOD) + k("moduleCode")))
+        // Python: wrap(keccak(PQMODULE_TYPEHASH + k("pqRoot") + w(5) + pad32(MOD) + k("moduleCode") + k("initPolicy")))
         assertEq(
-            h.pqModuleDigest(keccak256("pqRoot"), 5, MOD, keccak256("moduleCode")),
-            0x1dfbac85078169d7a729a881f3f7563a819938a5cf89d470b97942663410ebc2
+            h.pqModuleDigest(keccak256("pqRoot"), 5, MOD, keccak256("moduleCode"), keccak256("initPolicy")),
+            0x9da724bbbddf032f214d41223e9370802b4644fd3b0b3d095636a409bf6efb77
         );
     }
 
@@ -206,14 +208,16 @@ contract GlauxDigestTest is HarnessTest {
         bytes32 u = h.userOpDigest(keccak256("userop"), VU);
         bytes32 c = h.configDigest(3, 1, 2, keccak256("subject"), keccak256("newSalt"));
         bytes32 p = h.pqCertDigest(keccak256("oldPqRoot"), keccak256("newPqRoot"));
-        bytes32 m = h.migraDigest(keccak256("pqRoot"), MOD, keccak256("moduleCode"));
-        bytes32 q = h.pqModuleDigest(keccak256("pqRoot"), 5, MOD, keccak256("moduleCode"));
+        bytes32 m = h.migraDigest(keccak256("pqRoot"), MOD, keccak256("moduleCode"), keccak256("initPolicy"));
+        bytes32 q = h.pqModuleDigest(keccak256("pqRoot"), 5, MOD, keccak256("moduleCode"), keccak256("initPolicy"));
         vm.chainId(8453);
         assertEq(h.userOpDigest(keccak256("userop"), VU), u);
         assertEq(h.configDigest(3, 1, 2, keccak256("subject"), keccak256("newSalt")), c);
         assertEq(h.pqCertDigest(keccak256("oldPqRoot"), keccak256("newPqRoot")), p);
-        assertEq(h.migraDigest(keccak256("pqRoot"), MOD, keccak256("moduleCode")), m);
-        assertEq(h.pqModuleDigest(keccak256("pqRoot"), 5, MOD, keccak256("moduleCode")), q);
+        assertEq(h.migraDigest(keccak256("pqRoot"), MOD, keccak256("moduleCode"), keccak256("initPolicy")), m);
+        assertEq(
+            h.pqModuleDigest(keccak256("pqRoot"), 5, MOD, keccak256("moduleCode"), keccak256("initPolicy")), q
+        );
     }
 
     function test_D4_chainlessFamilies_matchFormulaAndBindAccount() public view {
@@ -221,6 +225,7 @@ contract GlauxDigestTest is HarnessTest {
         for (uint256 i = 0; i < 6; i++) {
             bytes32 w1 = GlauxGen.word(r);
             bytes32 w2 = GlauxGen.word(r);
+            bytes32 w3 = GlauxGen.word(r);
             address mod = address(uint160(GlauxGen.next(r)));
             uint16 un = uint16(GlauxGen.next(r));
             uint8 op = uint8(GlauxGen.next(r));
@@ -233,9 +238,12 @@ contract GlauxDigestTest is HarnessTest {
                 GlauxRef.wrap(A, keccak256(abi.encode(CONFIG_TH, un, op, idx, w1, w2)))
             );
             assertEq(h.pqCertDigest(w1, w2), GlauxRef.wrap(A, keccak256(abi.encode(PQCERT_TH, w1, w2))));
-            assertEq(h.migraDigest(w1, mod, w2), GlauxRef.wrap(A, keccak256(abi.encode(MIGRA_TH, w1, mod, w2))));
             assertEq(
-                h.pqModuleDigest(w1, ep, mod, w2), GlauxRef.wrap(A, keccak256(abi.encode(PQMODULE_TH, w1, ep, mod, w2)))
+                h.migraDigest(w1, mod, w2, w3), GlauxRef.wrap(A, keccak256(abi.encode(MIGRA_TH, w1, mod, w2, w3)))
+            );
+            assertEq(
+                h.pqModuleDigest(w1, ep, mod, w2, w3),
+                GlauxRef.wrap(A, keccak256(abi.encode(PQMODULE_TH, w1, ep, mod, w2, w3)))
             );
             assertEq(hb.pqCertDigest(w1, w2), GlauxRef.wrap(B, keccak256(abi.encode(PQCERT_TH, w1, w2))));
             assertEq(hb.userOpDigest(w1, vu), GlauxRef.wrap(B, keccak256(abi.encode(USEROP_TH, w1, vu))));
@@ -243,10 +251,12 @@ contract GlauxDigestTest is HarnessTest {
                 hb.configDigest(un, op, idx, w1, w2),
                 GlauxRef.wrap(B, keccak256(abi.encode(CONFIG_TH, un, op, idx, w1, w2)))
             );
-            assertEq(hb.migraDigest(w1, mod, w2), GlauxRef.wrap(B, keccak256(abi.encode(MIGRA_TH, w1, mod, w2))));
             assertEq(
-                hb.pqModuleDigest(w1, ep, mod, w2),
-                GlauxRef.wrap(B, keccak256(abi.encode(PQMODULE_TH, w1, ep, mod, w2)))
+                hb.migraDigest(w1, mod, w2, w3), GlauxRef.wrap(B, keccak256(abi.encode(MIGRA_TH, w1, mod, w2, w3)))
+            );
+            assertEq(
+                hb.pqModuleDigest(w1, ep, mod, w2, w3),
+                GlauxRef.wrap(B, keccak256(abi.encode(PQMODULE_TH, w1, ep, mod, w2, w3)))
             );
         }
     }
@@ -256,7 +266,7 @@ contract GlauxDigestTest is HarnessTest {
         bytes32 w = keccak256("w");
         bytes32[4] memory ds = [
             h.pqCertDigest(w, w),
-            h.wrap(keccak256(abi.encode(MIGRA_TH, w, address(0), w))),
+            h.wrap(keccak256(abi.encode(MIGRA_TH, w, address(0), w, w))),
             h.userOpDigest(w, 0),
             h.messageDigest(w, 0)
         ];

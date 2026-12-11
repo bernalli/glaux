@@ -209,6 +209,9 @@ contract LibHarnessExt is ILibHarnessExt {
         o.curveProofs = _curveProofsOut(b.curveProofs, base, limit);
         o.pqMask = b.pqMask;
         o.pqProofs = _pqProofsOut(b.pqProofs, base, limit);
+        o.initialModule = b.policy.module;
+        o.initialModuleCodeHash = b.policy.codeHash;
+        o.initPolicyHash = b.policy.initPolicyHash;
         o.end = b.end - base;
     }
 

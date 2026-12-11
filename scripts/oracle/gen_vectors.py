@@ -1036,7 +1036,9 @@ def gen_birth_segment() -> list[Group]:
     builder.value_with("n3/mask-f/boundaries", m.birth_segment((2, 1, 3), 0b1111), boundaries)
     builder.value("n4/offset", m.birth_segment((3, 1, 4, 2), 0b0010), offset=6, suffix=b"\x00\x01", mutate=3)
     for mask in (0b1001, 0b1101, 0b1111):
-        ids = m.vector_with(mask)
+        proofs = m.proofs(mask)
+        by_pos = {p.index: p for p in proofs}
+        ids = tuple(commitment.key_id(by_pos[j].pk) if j in by_pos else ZERO for j in range(consts.PQ_SLOTS))
         root = commitment.pq_root(1, ids)
         x = commitment.x_value(root, ZERO)
         module, code, policy = consts.ZERO_ADDRESS, ZERO, ZERO
@@ -1044,7 +1046,18 @@ def gen_birth_segment() -> list[Group]:
             module, code, policy = m.address(), m.word(), m.word()
         c = commitment.pq_birth_commitment(x, module, code, policy)
         opening = encoding.HashOpening(0, (), 1, ids, ZERO, root, x, c)
-        builder.value(f"n0/mask{mask:x}", BirthSegment(opening, (), mask, m.proofs(mask), module, code, policy))
+        builder.value(
+            f"n0/mask{mask:x}",
+            BirthSegment(
+                opening=opening,
+                curve_proofs=(),
+                pq_mask=mask,
+                pq_proofs=proofs,
+                initial_module=module,
+                initial_module_code_hash=code,
+                init_policy_hash=policy,
+            ),
+        )
     builder.value("n4/sampled", m.birth_segment((1, 2, 3, 4), 0), mutate=12)
     return builder.groups
 

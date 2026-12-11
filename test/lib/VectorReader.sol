@@ -580,7 +580,7 @@ library VectorV3 {
         uint256 n = VectorReader.readUint(json, VectorReader.child(op, "n"), 8);
         string memory cps = VectorReader.child(p, "curveProofs");
         if (VectorReader.objectArrayLength(json, cps) != n) revert BadVector("inconsistent.curveProofs", cps);
-        len = 1 + 32 * n + 4 + 128 + 32;
+        len = n == 0 ? (1 + 4 + 128 + 32 + 84) : (1 + 32 * n + 4 + 128 + 32);
         for (uint256 j; j < n; ++j) {
             string memory q = VectorReader.index(cps, j);
             checkCurveProof(json, q);

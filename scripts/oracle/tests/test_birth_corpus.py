@@ -12,7 +12,15 @@ from scripts.oracle import gen_vectors
 from scripts.oracle.tests import birth_vectors as v
 
 ROOT = Path(__file__).resolve().parents[3]
-CHANGED = {"codec.updateBlock", "codec.operation", "machine.tx", *v.NEW_OPS}
+CHANGED = {
+    "codec.updateBlock",
+    "codec.operation",
+    "machine.tx",
+    "digest.config",
+    "digest.migra",
+    "digest.pqModule",
+    *v.NEW_OPS,
+}
 LOCK = json.loads((Path(__file__).parent / "fixtures" / "preserved_vectors.json").read_text())
 FROZEN = LOCK["files"]
 SIG_APPEND = LOCK["signatureAppend"]
