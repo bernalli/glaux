@@ -56,10 +56,11 @@ def compare(request):
         pq_fell = bool(before & (1 << 56)) and not (after & (1 << 56))
         core = profile is Profile.V04 and _v04_rules_fail(before, after, root)
         if profile is Profile.SPEC:
-            if before & w.LOCK:
-                fault = before != after
-            elif not before & w.UPGRADED:
-                fault = (before ^ after) >> 40 != 0 or not 0 <= after - before <= 255
+            if not before & w.UPGRADED:
+                if before & w.LOCK:
+                    fault = before != after
+                else:
+                    fault = (before ^ after) >> 40 != 0 or not 0 <= after - before <= 255
             else:
                 pq_nonce_fault = bool(before & w.MODE_PQ) and (
                     (before ^ after) >> 40 != 0 or (after - before) % (1 << 40) > 255
