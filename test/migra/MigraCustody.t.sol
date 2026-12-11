@@ -65,8 +65,7 @@ contract MigraCustodyTest is MigraKit {
         MigraWorld memory w = loadWorld();
         bytes32 policy = keccak256("glaux.migra.custody.initPolicy");
         scripted.script(_policyReply(w, w.module, w.moduleCodeHash, policy), false);
-        (Vm.Log[] memory logs, bytes32[] memory writes) =
-            _accepted(_policyMigra(w, w.module, w.moduleCodeHash, policy));
+        (Vm.Log[] memory logs, bytes32[] memory writes) = _accepted(_policyMigra(w, w.module, w.moduleCodeHash, policy));
         assertEq(logs.length, 1, "one event");
         assertMigratedLog(logs[0], acct, w.module, w.moduleCodeHash, policy);
         assertEq(logs[0].data.length, 96, "Migrated carries three words");

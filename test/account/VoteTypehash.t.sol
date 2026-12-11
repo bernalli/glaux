@@ -172,9 +172,8 @@ contract VoteMigraTest is MigraKit {
         born(w);
         vm.etch(SLH_VERIFIER_ADDR, address(new BindingSlhVerifierDouble()).code);
         uint256[4] memory before = snapshotSlots(w.b.acct);
-        bytes32 d = wrapFor(
-            w.b.acct, keccak256(abi.encode(G.MIGRA_TYPEHASH, w.root0, address(0), bytes32(0), bytes32(0)))
-        );
+        bytes32 d =
+            wrapFor(w.b.acct, keccak256(abi.encode(G.MIGRA_TYPEHASH, w.root0, address(0), bytes32(0), bytes32(0))));
         bytes memory wire = GlauxEncoder.opMigra(
             new ECert[](0),
             EPqOpening(1, w.ids0),

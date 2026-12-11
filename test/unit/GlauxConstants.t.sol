@@ -376,10 +376,10 @@ contract GlauxConstantsTest is HarnessTest {
         (v[4], s[4]) =
         (CONFIG_TYPEHASH, "GlauxConfig(uint16 updateNonce,uint8 op,uint8 index,bytes32 subject,bytes32 newSalt)");
         (v[5], s[5]) = (PQCERT_TYPEHASH, "GlauxPqCert(bytes32 oldPqRoot,bytes32 newPqRoot)");
-        (v[6], s[6]) = (
-            MIGRA_TYPEHASH, "GlauxMigra(bytes32 pqRoot,address module,bytes32 moduleCodeHash,bytes32 initPolicyHash)"
-        );
-        (v[7], s[7]) = (
+        (v[6], s[6]) =
+        (MIGRA_TYPEHASH, "GlauxMigra(bytes32 pqRoot,address module,bytes32 moduleCodeHash,bytes32 initPolicyHash)");
+        (v[7], s[7]) =
+        (
             PQMODULE_TYPEHASH,
             "GlauxPqModule(bytes32 pqRoot,uint32 moduleEpoch,address module,bytes32 moduleCodeHash,bytes32 initPolicyHash)"
         );

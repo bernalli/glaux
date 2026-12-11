@@ -769,9 +769,8 @@ contract UpgradedForwardTest is UpgradedKit {
         // validateUserOp(SEL_EXEC4337 || body) enters the native decoder: answer 1, no module slot, no prefund.
         PackedUserOperation memory op = anyUserOp(acct);
         op.callData = abi.encodePacked(SEL_EXEC4337, randBytes(40));
-        (bool ok, bytes memory ret) = _quietCall(
-            acct, ENTRYPOINT, abi.encodeCall(IGlauxAccount.validateUserOp, (op, nextWord(), 0))
-        );
+        (bool ok, bytes memory ret) =
+            _quietCall(acct, ENTRYPOINT, abi.encodeCall(IGlauxAccount.validateUserOp, (op, nextWord(), 0)));
         assertTrue(ok, "a wrapper reverted on admitted ABI input");
         assertEq(ret, abi.encode(uint256(1)), "native validation of a malformed operation");
 

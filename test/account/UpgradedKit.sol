@@ -418,9 +418,7 @@ abstract contract UpgradedKit is BirthKit {
         for (uint256 i; i < a.length; ++i) {
             if (a[i].kind != VmSafe.AccountAccessKind.StaticCall) continue;
             if (a[i].account == CHECKS_ADDR) {
-                assertEq(
-                    a[i].data, abi.encodeWithSelector(bytes4(0x1c499be6), payload, sender), "relay calldata"
-                );
+                assertEq(a[i].data, abi.encodeWithSelector(bytes4(0x1c499be6), payload, sender), "relay calldata");
                 relayDepth = a[i].depth;
                 ++relayCalls;
             } else if (a[i].account == acct && relayDepth != 0 && a[i].depth == relayDepth + 1) {

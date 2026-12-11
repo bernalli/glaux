@@ -215,9 +215,7 @@ contract GlauxDigestTest is HarnessTest {
         assertEq(h.configDigest(3, 1, 2, keccak256("subject"), keccak256("newSalt")), c);
         assertEq(h.pqCertDigest(keccak256("oldPqRoot"), keccak256("newPqRoot")), p);
         assertEq(h.migraDigest(keccak256("pqRoot"), MOD, keccak256("moduleCode"), keccak256("initPolicy")), m);
-        assertEq(
-            h.pqModuleDigest(keccak256("pqRoot"), 5, MOD, keccak256("moduleCode"), keccak256("initPolicy")), q
-        );
+        assertEq(h.pqModuleDigest(keccak256("pqRoot"), 5, MOD, keccak256("moduleCode"), keccak256("initPolicy")), q);
     }
 
     function test_D4_chainlessFamilies_matchFormulaAndBindAccount() public view {
@@ -241,8 +239,7 @@ contract GlauxDigestTest is HarnessTest {
     function _assertChainlessCurve(bytes32 w1, bytes32 w2, uint16 un, uint8 op, uint8 idx, uint40 vu) private view {
         assertEq(h.userOpDigest(w1, vu), GlauxRef.wrap(A, keccak256(abi.encode(USEROP_TH, w1, vu))));
         assertEq(
-            h.configDigest(un, op, idx, w1, w2),
-            GlauxRef.wrap(A, keccak256(abi.encode(CONFIG_TH, un, op, idx, w1, w2)))
+            h.configDigest(un, op, idx, w1, w2), GlauxRef.wrap(A, keccak256(abi.encode(CONFIG_TH, un, op, idx, w1, w2)))
         );
         assertEq(hb.userOpDigest(w1, vu), GlauxRef.wrap(B, keccak256(abi.encode(USEROP_TH, w1, vu))));
         assertEq(

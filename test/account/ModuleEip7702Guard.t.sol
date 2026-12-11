@@ -750,11 +750,7 @@ contract ModuleEip7702GuardMigraTest is MigraKit {
         MigraWorld memory w = loadWorld();
         bytes32 codeHash = module.codehash;
         uint256[4] memory before = snapshotSlots(guardAccount);
-        // v0.6.0: the reply has 26 words (832 bytes); word 25 repeats the initPolicyHash of the triple (zero here).
-        // MigraKit.plainReply still builds the 25 words of the older layout, so the last word is appended here.
-        vm.mockCall(
-            CHECKS_ADDR, GlauxChecks.checkMigra.selector, bytes.concat(plainReply(w, module, codeHash), bytes32(0))
-        );
+        vm.mockCall(CHECKS_ADDR, GlauxChecks.checkMigra.selector, plainReply(w, module, codeHash));
         (bool ok, bytes memory ret) = guardAccount.call(plainMigra(w, module, codeHash, blankSig(), blankSig()));
         assertTrue(ok, "setup: the MIGRA was refused");
         assertEq(ret.length, 0, "setup: MIGRA returns nothing");
@@ -798,13 +794,10 @@ contract ModuleEip7702GuardMigraTest is MigraKit {
 
     /// @dev The account answered by itself after the prefix read of the designator: the outcome and the bytes are
     /// its own, both module slots were read, and the designator was copied once.
-    function _guardAssertClosed(
-        Observed memory o,
-        bytes memory,
-        bool succeeds,
-        bytes memory out,
-        string memory tag
-    ) private view {
+    function _guardAssertClosed(Observed memory o, bytes memory, bool succeeds, bytes memory out, string memory tag)
+        private
+        view
+    {
         assertEq(o.ok, succeeds, string.concat(tag, ": outcome"));
         assertEq(o.ret, out, string.concat(tag, ": returndata"));
         // v0.6.0: the designator is refused before the static relay is asked: one frame of the core on every port

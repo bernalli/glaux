@@ -442,11 +442,7 @@ contract EventDiscoveryTest is EconomicPortsKit {
             _recordOk(b.acct, GlauxEncoder.opPqModule(v, module, codeHash, _pqLeg(0, 0), _pqLeg(1, 1)));
         assertEq(moduleHashOf(b.acct), codeHash, "SEL_PQ_MODULE: module code hash");
         _assertOnlyAccountLog(
-            logs,
-            b.acct,
-            D_MODULE_CHANGED_TOPIC,
-            abi.encode(uint32(8), module, codeHash, bytes32(0)),
-            "SEL_PQ_MODULE"
+            logs, b.acct, D_MODULE_CHANGED_TOPIC, abi.encode(uint32(8), module, codeHash, bytes32(0)), "SEL_PQ_MODULE"
         );
     }
 
@@ -818,9 +814,7 @@ contract EventDiscoveryTest is EconomicPortsKit {
     /// MIGRA_TYPEHASH, pqRoot, module, moduleCodeHash, initPolicyHash))) (spec §5.7, §7.8).
     function _migraTo(BBirth memory b, bytes32[4] memory pks, address module) private view returns (bytes memory) {
         bytes32 codeHash = module.codehash;
-        bytes32 d = wrapFor(
-            b.acct, keccak256(abi.encode(D_MIGRA_TYPEHASH, rootOf(b.h), module, codeHash, bytes32(0)))
-        );
+        bytes32 d = wrapFor(b.acct, keccak256(abi.encode(D_MIGRA_TYPEHASH, rootOf(b.h), module, codeHash, bytes32(0))));
         return GlauxEncoder.opMigra(
             new ECert[](0),
             EPqOpening(b.h.pqEpoch, b.h.keyIds),

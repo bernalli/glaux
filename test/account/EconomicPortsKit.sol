@@ -502,8 +502,9 @@ abstract contract EconomicPortsKit is GlauxWrapperKit {
         pure
         returns (bytes memory)
     {
-        bytes32 d =
-            wrapFor(b.acct, keccak256(abi.encode(P_MIGRA_TYPEHASH, rootOf(b.h), address(0), bytes32(0), bytes32(0))));
+        bytes32 d = wrapFor(
+            b.acct, keccak256(abi.encode(P_MIGRA_TYPEHASH, rootOf(b.h), address(0), bytes32(0), bytes32(0)))
+        );
         EPqSig memory a = EPqSig(ia, pks[ia], ReserveRef.bindingTag(pks[ia], d));
         EPqSig memory bb = EPqSig(ib, pks[ib], ReserveRef.bindingTag(pks[ib], d));
         return GlauxEncoder.opMigra(new ECert[](0), EPqOpening(b.h.pqEpoch, b.h.keyIds), address(0), bytes32(0), a, bb);

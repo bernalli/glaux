@@ -705,9 +705,10 @@ contract GlauxPublishVectorsTest is TrailKit {
             + countCalls(o.accesses, x.acct, address(0), VmSafe.AccountAccessKind.SelfDestruct, true)
             + countCalls(o.accesses, address(0), address(0), VmSafe.AccountAccessKind.CallCode, true);
         assertEq(issued, 0, _m(x, "unexpected child frame during publish"));
+        uint256 coldCalls = (stateOf(x.acct) & UPGRADED) == 0 ? 1 : 0;
         assertEq(
             countCalls(o.accesses, address(0), address(0), VmSafe.AccountAccessKind.DelegateCall, true),
-            2,
+            1 + coldCalls,
             _m(x, "expected exactly the clone and cold delegatecalls")
         );
         assertEq(
@@ -717,8 +718,8 @@ contract GlauxPublishVectorsTest is TrailKit {
         );
         assertEq(
             countCalls(o.accesses, address(0), COLD_ADDR, VmSafe.AccountAccessKind.DelegateCall),
-            1,
-            _m(x, "the implementation did not delegate exactly once to the cold runtime")
+            coldCalls,
+            _m(x, "unexpected cold runtime delegatecall count")
         );
     }
 
