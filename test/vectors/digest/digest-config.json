@@ -1514,6 +1514,384 @@
         "structHash": "0x2158679187dee46e5e8a44ba15c923ee7eb6173dd532b8b1878a825ef7516030",
         "value": "0x34eba21d901acd604b4cf9e05a8edb0b8a413c5e049592bb5ba72eed1498c9a6"
       }
+    },
+    {
+      "id": "digest-config/op5/index0",
+      "op": "digest.config",
+      "calldata": "0x",
+      "pre": {
+        "account": "0x201c722b5bf0aa05f1501ec5a6ad3b9aac2a07f1",
+        "updateNonce": "0xffff",
+        "op": "0x5",
+        "index": "0x0",
+        "subject": "0xf0af1b276532f13952084ba44cba88832f06c22a1f6269c040128203538ae998",
+        "newSalt": "0xe6151d5f0429ed6ae73b5cb921366ec955b6fc1e5900e1af09cc52abb3b9f004"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0x8cbb0e2e26ae7ce8d06490b16012f8e5e863d71431dc4b3ba56afa736850be40",
+        "value": "0xff3355f8e8901cfe11b9439916f829b2d69229fae58ac4ff604df1399a295a87"
+      }
+    },
+    {
+      "id": "digest-config/op5/index0/mut/pre/account",
+      "op": "digest.config",
+      "calldata": "0x",
+      "pre": {
+        "account": "0x201c722b5bf0aa05f1511ec5a6ad3b9aac2a07f1",
+        "updateNonce": "0xffff",
+        "op": "0x5",
+        "index": "0x0",
+        "subject": "0xf0af1b276532f13952084ba44cba88832f06c22a1f6269c040128203538ae998",
+        "newSalt": "0xe6151d5f0429ed6ae73b5cb921366ec955b6fc1e5900e1af09cc52abb3b9f004"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0x8cbb0e2e26ae7ce8d06490b16012f8e5e863d71431dc4b3ba56afa736850be40",
+        "value": "0x4538fb2d8231aa4f3d851162ba7213d51d16200bd517f3f941947de09fc2306b"
+      }
+    },
+    {
+      "id": "digest-config/op5/index0/mut/pre/update_nonce",
+      "op": "digest.config",
+      "calldata": "0x",
+      "pre": {
+        "account": "0x201c722b5bf0aa05f1501ec5a6ad3b9aac2a07f1",
+        "updateNonce": "0x0",
+        "op": "0x5",
+        "index": "0x0",
+        "subject": "0xf0af1b276532f13952084ba44cba88832f06c22a1f6269c040128203538ae998",
+        "newSalt": "0xe6151d5f0429ed6ae73b5cb921366ec955b6fc1e5900e1af09cc52abb3b9f004"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0x00e8ef4d91fe460f841885c532507f1de1313e30a47e5bebeed97174d3375a22",
+        "value": "0x914ff5da67ae493551e702b6d2bca88a10f35e8c1a9fcbee299b803a1d2e75c6"
+      }
+    },
+    {
+      "id": "digest-config/op5/index0/mut/pre/op",
+      "op": "digest.config",
+      "calldata": "0x",
+      "pre": {
+        "account": "0x201c722b5bf0aa05f1501ec5a6ad3b9aac2a07f1",
+        "updateNonce": "0xffff",
+        "op": "0x1",
+        "index": "0x0",
+        "subject": "0xf0af1b276532f13952084ba44cba88832f06c22a1f6269c040128203538ae998",
+        "newSalt": "0xe6151d5f0429ed6ae73b5cb921366ec955b6fc1e5900e1af09cc52abb3b9f004"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0x9052cd34389a5406a0082c1ca37c77c925ef6c1c108d09bac6ac726e389b716c",
+        "value": "0x7b98f94a899af6f2c959a7826db86a18666546f0a648e1145ab9972b89ad8964"
+      }
+    },
+    {
+      "id": "digest-config/op5/index0/mut/pre/index",
+      "op": "digest.config",
+      "calldata": "0x",
+      "pre": {
+        "account": "0x201c722b5bf0aa05f1501ec5a6ad3b9aac2a07f1",
+        "updateNonce": "0xffff",
+        "op": "0x5",
+        "index": "0x1",
+        "subject": "0xf0af1b276532f13952084ba44cba88832f06c22a1f6269c040128203538ae998",
+        "newSalt": "0xe6151d5f0429ed6ae73b5cb921366ec955b6fc1e5900e1af09cc52abb3b9f004"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0x2bd90794eac9eff0dd1c351cfb63826a762e663cadf72b4f0f559a854dc2c428",
+        "value": "0x9483fb13930d82e5d96b06ca6b4b4aec80bda8a569b0ba875693da24a8e7b0dd"
+      }
+    },
+    {
+      "id": "digest-config/op5/index0/mut/pre/subject",
+      "op": "digest.config",
+      "calldata": "0x",
+      "pre": {
+        "account": "0x201c722b5bf0aa05f1501ec5a6ad3b9aac2a07f1",
+        "updateNonce": "0xffff",
+        "op": "0x5",
+        "index": "0x0",
+        "subject": "0xf0af1b276532f11952084ba44cba88832f06c22a1f6269c040128203538ae998",
+        "newSalt": "0xe6151d5f0429ed6ae73b5cb921366ec955b6fc1e5900e1af09cc52abb3b9f004"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0x873926bf5ef79d5401385027642a219afa0c80219713ffe0cd428e806c55258d",
+        "value": "0xdd150185ad8d4fb9e9bec89273c29fb5a3c7c5b0aba8516bfa457c63f17f4be3"
+      }
+    },
+    {
+      "id": "digest-config/op5/index0/mut/pre/new_salt",
+      "op": "digest.config",
+      "calldata": "0x",
+      "pre": {
+        "account": "0x201c722b5bf0aa05f1501ec5a6ad3b9aac2a07f1",
+        "updateNonce": "0xffff",
+        "op": "0x5",
+        "index": "0x0",
+        "subject": "0xf0af1b276532f13952084ba44cba88832f06c22a1f6269c040128203538ae998",
+        "newSalt": "0xe6151d5f0429ed6ae73b5cb961366ec955b6fc1e5900e1af09cc52abb3b9f004"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0x4650312d657e60b8f3aa36a1603fcbbf3e503367dee1310f4f06bd53349a6a9b",
+        "value": "0x54150ac63d27036a939fe530373365c117756d029a8e0382d9fc2d775712e1a7"
+      }
+    },
+    {
+      "id": "digest-config/op5/index3",
+      "op": "digest.config",
+      "calldata": "0x",
+      "pre": {
+        "account": "0x4efd1877b84da15aa16fd56c8b9464862dc7763a",
+        "updateNonce": "0x1",
+        "op": "0x5",
+        "index": "0x3",
+        "subject": "0x42c11dce05fde3b45f76ca823cf7d62f893448e5ecf022f3a8fcec74f1a73655",
+        "newSalt": "0x4fed72980367113c5883a35c80ebbc2b5bb15dba1339c95f2050baf59a9055ce"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0x4d3880223b024335abbb9c8e9275cb2c992704b31a0a92711be0643139351c77",
+        "value": "0x3e4d31415ea72ff43f47a37d54daaa090ccf9c9b64bd4bf4ead7101c3af93b8b"
+      }
+    },
+    {
+      "id": "digest-config/op5/index3/mut/pre/account",
+      "op": "digest.config",
+      "calldata": "0x",
+      "pre": {
+        "account": "0x4efd1877b84da15aa16fd5688b9464862dc7763a",
+        "updateNonce": "0x1",
+        "op": "0x5",
+        "index": "0x3",
+        "subject": "0x42c11dce05fde3b45f76ca823cf7d62f893448e5ecf022f3a8fcec74f1a73655",
+        "newSalt": "0x4fed72980367113c5883a35c80ebbc2b5bb15dba1339c95f2050baf59a9055ce"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0x4d3880223b024335abbb9c8e9275cb2c992704b31a0a92711be0643139351c77",
+        "value": "0x9401310872846fecea2e8b3821fea15a26d3cdaa9ca909bf33845c4de22a4716"
+      }
+    },
+    {
+      "id": "digest-config/op5/index3/mut/pre/update_nonce",
+      "op": "digest.config",
+      "calldata": "0x",
+      "pre": {
+        "account": "0x4efd1877b84da15aa16fd56c8b9464862dc7763a",
+        "updateNonce": "0x2",
+        "op": "0x5",
+        "index": "0x3",
+        "subject": "0x42c11dce05fde3b45f76ca823cf7d62f893448e5ecf022f3a8fcec74f1a73655",
+        "newSalt": "0x4fed72980367113c5883a35c80ebbc2b5bb15dba1339c95f2050baf59a9055ce"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0x68b9d5a18da543369d4ec514a42867841fddf9e930ada60e2b8aa844526ec837",
+        "value": "0xd5c21fd7b3840cef4d32497e38f8b417f41a140b07a5c0713ffeba04f71109d9"
+      }
+    },
+    {
+      "id": "digest-config/op5/index3/mut/pre/op",
+      "op": "digest.config",
+      "calldata": "0x",
+      "pre": {
+        "account": "0x4efd1877b84da15aa16fd56c8b9464862dc7763a",
+        "updateNonce": "0x1",
+        "op": "0x1",
+        "index": "0x3",
+        "subject": "0x42c11dce05fde3b45f76ca823cf7d62f893448e5ecf022f3a8fcec74f1a73655",
+        "newSalt": "0x4fed72980367113c5883a35c80ebbc2b5bb15dba1339c95f2050baf59a9055ce"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0x10b147678eadfcd0ad6a43e21ca8d3f260d2178fcb1e2251e5b2326b4c29b5c5",
+        "value": "0x5b74070047872ebd1fb2ad788d7456e0a47f9412d5a68a303788df38184dc328"
+      }
+    },
+    {
+      "id": "digest-config/op5/index3/mut/pre/index",
+      "op": "digest.config",
+      "calldata": "0x",
+      "pre": {
+        "account": "0x4efd1877b84da15aa16fd56c8b9464862dc7763a",
+        "updateNonce": "0x1",
+        "op": "0x5",
+        "index": "0x4",
+        "subject": "0x42c11dce05fde3b45f76ca823cf7d62f893448e5ecf022f3a8fcec74f1a73655",
+        "newSalt": "0x4fed72980367113c5883a35c80ebbc2b5bb15dba1339c95f2050baf59a9055ce"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0x30a0baecc5ede6a7b44cbeabb209b1c854add4b38921d9313c48aacbb004f6b9",
+        "value": "0x8eb172db5c8edf7101f46f339dc47aa5458991b5206c8b12c90605bab544462f"
+      }
+    },
+    {
+      "id": "digest-config/op5/index3/mut/pre/subject",
+      "op": "digest.config",
+      "calldata": "0x",
+      "pre": {
+        "account": "0x4efd1877b84da15aa16fd56c8b9464862dc7763a",
+        "updateNonce": "0x1",
+        "op": "0x5",
+        "index": "0x3",
+        "subject": "0x42c11dee05fde3b45f76ca823cf7d62f893448e5ecf022f3a8fcec74f1a73655",
+        "newSalt": "0x4fed72980367113c5883a35c80ebbc2b5bb15dba1339c95f2050baf59a9055ce"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0xfef5dbd5bad34948c9f1931e1c1289e4ce358e28b3536307af7cf9eef0bd20b6",
+        "value": "0x1a1abd80a0c2d21f245e89858d17f16ce27ff3bdc27bd2d0b785511ef9d7821a"
+      }
+    },
+    {
+      "id": "digest-config/op5/index3/mut/pre/new_salt",
+      "op": "digest.config",
+      "calldata": "0x",
+      "pre": {
+        "account": "0x4efd1877b84da15aa16fd56c8b9464862dc7763a",
+        "updateNonce": "0x1",
+        "op": "0x5",
+        "index": "0x3",
+        "subject": "0x42c11dce05fde3b45f76ca823cf7d62f893448e5ecf022f3a8fcec74f1a73655",
+        "newSalt": "0x4fed72980367113c5883a35c80ebbc2b5bb15dba1339c94f2050baf59a9055ce"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0xf16c44fb36ed5ff08af344ce85921fc81c89edbd47d5fe5d5c3024793d955da5",
+        "value": "0x6da4cd3aa9ba67a95a472642510cc901ec3882f048cc289e8cc6396f7722084b"
+      }
+    },
+    {
+      "id": "digest-config/op5/index255",
+      "op": "digest.config",
+      "calldata": "0x",
+      "pre": {
+        "account": "0xfffb79f39bc1cbb05ebe540957fb4f2ddba3daa9",
+        "updateNonce": "0x1b85",
+        "op": "0x5",
+        "index": "0xff",
+        "subject": "0xf2dc56ae5d4e9f62776a2b5b038b78ddf1c63442fe3f3482c3cfc8bee250a45e",
+        "newSalt": "0x3c3fec07bbbfe8a5703a195d9152067fb3d2dc956647cc403652ea84bb8dd2d9"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0xd7456acd3e4ecfa2b15f14ebdadfc6be3775ea512771623f2f5b55478553eb3b",
+        "value": "0xdcebb455262efdc8f70c1b22f36541cebf133aff394734c7e61b654559026180"
+      }
+    },
+    {
+      "id": "digest-config/op5/index255/mut/pre/account",
+      "op": "digest.config",
+      "calldata": "0x",
+      "pre": {
+        "account": "0xffdb79f39bc1cbb05ebe540957fb4f2ddba3daa9",
+        "updateNonce": "0x1b85",
+        "op": "0x5",
+        "index": "0xff",
+        "subject": "0xf2dc56ae5d4e9f62776a2b5b038b78ddf1c63442fe3f3482c3cfc8bee250a45e",
+        "newSalt": "0x3c3fec07bbbfe8a5703a195d9152067fb3d2dc956647cc403652ea84bb8dd2d9"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0xd7456acd3e4ecfa2b15f14ebdadfc6be3775ea512771623f2f5b55478553eb3b",
+        "value": "0x94f7d30de5eb6185a78e8b14bcd857a0877a33cfcb95c2433ca42792b4adc2a2"
+      }
+    },
+    {
+      "id": "digest-config/op5/index255/mut/pre/update_nonce",
+      "op": "digest.config",
+      "calldata": "0x",
+      "pre": {
+        "account": "0xfffb79f39bc1cbb05ebe540957fb4f2ddba3daa9",
+        "updateNonce": "0x1b86",
+        "op": "0x5",
+        "index": "0xff",
+        "subject": "0xf2dc56ae5d4e9f62776a2b5b038b78ddf1c63442fe3f3482c3cfc8bee250a45e",
+        "newSalt": "0x3c3fec07bbbfe8a5703a195d9152067fb3d2dc956647cc403652ea84bb8dd2d9"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0xc7a302700978be0c770aa2e33c181887b7293619b67a09a3d322173c0da9af4d",
+        "value": "0x669e5c0dbcf1a1bf67ebdec6054032c160d3e7b9ccee85d0cb93d8604b27c1a8"
+      }
+    },
+    {
+      "id": "digest-config/op5/index255/mut/pre/op",
+      "op": "digest.config",
+      "calldata": "0x",
+      "pre": {
+        "account": "0xfffb79f39bc1cbb05ebe540957fb4f2ddba3daa9",
+        "updateNonce": "0x1b85",
+        "op": "0x1",
+        "index": "0xff",
+        "subject": "0xf2dc56ae5d4e9f62776a2b5b038b78ddf1c63442fe3f3482c3cfc8bee250a45e",
+        "newSalt": "0x3c3fec07bbbfe8a5703a195d9152067fb3d2dc956647cc403652ea84bb8dd2d9"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0x6f101c885c24704aa1904228cb2802d2227876dcf0445d634ce5872b69b904fd",
+        "value": "0xae43f94fcaabd1b1d8ed10abc2ec4b3b7f300888459d08ab4741e88217927252"
+      }
+    },
+    {
+      "id": "digest-config/op5/index255/mut/pre/index",
+      "op": "digest.config",
+      "calldata": "0x",
+      "pre": {
+        "account": "0xfffb79f39bc1cbb05ebe540957fb4f2ddba3daa9",
+        "updateNonce": "0x1b85",
+        "op": "0x5",
+        "index": "0x0",
+        "subject": "0xf2dc56ae5d4e9f62776a2b5b038b78ddf1c63442fe3f3482c3cfc8bee250a45e",
+        "newSalt": "0x3c3fec07bbbfe8a5703a195d9152067fb3d2dc956647cc403652ea84bb8dd2d9"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0x993914ebcd17050f579766533e8a741f65b2a50aeab04761ea4d0fcf71485692",
+        "value": "0xbf2452ed4973943a2514bf2b4ae6fd0ae10cf1f1926809fc05731416b7566d4b"
+      }
+    },
+    {
+      "id": "digest-config/op5/index255/mut/pre/subject",
+      "op": "digest.config",
+      "calldata": "0x",
+      "pre": {
+        "account": "0xfffb79f39bc1cbb05ebe540957fb4f2ddba3daa9",
+        "updateNonce": "0x1b85",
+        "op": "0x5",
+        "index": "0xff",
+        "subject": "0xf2dc56ae5d4e9f62776a2b5b038b78ddf1e63442fe3f3482c3cfc8bee250a45e",
+        "newSalt": "0x3c3fec07bbbfe8a5703a195d9152067fb3d2dc956647cc403652ea84bb8dd2d9"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0xbda00faf92f589cf79fccaf658aebf51d3192e712856e24d10896a3d7c4ad4d4",
+        "value": "0x52c5461c5b0dd6fb1e4fa0931ec542d866907b3e91a77185893b9b465f698901"
+      }
+    },
+    {
+      "id": "digest-config/op5/index255/mut/pre/new_salt",
+      "op": "digest.config",
+      "calldata": "0x",
+      "pre": {
+        "account": "0xfffb79f39bc1cbb05ebe540957fb4f2ddba3daa9",
+        "updateNonce": "0x1b85",
+        "op": "0x5",
+        "index": "0xff",
+        "subject": "0xf2dc56ae5d4e9f62776a2b5b038b78ddf1c63442fe3f3482c3cfc8bee250a45e",
+        "newSalt": "0x3c3fec03bbbfe8a5703a195d9152067fb3d2dc956647cc403652ea84bb8dd2d9"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0x8ded3b0704d2bdd058bd37484d88b3f288fd78d3a17e049e77ff7980c4b4d760",
+        "value": "0x53844799341c62b04a2192f4d03134e8bb177e666adf6b9596301dcd0f80e410"
+      }
     }
   ]
 }

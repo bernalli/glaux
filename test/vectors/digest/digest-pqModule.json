@@ -12,12 +12,13 @@
         "pqRoot": "0xf3950a3872bf7924889aa4d0193f9e5178fce039e0351c7beb6b4f4b2c01b2d9",
         "moduleEpoch": "0x0",
         "module": "0x9737085df75220fbd2e3ca0cd8691099f2c5b7ab",
-        "moduleCodeHash": "0xdf7211d36773e602148c96df4f9325eb7a0ee93e26f30713092d3ae55e0ab68f"
+        "moduleCodeHash": "0xdf7211d36773e602148c96df4f9325eb7a0ee93e26f30713092d3ae55e0ab68f",
+        "initPolicyHash": "0x4cb0b06e58e5ff065c9461ee75aa638a6dbac516fe1f61f48dce798327b574a3"
       },
       "ctx": {},
       "expected": {
-        "structHash": "0xa46addc319404a7cdc51d11189c5d0c1665d069af26a97cd3dca6f393239e891",
-        "value": "0x44a5f13518667c32721000fbd5404ee123fdc92e59d5f51c4378067a9b1ee1c3"
+        "structHash": "0xdfae94e22c7a206bc08d9ce2be40e113463aa8d6ef4c565f74df9154b33a8a44",
+        "value": "0xc2b2417db28bd5c4ad1d4172dc9ab036a85bd7f2fd4b98b37d9d314bcc9a47ec"
       }
     },
     {
@@ -25,16 +26,17 @@
       "op": "digest.pqModule",
       "calldata": "0x",
       "pre": {
-        "account": "0x1faa7e8d4dcdebc399eea65338c755b65fbea922",
+        "account": "0x1faa7ead4dcdebc399eea65338c655b65fbea922",
         "pqRoot": "0xf3950a3872bf7924889aa4d0193f9e5178fce039e0351c7beb6b4f4b2c01b2d9",
         "moduleEpoch": "0x0",
         "module": "0x9737085df75220fbd2e3ca0cd8691099f2c5b7ab",
-        "moduleCodeHash": "0xdf7211d36773e602148c96df4f9325eb7a0ee93e26f30713092d3ae55e0ab68f"
+        "moduleCodeHash": "0xdf7211d36773e602148c96df4f9325eb7a0ee93e26f30713092d3ae55e0ab68f",
+        "initPolicyHash": "0x4cb0b06e58e5ff065c9461ee75aa638a6dbac516fe1f61f48dce798327b574a3"
       },
       "ctx": {},
       "expected": {
-        "structHash": "0xa46addc319404a7cdc51d11189c5d0c1665d069af26a97cd3dca6f393239e891",
-        "value": "0x565f96fcdeb719d9f5005968a04607917a4a6d2898ec65b8d48487b28bd5a5bc"
+        "structHash": "0xdfae94e22c7a206bc08d9ce2be40e113463aa8d6ef4c565f74df9154b33a8a44",
+        "value": "0x8cb492dd33d865c580f111b4c23b168e23754d325d15ed62ea86b13d3f4f6978"
       }
     },
     {
@@ -43,15 +45,16 @@
       "calldata": "0x",
       "pre": {
         "account": "0x1faa7e8d4dcdebc399eea65338c655b65fbea922",
-        "pqRoot": "0xf3950a3872bd7924889aa4d0193f9e5178fce039e0351c7beb6b4f4b2c01b2d9",
+        "pqRoot": "0xf3950a3872bf7924889aa4d0193f9e5178fce031e0351c7beb6b4f4b2c01b2d9",
         "moduleEpoch": "0x0",
         "module": "0x9737085df75220fbd2e3ca0cd8691099f2c5b7ab",
-        "moduleCodeHash": "0xdf7211d36773e602148c96df4f9325eb7a0ee93e26f30713092d3ae55e0ab68f"
+        "moduleCodeHash": "0xdf7211d36773e602148c96df4f9325eb7a0ee93e26f30713092d3ae55e0ab68f",
+        "initPolicyHash": "0x4cb0b06e58e5ff065c9461ee75aa638a6dbac516fe1f61f48dce798327b574a3"
       },
       "ctx": {},
       "expected": {
-        "structHash": "0x0117f879281b74640cb091231d590225d3bfc7d9dfa91b8427c24ff87e269c3f",
-        "value": "0x04879cb67187ad7051d95a8cb9fb196ca9ee607aede5b6d907b6a900422dd94c"
+        "structHash": "0x1c51a22ce7329164901af198e6ef6f2bbb6ee239b586745de9ce751847d03d3a",
+        "value": "0x1a6553413a532163c7734930fdefcac2b4839da086dd8334a87ab9b896d7b6f5"
       }
     },
     {
@@ -63,12 +66,13 @@
         "pqRoot": "0xf3950a3872bf7924889aa4d0193f9e5178fce039e0351c7beb6b4f4b2c01b2d9",
         "moduleEpoch": "0x1",
         "module": "0x9737085df75220fbd2e3ca0cd8691099f2c5b7ab",
-        "moduleCodeHash": "0xdf7211d36773e602148c96df4f9325eb7a0ee93e26f30713092d3ae55e0ab68f"
+        "moduleCodeHash": "0xdf7211d36773e602148c96df4f9325eb7a0ee93e26f30713092d3ae55e0ab68f",
+        "initPolicyHash": "0x4cb0b06e58e5ff065c9461ee75aa638a6dbac516fe1f61f48dce798327b574a3"
       },
       "ctx": {},
       "expected": {
-        "structHash": "0xd47776987b0be2ab5a3df14c149b84c9bc5f8bfdf358a78c7858bbbb81550f69",
-        "value": "0xfd5ac17e2b8a421f5cfbb4ebdbd3cb02a797f226938e34f4c254518a845ae20f"
+        "structHash": "0x91d24bbdee49b14007e61d1d3e0c2278100da7a89c035a5320cd4258937834e0",
+        "value": "0xfc3b59c1f6a8e1cd090e26813e7785be88733c9c8e34da3946e164cb9dfbac4f"
       }
     },
     {
@@ -79,13 +83,14 @@
         "account": "0x1faa7e8d4dcdebc399eea65338c655b65fbea922",
         "pqRoot": "0xf3950a3872bf7924889aa4d0193f9e5178fce039e0351c7beb6b4f4b2c01b2d9",
         "moduleEpoch": "0x0",
-        "module": "0x9737085df75220fbd2e3da0cd8691099f2c5b7ab",
-        "moduleCodeHash": "0xdf7211d36773e602148c96df4f9325eb7a0ee93e26f30713092d3ae55e0ab68f"
+        "module": "0x97b7085df75220fbd2e3ca0cd8691099f2c5b7ab",
+        "moduleCodeHash": "0xdf7211d36773e602148c96df4f9325eb7a0ee93e26f30713092d3ae55e0ab68f",
+        "initPolicyHash": "0x4cb0b06e58e5ff065c9461ee75aa638a6dbac516fe1f61f48dce798327b574a3"
       },
       "ctx": {},
       "expected": {
-        "structHash": "0x70d9f76f63110bda8d9c4507ad4b3ab9d52bd42019448235dd2617930073b9af",
-        "value": "0x7f97bd73a46708c572ea03c805ae06d2e1784a59d14516b38fbfbefd2d8812ee"
+        "structHash": "0x6bc7a9acd1008e1f7af319912c46c79bc5da3ccc387ce323b4322af15671982c",
+        "value": "0x0bfd1a206907c8cd6d8edd2903aa8f3e88f70287ef26ab706b7cb2d6514904d5"
       }
     },
     {
@@ -97,12 +102,31 @@
         "pqRoot": "0xf3950a3872bf7924889aa4d0193f9e5178fce039e0351c7beb6b4f4b2c01b2d9",
         "moduleEpoch": "0x0",
         "module": "0x9737085df75220fbd2e3ca0cd8691099f2c5b7ab",
-        "moduleCodeHash": "0xdf7211d36773e602148c96df4f9225eb7a0ee93e26f30713092d3ae55e0ab68f"
+        "moduleCodeHash": "0xdf7211d36773e602048c96df4f9325eb7a0ee93e26f30713092d3ae55e0ab68f",
+        "initPolicyHash": "0x4cb0b06e58e5ff065c9461ee75aa638a6dbac516fe1f61f48dce798327b574a3"
       },
       "ctx": {},
       "expected": {
-        "structHash": "0x9b197c8cf18d017d0d9bb78a5a9848eca2678afa669f47fc31103b9ea41cf2e1",
-        "value": "0x45f97196fd62332a53303e6ee2f63b87f747ec2fe42c7e7791f70c7d9fab15cc"
+        "structHash": "0x7cfad3d8020dd945962712e9e7dcd395877706d7b4b909c03244e43e59b4348f",
+        "value": "0xf970a12477623f49330f17b51226d696c3df6ccb0b9a4ee69d67237ce9634073"
+      }
+    },
+    {
+      "id": "digest-pqmodule/case-0/mut/pre/init_policy_hash",
+      "op": "digest.pqModule",
+      "calldata": "0x",
+      "pre": {
+        "account": "0x1faa7e8d4dcdebc399eea65338c655b65fbea922",
+        "pqRoot": "0xf3950a3872bf7924889aa4d0193f9e5178fce039e0351c7beb6b4f4b2c01b2d9",
+        "moduleEpoch": "0x0",
+        "module": "0x9737085df75220fbd2e3ca0cd8691099f2c5b7ab",
+        "moduleCodeHash": "0xdf7211d36773e602148c96df4f9325eb7a0ee93e26f30713092d3ae55e0ab68f",
+        "initPolicyHash": "0x4cb0b06e58e5ff065c9461ee75aa638a6dbac516fe1d61f48dce798327b574a3"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0x0494414fa005305baf0b7334eb90c14f416309ddace869efc337c1cdff42801b",
+        "value": "0x2200d1db25245cd3d97ad81ddadfb46b2576a45a572f45648be25d9f631e49fd"
       }
     },
     {
@@ -110,16 +134,17 @@
       "op": "digest.pqModule",
       "calldata": "0x",
       "pre": {
-        "account": "0x8e6a2475b2c854212b31654e39fde654fa8ac0ad",
-        "pqRoot": "0xadebda1077ca7970cca979dd146d8f0d4868cf0a4fc44dfec1242393e48d73bf",
+        "account": "0x77ca7970cca979dd146d8f0d4868cf0a4fc44dfe",
+        "pqRoot": "0xc1242393e48d73bf3a2f4fb85aea5e904588ab427bbfa6e865c4a1b8175f0368",
         "moduleEpoch": "0x1",
-        "module": "0x3a2f4fb85aea5e904588ab427bbfa6e865c4a1b8",
-        "moduleCodeHash": "0x175f0368afafceb591b17833875a1f100f96e61703fd556ab87620c4e0ba4743"
+        "module": "0xafafceb591b17833875a1f100f96e61703fd556a",
+        "moduleCodeHash": "0xb87620c4e0ba474398c2076268c5c89062ea9e09fc954359d8a1b20a290a9033",
+        "initPolicyHash": "0x259e7d7e9d68dd80f6c80b138d87eb8bfe1e40c874ac6f63a35fd83f7d1d3f8f"
       },
       "ctx": {},
       "expected": {
-        "structHash": "0x4dd6c01199dbb6ceae85abb26dc8202be3eeb23d6042001f6fce392626b70346",
-        "value": "0x0c55158fcea8f80f69ca956d3a6d2ddcaef64e8d19fd7121478f0421d918df8c"
+        "structHash": "0x113d613e9f5ffe24a514dc7f8c43ea31b31274c0dd88adb16c7504e9470c234d",
+        "value": "0xa81f8b65cb6c1606b41097be1e3ba8b85d2ccb3e400c655f3f8efca83e6e43c4"
       }
     },
     {
@@ -127,16 +152,17 @@
       "op": "digest.pqModule",
       "calldata": "0x",
       "pre": {
-        "account": "0x8e6a2475b2c854212b31654e38fde654fa8ac0ad",
-        "pqRoot": "0xadebda1077ca7970cca979dd146d8f0d4868cf0a4fc44dfec1242393e48d73bf",
+        "account": "0x77ca7970cca979dd146d8f0d4868ce0a4fc44dfe",
+        "pqRoot": "0xc1242393e48d73bf3a2f4fb85aea5e904588ab427bbfa6e865c4a1b8175f0368",
         "moduleEpoch": "0x1",
-        "module": "0x3a2f4fb85aea5e904588ab427bbfa6e865c4a1b8",
-        "moduleCodeHash": "0x175f0368afafceb591b17833875a1f100f96e61703fd556ab87620c4e0ba4743"
+        "module": "0xafafceb591b17833875a1f100f96e61703fd556a",
+        "moduleCodeHash": "0xb87620c4e0ba474398c2076268c5c89062ea9e09fc954359d8a1b20a290a9033",
+        "initPolicyHash": "0x259e7d7e9d68dd80f6c80b138d87eb8bfe1e40c874ac6f63a35fd83f7d1d3f8f"
       },
       "ctx": {},
       "expected": {
-        "structHash": "0x4dd6c01199dbb6ceae85abb26dc8202be3eeb23d6042001f6fce392626b70346",
-        "value": "0x9498875138ece42b29914f80d8b696f7a175679e4a1e3b734a5b330026f03d61"
+        "structHash": "0x113d613e9f5ffe24a514dc7f8c43ea31b31274c0dd88adb16c7504e9470c234d",
+        "value": "0x8f5c0c7f81bac2f2900d9292b0fb47d99e59cbc6a33bf478635c5850344117ee"
       }
     },
     {
@@ -144,16 +170,17 @@
       "op": "digest.pqModule",
       "calldata": "0x",
       "pre": {
-        "account": "0x8e6a2475b2c854212b31654e39fde654fa8ac0ad",
-        "pqRoot": "0xadebda1077ca7970cca979dd146d8f0d4868cf0a4fc44cfec1242393e48d73bf",
+        "account": "0x77ca7970cca979dd146d8f0d4868cf0a4fc44dfe",
+        "pqRoot": "0xc1242393e48d73bf3a2f4fb85aea5e904588ab427bbfe6e865c4a1b8175f0368",
         "moduleEpoch": "0x1",
-        "module": "0x3a2f4fb85aea5e904588ab427bbfa6e865c4a1b8",
-        "moduleCodeHash": "0x175f0368afafceb591b17833875a1f100f96e61703fd556ab87620c4e0ba4743"
+        "module": "0xafafceb591b17833875a1f100f96e61703fd556a",
+        "moduleCodeHash": "0xb87620c4e0ba474398c2076268c5c89062ea9e09fc954359d8a1b20a290a9033",
+        "initPolicyHash": "0x259e7d7e9d68dd80f6c80b138d87eb8bfe1e40c874ac6f63a35fd83f7d1d3f8f"
       },
       "ctx": {},
       "expected": {
-        "structHash": "0x4eb3fc40f55a01c8ccf6ce68865033b7c70d1641d8f5dbe20f698d101f48abd3",
-        "value": "0x9e1b520085c410553a4844e94430e7897dff77d3d6f958d1eabd48a6529cb101"
+        "structHash": "0x5fa5dee42508bc7873b40a0eaa2f0d4254ae336365e91989177dd300657d35c4",
+        "value": "0x375f72acdd3e460c393befb02ec0b8619ad21af281c9960e2a4c2495eac1efda"
       }
     },
     {
@@ -161,16 +188,17 @@
       "op": "digest.pqModule",
       "calldata": "0x",
       "pre": {
-        "account": "0x8e6a2475b2c854212b31654e39fde654fa8ac0ad",
-        "pqRoot": "0xadebda1077ca7970cca979dd146d8f0d4868cf0a4fc44dfec1242393e48d73bf",
+        "account": "0x77ca7970cca979dd146d8f0d4868cf0a4fc44dfe",
+        "pqRoot": "0xc1242393e48d73bf3a2f4fb85aea5e904588ab427bbfa6e865c4a1b8175f0368",
         "moduleEpoch": "0x2",
-        "module": "0x3a2f4fb85aea5e904588ab427bbfa6e865c4a1b8",
-        "moduleCodeHash": "0x175f0368afafceb591b17833875a1f100f96e61703fd556ab87620c4e0ba4743"
+        "module": "0xafafceb591b17833875a1f100f96e61703fd556a",
+        "moduleCodeHash": "0xb87620c4e0ba474398c2076268c5c89062ea9e09fc954359d8a1b20a290a9033",
+        "initPolicyHash": "0x259e7d7e9d68dd80f6c80b138d87eb8bfe1e40c874ac6f63a35fd83f7d1d3f8f"
       },
       "ctx": {},
       "expected": {
-        "structHash": "0x333162612fda5b27b9f773f94cdfc74995a7b3bf49ed513953a6d0c3135c1b7b",
-        "value": "0x2e71c47b357aa00ffdfa5436419d80f4d0395152ad80c6f53e3951248778c263"
+        "structHash": "0x9c5f7455b35e42aafb63181592ef754e3ce2a58b839cab423f09ba2a8abad15c",
+        "value": "0x4ee6c7f79ddeb61064ccdb31765590f361392737823342b516334c9590531dfe"
       }
     },
     {
@@ -178,16 +206,17 @@
       "op": "digest.pqModule",
       "calldata": "0x",
       "pre": {
-        "account": "0x8e6a2475b2c854212b31654e39fde654fa8ac0ad",
-        "pqRoot": "0xadebda1077ca7970cca979dd146d8f0d4868cf0a4fc44dfec1242393e48d73bf",
+        "account": "0x77ca7970cca979dd146d8f0d4868cf0a4fc44dfe",
+        "pqRoot": "0xc1242393e48d73bf3a2f4fb85aea5e904588ab427bbfa6e865c4a1b8175f0368",
         "moduleEpoch": "0x1",
-        "module": "0x3a2f4fb85aeade904588ab427bbfa6e865c4a1b8",
-        "moduleCodeHash": "0x175f0368afafceb591b17833875a1f100f96e61703fd556ab87620c4e0ba4743"
+        "module": "0xafafceb591b17833975a1f100f96e61703fd556a",
+        "moduleCodeHash": "0xb87620c4e0ba474398c2076268c5c89062ea9e09fc954359d8a1b20a290a9033",
+        "initPolicyHash": "0x259e7d7e9d68dd80f6c80b138d87eb8bfe1e40c874ac6f63a35fd83f7d1d3f8f"
       },
       "ctx": {},
       "expected": {
-        "structHash": "0x045c4b96a16e2c3d4352551c45cd5d9fa822973c70e044bffa9fd4d2a0dca714",
-        "value": "0x9c7f11f96ad6f0463e8b677a4bf7c990d054beba54f9cd1b17f627bc137b77a0"
+        "structHash": "0xc885ca5957e825e2a6282e397b940c1390436d713c1734b31e7485650704c44e",
+        "value": "0x354cf09ebe8efa1d809d1196bbf379cbbff43d5ece320357d9167ed7983e0c8e"
       }
     },
     {
@@ -195,16 +224,35 @@
       "op": "digest.pqModule",
       "calldata": "0x",
       "pre": {
-        "account": "0x8e6a2475b2c854212b31654e39fde654fa8ac0ad",
-        "pqRoot": "0xadebda1077ca7970cca979dd146d8f0d4868cf0a4fc44dfec1242393e48d73bf",
+        "account": "0x77ca7970cca979dd146d8f0d4868cf0a4fc44dfe",
+        "pqRoot": "0xc1242393e48d73bf3a2f4fb85aea5e904588ab427bbfa6e865c4a1b8175f0368",
         "moduleEpoch": "0x1",
-        "module": "0x3a2f4fb85aea5e904588ab427bbfa6e865c4a1b8",
-        "moduleCodeHash": "0x175f0368efafceb591b17833875a1f100f96e61703fd556ab87620c4e0ba4743"
+        "module": "0xafafceb591b17833875a1f100f96e61703fd556a",
+        "moduleCodeHash": "0xb87620c4e0ba474398c2076268c5c8906aea9e09fc954359d8a1b20a290a9033",
+        "initPolicyHash": "0x259e7d7e9d68dd80f6c80b138d87eb8bfe1e40c874ac6f63a35fd83f7d1d3f8f"
       },
       "ctx": {},
       "expected": {
-        "structHash": "0x3975375d4c6e2e9390a219a6ac5f5509ea9756584bbc15ceb830e969a659c380",
-        "value": "0xa3b06217bdf03b720e05782163331e93ee62ccf013c2f6500e85867d5970fde6"
+        "structHash": "0x7f276f19df3265cd590392e6de526d20511275c513f7df953b43082a98eef11c",
+        "value": "0xfcf2264c03203d96f4751e7428ca777ddfd2062d8ccf47af18ba2c5921cb80a6"
+      }
+    },
+    {
+      "id": "digest-pqmodule/case-1/mut/pre/init_policy_hash",
+      "op": "digest.pqModule",
+      "calldata": "0x",
+      "pre": {
+        "account": "0x77ca7970cca979dd146d8f0d4868cf0a4fc44dfe",
+        "pqRoot": "0xc1242393e48d73bf3a2f4fb85aea5e904588ab427bbfa6e865c4a1b8175f0368",
+        "moduleEpoch": "0x1",
+        "module": "0xafafceb591b17833875a1f100f96e61703fd556a",
+        "moduleCodeHash": "0xb87620c4e0ba474398c2076268c5c89062ea9e09fc954359d8a1b20a290a9033",
+        "initPolicyHash": "0x259e7d7e9d68dd80f6c80b138d87eb8bfe1e40c874ac6f63a35fd83f7d1c3f8f"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0x0390b93d2df8f3352da2b248843b838d38e20d2686f1a6e6eba1d70b4f2261a5",
+        "value": "0xac2a2706712072e636b7b34cf883eab15eef6dddbfa1ae4dc48eab855ec148b9"
       }
     },
     {
@@ -212,16 +260,17 @@
       "op": "digest.pqModule",
       "calldata": "0x",
       "pre": {
-        "account": "0xa35fd83f7d1d3f8f1adaf2d7b81938a918962a76",
-        "pqRoot": "0xc1dad788b9737af1120ac7d21a0a3a0b2431b159c9632b9ad0e8946a6add3041",
+        "account": "0x8caf5bdebb43fd4aeb52459f971fe5ebaf3934d0",
+        "pqRoot": "0x7b523cf72a841259491e7c3abf7dc644088530dc7ded41d6e6f2f70f167ee3a5",
         "moduleEpoch": "0xffffffff",
-        "module": "0x14a0bf4ce5f5969a932a3242f9c5ee3f2a5f0e77",
-        "moduleCodeHash": "0xfd756f018caf5bdebb43fd4aeb52459f971fe5ebaf3934d07b523cf72a841259"
+        "module": "0x48dd6760db0edddcc657fd951b24569949c47971",
+        "moduleCodeHash": "0x26ceba9687cc91e08063dbfec397dffd136d2245ac6af92b0011478ab64328ae",
+        "initPolicyHash": "0x79f0767e041f1382de2e9b3dda43fc2c5b3397848773e3b871543109c03d7302"
       },
       "ctx": {},
       "expected": {
-        "structHash": "0xed5f8076013054a27e08a7549992ee50b6ce9497329b83ee39a71b35db540cfc",
-        "value": "0x251e6dd174ef2e3db9e58985ad30404213422dd8fb116aca02c71bedaac35962"
+        "structHash": "0x167e889f0e08c65ad4c4de4608f347fc444ea7f9d379ada1f0c6e65ea098c8dc",
+        "value": "0x5b6e99ca8801901b755a5b0809dde19434947e7aa0ae5b1d05a1ceb740177a01"
       }
     },
     {
@@ -229,16 +278,17 @@
       "op": "digest.pqModule",
       "calldata": "0x",
       "pre": {
-        "account": "0xa35fd83f7d1d3f9f1adaf2d7b81938a918962a76",
-        "pqRoot": "0xc1dad788b9737af1120ac7d21a0a3a0b2431b159c9632b9ad0e8946a6add3041",
+        "account": "0x8caf7bdebb43fd4aeb52459f971fe5ebaf3934d0",
+        "pqRoot": "0x7b523cf72a841259491e7c3abf7dc644088530dc7ded41d6e6f2f70f167ee3a5",
         "moduleEpoch": "0xffffffff",
-        "module": "0x14a0bf4ce5f5969a932a3242f9c5ee3f2a5f0e77",
-        "moduleCodeHash": "0xfd756f018caf5bdebb43fd4aeb52459f971fe5ebaf3934d07b523cf72a841259"
+        "module": "0x48dd6760db0edddcc657fd951b24569949c47971",
+        "moduleCodeHash": "0x26ceba9687cc91e08063dbfec397dffd136d2245ac6af92b0011478ab64328ae",
+        "initPolicyHash": "0x79f0767e041f1382de2e9b3dda43fc2c5b3397848773e3b871543109c03d7302"
       },
       "ctx": {},
       "expected": {
-        "structHash": "0xed5f8076013054a27e08a7549992ee50b6ce9497329b83ee39a71b35db540cfc",
-        "value": "0x4faae5b9fbbf4c3f7bfd3ccf208cac67031642716dc4f0e003a346f0c1e31ce5"
+        "structHash": "0x167e889f0e08c65ad4c4de4608f347fc444ea7f9d379ada1f0c6e65ea098c8dc",
+        "value": "0x0ecd95cae025782068448e5256f3201bfa98d75cb54723b4f044fba668ca575b"
       }
     },
     {
@@ -246,16 +296,17 @@
       "op": "digest.pqModule",
       "calldata": "0x",
       "pre": {
-        "account": "0xa35fd83f7d1d3f8f1adaf2d7b81938a918962a76",
-        "pqRoot": "0xc1dad7c8b9737af1120ac7d21a0a3a0b2431b159c9632b9ad0e8946a6add3041",
+        "account": "0x8caf5bdebb43fd4aeb52459f971fe5ebaf3934d0",
+        "pqRoot": "0x7b523cf72a861259491e7c3abf7dc644088530dc7ded41d6e6f2f70f167ee3a5",
         "moduleEpoch": "0xffffffff",
-        "module": "0x14a0bf4ce5f5969a932a3242f9c5ee3f2a5f0e77",
-        "moduleCodeHash": "0xfd756f018caf5bdebb43fd4aeb52459f971fe5ebaf3934d07b523cf72a841259"
+        "module": "0x48dd6760db0edddcc657fd951b24569949c47971",
+        "moduleCodeHash": "0x26ceba9687cc91e08063dbfec397dffd136d2245ac6af92b0011478ab64328ae",
+        "initPolicyHash": "0x79f0767e041f1382de2e9b3dda43fc2c5b3397848773e3b871543109c03d7302"
       },
       "ctx": {},
       "expected": {
-        "structHash": "0x1dcec4b23d55df085ad59409075c746a8b08b5005f5f59e5470ab157c4310b6c",
-        "value": "0xdd1421f1692692bba736134ee6754a861de708dd9929845df79f319bece711bb"
+        "structHash": "0x4bc707084f306ad337951d6132cb981e3fe24913c0e218278cd74409d65289b3",
+        "value": "0x6c0edb3dca686551165cedc98060a2ea4046d3201fb966909a5715caa4f7a9ec"
       }
     },
     {
@@ -263,16 +314,17 @@
       "op": "digest.pqModule",
       "calldata": "0x",
       "pre": {
-        "account": "0xa35fd83f7d1d3f8f1adaf2d7b81938a918962a76",
-        "pqRoot": "0xc1dad788b9737af1120ac7d21a0a3a0b2431b159c9632b9ad0e8946a6add3041",
+        "account": "0x8caf5bdebb43fd4aeb52459f971fe5ebaf3934d0",
+        "pqRoot": "0x7b523cf72a841259491e7c3abf7dc644088530dc7ded41d6e6f2f70f167ee3a5",
         "moduleEpoch": "0x0",
-        "module": "0x14a0bf4ce5f5969a932a3242f9c5ee3f2a5f0e77",
-        "moduleCodeHash": "0xfd756f018caf5bdebb43fd4aeb52459f971fe5ebaf3934d07b523cf72a841259"
+        "module": "0x48dd6760db0edddcc657fd951b24569949c47971",
+        "moduleCodeHash": "0x26ceba9687cc91e08063dbfec397dffd136d2245ac6af92b0011478ab64328ae",
+        "initPolicyHash": "0x79f0767e041f1382de2e9b3dda43fc2c5b3397848773e3b871543109c03d7302"
       },
       "ctx": {},
       "expected": {
-        "structHash": "0xf6aaaaeeb1e4a9728e678e71a185591f8bc3e95d2e664ac260f1f19e34a707b2",
-        "value": "0x896acb72d1ef9b841ab8050ea1baa78b2b92665d1c7a857f3afe9dafb3964f6b"
+        "structHash": "0x0418fb691567b616262a255b30c109d4b91ec7f210b412d418ecc478c90c933c",
+        "value": "0x79cf62bfd4be07cc814633a6be3b4e801661dbdf110c43ae38b554682934dd31"
       }
     },
     {
@@ -280,16 +332,17 @@
       "op": "digest.pqModule",
       "calldata": "0x",
       "pre": {
-        "account": "0xa35fd83f7d1d3f8f1adaf2d7b81938a918962a76",
-        "pqRoot": "0xc1dad788b9737af1120ac7d21a0a3a0b2431b159c9632b9ad0e8946a6add3041",
+        "account": "0x8caf5bdebb43fd4aeb52459f971fe5ebaf3934d0",
+        "pqRoot": "0x7b523cf72a841259491e7c3abf7dc644088530dc7ded41d6e6f2f70f167ee3a5",
         "moduleEpoch": "0xffffffff",
-        "module": "0x14a0bf4ce5f5969a932a3242f9c5ee3f2a5f8e77",
-        "moduleCodeHash": "0xfd756f018caf5bdebb43fd4aeb52459f971fe5ebaf3934d07b523cf72a841259"
+        "module": "0x48dc6760db0edddcc657fd951b24569949c47971",
+        "moduleCodeHash": "0x26ceba9687cc91e08063dbfec397dffd136d2245ac6af92b0011478ab64328ae",
+        "initPolicyHash": "0x79f0767e041f1382de2e9b3dda43fc2c5b3397848773e3b871543109c03d7302"
       },
       "ctx": {},
       "expected": {
-        "structHash": "0x393e857df85c6ea38d374f89c428cd40cb98506b936f598fa7ee18d8c1671447",
-        "value": "0xa433decf2597b6e2a41e5a30ce1d8c80e65ad005c84f2559369aa2fcb55750c1"
+        "structHash": "0x4dba6261fe58557bd6dc3ecb797149f32d11d8748ffe52a47ef8a61178505b37",
+        "value": "0x6def79aeb5b45a5f94623f73b2d327aec7e3081941a8991fbcb278f082de1ca6"
       }
     },
     {
@@ -297,16 +350,35 @@
       "op": "digest.pqModule",
       "calldata": "0x",
       "pre": {
-        "account": "0xa35fd83f7d1d3f8f1adaf2d7b81938a918962a76",
-        "pqRoot": "0xc1dad788b9737af1120ac7d21a0a3a0b2431b159c9632b9ad0e8946a6add3041",
+        "account": "0x8caf5bdebb43fd4aeb52459f971fe5ebaf3934d0",
+        "pqRoot": "0x7b523cf72a841259491e7c3abf7dc644088530dc7ded41d6e6f2f70f167ee3a5",
         "moduleEpoch": "0xffffffff",
-        "module": "0x14a0bf4ce5f5969a932a3242f9c5ee3f2a5f0e77",
-        "moduleCodeHash": "0xfd756f018caf5bdebb43fd4aeb52459f971be5ebaf3934d07b523cf72a841259"
+        "module": "0x48dd6760db0edddcc657fd951b24569949c47971",
+        "moduleCodeHash": "0x26ceba9687cc91e08063dbfec397dffd136d2245ac6af92b0111478ab64328ae",
+        "initPolicyHash": "0x79f0767e041f1382de2e9b3dda43fc2c5b3397848773e3b871543109c03d7302"
       },
       "ctx": {},
       "expected": {
-        "structHash": "0x4da455c40d4427312a8765f24ddf23f8fb079c5a0a0e4b295901e0e751c75807",
-        "value": "0x8deae11945b1fabda5a7b5893e7629be68ecab5a4557031cadea2959adb99b4e"
+        "structHash": "0x5cd83cacd8c0e3c3a344ece2493eb809855db9796701edd73c54785fdcfd79c9",
+        "value": "0x627ad08ad0de73e6a637f013418b030a7164993d13fae11f631c3173b5b87b6d"
+      }
+    },
+    {
+      "id": "digest-pqmodule/case-2/mut/pre/init_policy_hash",
+      "op": "digest.pqModule",
+      "calldata": "0x",
+      "pre": {
+        "account": "0x8caf5bdebb43fd4aeb52459f971fe5ebaf3934d0",
+        "pqRoot": "0x7b523cf72a841259491e7c3abf7dc644088530dc7ded41d6e6f2f70f167ee3a5",
+        "moduleEpoch": "0xffffffff",
+        "module": "0x48dd6760db0edddcc657fd951b24569949c47971",
+        "moduleCodeHash": "0x26ceba9687cc91e08063dbfec397dffd136d2245ac6af92b0011478ab64328ae",
+        "initPolicyHash": "0x79f0767e041f1302de2e9b3dda43fc2c5b3397848773e3b871543109c03d7302"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0x1b6afab886701dc2e85f1d3fe9e4c0eb16c9239ea9067b17351f1b0be67cff51",
+        "value": "0x5ed523f526e960644544ba8705dece327bdc12d137deba57b30429cd1ff88a79"
       }
     },
     {
@@ -314,16 +386,17 @@
       "op": "digest.pqModule",
       "calldata": "0x",
       "pre": {
-        "account": "0x0011478ab64328ae79f0767e041f1382de2e9b3d",
-        "pqRoot": "0xda43fc2c5b3397848773e3b871543109c03d7302e8504fd84fdfaa17fdba665c",
+        "account": "0xd3503117e9abe78220d47cbd15e277dd7380a064",
+        "pqRoot": "0x7e73a3a11d43ba52220a8915c6d8672325c32ea949c5509128fa53ddf5e090cb",
         "moduleEpoch": "0xc72d078b",
-        "module": "0x6ca71ba70f151d16c6f1bf9dc9e6f5c181e67e17",
-        "moduleCodeHash": "0xe7ca460b27ce1ceb561e3a03fd1c03e908f74f6134794e0c456de31d144d5a77"
+        "module": "0x0bc6d52729a627b44d432ac20a99329b74ffa214",
+        "moduleCodeHash": "0x16a26d731382aa98819fb2227bfad3ebdbbe14a7fa2d32a6925be06814ed05f9",
+        "initPolicyHash": "0xf280acfbe185b9afb01735f0c0e19e937c1569fc418ff82a8f59138a7a28f087"
       },
       "ctx": {},
       "expected": {
-        "structHash": "0xf60ba59fab5714f45103fb8e48e9c0730e10a96c0450c6259d9d22cc4bb52aff",
-        "value": "0x49f895c6f1bafc5086cf9a3c0003f916a8f311168882ce72d130a0972f8688e3"
+        "structHash": "0x61985aec76b11de6479d094bdc67ea24234a010d9b7377470ff9faf8126c86ba",
+        "value": "0x7be51e4feba72d4f35ab62d5a870a4d8fee3788ff5b7ad5e8ea413a8c0b25985"
       }
     },
     {
@@ -331,16 +404,17 @@
       "op": "digest.pqModule",
       "calldata": "0x",
       "pre": {
-        "account": "0x0011078ab64328ae79f0767e041f1382de2e9b3d",
-        "pqRoot": "0xda43fc2c5b3397848773e3b871543109c03d7302e8504fd84fdfaa17fdba665c",
+        "account": "0xd3503117e9abe78220d47cbd15e277dd7380a164",
+        "pqRoot": "0x7e73a3a11d43ba52220a8915c6d8672325c32ea949c5509128fa53ddf5e090cb",
         "moduleEpoch": "0xc72d078b",
-        "module": "0x6ca71ba70f151d16c6f1bf9dc9e6f5c181e67e17",
-        "moduleCodeHash": "0xe7ca460b27ce1ceb561e3a03fd1c03e908f74f6134794e0c456de31d144d5a77"
+        "module": "0x0bc6d52729a627b44d432ac20a99329b74ffa214",
+        "moduleCodeHash": "0x16a26d731382aa98819fb2227bfad3ebdbbe14a7fa2d32a6925be06814ed05f9",
+        "initPolicyHash": "0xf280acfbe185b9afb01735f0c0e19e937c1569fc418ff82a8f59138a7a28f087"
       },
       "ctx": {},
       "expected": {
-        "structHash": "0xf60ba59fab5714f45103fb8e48e9c0730e10a96c0450c6259d9d22cc4bb52aff",
-        "value": "0x6953de5e12feead851091d958a6656960c4bd5c675d6e3abbabc54bf1110bb74"
+        "structHash": "0x61985aec76b11de6479d094bdc67ea24234a010d9b7377470ff9faf8126c86ba",
+        "value": "0xe6fbcf1f6f4319c55cba72332df2e41d7cdf17300a5544b4abc8e6286b094b47"
       }
     },
     {
@@ -348,16 +422,17 @@
       "op": "digest.pqModule",
       "calldata": "0x",
       "pre": {
-        "account": "0x0011478ab64328ae79f0767e041f1382de2e9b3d",
-        "pqRoot": "0xda43fc2c5b3397848773e3b871543109c03d7302ea504fd84fdfaa17fdba665c",
+        "account": "0xd3503117e9abe78220d47cbd15e277dd7380a064",
+        "pqRoot": "0x7e73a3a11d43ba52220a8915c6d8672325c32ea949c5509128f853ddf5e090cb",
         "moduleEpoch": "0xc72d078b",
-        "module": "0x6ca71ba70f151d16c6f1bf9dc9e6f5c181e67e17",
-        "moduleCodeHash": "0xe7ca460b27ce1ceb561e3a03fd1c03e908f74f6134794e0c456de31d144d5a77"
+        "module": "0x0bc6d52729a627b44d432ac20a99329b74ffa214",
+        "moduleCodeHash": "0x16a26d731382aa98819fb2227bfad3ebdbbe14a7fa2d32a6925be06814ed05f9",
+        "initPolicyHash": "0xf280acfbe185b9afb01735f0c0e19e937c1569fc418ff82a8f59138a7a28f087"
       },
       "ctx": {},
       "expected": {
-        "structHash": "0x2991728ac7803d7b8be2cdfc640cd0484a6b94d86550b39a83e1af644905892e",
-        "value": "0xa39d3ef5766242082366d1a8fb6f8ed788220b1e609695efaada04e930f98aba"
+        "structHash": "0x2ba4f27204351e810350e4188ee818ccbdbcce17f981d572037243a35ba80e4d",
+        "value": "0x79bcb25a8fbe04ca3dbb5589f158cff119d22ff35832232e7079620f8ae88c11"
       }
     },
     {
@@ -365,16 +440,17 @@
       "op": "digest.pqModule",
       "calldata": "0x",
       "pre": {
-        "account": "0x0011478ab64328ae79f0767e041f1382de2e9b3d",
-        "pqRoot": "0xda43fc2c5b3397848773e3b871543109c03d7302e8504fd84fdfaa17fdba665c",
+        "account": "0xd3503117e9abe78220d47cbd15e277dd7380a064",
+        "pqRoot": "0x7e73a3a11d43ba52220a8915c6d8672325c32ea949c5509128fa53ddf5e090cb",
         "moduleEpoch": "0xc72d078c",
-        "module": "0x6ca71ba70f151d16c6f1bf9dc9e6f5c181e67e17",
-        "moduleCodeHash": "0xe7ca460b27ce1ceb561e3a03fd1c03e908f74f6134794e0c456de31d144d5a77"
+        "module": "0x0bc6d52729a627b44d432ac20a99329b74ffa214",
+        "moduleCodeHash": "0x16a26d731382aa98819fb2227bfad3ebdbbe14a7fa2d32a6925be06814ed05f9",
+        "initPolicyHash": "0xf280acfbe185b9afb01735f0c0e19e937c1569fc418ff82a8f59138a7a28f087"
       },
       "ctx": {},
       "expected": {
-        "structHash": "0x18ebabc26af3d104fb7b1e24face2b45055883567c4264e99954c0f83ccd9609",
-        "value": "0x2d11f81268922ca76e1876ff4386f27cdebc64651d694e1554e459f032a74cee"
+        "structHash": "0xea267997badefd0f500ac3f5c46ba9e51090946d90ae8ad9d92c6bc180a0c66b",
+        "value": "0xb863d8ba4d69b08e4e02d184714a4aeb2c5a43ddd03bd9f37b8d52a4083de129"
       }
     },
     {
@@ -382,16 +458,17 @@
       "op": "digest.pqModule",
       "calldata": "0x",
       "pre": {
-        "account": "0x0011478ab64328ae79f0767e041f1382de2e9b3d",
-        "pqRoot": "0xda43fc2c5b3397848773e3b871543109c03d7302e8504fd84fdfaa17fdba665c",
+        "account": "0xd3503117e9abe78220d47cbd15e277dd7380a064",
+        "pqRoot": "0x7e73a3a11d43ba52220a8915c6d8672325c32ea949c5509128fa53ddf5e090cb",
         "moduleEpoch": "0xc72d078b",
-        "module": "0x6ca71ba70b151d16c6f1bf9dc9e6f5c181e67e17",
-        "moduleCodeHash": "0xe7ca460b27ce1ceb561e3a03fd1c03e908f74f6134794e0c456de31d144d5a77"
+        "module": "0x0bc6d52729a627b45d432ac20a99329b74ffa214",
+        "moduleCodeHash": "0x16a26d731382aa98819fb2227bfad3ebdbbe14a7fa2d32a6925be06814ed05f9",
+        "initPolicyHash": "0xf280acfbe185b9afb01735f0c0e19e937c1569fc418ff82a8f59138a7a28f087"
       },
       "ctx": {},
       "expected": {
-        "structHash": "0x73a484a26955380779aca281c7fbe2a893563236c3fa49014ab3e420d8d0eb34",
-        "value": "0x3accdc0d3100875e0c0d857bc5c0da3f9a025ec637c03a43930b7d9623d0b437"
+        "structHash": "0x0e331c33d3ad48ce64cae19a3755fe73a3f608683f0e1247d22f20af93c85572",
+        "value": "0x072cd14d69f6c7c411d5a2a1d1ce28ad49732b88c48040d29bf2f4d5ea4f2605"
       }
     },
     {
@@ -399,16 +476,35 @@
       "op": "digest.pqModule",
       "calldata": "0x",
       "pre": {
-        "account": "0x0011478ab64328ae79f0767e041f1382de2e9b3d",
-        "pqRoot": "0xda43fc2c5b3397848773e3b871543109c03d7302e8504fd84fdfaa17fdba665c",
+        "account": "0xd3503117e9abe78220d47cbd15e277dd7380a064",
+        "pqRoot": "0x7e73a3a11d43ba52220a8915c6d8672325c32ea949c5509128fa53ddf5e090cb",
         "moduleEpoch": "0xc72d078b",
-        "module": "0x6ca71ba70f151d16c6f1bf9dc9e6f5c181e67e17",
-        "moduleCodeHash": "0xe7ca460b274e1ceb561e3a03fd1c03e908f74f6134794e0c456de31d144d5a77"
+        "module": "0x0bc6d52729a627b44d432ac20a99329b74ffa214",
+        "moduleCodeHash": "0x16a26d731382aa98819fb2227bfad3ebdbbe14a7fa2d32e6925be06814ed05f9",
+        "initPolicyHash": "0xf280acfbe185b9afb01735f0c0e19e937c1569fc418ff82a8f59138a7a28f087"
       },
       "ctx": {},
       "expected": {
-        "structHash": "0xf98f4419cf6df4a981db9856a378e729993560adfa53fea2aeea2b5ab638a0c4",
-        "value": "0xf31b394af1c89cb5a08e565b8fe5e535352e223a6c002086ca902bb6465ee4a7"
+        "structHash": "0x01b342b2050ba87ccb1b938b44cf2a34bd295b4e7831cc45ee0d952adce4bc1a",
+        "value": "0xd7978b8ff3baa7e046234fdbd42c15615971c0a1183214181419a9f5d118a8fc"
+      }
+    },
+    {
+      "id": "digest-pqmodule/case-3/mut/pre/init_policy_hash",
+      "op": "digest.pqModule",
+      "calldata": "0x",
+      "pre": {
+        "account": "0xd3503117e9abe78220d47cbd15e277dd7380a064",
+        "pqRoot": "0x7e73a3a11d43ba52220a8915c6d8672325c32ea949c5509128fa53ddf5e090cb",
+        "moduleEpoch": "0xc72d078b",
+        "module": "0x0bc6d52729a627b44d432ac20a99329b74ffa214",
+        "moduleCodeHash": "0x16a26d731382aa98819fb2227bfad3ebdbbe14a7fa2d32a6925be06814ed05f9",
+        "initPolicyHash": "0xf280acfbe185a9afb01735f0c0e19e937c1569fc418ff82a8f59138a7a28f087"
+      },
+      "ctx": {},
+      "expected": {
+        "structHash": "0x45e435d476a1eeeaad0af1c536ea5334fa42a64c609ba765fbd033baedaee985",
+        "value": "0x138efdf44fefd00aff299083a91f453033e442b57bf59a7382439b5ba424821e"
       }
     }
   ]
