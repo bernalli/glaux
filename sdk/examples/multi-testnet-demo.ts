@@ -5,7 +5,7 @@
  * `TESTNET_CANDIDATE_K1_MANIFEST` (`canonical: false`): Arbitrum Sepolia (421614), Base Sepolia (84532) and
  * Ethereum Sepolia (11155111).
  *
- * The unbroadcast v0.5.0 candidate has empty chain records. The offline preview supplies simulated
+ * The unbroadcast v0.6.0 candidate has empty chain records. The offline preview supplies simulated
  * records for these three networks to the adapter and skips live inspection.
  *
  * Offline by default. The demo makes three throwaway curve keys in memory (fresh random bytes on every run, never

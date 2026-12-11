@@ -25,7 +25,7 @@ import {
   TOPIC_PQ_CHANGED,
   ZERO_WORD,
 } from "../constants.js";
-import { type DeploymentManifest, CANDIDATE_INIT_HASH, V040_CANDIDATE_INIT_HASH } from "../deployments.js";
+import { type DeploymentManifest, V040_CANDIDATE_INIT_HASH, V050_CANDIDATE_INIT_HASH } from "../deployments.js";
 import { CodecError, CommitmentError, EquivocationError, GlauxError } from "../errors.js";
 import type { Eip1193Provider } from "../signers/types.js";
 import {
@@ -775,7 +775,7 @@ async function readHistory(
   const history = {
     schema: DESCRIPTOR_SCHEMA,
     protocol_version: deployment.init_hash === V040_CANDIDATE_INIT_HASH
-      ? "0.4.0" : deployment.init_hash === CANDIDATE_INIT_HASH ? "0.5.0" : DEFAULT_PROTOCOL_VERSION,
+      ? "0.4.0" : deployment.init_hash === V050_CANDIDATE_INIT_HASH ? "0.5.0" : DEFAULT_PROTOCOL_VERSION,
     account,
     deployment,
     birth: { commitment: birthCommitment, segment_bytes: birth.bytes, anchor: birth.anchor },

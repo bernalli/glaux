@@ -41,7 +41,7 @@ import {
   pqOpeningRoot,
 } from "./codec/primitives.js";
 import { CLONE_RUNTIME_LENGTH, cloneRuntime, initHash as cloneInitHash } from "./commitment.js";
-import { CANDIDATE_INIT_HASH, V040_CANDIDATE_INIT_HASH } from "./deployments.js";
+import { CANDIDATE_INIT_HASH, V040_CANDIDATE_INIT_HASH, V050_CANDIDATE_INIT_HASH } from "./deployments.js";
 import { KIND_SECP256K1_EIP712, KIND_SECP256K1_RAW, ZERO_ADDRESS, ZERO_WORD } from "./constants.js";
 import {
   type Ballot,
@@ -183,7 +183,7 @@ export function matchesClone(code: Hex, expectedInitHash?: Hex32): boolean {
   if (code !== bytesToHex(cloneRuntime(implementation))) return false;
   const family = cloneInitHash(implementation);
   return expectedInitHash === undefined
-    ? family === CANDIDATE_INIT_HASH || family === V040_CANDIDATE_INIT_HASH
+    ? family === CANDIDATE_INIT_HASH || family === V050_CANDIDATE_INIT_HASH || family === V040_CANDIDATE_INIT_HASH
     : family === expectedInitHash;
 }
 

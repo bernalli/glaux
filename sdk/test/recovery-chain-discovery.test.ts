@@ -1316,7 +1316,7 @@ describe("Recovery chain reconstruction and authenticated discovery", () => {
       descriptor: view.descriptor,
     });
     assert.equal(mergedView.descriptor?.snapshots[0]?.pq_epoch, 2);
-    assert.equal(view.descriptor.protocol_version, "0.5.0");
+    assert.equal(view.descriptor.protocol_version, "0.6.0");
     const legacy = { ...view.descriptor, protocol_version: "0.3.0" };
     assert.equal(parseRecoveryDescriptor(serializeRecoveryDescriptor(legacy)).protocol_version, "0.3.0");
     const historicalOptions = { provider, account, deployment, trustedManifest: TRUSTED_MANIFEST, toBlock: 11n };
