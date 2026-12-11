@@ -51,7 +51,7 @@ contract WorldPublishQualificationTest is BirthKit {
     /// Mutant: withAccount drops or duplicates the added slot.
     function test_worlds_publish_domain_declaresPublishedSlot() public pure {
         BBirth memory b = _birth3(0x61);
-        WorldStateReader.Domain memory four = WorldBirth.birthDomain(_one(b.acct), ORIGIN);
+        WorldStateReader.Domain memory four = _fourSlotDomain(b.acct);
         WorldStateReader.Domain memory d = _publishDomain(b.acct);
         assertEq(bytes32(PUBLISHED_SLOT), PUBLISHED_SLOT_LIT, "fixture slot constant");
         assertEq(WorldStateReader.validateDomain(d), bytes(""), "publication domain well formed");
@@ -119,7 +119,7 @@ contract WorldPublishQualificationTest is BirthKit {
         bs[1] = _birth4(0x64);
         for (uint256 i = 0; i < bs.length; i++) {
             BBirth memory b = bs[i];
-            WorldStateReader.Domain memory d = WorldBirth.birthDomain(_one(b.acct), ORIGIN);
+            WorldStateReader.Domain memory d = _fourSlotDomain(b.acct);
             vm.deal(ORIGIN, ORIGIN_FUNDS);
             WorldStateReader.Projection memory base = _view(d);
             WorldSwap.Session memory s = WorldSwap.begin(_ctx(0), _ctx(1), d);
@@ -145,7 +145,7 @@ contract WorldPublishQualificationTest is BirthKit {
     /// Mutant: a runner that turns a reverted account call into a domain cause.
     function test_worlds_publish_fourSlotDomain_badConfigIsJournaled() public {
         BBirth memory b = _birth4(0x65);
-        WorldStateReader.Domain memory d = WorldBirth.birthDomain(_one(b.acct), ORIGIN);
+        WorldStateReader.Domain memory d = _fourSlotDomain(b.acct);
         vm.deal(ORIGIN, ORIGIN_FUNDS);
         WorldStateReader.Projection memory base = _view(d);
         WorldSwap.Session memory s = WorldSwap.begin(_ctx(0), _ctx(1), d);
@@ -178,11 +178,19 @@ contract WorldPublishQualificationTest is BirthKit {
         return makeBirth(4, [uint8(1), 2, 3, 4], seed);
     }
 
-    /// @dev The birth domain of `acct` with PUBLISHED_SLOT added to the account (the rule for a publishing world).
+    /// @dev The birth domain of `acct` with the cold runtime declared (no slots). In v0.6.0 the account delegates
+    /// SEL_PUBLISH to COLD, so the DELEGATECALL carries the call value and COLD appears in the diff as an account with
+    /// value > 0: a publishing world must declare it. The domain of `acct` is still the four slots of
+    /// WorldBirth.accountSlots(): PUBLISHED_SLOT is not declared.
+    function _fourSlotDomain(address acct) internal pure returns (WorldStateReader.Domain memory) {
+        return WorldBirth.withAccount(WorldBirth.birthDomain(_one(acct), ORIGIN), COLD_ADDR, new bytes32[](0));
+    }
+
+    /// @dev The four-slot domain of `acct` with PUBLISHED_SLOT added to the account (the rule for a publishing world).
     function _publishDomain(address acct) internal pure returns (WorldStateReader.Domain memory) {
         bytes32[] memory slots = new bytes32[](1);
         slots[0] = PUBLISHED_SLOT_LIT;
-        return WorldBirth.withAccount(WorldBirth.birthDomain(_one(acct), ORIGIN), acct, slots);
+        return WorldBirth.withAccount(_fourSlotDomain(acct), acct, slots);
     }
 
     /// @dev SEL_PUBLISH || HashOpening (spec §5.6, §7.9) from `sender` with tx.origin ORIGIN to the account.

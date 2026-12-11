@@ -104,8 +104,9 @@ contract GlauxEmptyCalldataTest is BirthKit {
         assertEq(controlCalls, 1);
         assertEq(countCalls(frames, acct, IMPL_ADDR, VmSafe.AccountAccessKind.DelegateCall), 1);
         assertEq(countCalls(frames, acct, MODULE, VmSafe.AccountAccessKind.DelegateCall), 1);
-        // One read for admissibility before the DELEGATECALL, one for the core-slot transition check after it.
-        assertEq(moduleReads, 2);
+        // Three reads of MODULE_SLOT in the control call: one for admissibility, one in the snapshot taken before the
+        // DELEGATECALL, and one in the snapshot of the core-slot transition check after it (v0.6.0 _forwardIfAdmissible).
+        assertEq(moduleReads, 3);
         assertEq(markerWrites, 1);
     }
 

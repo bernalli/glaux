@@ -1177,12 +1177,14 @@ contract GlauxPublishOnceTest is BirthKit {
             }
         }
         assertEq(n, 1, "publishConfig: exactly one surviving storage write (PUBLISHED_SLOT) expected");
-        address[] memory allowed = new address[](5);
+        // v0.6.0: SEL_PUBLISH is delegated to the cold runtime, so COLD_ADDR is part of the allowed set.
+        address[] memory allowed = new address[](6);
         allowed[0] = acct;
         allowed[1] = IMPL_ADDR;
         allowed[2] = address(this);
         allowed[3] = address(vm);
         allowed[4] = caller;
+        allowed[5] = COLD_ADDR;
         assertAccessedSubset(a, allowed);
     }
 

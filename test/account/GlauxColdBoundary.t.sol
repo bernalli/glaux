@@ -8,9 +8,11 @@ import {
     BadEncoding,
     BadState,
     LOCK,
+    LOW64,
     MODE_PQ,
     NoModule,
     PQ_ROOT_SLOT,
+    ROTATED,
     SEL_CONFIG,
     SEL_EXEC4337,
     SEL_INIT,
@@ -25,6 +27,7 @@ import {
     STATE_SLOT,
     UPGRADED
 } from "../../src/lib/GlauxConstants.sol";
+import {GlauxCommit} from "../../src/lib/GlauxCommit.sol";
 
 /// @dev A foreign frame for the cold runtime. It answers initHash() with a chosen number of bytes and delegates every
 /// other input to `TARGET` with the original calldata.
@@ -462,28 +465,67 @@ contract GlauxColdBoundaryTest is Test {
     function test_cert_initHashRead_requiresExactlyOneWord() public {
         uint256[5] memory sizes = [uint256(0), 31, 33, 64, 96];
         bytes4[3] memory entries = [SEL_PQ_CERT, SEL_CONFIG, SEL_UPDATE_SPEND];
-        vm.store(PROXY_ADDR, bytes32(STATE_SLOT), bytes32(ANCHORED));
         for (uint256 e; e < entries.length; ++e) {
+            // SEL_PQ_CERT reaches the checks contract with a bare count. SEL_CONFIG and SEL_UPDATE_SPEND parse the
+            // curve opening, both signatures and the update fields first (and open the commitment against the state),
+            // so they get a block that is grammatical up to a truncated candidate key, which the checks contract
+            // rejects with BadEncoding. The same body and state are used for every frame of the entry: the wrong
+            // sizes must stop at BadState before the checks contract even though the body would reach it.
+            (bytes memory body, uint256 st) = _initHashBody(entries[e]);
+            vm.store(PROXY_ADDR, bytes32(STATE_SLOT), bytes32(st));
             for (uint256 i; i < sizes.length; ++i) {
                 address frame = address(new InitHashFrame(COLD_ADDR, sizes[i]));
-                vm.store(frame, bytes32(STATE_SLOT), bytes32(ANCHORED));
-                (bool ok, bytes memory ret, uint256 calls) = _checksCalls(frame, entries[e], hex"01");
+                vm.store(frame, bytes32(STATE_SLOT), bytes32(st));
+                (bool ok, bytes memory ret, uint256 calls) = _checksCalls(frame, entries[e], body);
                 _assertBadState(ok, ret, "creation hash of a wrong size accepted");
                 assertEq(calls, 0, "creation hash of a wrong size: the checks contract was reached");
             }
             // A frame that rejects initHash(): the proxy forwards the read to the cold runtime, which reverts.
-            (bool okProxy, bytes memory retProxy, uint256 callsProxy) = _checksCalls(PROXY_ADDR, entries[e], hex"01");
+            (bool okProxy, bytes memory retProxy, uint256 callsProxy) = _checksCalls(PROXY_ADDR, entries[e], body);
             _assertBadState(okProxy, retProxy, "reverting creation hash read accepted");
             assertEq(callsProxy, 0, "reverting creation hash read: the checks contract was reached");
 
-            // Control: with one word the body goes on to the checks contract, which rejects the short body.
+            // Control: with one word the body goes on to the checks contract, which rejects the truncated body.
             address exact = address(new InitHashFrame(COLD_ADDR, 32));
-            vm.store(exact, bytes32(STATE_SLOT), bytes32(ANCHORED));
-            (bool okExact, bytes memory retExact, uint256 callsExact) = _checksCalls(exact, entries[e], hex"01");
+            vm.store(exact, bytes32(STATE_SLOT), bytes32(st));
+            (bool okExact, bytes memory retExact, uint256 callsExact) = _checksCalls(exact, entries[e], body);
             assertFalse(okExact, "control: one-word creation hash accepted a short body");
             assertEq(retExact, abi.encodePacked(BadEncoding.selector), "control: one-word creation hash");
             assertEq(callsExact, 1, "control: one-word creation hash did not reach the checks contract once");
         }
+    }
+
+    /// @dev The body (after the selector) and the state word that take `sel` past the creation hash read and into the
+    /// checks contract, which rejects the body with BadEncoding. SEL_CONFIG and SEL_UPDATE_SPEND of GlauxCold parse,
+    /// before they call the checks contract: the curve
+    /// opening (header byte 0x04: n = 3, signing slots 0 and 1; two secp256k1 keys; the third slot hash; x), the
+    /// commitment of that opening against the state (ROTATED and the high 192 bits), the two signatures and the update
+    /// fields (op REPLACE, index 0, zero root, zero old and new salt). Then the checks contract opens the same block,
+    /// compares x with the root and the old salt, and reads the candidate key at the end of the fields: one tail byte
+    /// is a P-256 kind with no key material, BadEncoding. SEL_UPDATE_SPEND carries a count of blocks (one) first.
+    function _initHashBody(bytes4 sel) private pure returns (bytes memory body, uint256 st) {
+        if (sel == SEL_PQ_CERT) return (hex"01", ANCHORED);
+        bytes32 x = GlauxCommit.commitX(bytes32(0), bytes32(0));
+        bytes32[4] memory hashes;
+        hashes[0] = keccak256(abi.encodePacked(uint8(3), bytes20(address(0xA1))));
+        hashes[1] = keccak256(abi.encodePacked(uint8(3), bytes20(address(0xA2))));
+        hashes[2] = keccak256("glaux.test.slot2");
+        bytes32 c = GlauxCommit.commitC(3, hashes, x);
+        st = ANCHORED | ROTATED | (uint256(c) & ~LOW64);
+        body = abi.encodePacked(
+            hex"04",
+            uint8(3),
+            bytes20(address(0xA1)),
+            uint8(3),
+            bytes20(address(0xA2)),
+            hashes[2],
+            x,
+            new bytes(128), // two signatures: r and s, 32 bytes each
+            hex"0100", // op = REPLACE, index = 0
+            new bytes(96), // pqRoot, oldSalt, newSalt
+            hex"01" // the candidate key, truncated after its kind
+        );
+        if (sel == SEL_UPDATE_SPEND) body = abi.encodePacked(hex"01", body);
     }
 
     // ------------------------------------------------------------------------------------------------- helpers

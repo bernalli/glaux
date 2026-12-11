@@ -78,22 +78,25 @@ contract GlauxDesignatorEmptyCalldataTest is Test {
         assertEq(writes.length, 0);
         assertEq(vm.load(HOLDER, MARKER_SLOT), bytes32(0));
 
-        // Positive write control for the same holder and recording session.
+        // Positive write control for the same holder and recording session. Since v0.6.0 only nonempty calldata
+        // forwards to a module, so the control sends one byte.
         _seedForwardingStorage(HOLDER);
-        (ok,) = HOLDER.call{value: 0}("");
+        (ok,) = HOLDER.call{value: 0}(hex"00");
         assertTrue(ok);
         (, writes) = vm.accesses(HOLDER);
         assertEq(writes.length, 1);
         assertEq(writes[0], MARKER_SLOT);
     }
 
-    function test_designatorWithForwardingStorage_emptyCalldataReachesModule() public {
+    /// @notice v0.6.0: empty calldata never forwards to a module, even on a designator with forwarding storage. It
+    /// reverts NoModule and leaves the marker slot untouched; one byte of calldata does forward (next test).
+    function test_designatorWithForwardingStorage_emptyCalldataRevertsNoModule() public {
         _seedForwardingStorage(HOLDER);
 
         (bool ok, bytes memory result) = HOLDER.call{value: 0}("");
-        assertTrue(ok);
-        assertEq(result.length, 0);
-        assertEq(vm.load(HOLDER, MARKER_SLOT), bytes32(uint256(1)));
+        assertFalse(ok);
+        assertEq(result, abi.encodePacked(G.NoModule.selector));
+        assertEq(vm.load(HOLDER, MARKER_SLOT), bytes32(0));
         assertEq(vm.load(MODULE_ADDR, MARKER_SLOT), bytes32(0));
     }
 

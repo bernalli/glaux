@@ -8,8 +8,10 @@ import {GlauxTestBase} from "../base/GlauxTestBase.sol";
 /// @notice Row UNKNOWN before MIGRA (spec §5.9; §5.10; unknown selector and short calldata, §11.1): non-empty
 /// calldata without a known selector, and calldata of 1-3 bytes. Only empty calldata is a plain value transfer, which
 /// the clone runtime accepts without entering the implementation. Every other unknown input, with or without value,
-/// reads STATE_SLOT and, unless ANCHORED is set with LOCK clear and either MODE_PQ or UPGRADED set, reverts with
-/// exactly NoModule() before either module slot is read, with balances, storage and logs unchanged.
+/// reads STATE_SLOT and reverts with exactly NoModule(), with balances, storage and logs unchanged. v0.6.0: when
+/// ANCHORED is set and LOCK is clear (a pre-MIGRA opt-in module is supported), the account reads the routing record,
+/// MODULE_SLOT and MODULE_HASH_SLOT once each (both zero here, so nothing is forwarded) before the refusal; on any
+/// other state neither module slot is read.
 /// @dev Every case runs on three states: an uninitialized clone (state 0), a forged anchored clone, and the same
 /// with LOCK on; none of them passes the state guard. Forwarding to an admissible module, with or without value,
 /// requires MODE_PQ or UPGRADED and is covered by the module tests. Known selectors are excluded from the unknown
@@ -355,6 +357,11 @@ contract GlauxUnknownTest is GlauxTestBase {
         uint256[4] memory slots = snapshotSlots(acct);
         uint256 acctBefore = acct.balance;
         uint256 fromBefore = from.balance;
+        // v0.6.0: a pre-MIGRA opt-in module is supported on an anchored account with LOCK clear, so nonempty unknown
+        // calldata asks for the routing record there (MODULE_SLOT and MODULE_HASH_SLOT, once each, both zero) before
+        // NoModule. On any other state the refusal precedes both slot reads.
+        uint256 stBefore = stateOf(acct);
+        uint256 routingReads = (stBefore & ANCHORED != 0 && stBefore & LOCK == 0) ? 1 : 0;
 
         vm.recordLogs();
         startDiff();
@@ -369,9 +376,13 @@ contract GlauxUnknownTest is GlauxTestBase {
         assertEq(from.balance, fromBefore, "UNKNOWN with value: sender balance changed by a reverted call");
         assertSlotsUnchanged(acct, slots);
         assertGt(_slotReads(a, acct, STATE_SLOT), 0, "UNKNOWN with value: STATE_SLOT not read before the refusal");
-        assertEq(_slotReads(a, acct, MODULE_SLOT), 0, "UNKNOWN with value: MODULE_SLOT read before the refusal");
         assertEq(
-            _slotReads(a, acct, MODULE_HASH_SLOT), 0, "UNKNOWN with value: MODULE_HASH_SLOT read before the refusal"
+            _slotReads(a, acct, MODULE_SLOT), routingReads, "UNKNOWN with value: MODULE_SLOT reads before the refusal"
+        );
+        assertEq(
+            _slotReads(a, acct, MODULE_HASH_SLOT),
+            routingReads,
+            "UNKNOWN with value: MODULE_HASH_SLOT reads before the refusal"
         );
         assertEq(countWrites(a, acct, true), 0, "storage write on the account");
         assertEq(countWrites(a, IMPL_ADDR, true), 0, "storage write on the implementation");

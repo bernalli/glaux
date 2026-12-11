@@ -6,7 +6,7 @@ import {VectorReader as R} from "../lib/VectorReader.sol";
 import {EHashOpening, GlauxEncoder} from "../lib/GlauxEncoder.sol";
 import {Expect} from "../lib/Expect.sol";
 import {TrailKit} from "../base/TrailKit.sol";
-import {PQ_SCHEME_SLOT, PQ_SCHEME_HASH_SLOT} from "../../src/lib/GlauxConstants.sol";
+import {PQ_SCHEME_SLOT, PQ_SCHEME_HASH_SLOT, INIT_POLICY_SLOT} from "../../src/lib/GlauxConstants.sol";
 
 /// @notice Every machine.tx vector of the a-publish family, read from the corpus and replayed on GlauxAccount
 /// through its clone: status, exact returndata, logs, balances, the storage writes that happened and the post-state of
@@ -980,14 +980,15 @@ contract GlauxPublishVectorsTest is TrailKit {
         }
     }
 
-    /// @dev The storage object at `sp` lists exactly the seven account slots, each once.
+    /// @dev The storage object at `sp` lists exactly the eight account slots (v0.6.0: INIT_POLICY_SLOT is the eighth),
+    /// each once.
     function _accountSlots(Case memory x, string memory sp) private pure returns (string[] memory slots) {
         slots = vm.parseJsonKeys(x.v, sp);
-        bool[7] memory seen;
-        assertEq(slots.length, seen.length, _m(x, string.concat(sp, ": expected seven account slots")));
+        bool[8] memory seen;
+        assertEq(slots.length, seen.length, _m(x, string.concat(sp, ": expected eight account slots")));
         for (uint256 j = 0; j < slots.length; j++) {
             uint256 k = _slotIndex(uint256(vm.parseBytes32(slots[j])));
-            assertLt(k, seen.length, _m(x, string.concat(sp, ": slot outside the seven account slots")));
+            assertLt(k, seen.length, _m(x, string.concat(sp, ": slot outside the eight account slots")));
             assertFalse(seen[k], _m(x, string.concat(sp, ": slot listed twice")));
             seen[k] = true;
         }
@@ -1001,7 +1002,8 @@ contract GlauxPublishVectorsTest is TrailKit {
         if (s == PUBLISHED_SLOT) return 4;
         if (s == PQ_SCHEME_SLOT) return 5;
         if (s == PQ_SCHEME_HASH_SLOT) return 6;
-        return 7;
+        if (s == INIT_POLICY_SLOT) return 7;
+        return 8;
     }
 
     function _slotHex(uint256 s) private pure returns (string memory) {
