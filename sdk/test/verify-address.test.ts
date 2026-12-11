@@ -12,6 +12,7 @@ import {
   NICK, TESTNET_CANDIDATE_MANIFESTS, ZERO_ADDRESS, ZERO_WORD, birthpqDigest, bytesToHex, computePqBirthCommitment,
   create2Address, encodeBirthSegment, hexToBytes, initHash, keyId, signSlhDsaSha2_128s, slhKeygen, type Hex,
 } from "../src/index.js";
+import { KNOWN_TEST_INIT_HASHES, TEST_CANDIDATE_IDENTIFIERS } from "../src/deployments.js";
 import { verifyAddressClaim, AddressVerificationError } from "../src/verifyAddress.js";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -178,6 +179,127 @@ test("deployment trust and expectations bind the claim, descriptor and independe
   assert.throws(() => verifyAddressClaim(duplicate), code("BAD_INPUT"));
 });
 
+const KNOWN_TEST_HASHES: readonly Hex[] = [
+  "0xbd6395082d01ccc117201e039861fec195ca8abc740682d61df84285839a6ce6", // v0.6.0 candidate
+  "0x1d5c6df05a9a8e4d1cc106e752f92a7f1b0a1289804033a861ee312b9c440da3", // superseded v0.6.0 draft (a31ce15)
+  "0xe7aa4c93f7865c4eabfa5d1c7c58b2daea3024f58bb060142f3e83c6b274bd7a", // v0.5.0 candidate
+  "0xe69d9c52a1a0b2399091e19a04441cd563c78e1dba278dd28cebdb5b5e428952", // v0.4.0 Sepolia candidate
+  "0x8447dabf3bee9808548b9786b3c393767b54c849979d11fe8a23300f36d0efe9", // pre-v0.4.0 Sepolia candidate
+];
+const draftImpl: Hex = "0x30c249e6bff8bde41599f3510227ce45d6182345";
+const draftEntry: Hex = "0x57cb5161a4b22cb8cecb3766b185e12aa990370f";
+const draftRuntime: Hex = "0xb6eadb92bcecc61d66f7b5eaa05a9b1d6b9f89cfcabefc7088625caf1afe6738";
+const preV040Impl: Hex = "0x1a999ba7d65eb904f8ff6769dbab16c02bcb27b7";
+const preV040Entry: Hex = "0x8075ec877039ba54ae3931c98c6f2014e0e18ede";
+/** Minimal manifests that carry a superseded test candidate, by `implementation` and by `init_hash`. */
+const supersededPins = [
+  { implementation: draftImpl }, { init_hash: KNOWN_TEST_HASHES[1]! },
+  { implementation: preV040Impl }, { init_hash: KNOWN_TEST_HASHES[4]! },
+] as const;
+
+/**
+ * A full manifest whose addresses are CREATE2-consistent but unrelated to every published deployment, except for the
+ * runtime code hash of `I`, which the caller chooses. The address of a node is bound to its salt, so a known address
+ * cannot be placed in a consistent manifest: the runtime hash of `I` is the one known identifier that can.
+ */
+function syntheticManifest(canonical: boolean, runtimeI: Hex) {
+  const word = (n: number): Hex => `0x${n.toString(16).padStart(64, "0")}`;
+  const spec: readonly (readonly [string, string, readonly string[]])[] = [
+    ["F", "P256Verifier", []], ["V", "GlauxSlhVerifier", []], ["C", "GlauxChecks", ["F", "V"]],
+    ["R", "GlauxCold", ["F", "C"]], ["I", "GlauxAccount", ["F", "R", "C"]], ["E", "GlauxEntry", ["I"]],
+  ];
+  const address: Record<string, Hex> = {};
+  const nodes = spec.map(([role, contract, dependencies], i) => {
+    const salt = word(0x5a17 + i);
+    const initcode_keccak = word(0x1c0de + i);
+    address[role] = create2Address(salt, initcode_keccak, NICK);
+    return { role, contract, address: address[role]!, args: dependencies.map(d => address[d]!), salt, initcode_keccak,
+      runtime_codehash: role === "I" ? runtimeI : word(0xc0de + i) };
+  });
+  const runtime = (role: string) => nodes.find(n => n.role === role)!.runtime_codehash;
+  const embedded = { GlauxAccount: true };
+  return {
+    schema: "create2-dag-manifest/1", canonical, deployable: true, deployer: NICK,
+    addresses: { F: address.F!, V: address.V!, C: address.C!, R: address.R!, I: address.I!, Entry: address.E! },
+    nick_dag: { deployer: NICK, nodes },
+    pins: {
+      CHECKS_HASH: { value: runtime("C"), embedded_in: embedded }, COLD_HASH: { value: runtime("R"), embedded_in: embedded },
+      P256_SOFT_HASH: { value: runtime("F"), embedded_in: embedded }, SLH_VERIFIER_HASH: { value: runtime("V"), embedded_in: embedded },
+    },
+    checks_hash: { mode: canonical ? "canonical" : "pre-canonical" },
+  };
+}
+const freshRuntime: Hex = `0x${"ab".repeat(32)}`;
+
+test("every superseded test candidate stays on the permanent known-deployment lists", () => {
+  assert.equal(KNOWN_TEST_INIT_HASHES.size, KNOWN_TEST_HASHES.length);
+  for (const known of KNOWN_TEST_HASHES) assert.ok(KNOWN_TEST_INIT_HASHES.has(known), known);
+  assert.equal(initHash(draftImpl), KNOWN_TEST_HASHES[1]);
+  assert.equal(initHash(preV040Impl), KNOWN_TEST_HASHES[4]);
+  for (const id of [draftImpl, draftEntry, draftRuntime, preV040Impl, preV040Entry]) assert.ok(TEST_CANDIDATE_IDENTIFIERS.has(id), id);
+  for (const { addresses } of Object.values(TESTNET_CANDIDATE_MANIFESTS)) {
+    assert.ok(KNOWN_TEST_INIT_HASHES.has(initHash(addresses.I)));
+    assert.ok(TEST_CANDIDATE_IDENTIFIERS.has(addresses.I) && TEST_CANDIDATE_IDENTIFIERS.has(addresses.Entry));
+  }
+});
+
+test("minimal and full canonical manifests carrying a superseded test candidate are rejected", () => {
+  for (const pins of supersededPins) {
+    const minimal = { canonical: true, ...pins };
+    assert.throws(() => verifyAddressClaim(native, { manifest: minimal }), code("NONCANONICAL_MANIFEST"));
+    assert.throws(() => verifyAddressClaim(native, { manifest: minimal, allowNonCanonical: true }), code("NONCANONICAL_MANIFEST"));
+    assert.throws(() => verifyAddressClaim(native, { manifest: JSON.stringify(minimal), allowNonCanonical: true }), code("NONCANONICAL_MANIFEST"));
+  }
+  const known = (error: unknown) => error instanceof AddressVerificationError && /known non-canonical test deployment/.test(error.message);
+  const control = syntheticManifest(true, freshRuntime);
+  const birth = nativeBirth(undefined, initHash(control.addresses.I));
+  assert.equal(verifyAddressClaim(birth.birthSegment, { manifest: control }).status, "PARTIAL_VERIFIED");
+  const draft = syntheticManifest(true, draftRuntime);
+  assert.throws(() => verifyAddressClaim(birth.birthSegment, { manifest: draft }), known);
+  assert.throws(() => verifyAddressClaim(birth.birthSegment, { manifest: draft, allowNonCanonical: true }), known);
+  // The same identifiers describe a candidate, not a canonical deployment, when the manifest says so.
+  const candidate = syntheticManifest(false, draftRuntime);
+  assert.equal(verifyAddressClaim(birth.birthSegment, { manifest: candidate, allowNonCanonical: true }).status, "PARTIAL_VERIFIED");
+});
+
+function pyVerify(manifest: unknown, input: string, ...flags: string[]) {
+  const dir = mkdtempSync(join(tmpdir(), "glaux-known-"));
+  try {
+    const file = join(dir, "manifest.json");
+    writeFileSync(file, JSON.stringify(manifest));
+    return spawnSync(process.env.GLAUX_PYTHON || "python3", ["-I", "-S", python, "--claim", "-", "--manifest", file, ...flags, "--json"],
+      { input, encoding: "utf8" });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("the Python verifier rejects the same superseded test candidates as the SDK", { skip: missingPython }, () => {
+  const refused = (py: ReturnType<typeof pyVerify>, name: string) => {
+    assert.notEqual(py.status, 0, `${name}: ${py.stdout}`);
+    assert.match(JSON.parse(py.stdout).error, /KNOWN_TEST_DEPLOYMENT/, name);
+  };
+  for (const pins of supersededPins) {
+    const known = "implementation" in pins ? initHash(pins.implementation) : pins.init_hash;
+    const birth = nativeBirth(undefined, known);
+    const name = JSON.stringify(pins);
+    refused(pyVerify({ canonical: true, ...pins }, birth.birthSegment), name);
+    refused(pyVerify({ canonical: true, ...pins }, birth.birthSegment, "--allow-non-canonical"), name);
+    // Control: the same minimal shape is accepted when the manifest is a candidate, so only the label is at fault.
+    const accepted = pyVerify({ canonical: false, ...pins }, birth.birthSegment, "--allow-non-canonical");
+    assert.equal(accepted.status, 0, `${name}: ${accepted.stderr || accepted.stdout}`);
+  }
+  const control = syntheticManifest(true, freshRuntime);
+  const birth = nativeBirth(undefined, initHash(control.addresses.I));
+  const fresh = pyVerify(control, birth.birthSegment);
+  assert.equal(fresh.status, 0, fresh.stderr || fresh.stdout);
+  assert.equal(JSON.parse(fresh.stdout).status, verifyAddressClaim(birth.birthSegment, { manifest: control }).status);
+  refused(pyVerify(syntheticManifest(true, draftRuntime), birth.birthSegment), "full manifest, draft runtime hash of I");
+  refused(pyVerify(syntheticManifest(true, draftRuntime), birth.birthSegment, "--allow-non-canonical"), "full, opted in");
+  const candidate = pyVerify(syntheticManifest(false, draftRuntime), birth.birthSegment, "--allow-non-canonical");
+  assert.equal(candidate.status, 0, candidate.stderr || candidate.stdout);
+});
+
 test("CLI accepts binary, hex and JSON on stdin and preserves full, partial and failing exit codes", () => {
   for (const input of [Buffer.from(hexToBytes(native.birthSegment)), native.birthSegment, JSON.stringify(native)]) {
     const r = tsCli(input, "--account-impl", impl, "--address", native.address, ...pqPublicKeys.flatMap(pk => ["--expect-pq-pk", pk]), "--json");
@@ -205,7 +327,13 @@ test("the Python verifier agrees on a full deployment manifest, its descriptor r
     deployment: { deployer: NICK, implementation: a.I, init_hash: candidateHash, ...full, ...conflict }, updates: [], snapshots: [] });
   // The deployment file spells addresses in EIP-55 case: corrupt a lowercase copy so only the DAG disagrees.
   const tweak = (value: string) => { const lower = value.toLowerCase(); return lower.slice(0, -1) + (lower.endsWith("0") ? "1" : "0"); };
-  type Dag = { nick_dag: { nodes: { salt: string; initcode_keccak: string; args: string[] }[] } };
+  type Dag = {
+    deployable: boolean;
+    nick_dag: { nodes: { salt: string; initcode_keccak: string; runtime_codehash: string; args: string[] }[] };
+    pins: { COLD_HASH: { value: string } };
+    checks_hash: { addresses: { C: string } };
+    steps: { calldata: string }[];
+  };
   const corrupt = (edit: (manifest: Dag) => void): string => {
     const manifest = JSON.parse(readFileSync(join(root, "deploy", "glaux-k1-testnet-candidate.json"), "utf8")) as Dag;
     edit(manifest);
@@ -214,15 +342,26 @@ test("the Python verifier agrees on a full deployment manifest, its descriptor r
   const valid = readFileSync(join(root, "deploy", "glaux-k1-testnet-candidate.json"), "utf8");
   const dir = mkdtempSync(join(tmpdir(), "glaux-manifest-"));
   try {
-    const cases: readonly (readonly [string, string, ReturnType<typeof descriptor>, string | undefined])[] = [
+    // The last member is the reason the Python verifier must give, so that no case passes for an unrelated failure.
+    const cases: readonly (readonly [string, string, ReturnType<typeof descriptor>, string | undefined, RegExp?])[] = [
       ["valid candidate", valid, descriptor(), undefined],
       ["conflicting entry", valid, descriptor({ entry: ZERO_ADDRESS }), "MANIFEST_ADDRESS_MISMATCH[Entry]"],
       ["conflicting cold", valid, descriptor({ cold: ZERO_ADDRESS }), "MANIFEST_ADDRESS_MISMATCH[R]"],
       ["corrupt salt", corrupt(m => { m.nick_dag.nodes[0]!.salt = tweak(m.nick_dag.nodes[0]!.salt); }), descriptor(), ""],
       ["corrupt creation hash", corrupt(m => { m.nick_dag.nodes[4]!.initcode_keccak = tweak(m.nick_dag.nodes[4]!.initcode_keccak); }), descriptor(), ""],
       ["corrupt args", corrupt(m => { m.nick_dag.nodes[2]!.args[0] = tweak(m.nick_dag.nodes[2]!.args[0]!); }), descriptor(), ""],
+      ["checks runtime hash disagrees with its pin",
+        corrupt(m => { m.nick_dag.nodes[2]!.runtime_codehash = tweak(m.nick_dag.nodes[2]!.runtime_codehash); }),
+        descriptor(), "", /MANIFEST_PIN_MISMATCH\[CHECKS_HASH\]/],
+      ["invalid creation calldata of the account implementation",
+        corrupt(m => { m.steps[4]!.calldata = tweak(m.steps[4]!.calldata); }), descriptor(), "", /MANIFEST_STEP_MISMATCH\[4\]\.calldata/],
+      ["corrupt cold pin", corrupt(m => { m.pins.COLD_HASH.value = tweak(m.pins.COLD_HASH.value); }),
+        descriptor(), "", /MANIFEST_PIN_MISMATCH\[COLD_HASH\]/],
+      ["not deployable", corrupt(m => { m.deployable = false; }), descriptor(), "", /deployable/],
+      ["conflicting build section address", corrupt(m => { m.checks_hash.addresses.C = tweak(m.checks_hash.addresses.C); }),
+        descriptor(), "", /CHECKS_HASH_ADDRESS_MISMATCH\[C\]/],
     ];
-    cases.forEach(([name, manifest, claimInput, expected], index) => {
+    cases.forEach(([name, manifest, claimInput, expected, reason], index) => {
       const file = join(dir, `manifest-${index}.json`);
       writeFileSync(file, manifest);
       const py = spawnSync(process.env.GLAUX_PYTHON || "python3", ["-I", "-S", python, "--claim", "-", "--manifest", file, "--allow-non-canonical", "--json"],
@@ -235,6 +374,7 @@ test("the Python verifier agrees on a full deployment manifest, its descriptor r
         assert.notEqual(py.status, 0, name);
         assert.throws(run, error => error instanceof Error && (expected === "" || (error as AddressVerificationError).code === expected), name);
         if (expected !== "") assert.equal(JSON.parse(py.stdout).error, expected, name);
+        if (reason !== undefined) assert.match(JSON.parse(py.stdout).error, reason, name);
       }
     });
   } finally {

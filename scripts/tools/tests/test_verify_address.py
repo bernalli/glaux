@@ -540,6 +540,291 @@ def test_candidate_init_hash_is_on_the_known_test_list():
     assert verify_address.clone_hash(impl) in verify_address.KNOWN_TEST_INIT_HASHES
 
 
+# Every test deployment ever published, each as (init hash, implementation `I`, `Entry`, runtime hash of `I`).
+SUPERSEDED_DRAFT = (
+    "1d5c6df05a9a8e4d1cc106e752f92a7f1b0a1289804033a861ee312b9c440da3",
+    "30c249e6bff8bde41599f3510227ce45d6182345",
+)
+PRE_V040 = (
+    "8447dabf3bee9808548b9786b3c393767b54c849979d11fe8a23300f36d0efe9",
+    "1a999ba7d65eb904f8ff6769dbab16c02bcb27b7",
+)
+DRAFT_RUNTIME = "b6eadb92bcecc61d66f7b5eaa05a9b1d6b9f89cfcabefc7088625caf1afe6738"
+KNOWN_INIT_HASHES = (
+    "bd6395082d01ccc117201e039861fec195ca8abc740682d61df84285839a6ce6",
+    SUPERSEDED_DRAFT[0],
+    "e7aa4c93f7865c4eabfa5d1c7c58b2daea3024f58bb060142f3e83c6b274bd7a",
+    "e69d9c52a1a0b2399091e19a04441cd563c78e1dba278dd28cebdb5b5e428952",
+    PRE_V040[0],
+)
+KNOWN_IDENTIFIERS = (
+    "91cc8b13a3860f6b35ddb2e6860825e833b0dc06",
+    "1338667649bbfb818ee6d9f938cf34c3f722b79f",
+    "7364195c6178a99525a138d906bbf7b0b4d26da643dd40de376b0a082d5193ad",
+    "b08ebf8c79fb1ce79dd4013face5b96bc148674ab6a6b3a09df7d916bb5ec351",
+    "52d43c7c23cb019b86bef9188ba50fcb8cdc098f630e9a5214e6647b273a4cba",
+    "00f477c6169b84121a27a1e79c17ba127f370576",
+    "f383e8d0c2ecef63454f75f27b69086c3fc8de0b",
+    "918778de6ab82edf837a4e235732dafafc28bccc9f47358ac8458014ceee1bef",
+    "67fcb4dcdadac063835a74bc844ccae382dcc45c937a212eb34b4e02d6f2cce2",
+    "091784fbcb8b821c9caef395cc47eee0a963516eee4cba6379a9ed6b4aaa1f00",
+    "196fea1ab1653a28e51f38ce4cc0d2eabc3b9689",
+    "54ff4e4c6ab4556a9dc7525948299c2e2bad40f6",
+    "534d293fc04b256a692faf920e6fb879c579bb7722c71e0a130f573a9178e0f0",
+    "429d0a301bce2e1fb56a79a0f4e7f4f43694ba066136867cae52eaba40bf806b",
+    "e0ebef9d923004d78916b34db712c86f331fd6ba08d011dd73beb104024ba36d",
+    SUPERSEDED_DRAFT[1],
+    "57cb5161a4b22cb8cecb3766b185e12aa990370f",
+    DRAFT_RUNTIME,
+    PRE_V040[1],
+    "8075ec877039ba54ae3931c98c6f2014e0e18ede",
+)
+
+
+def test_every_superseded_test_candidate_stays_on_the_permanent_lists():
+    assert verify_address.KNOWN_TEST_INIT_HASHES == {bytes.fromhex(value) for value in KNOWN_INIT_HASHES}
+    assert verify_address.KNOWN_TEST_IDENTIFIERS == {bytes.fromhex(value) for value in KNOWN_IDENTIFIERS}
+    for known, impl in (SUPERSEDED_DRAFT, PRE_V040):
+        assert verify_address.clone_hash(bytes.fromhex(impl)) == bytes.fromhex(known)
+
+
+@pytest.mark.parametrize(
+    "known,pin",
+    [
+        (SUPERSEDED_DRAFT, "implementation"),
+        (SUPERSEDED_DRAFT, "init_hash"),
+        (PRE_V040, "implementation"),
+        (PRE_V040, "init_hash"),
+    ],
+    ids=["draft-implementation", "draft-init-hash", "pre-v040-implementation", "pre-v040-init-hash"],
+)
+def test_minimal_manifest_cannot_label_a_superseded_candidate_canonical(known, pin, tmp_path):
+    init_hash, impl = known
+    claim = write_claim(tmp_path, native().segment)
+    manifest = {"canonical": True, pin: "0x" + (impl if pin == "implementation" else init_hash)}
+    path = tmp_path / "manifest.json"
+    path.write_text(json.dumps(manifest))
+    for flags in ((), ("--allow-non-canonical",)):
+        result = run_cli("--claim", claim, "--manifest", path, *flags, "--proofs", "none", "--json")
+        rejected(result)
+        assert "KNOWN_TEST_DEPLOYMENT" in result.stdout, result
+    # As a candidate the same shape is readable, so the label alone is at fault.
+    manifest["canonical"] = False
+    path.write_text(json.dumps(manifest))
+    result = run_cli("--claim", claim, "--manifest", path, "--allow-non-canonical", "--proofs", "none", "--json")
+    assert result.returncode == 0, result
+
+
+def synthetic_manifest(canonical, **runtime):
+    """A full manifest with CREATE2-consistent addresses that match no published deployment."""
+    spec = (
+        ("F", "P256Verifier", ()),
+        ("V", "GlauxSlhVerifier", ()),
+        ("C", "GlauxChecks", ("F", "V")),
+        ("R", "GlauxCold", ("F", "C")),
+        ("I", "GlauxAccount", ("F", "R", "C")),
+        ("E", "GlauxEntry", ("I",)),
+    )
+    address, nodes = {}, []
+    for index, (role, contract, dependencies) in enumerate(spec):
+        salt, initcode = (0x5A17 + index).to_bytes(32, "big"), (0x1C0DE + index).to_bytes(32, "big")
+        address[role] = verify_address.keccak256(b"\xff" + NICK + salt + initcode)[12:]
+        nodes.append(
+            {
+                "role": role,
+                "contract": contract,
+                "address": hx(address[role]),
+                "args": [hx(address[name]) for name in dependencies],
+                "salt": hx(salt),
+                "initcode_keccak": hx(initcode),
+                "runtime_codehash": runtime.get(role) or hx((0xC0DE + index).to_bytes(32, "big")),
+            }
+        )
+    runtime_of = {node["role"]: node["runtime_codehash"] for node in nodes}
+    pin = {"embedded_in": {"GlauxAccount": True}}
+    return {
+        "schema": "create2-dag-manifest/1",
+        "canonical": canonical,
+        "deployable": True,
+        "deployer": hx(NICK),
+        "addresses": {role: hx(address[node]) for node, role in verify_address.ADDRESS_ROLE.items()},
+        "nick_dag": {"deployer": hx(NICK), "nodes": nodes},
+        "pins": {
+            "CHECKS_HASH": {**pin, "value": runtime_of["C"]},
+            "COLD_HASH": {**pin, "value": runtime_of["R"]},
+            "P256_SOFT_HASH": {**pin, "value": runtime_of["F"]},
+            "SLH_VERIFIER_HASH": {**pin, "value": runtime_of["V"]},
+        },
+        "checks_hash": {"mode": "canonical" if canonical else "pre-canonical"},
+    }
+
+
+def run_synthetic(tmp_path, manifest, *flags):
+    claim = write_claim(tmp_path, native().segment)
+    path = tmp_path / "manifest.json"
+    path.write_text(json.dumps(manifest))
+    return run_cli("--claim", claim, "--manifest", path, *flags, "--proofs", "none", "--json")
+
+
+def test_full_manifest_cannot_carry_a_known_test_identifier_as_canonical(tmp_path):
+    result = run_synthetic(tmp_path, synthetic_manifest(True))
+    assert result.returncode == 0, result
+    # The runtime hash of `I` of the superseded draft, and the pinned hashes of the current candidate.
+    for role, value in (("I", DRAFT_RUNTIME), ("C", KNOWN_IDENTIFIERS[3]), ("R", KNOWN_IDENTIFIERS[4])):
+        manifest = synthetic_manifest(True, **{role: "0x" + value})
+        for flags in ((), ("--allow-non-canonical",)):
+            result = run_synthetic(tmp_path, manifest, *flags)
+            rejected(result)
+            assert "KNOWN_TEST_DEPLOYMENT" in result.stdout, (role, result)
+        manifest = synthetic_manifest(False, **{role: "0x" + value})
+        result = run_synthetic(tmp_path, manifest, "--allow-non-canonical")
+        assert result.returncode == 0, (role, result)
+
+
+def flip(container, key):
+    container[key] = hx(flipped(raw(container[key]), -1))
+
+
+def flip_first(container, key):
+    container[key] = hx(flipped(raw(container[key]), 0))
+
+
+def run_candidate(tmp_path, manifest):
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text(json.dumps(manifest))
+    descriptor = full_descriptor(native(), json.loads(CANDIDATE.read_bytes()))
+    return run_cli(
+        "--claim", write_claim(tmp_path, descriptor), "--manifest", manifest_path, "--allow-non-canonical", "--json"
+    )
+
+
+FULL_MANIFEST_MUTATIONS = {
+    "checks-runtime-hash-vs-pin": (
+        lambda m: flip(m["nick_dag"]["nodes"][2], "runtime_codehash"),
+        "MANIFEST_PIN_MISMATCH[CHECKS_HASH]",
+    ),
+    "creation-calldata": (lambda m: flip(m["steps"][4], "calldata"), "MANIFEST_STEP_MISMATCH[4].calldata.code"),
+    "cold-pin-value": (lambda m: flip(m["pins"]["COLD_HASH"], "value"), "MANIFEST_PIN_MISMATCH[COLD_HASH]"),
+    "not-deployable": (lambda m: m.update(deployable=False), "deployable"),
+    "deployable-not-a-bool": (lambda m: m.update(deployable="true"), "deployable"),
+    "deployable-absent": (lambda m: m.pop("deployable"), "deployable"),
+    "checks-hash-address": (lambda m: flip(m["checks_hash"]["addresses"], "C"), "CHECKS_HASH_ADDRESS_MISMATCH[C]"),
+    "checks-hash-pinned-role-absent": (lambda m: m["checks_hash"]["addresses"].pop("F"), "hexadecimal"),
+    "checks-hash-unknown-role": (
+        lambda m: m["checks_hash"]["addresses"].update(X=m["addresses"]["F"]),
+        "outside the deployment",
+    ),
+    "checks-hash-pin": (lambda m: flip(m["checks_hash"]["pins"], "COLD_HASH"), "CHECKS_HASH_PIN_MISMATCH[COLD_HASH]"),
+    "checks-hash-pin-absent": (lambda m: m["checks_hash"]["pins"].pop("COLD_HASH"), "four pins"),
+    "checks-hash-mode-unknown": (lambda m: m["checks_hash"].update(mode="other"), "checks_hash.mode"),
+    "checks-hash-mode-vs-canonical": (lambda m: m["checks_hash"].update(mode="canonical"), "disagrees"),
+    "extra-pin": (lambda m: m["pins"].update(EXTRA_HASH=m["pins"]["COLD_HASH"]), "pins must name exactly"),
+    "missing-pin": (lambda m: m["pins"].pop("COLD_HASH"), "pins must name exactly"),
+    "pins-not-an-object": (lambda m: m.update(pins=[]), "pins must be an object"),
+    "embedded-contract-name": (
+        lambda m: m["pins"]["COLD_HASH"]["embedded_in"].update({"bad name": True}),
+        "booleans",
+    ),
+    "embedded-flag": (lambda m: m["pins"]["COLD_HASH"]["embedded_in"].update(GlauxAccount=1), "booleans"),
+    "manifest-deployer": (lambda m: flip(m, "deployer"), "DEPLOYER_MISMATCH"),
+    "graph-deployer": (lambda m: flip(m["nick_dag"], "deployer"), "nick_dag deployer"),
+    "step-count": (lambda m: m["steps"].pop(), "steps must have 6 entries"),
+    "step-to": (lambda m: flip(m["steps"][1], "to"), "MANIFEST_STEP_MISMATCH[1].to"),
+    "step-role": (lambda m: m["steps"][1].update(role="C"), "MANIFEST_STEP_MISMATCH[1].role"),
+    "step-contract": (lambda m: m["steps"][2].update(contract="GlauxCold"), "MANIFEST_STEP_MISMATCH[2].contract"),
+    "step-address": (lambda m: flip(m["steps"][3], "address"), "MANIFEST_STEP_MISMATCH[3].address"),
+    "step-salt": (lambda m: flip(m["steps"][0], "salt"), "MANIFEST_STEP_MISMATCH[0].salt"),
+    "step-creation-hash": (
+        lambda m: flip(m["steps"][0], "initcode_keccak"),
+        "MANIFEST_STEP_MISMATCH[0].initcode_keccak",
+    ),
+    "step-runtime-hash": (
+        lambda m: flip(m["steps"][0], "runtime_codehash"),
+        "MANIFEST_STEP_MISMATCH[0].runtime_codehash",
+    ),
+    "step-calldata-too-short": (lambda m: m["steps"][0].update(calldata="0x" + "00" * 32), "creation code"),
+    "step-calldata-salt": (
+        lambda m: flip_first(m["steps"][0], "calldata"),
+        "MANIFEST_STEP_MISMATCH[0].calldata.salt",
+    ),
+}
+
+
+@pytest.mark.parametrize("name", sorted(FULL_MANIFEST_MUTATIONS))
+def test_full_manifest_rejects_every_missing_parity_check(name, tmp_path):
+    mutate, reason = FULL_MANIFEST_MUTATIONS[name]
+    manifest = json.loads(CANDIDATE.read_bytes())
+    mutate(manifest)
+    result = run_candidate(tmp_path, manifest)
+    rejected(result)
+    assert reason in result.stdout, (name, result.stdout)
+
+
+def chain_record(manifest, **override):
+    nodes = manifest["nick_dag"]["nodes"]
+    roles = [verify_address.ADDRESS_ROLE[node["role"]] for node in nodes]
+    record = {
+        "chain_id": 84532,
+        "date": "2026-12-10",
+        "init_hash": hx(verify_address.clone_hash(raw(manifest["addresses"]["I"]))),
+        "nick": hx(NICK),
+        "steps": [
+            {"role": role, "address": node["address"], "runtime_codehash": node["runtime_codehash"]}
+            for role, node in zip(roles, nodes, strict=True)
+        ],
+    }
+    return {**record, **override}
+
+
+def chain_manifest(**chains):
+    manifest = json.loads(CANDIDATE.read_bytes())
+    del manifest["steps"]  # the creation transactions are exercised above: keep the chain cases quick
+    manifest["chains"] = {name: chain_record(manifest, **override) for name, override in chains.items()}
+    return manifest
+
+
+def test_full_manifest_accepts_well_formed_chain_records(tmp_path):
+    other = {"chain_id": 421614}
+    result = run_candidate(tmp_path, chain_manifest(**{"base-sepolia": {}, "arbitrum-sepolia": other}))
+    assert result.returncode == 0, result
+    manifest = chain_manifest(**{"base-sepolia": {}})
+    del manifest["chains"]["base-sepolia"]["steps"]
+    assert run_candidate(tmp_path, manifest).returncode == 0
+
+
+@pytest.mark.parametrize(
+    "name,override",
+    [
+        ("chain_id-zero", {"chain_id": 0}),
+        ("chain_id-negative", {"chain_id": -1}),
+        ("chain_id-text", {"chain_id": "84532"}),
+        ("chain_id-bool", {"chain_id": True}),
+        ("chain_id-float", {"chain_id": 84532.0}),
+        ("chain_id-unsafe", {"chain_id": 1 << 53}),
+        ("date-order", {"date": "09-12-2026"}),
+        ("date-newline", {"date": "2026-12-10\n"}),
+        ("init_hash", {"init_hash": hx(bytes(32))}),
+        ("nick", {"nick": hx(bytes(20))}),
+        ("steps-count", {"steps": []}),
+    ],
+)
+def test_full_manifest_rejects_a_malformed_chain_record(name, override, tmp_path):
+    rejected(run_candidate(tmp_path, chain_manifest(**{"base-sepolia": override})))
+
+
+def test_full_manifest_rejects_chain_record_inconsistencies(tmp_path):
+    rejected(run_candidate(tmp_path, chain_manifest(**{"Base Sepolia": {}})))
+    rejected(run_candidate(tmp_path, chain_manifest(**{"base-sepolia": {}, "base-two": {}})))  # repeated chain id
+    for edit in (
+        lambda steps: steps[4].update(address=steps[5]["address"]),
+        lambda steps: steps[1].update(role="C"),
+        lambda steps: steps[5].update(runtime_codehash=steps[2]["runtime_codehash"]),
+    ):
+        manifest = chain_manifest(**{"base-sepolia": {}})
+        edit(manifest["chains"]["base-sepolia"]["steps"])
+        rejected(run_candidate(tmp_path, manifest))
+
+
 def test_strict_json_rejects_duplicate_and_unknown_claim_fields(tmp_path):
     birth = native()
     claim = json.dumps(birth.claim())

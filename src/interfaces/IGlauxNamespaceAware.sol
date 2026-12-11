@@ -5,7 +5,14 @@ import {PackedUserOperation} from "./PackedUserOperation.sol";
 
 interface IGlauxNamespaceAware {
     function supportsGlauxNamespace() external view returns (bool);
-    function onInstallWithNamespace(bytes32 namespace, uint64 generation, bytes calldata data) external payable;
+}
+
+interface IGlauxInstallContext {
+    function setInstallContext(address module, bytes32 namespace, uint64 generation) external;
+    function installContext(address account, address module)
+        external
+        view
+        returns (bytes32 namespace, uint64 generation);
 }
 
 interface IGlauxValidatorContext {

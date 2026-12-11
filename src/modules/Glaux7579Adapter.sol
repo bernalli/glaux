@@ -14,6 +14,7 @@ import {
     IHook
 } from "../interfaces/IERC7579Account.sol";
 import {
+    IGlauxInstallContext,
     IGlauxNamespaceAware,
     IGlauxValidatorContext,
     IFalconSessionChargeable
@@ -63,12 +64,21 @@ library GlauxExecution {
         }
         for (uint256 i; i < calls.length; ++i) {
             if (calls[i].target == account) revert SelfTarget();
+            bytes memory callData = calls[i].callData;
+            if (callData.length >= 4) {
+                bytes4 sel;
+                assembly ("memory-safe") { sel := mload(add(callData, 32)) }
+                if (
+                    sel == IModule.onInstall.selector || sel == IModule.onUninstall.selector
+                        || sel == IGlauxInstallContext.setInstallContext.selector
+                ) revert BadExecution();
+            }
         }
     }
 }
 
 /// @notice Opt-in ERC-7579 account implementation reached by the core's pinned delegatecall.
-contract Glaux7579Adapter is IERC7579Account, IUserOpExecution, IGlauxValidatorContext {
+contract Glaux7579Adapter is IERC7579Account, IUserOpExecution, IGlauxValidatorContext, IGlauxInstallContext {
     address private immutable SELF;
     address private immutable CHECKS;
     uint256 private constant INIT_POLICY_SLOT = uint256(keccak256("glaux.account.initPolicy")) - 1;
@@ -170,6 +180,25 @@ contract Glaux7579Adapter is IERC7579Account, IUserOpExecution, IGlauxValidatorC
         generation = _installed(ns, 1, validator).generation;
     }
 
+    /// @dev The implementation holds the context while the account may be locked against callbacks.
+    function setInstallContext(address module, bytes32 namespace, uint64 generation) external {
+        if (address(this) != SELF) revert Unauthorized();
+        bytes32 key = keccak256(abi.encode("erc7579.glaux.install-ctx.v1", msg.sender, module));
+        _tstore(key, uint256(namespace));
+        _tstore(bytes32(uint256(key) + 1), generation);
+    }
+
+    function installContext(address account, address module)
+        external
+        view
+        returns (bytes32 namespace, uint64 generation)
+    {
+        if (address(this) != SELF) revert Unauthorized();
+        bytes32 key = keccak256(abi.encode("erc7579.glaux.install-ctx.v1", account, module));
+        namespace = bytes32(_tload(key));
+        generation = uint64(_tload(bytes32(uint256(key) + 1)));
+    }
+
     function _installed(bytes32 ns, uint256 typeId, address module) private view returns (Record storage r) {
         r = _modules(ns).records[typeId][module];
         if (!GlauxState.admissible(module, r.codeHash)) revert InvalidModule();
@@ -246,8 +275,9 @@ contract Glaux7579Adapter is IERC7579Account, IUserOpExecution, IGlauxValidatorC
             if (m.hook != address(0)) revert InvalidModule();
             m.hook = module;
         }
-        if (nsAware) IGlauxNamespaceAware(module).onInstallWithNamespace(f.ns, r.generation, data);
-        else IModule(module).onInstall(data);
+        if (nsAware) IGlauxInstallContext(SELF).setInstallContext(module, f.ns, r.generation);
+        IModule(module).onInstall(data);
+        if (nsAware) IGlauxInstallContext(SELF).setInstallContext(module, bytes32(0), 0);
         _intact(f);
         emit ModuleInstalled(typeId, module);
     }
@@ -286,7 +316,8 @@ contract Glaux7579Adapter is IERC7579Account, IUserOpExecution, IGlauxValidatorC
             || s == this.supportsExecutionMode.selector || s == this.isModuleInstalled.selector
             || s == this.installModule.selector || s == this.uninstallModule.selector
             || s == this.forceUninstallModule.selector || s == this.bootstrapModules.selector
-            || s == this.setRegistry.selector || s == this.validatorContext.selector || s == this.execute.selector
+            || s == this.setRegistry.selector || s == this.validatorContext.selector
+            || s == this.setInstallContext.selector || s == this.installContext.selector || s == this.execute.selector
             || s == this.executeFromExecutor.selector || s == this.validateUserOp.selector
             || s == this.executeUserOp.selector || s == this.isValidSignature.selector || s == 0x01ffc9a7
             || s == 0x150b7a02 || s == 0xf23a6e61 || s == 0xbc197c81 || s == 0x0023de29

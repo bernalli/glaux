@@ -6,7 +6,14 @@ import {Vm} from "forge-std/Vm.sol";
 import "../../src/lib/GlauxConstants.sol" as G;
 import {GlauxState} from "../../src/lib/GlauxState.sol";
 import {PackedUserOperation} from "../../src/interfaces/PackedUserOperation.sol";
-import {Execution, ModuleInit, IERC7579Account, IUserOpExecution} from "../../src/interfaces/IERC7579Account.sol";
+import {
+    Execution,
+    ModuleInit,
+    IERC7579Account,
+    IModule,
+    IUserOpExecution
+} from "../../src/interfaces/IERC7579Account.sol";
+import {IGlauxInstallContext} from "../../src/interfaces/IGlauxNamespaceAware.sol";
 import {Glaux7579Adapter, GlauxExecution} from "../../src/modules/Glaux7579Adapter.sol";
 import {FalconSessionValidator} from "../../src/modules/FalconSessionValidator.sol";
 
@@ -40,6 +47,11 @@ contract EightSlotAccount {
         GlauxState.storeModule(adapter, epoch, adapter == address(0) ? bytes32(0) : adapter.codehash);
         uint256 slot = POLICY;
         assembly ("memory-safe") { sstore(slot, policy) }
+    }
+
+    function module() external view returns (address moduleAddress, uint32 moduleEpoch, bytes32 moduleCodeHash) {
+        (moduleAddress, moduleEpoch) = GlauxState.unpackModule(GlauxState.loadModuleWord());
+        moduleCodeHash = GlauxState.loadWord(G.MODULE_HASH_SLOT);
     }
 
     function upgrade(address next) external {
@@ -493,6 +505,14 @@ contract AdapterExecutionTest is ModuleFixture {
         assertEq(target.calls(), 1);
     }
 
+    function testExecutorCanTransferWithEmptyCallData() public {
+        address recipient = address(0xbeef);
+        uint256 beforeBalance = recipient.balance;
+        vm.prank(address(smart));
+        account.executeFromExecutor(bytes32(0), abi.encodePacked(recipient, uint256(7), bytes("")));
+        assertEq(recipient.balance, beforeBalance + 7);
+    }
+
     function testExecutionModeSurfaceAndPostHookRollback() public {
         assertTrue(account.supportsExecutionMode(bytes32(0)));
         assertTrue(account.supportsExecutionMode(bytes32(bytes2(0x0101))));
@@ -512,6 +532,14 @@ contract AdapterExecutionTest is ModuleFixture {
 }
 
 contract AdapterLifecycleTest is ModuleFixture {
+    function testInstallContextRejectsDelegatecall() public {
+        _configure(true, 1, new ModuleInit[](0));
+        vm.expectRevert(Glaux7579Adapter.Unauthorized.selector);
+        account.setInstallContext(address(smart), SALT, 1);
+        vm.expectRevert(Glaux7579Adapter.Unauthorized.selector);
+        account.installContext(address(core), address(smart));
+    }
+
     function testFrameRequiresNonzeroPolicy() public {
         core.configure(address(impl), 1, true, bytes32(0));
         vm.expectRevert(Glaux7579Adapter.InvalidPolicy.selector);
@@ -796,6 +824,134 @@ contract FalconPolicyTest is ModuleFixture {
         assertEq(ep.validate(op, bytes32(uint256(1)), 0), 1);
     }
 
+    function _assertContextCleared(address module) private view {
+        (bytes32 ns, uint64 generation) = impl.installContext(address(core), module);
+        assertEq(ns, bytes32(0));
+        assertEq(generation, 0);
+    }
+
+    function _checkStandardInstall(bool locked) private {
+        NamespaceAwareMock observer = new NamespaceAwareMock();
+        ModuleInit[] memory inits = new ModuleInit[](2);
+        inits[0] = _inits(true)[0];
+        inits[1] = _init(1, address(observer), hex"beef");
+        for (uint256 i; i < inits.length; ++i) {
+            vm.expectCall(inits[i].module, abi.encodeCall(IModule.onInstall, (inits[i].initData)), 1);
+        }
+        if (locked) {
+            _configure(true, 2, new ModuleInit[](0));
+            for (uint256 i; i < inits.length; ++i) {
+                core.root(abi.encodeCall(IERC7579Account.installModule, (1, inits[i].module, inits[i].initData)));
+                _assertContextCleared(inits[i].module);
+            }
+        } else {
+            _configure(true, 2, inits);
+            _assertContextCleared(address(falcon));
+            _assertContextCleared(address(observer));
+        }
+        (bytes32 ns, uint64 generation) = account.validatorContext(address(observer));
+        assertEq(observer.installs(), 1);
+        assertEq(observer.namespace(), ns);
+        assertEq(observer.generation(), generation);
+        PackedUserOperation memory op = _op(_native(abi.encodeCall(target.ping, ()), 0), true, 1);
+        assertEq(ep.run(op, bytes32(uint256(1)), 0), uint256(EXPIRY) << 160);
+        assertEq(target.calls(), 1);
+    }
+
+    function testBootstrapCallsStandardInstallOnceAndClearsContext() public {
+        _checkStandardInstall(false);
+    }
+
+    function testLockedRootCallsStandardInstallOnceAndClearsContext() public {
+        _checkStandardInstall(true);
+    }
+
+    function testShortValidatorContextFallsBackToPinnedAdapter() public {
+        _configure(true, 2, new ModuleInit[](0));
+        vm.mockCall(address(core), abi.encodeCall(account.validatorContext, (address(falcon))), abi.encode(SALT));
+        core.unlockedSelf(abi.encodeCall(IERC7579Account.installModule, (1, address(falcon), _inits(true)[0].initData)));
+        vm.clearMockedCalls();
+        _assertContextCleared(address(falcon));
+        PackedUserOperation memory op = _op(_native(abi.encodeCall(target.ping, ()), 0), false, 1);
+        assertEq(ep.run(op, bytes32(uint256(1)), 0), uint256(EXPIRY) << 160);
+    }
+
+    function testDirectInstallRejectsMissingGenerationAndInadmissibleAdapter() public {
+        bytes memory data = _inits(true)[0].initData;
+        _configure(true, 2, new ModuleInit[](0));
+        vm.prank(address(core));
+        vm.expectRevert(FalconSessionValidator.InvalidSession.selector);
+        falcon.onInstall(data);
+
+        core.configure(address(0), 0, true, 0);
+        vm.mockCall(address(core), abi.encodeCall(account.validatorContext, (address(falcon))), abi.encode(SALT));
+        vm.prank(address(core));
+        vm.expectRevert(FalconSessionValidator.InvalidSession.selector);
+        falcon.onInstall(data);
+    }
+
+    function _lifecycleCalls() private view returns (Execution[3] memory calls) {
+        calls[0] = Execution(address(falcon), 0, abi.encodeCall(IModule.onInstall, (_inits(true)[0].initData)));
+        calls[1] = Execution(address(falcon), 0, abi.encodeCall(IModule.onUninstall, (bytes(""))));
+        calls[2] = Execution(
+            address(impl), 0, abi.encodeCall(IGlauxInstallContext.setInstallContext, (address(falcon), SALT, 1))
+        );
+    }
+
+    function testExecutorCannotInvokeLifecycleBeforeFalconInstall() public {
+        ModuleInit[] memory inits = new ModuleInit[](1);
+        inits[0] = _init(2, address(smart), "");
+        _configure(true, 2, inits);
+        Execution[3] memory blocked = _lifecycleCalls();
+        Execution[] memory batch = new Execution[](2);
+        batch[0] = Execution(address(target), 0, abi.encodeCall(target.ping, ()));
+        for (uint256 i; i < blocked.length; ++i) {
+            batch[1] = blocked[i];
+            vm.prank(address(smart));
+            vm.expectRevert(GlauxExecution.BadExecution.selector);
+            account.executeFromExecutor(bytes32(bytes2(0x0101)), abi.encode(batch));
+        }
+        assertEq(target.calls(), 0);
+        _assertContextCleared(address(falcon));
+        core.root(abi.encodeCall(IERC7579Account.installModule, (1, address(falcon), _inits(true)[0].initData)));
+        PackedUserOperation memory op = _op(_native(abi.encodeCall(target.ping, ()), 0), false, 1);
+        assertEq(ep.run(op, bytes32(uint256(1)), 0), uint256(EXPIRY) << 160);
+        assertEq(target.calls(), 1);
+    }
+
+    function testFalconPermissionsCannotAuthorizeLifecycleOnEitherEntryPointPath() public {
+        Execution[3] memory blocked = _lifecycleCalls();
+        FalconSessionValidator.Permission[] memory perms = new FalconSessionValidator.Permission[](blocked.length);
+        for (uint256 i; i < blocked.length; ++i) {
+            perms[i] = FalconSessionValidator.Permission(blocked[i].target, bytes4(blocked[i].callData));
+        }
+        FalconSessionValidator.SessionConfig[] memory configs = new FalconSessionValidator.SessionConfig[](1);
+        configs[0] = FalconSessionValidator.SessionConfig(SESSION, new bytes(1024), EXPIRY, 100, 150, SPONSOR, perms);
+        ModuleInit[] memory inits = new ModuleInit[](1);
+        inits[0] = _init(1, address(falcon), abi.encode(configs));
+        _configure(true, 2, inits);
+
+        for (uint256 i; i < blocked.length; ++i) {
+            bytes memory data = abi.encodePacked(blocked[i].target, uint256(0), blocked[i].callData);
+            bytes memory payload = abi.encodeCall(IERC7579Account.execute, (bytes32(0), data));
+            for (uint256 j; j < 2; ++j) {
+                PackedUserOperation memory op = _op(payload, j == 1, 1);
+                vm.expectRevert(GlauxExecution.BadExecution.selector);
+                ep.validate(op, bytes32(uint256(1)), 0);
+                vm.expectRevert(GlauxExecution.BadExecution.selector);
+                ep.perform(op, bytes32(uint256(1)));
+            }
+        }
+        _assertContextCleared(address(falcon));
+        core.root(abi.encodeCall(IERC7579Account.uninstallModule, (1, address(falcon), bytes(""))));
+        core.root(abi.encodeCall(IERC7579Account.installModule, (1, address(falcon), _inits(true)[0].initData)));
+        (, uint64 generation) = account.validatorContext(address(falcon));
+        assertEq(generation, 2);
+        PackedUserOperation memory fresh = _op(_native(abi.encodeCall(target.ping, ()), 0), true, 2);
+        assertEq(ep.run(fresh, bytes32(uint256(2)), 0), uint256(EXPIRY) << 160);
+        assertEq(target.calls(), 1);
+    }
+
     function testLockedInstallAndTwoUpgradesPreserveFalconContext() public {
         ModuleInit[] memory empty = new ModuleInit[](0);
         _configure(true, 2, empty);
@@ -915,17 +1071,24 @@ contract BadReturnValidator {
     }
 }
 
-contract NamespaceValidator {
+contract NamespaceAwareMock {
+    uint256 public installs;
+    bytes32 public namespace;
+    uint64 public generation;
+
     function supportsGlauxNamespace() external pure returns (bool) {
         return true;
     }
 
-    function onInstallWithNamespace(bytes32, uint64, bytes calldata) external payable {}
-
     function isModuleType(uint256 id) external pure returns (bool) {
         return id == 1;
     }
-    function onInstall(bytes calldata) external pure {}
+
+    function onInstall(bytes calldata) external payable {
+        ++installs;
+        (address adapter,,) = EightSlotAccount(payable(msg.sender)).module();
+        (namespace, generation) = IGlauxInstallContext(adapter).installContext(msg.sender, address(this));
+    }
     function onUninstall(bytes calldata) external pure {}
 
     function validateUserOp(PackedUserOperation calldata, bytes32) external pure returns (uint256) {
@@ -1048,7 +1211,7 @@ contract AdapterAndFalconBranchCoverageTest is ModuleFixture {
     function testAdapterValidationTicketAndExecutionBranches() public {
         SmartSessionsMock smart2 = new SmartSessionsMock();
         BadReturnValidator badVal = new BadReturnValidator();
-        NamespaceValidator nsVal = new NamespaceValidator();
+        NamespaceAwareMock nsVal = new NamespaceAwareMock();
 
         ModuleInit[] memory inits = new ModuleInit[](4);
         inits[0] = _init(1, address(smart), "");

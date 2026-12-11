@@ -712,9 +712,46 @@ function candidateManifest(nodes: CandidateNodes, chains: NonCanonicalDeployment
   });
 }
 
-const TEST_CANDIDATE_IDENTIFIERS = new Set([candidateNodes, v050Nodes, legacyNodes].flatMap((nodes) => [
-  nodes.I.address, nodes.Entry.address, nodes.C.runtime_codehash, nodes.R.runtime_codehash, nodes.I.runtime_codehash,
-]));
+/** Clone creation hash of the superseded v0.6.0 pre-remediation candidate (`a31ce15`). */
+export const V060_DRAFT_CANDIDATE_INIT_HASH: Hex32 = "0x1d5c6df05a9a8e4d1cc106e752f92a7f1b0a1289804033a861ee312b9c440da3";
+/** Clone creation hash of the pre-v0.4.0 Sepolia candidate (2026-12-08). */
+export const PRE_V040_CANDIDATE_INIT_HASH: Hex32 = "0x8447dabf3bee9808548b9786b3c393767b54c849979d11fe8a23300f36d0efe9";
+
+/**
+ * Clone creation hashes of every test deployment ever published. A manifest that declares `canonical: true` and
+ * carries one of them is always refused. A superseded candidate stays on this list when a newer one replaces
+ * `CANDIDATE_INIT_HASH`.
+ */
+export const KNOWN_TEST_INIT_HASHES: ReadonlySet<Hex32> = new Set<Hex32>([
+  CANDIDATE_INIT_HASH,
+  V060_DRAFT_CANDIDATE_INIT_HASH,
+  V050_CANDIDATE_INIT_HASH,
+  V040_CANDIDATE_INIT_HASH,
+  PRE_V040_CANDIDATE_INIT_HASH,
+]);
+
+/**
+ * Identifiers of superseded candidates that are not (or no longer) described by a full node table: the v0.6.0
+ * pre-remediation draft (`I`, `Entry`, runtime hash of `I`) and the pre-v0.4.0 Sepolia candidate (`I`, `Entry`).
+ */
+const SUPERSEDED_IDENTIFIERS: readonly string[] = [
+  "0x30c249e6bff8bde41599f3510227ce45d6182345",
+  "0x57cb5161a4b22cb8cecb3766b185e12aa990370f",
+  "0xb6eadb92bcecc61d66f7b5eaa05a9b1d6b9f89cfcabefc7088625caf1afe6738",
+  "0x1a999ba7d65eb904f8ff6769dbab16c02bcb27b7",
+  "0x8075ec877039ba54ae3931c98c6f2014e0e18ede",
+];
+
+/**
+ * Addresses and runtime code hashes of every known test deployment: `I`, `Entry`, and the runtime hashes of `C`, `R`
+ * and `I`. `loadDeploymentManifest` refuses a canonical manifest that carries any of them.
+ */
+export const TEST_CANDIDATE_IDENTIFIERS: ReadonlySet<string> = new Set<string>([
+  ...[candidateNodes, v050Nodes, legacyNodes].flatMap((nodes) => [
+    nodes.I.address, nodes.Entry.address, nodes.C.runtime_codehash, nodes.R.runtime_codehash, nodes.I.runtime_codehash,
+  ]),
+  ...SUPERSEDED_IDENTIFIERS,
+]);
 
 /**
  * The test deployment candidate recorded in `deploy/glaux-k1-testnet-candidate.json`.

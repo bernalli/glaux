@@ -4,6 +4,7 @@ pragma solidity =0.8.28;
 import {PackedUserOperation} from "../interfaces/PackedUserOperation.sol";
 import {Execution, IValidator} from "../interfaces/IERC7579Account.sol";
 import {
+    IGlauxInstallContext,
     IGlauxNamespaceAware,
     IGlauxValidatorContext,
     IFalconSessionChargeable
@@ -13,6 +14,10 @@ import {GlauxExecution} from "./Glaux7579Adapter.sol";
 
 interface IFalconVerifier {
     function verify(bytes32 digest, bytes calldata key, bytes calldata signature) external view returns (bool);
+}
+
+interface IGlauxAccountModule {
+    function module() external view returns (address moduleAddress, uint32 moduleEpoch, bytes32 moduleCodeHash);
 }
 
 /// @notice Account-scoped Falcon-512 sessions with sealed destination, expiry and native spend limits.
@@ -73,16 +78,22 @@ contract FalconSessionValidator is IValidator, IGlauxNamespaceAware, IFalconSess
     /// @param data ABI-encoded SessionConfig[]. A zero paymaster charges gas to the session.
     /// @dev A whitelisted paymaster must be a pure sponsor that never bills the account.
     function onInstall(bytes calldata data) external payable {
-        (bytes32 ns, uint64 generation) = _context();
+        (bytes32 ns, uint64 generation) = _installContext();
         _installSessions(ns, generation, data);
     }
 
-    /// @dev The adapter supplies the context because a locked account rejects callbacks from validators.
-    function onInstallWithNamespace(bytes32 ns, uint64 generation, bytes calldata data) external payable {
-        _installSessions(ns, generation, data);
+    /// @dev A locked account still exposes its pinned adapter through module().
+    function _installContext() private view returns (bytes32 ns, uint64 generation) {
+        (bool ok, bytes memory ret) =
+            msg.sender.staticcall(abi.encodeCall(IGlauxValidatorContext.validatorContext, (address(this))));
+        if (ok && ret.length == 64) return abi.decode(ret, (bytes32, uint64));
+        (address adapter,, bytes32 adapterHash) = IGlauxAccountModule(msg.sender).module();
+        if (!GlauxState.admissible(adapter, adapterHash)) revert InvalidSession();
+        return IGlauxInstallContext(adapter).installContext(msg.sender, address(this));
     }
 
     function _installSessions(bytes32 ns, uint64 generation, bytes calldata data) private {
+        if (generation == 0) revert InvalidSession();
         bytes32 installation = keccak256(abi.encode(ns, generation));
         if (initialized[installation][msg.sender]) revert InvalidSession();
         initialized[installation][msg.sender] = true;
