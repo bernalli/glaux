@@ -18,6 +18,15 @@ import {
   type Hex,
   type Hex32,
   ANCHORED,
+  ABI_STATE,
+  ABI_IS_PQ_MODE,
+  ABI_MODULE,
+  IID_PQ_RESERVE,
+  MODE_PQ,
+  PQ_SCHEME_SLOT,
+  PQ_SCHEME_HASH_SLOT,
+  readAccountCapabilities,
+  ABI_SUPPORTS_INTERFACE,
   CALL_DATA_LEN_MAX,
   CodecError,
   CommitmentError,
@@ -80,12 +89,28 @@ import {
   uintToBytes,
 } from "../src/index.js";
 
-const MANIFEST = loadDeploymentManifest(TESTNET_CANDIDATE_K1_MANIFEST, { allowNonCanonical: true });
-const IMPL_ADDR = MANIFEST.addresses.I;
-const IMPL_INIT_HASH = initHash(IMPL_ADDR);
 const CHAIN_BASE_SEPOLIA = 84532n;
 const CHAIN_ARB_SEPOLIA = 421614n;
 const CHAIN_ETH_SEPOLIA = 11155111n;
+const CANDIDATE = loadDeploymentManifest(TESTNET_CANDIDATE_K1_MANIFEST, { allowNonCanonical: true });
+const IMPL_ADDR = CANDIDATE.addresses.I;
+const IMPL_INIT_HASH = initHash(IMPL_ADDR);
+// Synthetic deployment records for the adapter's mocked networks.
+const MANIFEST = {
+  ...CANDIDATE,
+  chains: Object.fromEntries(
+    [
+      ["base-sepolia", CHAIN_BASE_SEPOLIA],
+      ["arbitrum-sepolia", CHAIN_ARB_SEPOLIA],
+      ["ethereum-sepolia", CHAIN_ETH_SEPOLIA],
+    ].map(([name, chainId]) => [name, {
+      chain_id: Number(chainId),
+      date: "2026-12-10",
+      init_hash: IMPL_INIT_HASH,
+      nick: CANDIDATE.deployer,
+    }]),
+  ),
+};
 const EOA_ADDR: Address = "0x9999999999999999999999999999999999999999";
 const SUBMITTER_ADDR: Address = "0x8888888888888888888888888888888888888888";
 const TOKEN_20: Address = "0x5555555555555555555555555555555555555555";
@@ -121,9 +146,25 @@ async function makeCloneBirth(): Promise<{ account: Address; birth: BirthSegment
   return { account, birth: { opening, curveProofs, pqProofs: [] }, commitment: c };
 }
 
+/** Add the pinned account views used by routing to the submission/receipt RPC fixture. */
+function classicalRouting(provider: Eip1193Provider, anchored = () => true): Eip1193Provider {
+  return { async request(req) {
+    if (req.method === "eth_getCode" && req.params?.[1] !== "latest") {
+      return anchored() ? bytesToHex(cloneRuntime(IMPL_ADDR)) : "0x";
+    }
+    if (req.method === "eth_call") {
+      const [tx] = req.params as readonly [{ data: Hex }];
+      if (tx.data === ABI_STATE) return bytesToHex(uintToBytes(ANCHORED, 32));
+      if (tx.data?.startsWith(ABI_SUPPORTS_INTERFACE)) return ZERO_WORD;
+    }
+    return provider.request(req);
+  } };
+}
+
 function makeChainProvider(
   chainId: bigint,
   opts?: {
+    anchored?: boolean;
     blockNumber?: bigint;
     timestamp?: bigint;
     receipts?: Map<Hex32, Record<string, unknown>>;
@@ -133,7 +174,7 @@ function makeChainProvider(
   const blockNumber = opts?.blockNumber ?? 100n;
   const timestamp = opts?.timestamp ?? 1_700_000_000n;
   const receipts = opts?.receipts ?? new Map();
-  return {
+  return classicalRouting({
     async request({ method, params }) {
       if (method === "eth_chainId") {
         return `0x${chainId.toString(16)}`;
@@ -163,7 +204,7 @@ function makeChainProvider(
       }
       throw new Error(`unexpected RPC method ${method}`);
     },
-  };
+  }, () => opts?.anchored ?? true);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -207,9 +248,8 @@ describe("EIP-5792 adapter", () => {
           throw new Error("unused");
         },
       });
-    const emptyManifest = { ...MANIFEST, chains: {} };
     for (const chainId of [CHAIN_BASE_SEPOLIA, CHAIN_ARB_SEPOLIA, CHAIN_ETH_SEPOLIA, 1n, 10n]) {
-      assert.throws(() => build(chainId, emptyManifest), (error: unknown) => {
+      assert.throws(() => build(chainId, CANDIDATE), (error: unknown) => {
         assert.ok(error instanceof CodecError);
         assert.match(error.message, /records no deployment on the network/);
         return true;
@@ -230,7 +270,7 @@ describe("EIP-5792 adapter", () => {
       chains: [
         {
           chainId: CHAIN_BASE_SEPOLIA,
-          provider: makeChainProvider(CHAIN_BASE_SEPOLIA),
+          provider: makeChainProvider(CHAIN_BASE_SEPOLIA, { anchored: false }),
           manifest: MANIFEST,
           allowNonCanonical: true,
           paymasterUrl: "https://paymaster.example.invalid",
@@ -306,7 +346,7 @@ describe("EIP-5792 adapter", () => {
       chains: [
         {
           chainId: CHAIN_BASE_SEPOLIA,
-          provider: dynamicProvider,
+          provider: classicalRouting(dynamicProvider),
           manifest: MANIFEST,
           allowNonCanonical: true,
           paymasterUrl: "https://paymaster.example.invalid",
@@ -559,6 +599,7 @@ describe("EOA migration sweep and EIP-7702 refusal", () => {
     // With provider checking EOA is clean, clone undeployed, and all token contracts have code:
     const cleanProvider: Eip1193Provider = {
       async request({ method, params }) {
+        if (method === "eth_getBlockByNumber") return { number: "0x42" };
         if (method === "eth_getCode") {
           const [addr] = params as readonly [Address];
           if (addr === EOA_ADDR || addr === account) {
@@ -608,6 +649,7 @@ describe("EOA migration sweep and EIP-7702 refusal", () => {
     // Reject if EOA is EIP-7702 delegated.
     const delegatedEoaProvider: Eip1193Provider = {
       async request({ method, params }) {
+        if (method === "eth_getBlockByNumber") return { number: "0x42" };
         if (method === "eth_getCode") {
           const [addr] = params as readonly [Address];
           return addr === EOA_ADDR ? delegation23B : "0x6000";
@@ -666,7 +708,8 @@ describe("EOA migration sweep and EIP-7702 refusal", () => {
           birthConfirmedPersisted: true,
           nativeValueWei: 1n,
           provider: {
-            async request({ params }) {
+            async request({ method, params }) {
+              if (method === "eth_getBlockByNumber") return { number: "0x42" };
               const [addr] = params as readonly [Address];
               return addr === account ? delegation23B : "0x";
             },
@@ -684,7 +727,8 @@ describe("EOA migration sweep and EIP-7702 refusal", () => {
           birthConfirmedPersisted: true,
           erc20Transfers: [{ token: TOKEN_20, amount: 1n }],
           provider: {
-            async request({ params }) {
+            async request({ method, params }) {
+              if (method === "eth_getBlockByNumber") return { number: "0x42" };
               const [addr] = params as readonly [Address];
               return addr === TOKEN_20 ? delegation23B : "0x";
             },
@@ -699,6 +743,7 @@ describe("EOA migration sweep and EIP-7702 refusal", () => {
       moduleCode?: Hex;
     }): Eip1193Provider => ({
       async request({ method, params }) {
+        if (method === "eth_getBlockByNumber") return { number: "0x42" };
         if (method === "eth_getCode") {
           const [addr] = params as readonly [Address];
           if (addr === account) {
@@ -830,7 +875,8 @@ describe("EOA migration sweep and EIP-7702 refusal", () => {
           birthConfirmedPersisted: true,
           erc20Transfers: [{ token: TOKEN_20, amount: 1n }],
           provider: {
-            async request() {
+            async request({ method }) {
+              if (method === "eth_getBlockByNumber") return { number: "0x42" };
               return "0x";
             },
           },
@@ -916,7 +962,8 @@ describe("EOA migration sweep and EIP-7702 refusal", () => {
     // Defensive copy of caller ERC-1155 Uint8Array data before async suspension resolves
     const mutBuf = new Uint8Array([0x12, 0x34]);
     const mutatingProvider: Eip1193Provider = {
-      async request({ params }) {
+      async request({ method, params }) {
+        if (method === "eth_getBlockByNumber") return { number: "0x42" };
         mutBuf[0] = 0xff;
         const [addr] = params as readonly [Address];
         return addr === EOA_ADDR || addr === account ? "0x" : "0x6000";
@@ -1177,7 +1224,7 @@ describe("EIP-5792 adapter edge cases, race handling, and estimateGasOptions gua
       chains: [
         {
           chainId: CHAIN_BASE_SEPOLIA,
-          provider,
+          provider: classicalRouting(provider, () => !pqUnanchored),
           manifest: MANIFEST,
           allowNonCanonical: true,
           paymasterUrl: "https://pm.example.invalid",
@@ -1530,7 +1577,7 @@ describe("EIP-5792 native lane: Executed(digest) lookup after a replacement or a
       },
     };
     const adapter = new GlauxEip5792Adapter({
-      chains: [{ chainId: CHAIN_BASE_SEPOLIA, provider, manifest: MANIFEST, allowNonCanonical: true }],
+      chains: [{ chainId: CHAIN_BASE_SEPOLIA, provider: classicalRouting(provider), manifest: MANIFEST, allowNonCanonical: true }],
       getAccountStatus: () => ({ anchored: true, birthPqFingerprints: 0 }),
       sendNativeSpend: async () => {
         const txHash = submitted[sent]!;
@@ -1689,7 +1736,7 @@ describe("EIP-5792 native lane: Executed(digest) lookup after a replacement or a
       },
     };
     const adapter = new GlauxEip5792Adapter({
-      chains: [{ chainId: CHAIN_BASE_SEPOLIA, provider, manifest: MANIFEST, allowNonCanonical: true }],
+      chains: [{ chainId: CHAIN_BASE_SEPOLIA, provider: classicalRouting(provider), manifest: MANIFEST, allowNonCanonical: true }],
       getAccountStatus: () => ({ anchored: true, birthPqFingerprints: 0 }),
       sendNativeSpend: async () => {
         const txHash = submitted[sent]!;
@@ -1783,5 +1830,90 @@ describe("EIP-5792 native lane: Executed(digest) lookup after a replacement or a
     assert.equal(revertedAfterReorg.receipts?.[0]?.transactionHash, submitted[1]);
     assert.equal(searches(), 1);
     assert.deepEqual(receiptReads(), [frontRun, submitted[1]]);
+  });
+});
+
+describe("module-dependent capabilities", () => {
+  it("uses the ERC-165 guard and the pinned active core and scheme for claims and submission", async () => {
+    const coreCode = "0x6020";
+    const schemeCode = "0x6030";
+    const hash = (code: Hex) => bytesToHex(keccak_256(hexToBytes(code)));
+    const coreHash = hash(coreCode);
+    const schemeHash = hash(schemeCode);
+    const word = (n: bigint) => bytesToHex(uintToBytes(n, 32));
+    let upgraded = false;
+    let migrated = false;
+    let installed = false;
+    let supports = false;
+    let modeCalls = 0;
+    let reads = 0;
+    let reportedMode: bigint | undefined;
+    let servedCore = coreCode;
+    const provider: Eip1193Provider = { async request({ method, params }) {
+      if (method === "eth_chainId") return "0x14a34";
+      if (method === "eth_getBlockByNumber") return { number: "0x64" };
+      assert.equal(params?.at(-1), "0x64");
+      if (method === "eth_getCode") {
+        if (params?.[0] === EOA_ADDR) return bytesToHex(cloneRuntime(IMPL_ADDR));
+        if (params?.[0] === TOKEN_20) return servedCore;
+        if (params?.[0] === TOKEN_721) return schemeCode;
+      }
+      if (method === "eth_getStorageAt") {
+        assert.ok(upgraded);
+        reads++;
+        if (params?.[1] === PQ_SCHEME_SLOT) return word((3n << 160n) | BigInt(installed ? TOKEN_721 : ZERO_ADDRESS));
+        assert.equal(params?.[1], PQ_SCHEME_HASH_SLOT);
+        return installed ? schemeHash : ZERO_WORD;
+      }
+      if (method === "eth_call") {
+        const [tx] = params as readonly [{ data: Hex }];
+        if (tx.data === ABI_STATE) return word(ANCHORED | (migrated ? MODE_PQ : 0n) | (upgraded ? UPGRADED : 0n));
+        if (tx.data === ABI_SUPPORTS_INTERFACE + IID_PQ_RESERVE.slice(2).padEnd(64, "0")) return word(BigInt(supports));
+        if (tx.data === ABI_IS_PQ_MODE) {
+          assert.ok(supports);
+          modeCalls++;
+          return word(reportedMode ?? BigInt(migrated));
+        }
+        if (tx.data === ABI_MODULE) return bytesToHex(concatBytes(
+          uintToBytes(BigInt(upgraded ? TOKEN_20 : installed ? TOKEN_721 : ZERO_ADDRESS), 32), uintToBytes(7n, 32),
+          hexToBytes(upgraded ? coreHash : installed ? schemeHash : ZERO_WORD)));
+      }
+      throw new Error(`unexpected ${method}`);
+    } };
+    const qualified = { qualifiedCoreHash: coreHash, qualifiedSchemeHash: schemeHash };
+    const capabilities = () => readAccountCapabilities(provider, EOA_ADDR, IMPL_ADDR, qualified);
+    const expected = (atomic: boolean, validates: boolean) => ({ anchored: true, atomic, erc1271: validates, erc4337: validates });
+    assert.deepEqual(await capabilities(), expected(true, true));
+    assert.equal(modeCalls, 0);
+    migrated = true;
+    assert.deepEqual(await capabilities(), expected(false, false));
+    installed = true;
+    assert.deepEqual(await capabilities(), expected(false, true));
+    assert.equal(reads, 0);
+    supports = true;
+    upgraded = true;
+    assert.deepEqual(await capabilities(), expected(true, true));
+    assert.equal(modeCalls, 1);
+    assert.equal(reads, 2);
+    assert.deepEqual(await readAccountCapabilities(provider, EOA_ADDR, IMPL_ADDR), expected(false, false));
+    const adapter = new GlauxEip5792Adapter({
+      chains: [{ chainId: CHAIN_BASE_SEPOLIA, provider, manifest: MANIFEST, allowNonCanonical: true, paymasterConfigured: true }],
+      getAccountStatus: () => ({ ...qualified, anchored: true, birthPqFingerprints: 2 }),
+      sendUserOperation: async () => { throw new Error("unexpected submission"); },
+    });
+    assert.deepEqual(await adapter.wallet_getCapabilities(EOA_ADDR), {
+      "0x14a34": { atomic: { status: "supported" }, paymasterService: { supported: true } },
+    });
+    installed = false;
+    assert.deepEqual(await capabilities(), expected(false, false));
+    assert.deepEqual(await adapter.wallet_getCapabilities(EOA_ADDR), {});
+    await assert.rejects(adapter.wallet_sendCalls({ version: EIP5792_VERSION, from: EOA_ADDR, chainId: CHAIN_BASE_SEPOLIA,
+      atomicRequired: true, calls: [{ to: TOKEN_20, minCallGas: 25000 }] }), /atomic execution is unavailable/);
+    migrated = false;
+    assert.deepEqual(await capabilities(), expected(true, true));
+    servedCore = "0x00";
+    assert.deepEqual(await capabilities(), expected(false, false));
+    reportedMode = 2n;
+    await assert.rejects(capabilities(), /disagrees with state/);
   });
 });

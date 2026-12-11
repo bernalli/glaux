@@ -43,7 +43,7 @@ import {
   encodeGlauxEntryCalldata,
 } from "./codec/operations.js";
 import { type Encodable, curveOpeningCommitment, hashOpeningCommitment } from "./codec/primitives.js";
-import { CLONE_RUNTIME_LENGTH, cloneRuntime, create2Address, initHash } from "./commitment.js";
+import { create2Address } from "./commitment.js";
 import { ZERO_WORD } from "./constants.js";
 import { messageBallot } from "./digests.js";
 import { type Erc1271Verification, verifyErc1271Onchain } from "./erc1271.js";
@@ -57,6 +57,8 @@ import {
   abiUintWord,
   birthRejection,
   optionalRecord,
+  matchesClone,
+  pinBlockTag,
   readCode,
   requireBlockTag,
   requireProvider,
@@ -418,18 +420,6 @@ function encodeValidatorCalldata(signer: Address, hash: Hex32, signature: Hex): 
   );
 }
 
-/** Match the Glaux clone runtime and, when available, bind its implementation to the trusted creation hash. */
-function matchesClone(code: Hex, initHashValue: Hex32 | undefined): boolean {
-  const runtime = hexToBytes(code);
-  if (runtime.length !== CLONE_RUNTIME_LENGTH) {
-    return false;
-  }
-  const implementationOffset = 15; // Immediately after the clone's PUSH20 opcode.
-  const implementation = runtime.subarray(implementationOffset, implementationOffset + ADDRESS_LENGTH);
-  return code === bytesToHex(cloneRuntime(implementation)) &&
-    (initHashValue === undefined || initHash(implementation) === initHashValue);
-}
-
 /**
  * Verify a signature of `hash` by the account `signer`, deployed or not, without sending a transaction.
  *
@@ -467,7 +457,7 @@ export async function verifyErc6492Offchain(
 ): Promise<Erc6492Verification> {
   const rpc = requireProvider(provider);
   const settings = optionalRecord(options, "options", VERIFY_OPTIONS);
-  const blockTag = requireBlockTag(settings["blockTag"]);
+  const tag = requireBlockTag(settings["blockTag"]);
   const validator =
     settings["validatorAddress"] === undefined
       ? undefined
@@ -498,6 +488,7 @@ export async function verifyErc6492Offchain(
     }
   }
 
+  const blockTag = await pinBlockTag(rpc, tag);
   const code = await readCode(rpc, account, blockTag);
   const deployed = code !== "0x";
   if (deployed) {
@@ -505,7 +496,9 @@ export async function verifyErc6492Offchain(
       return verdict(false, true, wrapped, "none", "MALFORMED_ERC6492_WRAPPER");
     }
     const inner = fields === undefined ? full : fields.innerSignature;
-    const answer = await verifyErc1271Onchain(rpc, account, message, inner, { blockTag });
+    const answer = await verifyErc1271Onchain(rpc, account, message, inner, {
+      blockTag, ...(initHashValue === undefined ? {} : { initHash: initHashValue }),
+    });
     const state = answer.state;
     const zeroState = state !== undefined && Object.values(state).every((value) => value === 0n || value === 0 || value === false);
     if (answer.valid || fields === undefined || !zeroState || !matchesClone(code, initHashValue)) {

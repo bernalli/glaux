@@ -14,6 +14,8 @@ import {
   type Hex32,
   ADDRESS_LENGTH,
   WORD_LENGTH,
+  bytesToHex,
+  hexToBytes,
   isBytes,
   toBytes,
   toHex,
@@ -38,7 +40,8 @@ import {
   nonzeroMask,
   pqOpeningRoot,
 } from "./codec/primitives.js";
-import { initHash as cloneInitHash } from "./commitment.js";
+import { CLONE_RUNTIME_LENGTH, cloneRuntime, initHash as cloneInitHash } from "./commitment.js";
+import { CANDIDATE_INIT_HASH, V040_CANDIDATE_INIT_HASH } from "./deployments.js";
 import { KIND_SECP256K1_EIP712, KIND_SECP256K1_RAW, ZERO_ADDRESS, ZERO_WORD } from "./constants.js";
 import {
   type Ballot,
@@ -162,6 +165,26 @@ export function requireBlockTag(value: unknown, name = "options.blockTag"): stri
     throw new CodecError(`${name} must be a block tag or a block number as a hex quantity`);
   }
   return value;
+}
+
+/** Resolve a moving RPC tag once for all reads that contribute to one decision. */
+export async function pinBlockTag(provider: Eip1193Provider, tag: string): Promise<string> {
+  if (tag.startsWith("0x")) return tag;
+  if (tag === "pending") throw new CodecError("pending state cannot be pinned");
+  const block = requireRecord(await rpcRead(provider, "eth_getBlockByNumber", [tag, false]), "block");
+  return toQuantity(rpcQuantity(block.number, "block.number"));
+}
+
+/** Check the complete clone runtime against an explicit family pin or the embedded candidate families. */
+export function matchesClone(code: Hex, expectedInitHash?: Hex32): boolean {
+  const runtime = hexToBytes(code);
+  if (runtime.length !== CLONE_RUNTIME_LENGTH) return false;
+  const implementation = runtime.subarray(15, 15 + ADDRESS_LENGTH);
+  if (code !== bytesToHex(cloneRuntime(implementation))) return false;
+  const family = cloneInitHash(implementation);
+  return expectedInitHash === undefined
+    ? family === CANDIDATE_INIT_HASH || family === V040_CANDIDATE_INIT_HASH
+    : family === expectedInitHash;
 }
 
 /** The hex quantity of an unsigned integer, with no leading zero. */

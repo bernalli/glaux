@@ -3,8 +3,7 @@
 /**
  * Closed constants of the account.
  *
- * No selector, typehash, storage slot, event topic or error selector below is a pasted hash: each one is the
- * keccak256 of the ASCII string written next to it, so a reviewer checks the string and not the digest. Integers are
+ * Selectors, typehashes, storage slots and event topics are derived from their ASCII preimages. Integers are
  * the bit positions, bounds and lengths of the specification.
  */
 
@@ -54,8 +53,9 @@ export const SEL_PQ_MODULE: Hex = selectorOf("glaux.pqSetModule");
 export const SEL_PUBLISH: Hex = selectorOf("glaux.publishConfig");
 export const SEL_INIT: Hex = selectorOf("glaux.initialize");
 export const SEL_EXEC4337: Hex = selectorOf("glaux.execute4337WithCallGas");
+export const SEL_UPGRADE: Hex = selectorOf("glaux.upgrade");
 
-/** The ten compact selectors by name, in table order. */
+/** The eleven compact selectors by name, in table order. */
 export const COMPACT_SELECTORS = Object.freeze({
   SEL_SPEND,
   SEL_UPDATE_SPEND,
@@ -67,7 +67,13 @@ export const COMPACT_SELECTORS = Object.freeze({
   SEL_PUBLISH,
   SEL_INIT,
   SEL_EXEC4337,
+  SEL_UPGRADE,
 });
+
+/** Layout probe implemented by a core upgrade target. */
+export const SEL_LAYOUT: Hex = selectorOf("glauxCoreUpgradeLayout()");
+/** Layout identifier returned by a compatible core upgrade target. */
+export const CORE_LAYOUT: Hex32 = hashOf("glaux.coreUpgrade.layout.v1");
 
 // ---------------------------------------------------------------------------------------------------------------
 // ABI selectors of the account, from the canonical signatures.
@@ -89,9 +95,13 @@ export const ABI_STATE: Hex = selectorOf("state()");
 export const ABI_MODULE: Hex = selectorOf("module()");
 export const ABI_INIT_HASH: Hex = selectorOf("initHash()");
 export const ABI_PQ_ROOT: Hex = selectorOf("pqRoot()");
+export const ABI_IS_PQ_MODE: Hex = selectorOf("isPqMode()");
 export const ABI_DECODE_VALIDATION: Hex = selectorOf("decodeValidation(uint8,bytes,bytes,bytes32)");
 
-/** The twelve ABI selectors of the account by name. */
+/** ERC-165 interface ID of `pqRoot() ^ isPqMode()`. */
+export const IID_PQ_RESERVE: Hex = "0xc73bddda";
+
+/** The thirteen ABI selectors of the account by name. */
 export const ABI_SELECTORS = Object.freeze({
   ABI_VALIDATE_USER_OP,
   ABI_IS_VALID_SIGNATURE,
@@ -104,6 +114,7 @@ export const ABI_SELECTORS = Object.freeze({
   ABI_MODULE,
   ABI_INIT_HASH,
   ABI_PQ_ROOT,
+  ABI_IS_PQ_MODE,
   ABI_DECODE_VALIDATION,
 });
 
@@ -132,6 +143,9 @@ export const PQSPEND_TYPEHASH: Hex32 = hashOf(
 export const PQMODULE_TYPEHASH: Hex32 = hashOf(
   "GlauxPqModule(bytes32 pqRoot,uint32 moduleEpoch,address module,bytes32 moduleCodeHash)",
 );
+export const UPGRADE_TYPEHASH: Hex32 = hashOf(
+  "GlauxUpgrade(address destination,bytes32 codeHash,uint32 n,uint40 validUntil,bytes32 pqRoot,bytes32 curveConfig)",
+);
 export const CONFIG_VOTE_TYPEHASH: Hex32 = hashOf(
   "GlauxConfigVote(uint16 updateNonce,uint8 op,uint8 index,bytes32 subject,bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)",
 );
@@ -153,7 +167,7 @@ export const PQRESERVEKEY_TYPEHASH: Hex32 = hashOf(
   "GlauxPqReserveKey(bytes32 configDigest,bytes32 oldPqRoot,bytes32 newPqRoot,uint8 index,bytes32 keyId)",
 );
 
-/** The nineteen operational typehashes by name. */
+/** The twenty operational typehashes by name. */
 export const TYPEHASHES = Object.freeze({
   VOTE_TYPEHASH,
   SPEND_TYPEHASH,
@@ -166,6 +180,7 @@ export const TYPEHASHES = Object.freeze({
   MIGRA_TYPEHASH,
   PQSPEND_TYPEHASH,
   PQMODULE_TYPEHASH,
+  UPGRADE_TYPEHASH,
   CONFIG_VOTE_TYPEHASH,
   RESERVE_CONFIG_VOTE_TYPEHASH,
   SPEND_VOTE_TYPEHASH,
@@ -194,14 +209,18 @@ export const PQ_ROOT_SLOT: Hex32 = slotOf("glaux.account.pqRoot");
 export const MODULE_SLOT: Hex32 = slotOf("glaux.account.module");
 export const MODULE_HASH_SLOT: Hex32 = slotOf("glaux.account.moduleHash");
 export const PUBLISHED_SLOT: Hex32 = slotOf("glaux.account.published");
+export const PQ_SCHEME_SLOT: Hex32 = slotOf("glaux.account.pqScheme");
+export const PQ_SCHEME_HASH_SLOT: Hex32 = slotOf("glaux.account.pqSchemeHash");
 
-/** The five storage slots of the account by name. */
+/** The seven storage slots of the account by name. */
 export const STORAGE_SLOTS = Object.freeze({
   STATE_SLOT,
   PQ_ROOT_SLOT,
   MODULE_SLOT,
   MODULE_HASH_SLOT,
   PUBLISHED_SLOT,
+  PQ_SCHEME_SLOT,
+  PQ_SCHEME_HASH_SLOT,
 });
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -299,6 +318,7 @@ export const TOPIC_MODULE_CHANGED: Hex32 = hashOf("ModuleChanged(uint32,address,
 export const TOPIC_CONFIGURED: Hex32 = hashOf("Configured(uint8,bytes32[4],uint32,bytes32[4],bytes32)");
 /** `Discover(bytes32 indexed slotHash)`: the slot hash is the second topic and the data is empty. */
 export const TOPIC_DISCOVER: Hex32 = hashOf("Discover(bytes32)");
+export const EVENT_UPGRADED: Hex32 = hashOf("Upgraded(uint32,address,bytes32)");
 
 /** The topic0 of every non-anonymous event by name. */
 export const EVENT_TOPICS = Object.freeze({
@@ -308,6 +328,7 @@ export const EVENT_TOPICS = Object.freeze({
   TOPIC_MODULE_CHANGED,
   TOPIC_CONFIGURED,
   TOPIC_DISCOVER,
+  EVENT_UPGRADED,
 });
 
 // ---------------------------------------------------------------------------------------------------------------

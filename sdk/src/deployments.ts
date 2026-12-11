@@ -17,7 +17,8 @@
  *     chain.init_hash = initHash(addresses.I)           the creation hash of every account clone
  *     step.calldata   = node.salt || creation code      with keccak256(creation code) = node.initcode_keccak
  *
- * Addresses are accepted in lowercase or with a valid EIP-55 checksum and are returned in lowercase.
+ * Addresses are accepted in lowercase or with a valid EIP-55 checksum and are returned in lowercase. Omitted
+ * or empty chain records are returned as `chains: {}`.
  */
 
 import { keccak_256 } from "@noble/hashes/sha3";
@@ -556,13 +557,10 @@ export function loadDeploymentManifest(raw: unknown, options?: LoadDeploymentMan
 
   const addresses = readAddresses(source, nodes);
   const pins = readPins(source, nodes);
-  if (canonical && (
-    addresses.I === CANDIDATE_I ||
-    addresses.Entry === CANDIDATE_ENTRY ||
-    pins.CHECKS_HASH.value === CANDIDATE_C_CODEHASH ||
-    pins.COLD_HASH.value === CANDIDATE_R_CODEHASH ||
-    nodes.find((node) => node.role === "I")?.runtime_codehash === CANDIDATE_I_CODEHASH
-  )) {
+  const implementation = nodes.find((node) => node.role === "I");
+  if (canonical && [
+    addresses.I, addresses.Entry, pins.CHECKS_HASH.value, pins.COLD_HASH.value, implementation?.runtime_codehash,
+  ].some((value) => value !== undefined && TEST_CANDIDATE_IDENTIFIERS.has(value))) {
     throw new CodecError("known non-canonical test deployment cannot be loaded as canonical");
   }
   checkMode(source, canonical, addresses, pins);
@@ -593,114 +591,119 @@ export function deploymentInitHash(manifest: DeploymentManifest): Hex32 {
 // The test deployment recorded in `deploy/glaux-k1-testnet-candidate.json`.
 // ---------------------------------------------------------------------------------------------------------------
 
-const CANDIDATE_F: Address = "0xa8aa7d6525ab427d1a4a51ce2a4b2ad7d97d6ef3";
-const CANDIDATE_V: Address = "0x8e54ce06a80620061bf0c54251f5f888b800caf9";
-const CANDIDATE_C: Address = "0xe57c6ad3eaac7bf64b8d423ae6b80accd467d8c4";
-const CANDIDATE_R: Address = "0xa334c6ca01c9747e2c831fc7eb2feeb47df23997";
-const CANDIDATE_I: Address = "0x196fea1ab1653a28e51f38ce4cc0d2eabc3b9689";
-const CANDIDATE_ENTRY: Address = "0x54ff4e4c6ab4556a9dc7525948299c2e2bad40f6";
-const CANDIDATE_INIT_HASH: Hex32 = "0xe69d9c52a1a0b2399091e19a04441cd563c78e1dba278dd28cebdb5b5e428952";
+/** Clone creation hashes of the testnet candidate families. */
+export const CANDIDATE_INIT_HASH: Hex32 = "0xe7aa4c93f7865c4eabfa5d1c7c58b2daea3024f58bb060142f3e83c6b274bd7a";
+export const V040_CANDIDATE_INIT_HASH: Hex32 = "0xe69d9c52a1a0b2399091e19a04441cd563c78e1dba278dd28cebdb5b5e428952";
 
-const CANDIDATE_F_CODEHASH: Hex32 = "0x861fcab33b8882c3e9d109fdeaf29d2c8b62a06079561b1c0b106c1ce04575f4";
-const CANDIDATE_V_CODEHASH: Hex32 = "0xe12f569992d5fe0c2c122e12f661ee1af45c14df882f3c4f37258f42b4207039";
-const CANDIDATE_C_CODEHASH: Hex32 = "0x429d0a301bce2e1fb56a79a0f4e7f4f43694ba066136867cae52eaba40bf806b";
-const CANDIDATE_R_CODEHASH: Hex32 = "0xe0ebef9d923004d78916b34db712c86f331fd6ba08d011dd73beb104024ba36d";
-const CANDIDATE_I_CODEHASH: Hex32 = "0x534d293fc04b256a692faf920e6fb879c579bb7722c71e0a130f573a9178e0f0";
-const CANDIDATE_ENTRY_CODEHASH: Hex32 = "0x85dcf4343ea3fdf4f9be53ac79e0daba4475cd4ea722da25423a7b7a2dd3ea79";
+const salts = {
+  F: "0x83d22f6b5c5e9c371e2ca7c73bccdb546d8efd2a387853838f2675af6a98f045",
+  V: "0x1aa2b000491f5f1013239542b3ca591eccc590984e1d545669a326a54828e3b3",
+  C: "0x295d6e24f1790d815f06c198b8a1a2851ba66b0ccf9c390e5244fd4b730c1186",
+  R: "0xe31bfa7a173b8318e6c1bbfd21575c530509ca82cb19f5cecef364ac3c706655",
+  I: "0x002cb8d0084e0d49330ce00246cd1a4436188f30d1bad61877c317ef788bf201",
+  Entry: "0x7f11ddee9fc75786582c07bb58ed27dc6b005e362fb9f8433e9fc52c8503f66e",
+} as const;
 
-const CANDIDATE: NonCanonicalDeploymentManifest = {
-  schema: DEPLOYMENT_MANIFEST_SCHEMA,
-  canonical: false,
-  deployable: true,
-  deployer: NICK,
-  addresses: {
-    F: CANDIDATE_F,
-    V: CANDIDATE_V,
-    C: CANDIDATE_C,
-    R: CANDIDATE_R,
-    I: CANDIDATE_I,
-    Entry: CANDIDATE_ENTRY,
+type CandidateNodes = Record<DeploymentRole, Pick<NickDagNode, "address" | "initcode_keccak" | "runtime_codehash">>;
+
+const candidateNodes: CandidateNodes = {
+  F: {
+    address: "0xa8aa7d6525ab427d1a4a51ce2a4b2ad7d97d6ef3",
+    initcode_keccak: "0xefb84c361c4fae246070238bddd318903e0f473a390f5a70f672ec16631e5a9c",
+    runtime_codehash: "0x861fcab33b8882c3e9d109fdeaf29d2c8b62a06079561b1c0b106c1ce04575f4",
   },
-  nick_dag: {
-    deployer: NICK,
-    nodes: [
-      {
-        role: "F",
-        contract: "P256Verifier",
-        address: CANDIDATE_F,
-        args: [],
-        salt: "0x83d22f6b5c5e9c371e2ca7c73bccdb546d8efd2a387853838f2675af6a98f045",
-        initcode_keccak: "0xefb84c361c4fae246070238bddd318903e0f473a390f5a70f672ec16631e5a9c",
-        runtime_codehash: CANDIDATE_F_CODEHASH,
-      },
-      {
-        role: "V",
-        contract: "GlauxSlhVerifier",
-        address: CANDIDATE_V,
-        args: [],
-        salt: "0x1aa2b000491f5f1013239542b3ca591eccc590984e1d545669a326a54828e3b3",
-        initcode_keccak: "0x5dd33a37df505e72331e54c5802107c09b5c865840d23e89fcf3ec75cd8b228c",
-        runtime_codehash: CANDIDATE_V_CODEHASH,
-      },
-      {
-        role: "C",
-        contract: "GlauxChecks",
-        address: CANDIDATE_C,
-        args: [CANDIDATE_F, CANDIDATE_V],
-        salt: "0x295d6e24f1790d815f06c198b8a1a2851ba66b0ccf9c390e5244fd4b730c1186",
-        initcode_keccak: "0x520efcc1d9693ed97cce36f3aee1bbff4225fd38b188619abd27c9d566e62858",
-        runtime_codehash: CANDIDATE_C_CODEHASH,
-      },
-      {
-        role: "R",
-        contract: "GlauxCold",
-        address: CANDIDATE_R,
-        args: [CANDIDATE_F, CANDIDATE_C],
-        salt: "0xe31bfa7a173b8318e6c1bbfd21575c530509ca82cb19f5cecef364ac3c706655",
-        initcode_keccak: "0xfba5a8895fa6c2c8dc13a3ac82d453b1c673c9343a5e1f46c716279085b06a91",
-        runtime_codehash: CANDIDATE_R_CODEHASH,
-      },
-      {
-        role: "I",
-        contract: "GlauxAccount",
-        address: CANDIDATE_I,
-        args: [CANDIDATE_F, CANDIDATE_R, CANDIDATE_C],
-        salt: "0x002cb8d0084e0d49330ce00246cd1a4436188f30d1bad61877c317ef788bf201",
-        initcode_keccak: "0x2246e53b46a531577df5a861c62a97a67d731bc4886f6793f934bdb0481d9835",
-        runtime_codehash: CANDIDATE_I_CODEHASH,
-      },
-      {
-        role: "E",
-        contract: "GlauxEntry",
-        address: CANDIDATE_ENTRY,
-        args: [CANDIDATE_I],
-        salt: "0x7f11ddee9fc75786582c07bb58ed27dc6b005e362fb9f8433e9fc52c8503f66e",
-        initcode_keccak: "0xb5631db4abc8c5c1eff55cbe2e9368ef32d4d0a93775e529099fb3353ac589f2",
-        runtime_codehash: CANDIDATE_ENTRY_CODEHASH,
-      },
-    ],
+  V: {
+    address: "0x8e54ce06a80620061bf0c54251f5f888b800caf9",
+    initcode_keccak: "0x5dd33a37df505e72331e54c5802107c09b5c865840d23e89fcf3ec75cd8b228c",
+    runtime_codehash: "0xe12f569992d5fe0c2c122e12f661ee1af45c14df882f3c4f37258f42b4207039",
   },
-  pins: {
-    CHECKS_HASH: { value: CANDIDATE_C_CODEHASH, embedded_in: { GlauxAccount: true, GlauxCold: true } },
-    COLD_HASH: { value: CANDIDATE_R_CODEHASH, embedded_in: { GlauxAccount: true } },
-    P256_SOFT_HASH: {
-      value: CANDIDATE_F_CODEHASH,
-      embedded_in: { GlauxAccount: true, GlauxChecks: true, GlauxCold: true },
-    },
-    SLH_VERIFIER_HASH: { value: CANDIDATE_V_CODEHASH, embedded_in: { GlauxChecks: true } },
+  C: {
+    address: "0x7eeb55a568a267465a1744b24c2b7c78c388be7c",
+    initcode_keccak: "0x05471baaface1c21df4cc603adc33376974d0bdc927e8142b6c8bac5e49fb521",
+    runtime_codehash: "0x67fcb4dcdadac063835a74bc844ccae382dcc45c937a212eb34b4e02d6f2cce2",
   },
-  chains: {
-    "arbitrum-sepolia": { chain_id: 421614, date: "2026-12-10", init_hash: CANDIDATE_INIT_HASH, nick: NICK },
-    "base-sepolia": { chain_id: 84532, date: "2026-12-10", init_hash: CANDIDATE_INIT_HASH, nick: NICK },
-    "ethereum-sepolia": { chain_id: 11155111, date: "2026-12-10", init_hash: CANDIDATE_INIT_HASH, nick: NICK },
+  R: {
+    address: "0xf787c1aa21a75352b7f72dba97bdbd3811db4a80",
+    initcode_keccak: "0xb0db0764fa39163c6b72a3581c95b439290589c50574350a4e4f10d369bafc7a",
+    runtime_codehash: "0x091784fbcb8b821c9caef395cc47eee0a963516eee4cba6379a9ed6b4aaa1f00",
+  },
+  I: {
+    address: "0x00f477c6169b84121a27a1e79c17ba127f370576",
+    initcode_keccak: "0xb462c182214cb25610970de2949a3c4ac1f7d39abc714264f3be50189a6bb53e",
+    runtime_codehash: "0x918778de6ab82edf837a4e235732dafafc28bccc9f47358ac8458014ceee1bef",
+  },
+  Entry: {
+    address: "0xf383e8d0c2ecef63454f75f27b69086c3fc8de0b",
+    initcode_keccak: "0x70866745110dfdafc5d1f3a808964da69684566c9e9c95d0344e74ea0fa5e471",
+    runtime_codehash: "0xebd022f8ad2263edca56a9c938242481a5c691fc527779ab3c4ac557a78f0cb6",
   },
 };
+
+const legacyNodes: CandidateNodes = {
+  F: candidateNodes.F,
+  V: candidateNodes.V,
+  C: {
+    address: "0xe57c6ad3eaac7bf64b8d423ae6b80accd467d8c4",
+    initcode_keccak: "0x520efcc1d9693ed97cce36f3aee1bbff4225fd38b188619abd27c9d566e62858",
+    runtime_codehash: "0x429d0a301bce2e1fb56a79a0f4e7f4f43694ba066136867cae52eaba40bf806b",
+  },
+  R: {
+    address: "0xa334c6ca01c9747e2c831fc7eb2feeb47df23997",
+    initcode_keccak: "0xfba5a8895fa6c2c8dc13a3ac82d453b1c673c9343a5e1f46c716279085b06a91",
+    runtime_codehash: "0xe0ebef9d923004d78916b34db712c86f331fd6ba08d011dd73beb104024ba36d",
+  },
+  I: {
+    address: "0x196fea1ab1653a28e51f38ce4cc0d2eabc3b9689",
+    initcode_keccak: "0x2246e53b46a531577df5a861c62a97a67d731bc4886f6793f934bdb0481d9835",
+    runtime_codehash: "0x534d293fc04b256a692faf920e6fb879c579bb7722c71e0a130f573a9178e0f0",
+  },
+  Entry: {
+    address: "0x54ff4e4c6ab4556a9dc7525948299c2e2bad40f6",
+    initcode_keccak: "0xb5631db4abc8c5c1eff55cbe2e9368ef32d4d0a93775e529099fb3353ac589f2",
+    runtime_codehash: "0x85dcf4343ea3fdf4f9be53ac79e0daba4475cd4ea722da25423a7b7a2dd3ea79",
+  },
+};
+
+function candidateManifest(nodes: CandidateNodes, chains: NonCanonicalDeploymentManifest["chains"]): NonCanonicalDeploymentManifest {
+  const addresses = {} as Record<DeploymentRole, Address>;
+  for (const { role } of DAG) addresses[role] = nodes[role].address;
+  return deepFreeze({
+    schema: DEPLOYMENT_MANIFEST_SCHEMA,
+    canonical: false,
+    deployable: true,
+    deployer: NICK,
+    addresses,
+    nick_dag: { deployer: NICK, nodes: DAG.map(({ role, node, contract, args }) => ({
+      role: node, contract, args: args.map((arg) => addresses[arg]), salt: salts[role], ...nodes[role],
+    })) },
+    pins: {
+      CHECKS_HASH: { value: nodes.C.runtime_codehash, embedded_in: { GlauxAccount: true, GlauxCold: true } },
+      COLD_HASH: { value: nodes.R.runtime_codehash, embedded_in: { GlauxAccount: true } },
+      P256_SOFT_HASH: { value: nodes.F.runtime_codehash, embedded_in: { GlauxAccount: true, GlauxChecks: true, GlauxCold: true } },
+      SLH_VERIFIER_HASH: { value: nodes.V.runtime_codehash, embedded_in: { GlauxChecks: true } },
+    },
+    chains,
+  });
+}
+
+const TEST_CANDIDATE_IDENTIFIERS = new Set([candidateNodes, legacyNodes].flatMap((nodes) => [
+  nodes.I.address, nodes.Entry.address, nodes.C.runtime_codehash, nodes.R.runtime_codehash, nodes.I.runtime_codehash,
+]));
 
 /**
  * The test deployment candidate recorded in `deploy/glaux-k1-testnet-candidate.json`.
  *
- * The complete graph is deployed on Arbitrum Sepolia, Base Sepolia and Ethereum Sepolia. Its addresses serve
- * testing only, and `canonical` is `false` in both the value and its type. The JSON file also contains the
- * creation calldata and per-network transaction receipts.
+ * The v0.5.0 candidate is unbroadcast, so `chains` is empty. Its addresses serve testing only, and
+ * `canonical` is `false` in both the value and its type. The JSON file also contains the creation calldata.
  */
-export const TESTNET_CANDIDATE_K1_MANIFEST: NonCanonicalDeploymentManifest = deepFreeze(CANDIDATE);
+export const TESTNET_CANDIDATE_K1_MANIFEST: NonCanonicalDeploymentManifest = candidateManifest(candidateNodes, {});
+
+/** Candidate manifests by protocol version for recovery of earlier deployments. */
+export const TESTNET_CANDIDATE_MANIFESTS = Object.freeze({
+  "0.5.0": TESTNET_CANDIDATE_K1_MANIFEST,
+  "0.4.0": candidateManifest(legacyNodes, {
+    "arbitrum-sepolia": { chain_id: 421614, date: "2026-12-10", init_hash: V040_CANDIDATE_INIT_HASH, nick: NICK },
+    "base-sepolia": { chain_id: 84532, date: "2026-12-10", init_hash: V040_CANDIDATE_INIT_HASH, nick: NICK },
+    "ethereum-sepolia": { chain_id: 11155111, date: "2026-12-10", init_hash: V040_CANDIDATE_INIT_HASH, nick: NICK },
+  }),
+});

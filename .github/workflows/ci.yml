@@ -131,7 +131,7 @@ jobs:
       - name: Run default-profile Solidity tests offline
         if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.packages.outcome == 'success' }}
         run: |
-          # Exclusions below cover only: (a) ParityWrite (write-back helper; ParityRead runs in full across 46 ops / 75 vector files),
+          # Exclusions below cover only: (a) ParityWrite (write-back helper; ParityRead runs in full across 46 ops / 76 vector files),
           # (b) test/pqb-{migra,modlock,pqspend}/, PqbPropsTest, PqbKitParityTest, PqbReaderTest, and
           #     PqbMissingVectorTest::test_presentVectorPreservesDirectReadBytes (require the untracked 7,585-file PQB corpus
           #     and parity cases documented in test/pq/README.md; PQB generator/reader smoke runs in pytest),
@@ -392,8 +392,8 @@ jobs:
             checksumAddress, loadDeploymentManifest, TESTNET_CANDIDATE_K1_MANIFEST, deploymentInitHash,
           } from "@glaux-eth/sdk";
           const manifest = loadDeploymentManifest(TESTNET_CANDIDATE_K1_MANIFEST, { allowNonCanonical: true });
-          assert.equal(checksumAddress(manifest.addresses.Entry), "0x54FF4E4c6AB4556A9dC7525948299c2E2BaD40f6");
-          assert.equal(deploymentInitHash(manifest), "0xe69d9c52a1a0b2399091e19a04441cd563c78e1dba278dd28cebdb5b5e428952");
+          assert.equal(checksumAddress(manifest.addresses.Entry), "0xf383e8D0C2ECEF63454F75f27b69086c3fC8DE0B");
+          assert.equal(deploymentInitHash(manifest), "0xe7aa4c93f7865c4eabfa5d1c7c58b2daea3024f58bb060142f3e83c6b274bd7a");
           NODE
 
           node -e '
@@ -402,8 +402,8 @@ jobs:
               checksumAddress, loadDeploymentManifest, TESTNET_CANDIDATE_K1_MANIFEST, deploymentInitHash,
             } = require("@glaux-eth/sdk");
             const manifest = loadDeploymentManifest(TESTNET_CANDIDATE_K1_MANIFEST, { allowNonCanonical: true });
-            assert.equal(checksumAddress(manifest.addresses.Entry), "0x54FF4E4c6AB4556A9dC7525948299c2E2BaD40f6");
-            assert.equal(deploymentInitHash(manifest), "0xe69d9c52a1a0b2399091e19a04441cd563c78e1dba278dd28cebdb5b5e428952");
+            assert.equal(checksumAddress(manifest.addresses.Entry), "0xf383e8D0C2ECEF63454F75f27b69086c3fC8DE0B");
+            assert.equal(deploymentInitHash(manifest), "0xe7aa4c93f7865c4eabfa5d1c7c58b2daea3024f58bb060142f3e83c6b274bd7a");
           '
 
   checks:

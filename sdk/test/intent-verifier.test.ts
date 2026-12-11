@@ -7,15 +7,15 @@ import {
   type DecodedCall, type PqOpening, buildCurveOpening, curveKeySlotHash, pqOpeningRoot,
   encodeConfigCalldata, encodeExecute4337Calldata, encodeMigraCalldata, encodePqCertCalldata,
   encodePqSetModuleCalldata, encodePqSpendCalldata, encodeSpendCalldata, encodeUpdateAndSpendCalldata,
-  encodeUserOpSignature,
+  encodeUpgradeCalldata, encodeUserOpSignature,
 } from "../src/codec/index.js";
-import { pqRoot } from "../src/commitment.js";
+import { keyId, pqRoot } from "../src/commitment.js";
 import {
   KIND_SECP256K1_RAW, OP_INIT_RESERVE, OP_REPLACE, SEL_CONFIG, SEL_EXEC4337,
-  SEL_MIGRA, SEL_PQ_CERT, SEL_PQ_MODULE, SEL_PQ_SPEND, SEL_SPEND, SEL_UPDATE_SPEND, ZERO_WORD,
+  SEL_MIGRA, SEL_PQ_CERT, SEL_PQ_MODULE, SEL_PQ_SPEND, SEL_SPEND, SEL_UPDATE_SPEND, SEL_UPGRADE, ZERO_WORD,
 } from "../src/constants.js";
 import {
-  callsHash, configDigest, migraDigest, pqcertDigest, pqmoduleDigest, pqspendDigest, spendDigest, useropDigest,
+  upgradeDigest, callsHash, configDigest, migraDigest, pqcertDigest, pqmoduleDigest, pqspendDigest, spendDigest, useropDigest,
 } from "../src/digests.js";
 import { computeUserOpHash } from "../src/erc4337.js";
 import { CodecError, CommitmentError } from "../src/errors.js";
@@ -195,4 +195,55 @@ it("binds the full ERC-4337 envelope and its expiry to the inspected callData", 
   const unsigned = { ...userOperation, signature: "0x" as const };
   assert.deepEqual(verifyClearSigningIntent({ ...context, calldata, userOperation: unsigned }).missingContext, ["validUntil"]);
   assert.equal(verifyClearSigningIntent({ ...context, calldata, userOperation: unsigned, validUntil: 35n }).digest, expectedDigest);
+});
+
+it("binds the cross-chain activation to the account, full reserve, target, expiry and epoch window", () => {
+  const opening = { pqEpoch: 1, keyIds: [keyId(id), keyId(id2), ZERO_WORD, ZERO_WORD] } as const;
+  const pqRoot = pqOpeningRoot(opening);
+  const pair = { a: proof, b: { ...proof, pk: id2, index: 1 } };
+  const op = { tag: 0, epoch: 65537, expiry: 12345n, target: recipient, codeHash: id, opening, pair } as const;
+  const calldata = encodeUpgradeCalldata(op);
+  const input = { account, chainId: 99, calldata, currentEpoch: 1, currentPqRoot: pqRoot, expectedSelector: SEL_UPGRADE };
+  const expectedDigest = upgradeDigest(account, recipient, id, op.epoch, op.expiry, pqRoot);
+  const result = verifyClearSigningIntent({ ...input, expectedDigest });
+  assert.deepEqual(result.upgrade, { tag: 0, account, target: recipient, codeHash: id, currentEpoch: 1n,
+    n: 65537n, validUntil: 12345n, pqRoot, chainId: 0n, seats: [0, 1] });
+  for (const field of [account, recipient, id, pqRoot, "65537", "12345", "chainId=0"]) {
+    assert.ok(result.displayLines.join(" ").includes(field));
+  }
+  for (const bad of [{ currentEpoch: 0 }, { currentEpoch: op.epoch }, { currentPqRoot: ZERO_WORD },
+    { account: token, expectedDigest }, { calldata: calldata.subarray(0, -1) },
+    { calldata: encodeUpgradeCalldata({ ...op, expiry: 0n }) },
+    { calldata: encodeUpgradeCalldata({ ...op, pair: { a: pair.b, b: pair.a } }) },
+    { calldata: encodeUpgradeCalldata({ ...op, pair: { ...pair, b: { ...pair.b, pk: id } } }) }]) {
+    assert.throws(() => verifyClearSigningIntent({ ...input, ...bad }));
+  }
+  // An epoch outside any window must not yield a signable digest when the account's epoch or root is not supplied.
+  const exhausting = encodeUpgradeCalldata({ ...op, epoch: 0xffffffff });
+  for (const [omitted, rest] of [
+    ["currentEpoch", { account, calldata: exhausting, currentPqRoot: pqRoot }],
+    ["currentPqRoot", { account, calldata, currentEpoch: 1 }],
+  ] as const) {
+    const partial = verifyClearSigningIntent(rest);
+    assert.deepEqual(partial.missingContext, [omitted]);
+    assert.equal(partial.digest, undefined);
+    assert.deepEqual(partial.digests, []);
+    assert.throws(() => verifyClearSigningIntent({ ...rest, expectedDigest }), /no single digest/);
+  }
+  assert.throws(() => verifyClearSigningIntent({ ...input, calldata: exhausting }), CodecError);
+});
+
+it("verifies the exact opaque transport payload and refuses reserved inner selectors", () => {
+  const payload = "0xdeadbeef01";
+  const calldata = encodeUpgradeCalldata({ tag: 1, payload });
+  const result = verifyClearSigningIntent({ calldata, account, expectedSchemePayload: payload });
+  assert.deepEqual(result.upgrade, { tag: 1, account, payload });
+  assert.ok(result.risks.includes("BLIND_CALLDATA"));
+  assert.equal(result.digest, undefined);
+  assert.throws(() => verifyClearSigningIntent({ calldata, expectedDigest: ZERO_WORD }));
+  assert.throws(() => verifyClearSigningIntent({ calldata, expectedSchemePayload: "0xdeadbeef" }));
+  for (const inner of [SEL_UPGRADE, SEL_SPEND, "0xe5a63915"]) {
+    assert.throws(() => inspectAccountCalldata(`${SEL_UPGRADE}01${inner.slice(2)}`), CodecError);
+  }
+  assert.throws(() => inspectAccountCalldata("0x1b65ba7c01ff"), CodecError);
 });

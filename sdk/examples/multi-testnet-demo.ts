@@ -5,11 +5,8 @@
  * `TESTNET_CANDIDATE_K1_MANIFEST` (`canonical: false`): Arbitrum Sepolia (421614), Base Sepolia (84532) and
  * Ethereum Sepolia (11155111).
  *
- * The candidate is deployed on the three networks above, and `manifest.chains` records them: the demo runs its
- * offline steps on the recorded networks. Should a manifest record no network (`chains` empty), the demo previews
- * the three public test networks offline only: the EIP-5792 adapter refuses a manifest that records no deployment
- * on its network, so the preview hands it an in-memory copy of the manifest that names the three networks; the copy
- * is never written anywhere and says nothing about what is deployed. Live inspection is skipped in that case.
+ * The unbroadcast v0.5.0 candidate has empty chain records. The offline preview supplies simulated
+ * records for these three networks to the adapter and skips live inspection.
  *
  * Offline by default. The demo makes three throwaway curve keys in memory (fresh random bytes on every run, never
  * printed, never written to disk), derives the counterfactual account address, which is the same on every network

@@ -26,9 +26,12 @@ import {
   EMPTY_CODE_HASH,
   ERROR_SELECTORS,
   EVENT_TOPICS,
+  EVENT_UPGRADED,
   LOCK,
   MODE_PQ,
   NONCE_MAX,
+  PQ_SCHEME_HASH_SLOT,
+  PQ_SCHEME_SLOT,
   RESERVED_BITS,
   RESERVED_SHIFT,
   ROTATED,
@@ -188,6 +191,14 @@ describe("constants, cloneRuntime, and byte utilities", () => {
     assert.equal(EVENT_TOPICS.TOPIC_PQ_CHANGED, keccakHex("PqChanged(uint32,bytes32[4])"));
     assert.equal(EVENT_TOPICS.TOPIC_MIGRATED, keccakHex("Migrated(address,bytes32)"));
     assert.equal(EVENT_TOPICS.TOPIC_MODULE_CHANGED, keccakHex("ModuleChanged(uint32,address,bytes32)"));
+    assert.equal(EVENT_TOPICS.EVENT_UPGRADED, keccakHex("Upgraded(uint32,address,bytes32)"));
+    assert.equal(EVENT_UPGRADED, EVENT_TOPICS.EVENT_UPGRADED);
+    for (const [slot, preimage] of [
+      [PQ_SCHEME_SLOT, "glaux.account.pqScheme"],
+      [PQ_SCHEME_HASH_SLOT, "glaux.account.pqSchemeHash"],
+    ] as const) {
+      assert.equal(slot, bytesToHex(uintToBytes(BigInt(keccakHex(preimage)) - 1n, WORD_LENGTH)));
+    }
 
     const expectedErrors = [
       ["ERR_BAD_ENCODING", "BadEncoding()"],
@@ -257,6 +268,13 @@ describe("built ESM and CJS artifacts", () => {
     const esmMod = (await import(pathToFileURL(esmPath).href)) as Record<string, unknown>;
     const cjsMod = requireCjs(cjsPath) as Record<string, unknown>;
     assert.deepEqual(Object.keys(esmMod).sort(), Object.keys(cjsMod).sort());
+    for (const built of [esmMod, cjsMod]) {
+      assert.equal(built.SEL_UPGRADE, "0x0a802238");
+      assert.equal(typeof built.upgradeDigestFor, "function");
+      assert.equal(typeof built.upgradeDigest, "function");
+      assert.equal(typeof built.encodeUpgradeCalldata, "function");
+      assert.equal(typeof built.decodeUpgradeCalldata, "function");
+    }
     assert.equal((esmMod.TESTNET_CANDIDATE_K1_MANIFEST as { canonical: boolean }).canonical, false);
     assert.equal((cjsMod.TESTNET_CANDIDATE_K1_MANIFEST as { canonical: boolean }).canonical, false);
   });

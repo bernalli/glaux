@@ -24,6 +24,8 @@
  *                     || PqPair
  *     PqSpend         SEL_PQ_SPEND || validUntil(5) || PqOpening || PqPair || Calls
  *     PqSetModule     SEL_PQ_MODULE || PqOpening || module(20) || moduleCodeHash(32) || PqPair       15,966 bytes
+ *     Upgrade         SEL_UPGRADE || 0(1) || epoch(4) || expiry(5) || target(20) || codeHash(32) || PqOpening || PqPair
+ *     SchemeCall      SEL_UPGRADE || 1(1) || nonempty scheme calldata
  *
  * Every decoder requires its input to be consumed exactly: a byte more or less is a `CodecError`. The only segment
  * that is followed by other bytes is the birth segment of the entry calldata, which is bounded by its own length.
@@ -62,6 +64,7 @@ import {
   SEL_PUBLISH,
   SEL_SPEND,
   SEL_UPDATE_SPEND,
+  SEL_UPGRADE,
 } from "../constants.js";
 import { CodecError } from "../errors.js";
 import { ByteReader, ByteWriter } from "./cursor.js";
@@ -125,6 +128,9 @@ export const CERTIFICATES_MAX = 4;
 export const PQ_CALLS_AT = SELECTOR_LENGTH + VALID_UNTIL_LENGTH + PQ_OPENING_LEN + PQ_PAIR_LEN;
 /** Exact length of the calldata of a `PqSetModule`: 15,966. */
 export const PQ_SET_MODULE_LEN = SELECTOR_LENGTH + PQ_OPENING_LEN + ADDRESS_LENGTH + WORD_LENGTH + PQ_PAIR_LEN;
+/** Exact length of a tag-0 core upgrade, including the selector and tag. */
+export const UPGRADE_LEN =
+  SELECTOR_LENGTH + 1 + 4 + VALID_UNTIL_LENGTH + ADDRESS_LENGTH + WORD_LENGTH + PQ_OPENING_LEN + PQ_PAIR_LEN;
 
 /**
  * The retired selector `bytes4(keccak256("glaux.execute4337"))`.
@@ -779,6 +785,27 @@ export interface PqSetModule extends ModuleChange {
   readonly opening: PqOpening;
 }
 
+/** Tag 0 activates a PQ-authorized core replacement. */
+export interface Upgrade {
+  readonly tag: 0;
+  /** Upgrade epoch as a uint32. */
+  readonly epoch: number;
+  /** Expiry in seconds as a uint40. */
+  readonly expiry: bigint;
+  readonly target: Address;
+  readonly codeHash: Hex32;
+  readonly opening: PqOpening;
+  readonly pair: PqPair;
+}
+
+/** Tag 1 carries opaque calldata for the preserved PQ scheme. */
+export interface SchemeCall {
+  readonly tag: 1;
+  readonly payload: Hex;
+}
+
+export type UpgradeEnvelope = Upgrade | SchemeCall;
+
 function writeCertificate(
   writer: ByteWriter,
   certificate: Encodable<Certificate>,
@@ -958,4 +985,48 @@ export function decodePqSetModuleCalldata(data: BytesLike): PqSetModule {
   const change = readModuleChange(reader, "pqSetModule");
   reader.assertEof("pqSetModule");
   return { opening, ...change };
+}
+
+/** Encode an upgrade activation or a call to the preserved PQ scheme. */
+export function encodeUpgradeCalldata(envelope: Encodable<UpgradeEnvelope>): Uint8Array {
+  requireObject(envelope, "upgrade");
+  const writer = operationWriter(SEL_UPGRADE);
+  if (envelope.tag === 0) {
+    writer.uint8(0, "upgrade.tag");
+    writer.uint32(envelope.epoch, "upgrade.epoch");
+    writer.uint40(envelope.expiry, "upgrade.expiry");
+    writer.address(envelope.target, "upgrade.target");
+    writer.hex32(envelope.codeHash, "upgrade.codeHash");
+    writePqOpening(writer, envelope.opening, "upgrade.opening");
+    writePqPair(writer, envelope.pair, "upgrade.pair");
+  } else if (envelope.tag === 1) {
+    const payload = toBytes(envelope.payload, "upgrade.payload");
+    if (payload.length === 0) throw new CodecError("upgrade.payload must be nonempty");
+    writer.uint8(1, "upgrade.tag").bytes(payload, "upgrade.payload");
+  } else {
+    throw new CodecError("unknown upgrade tag");
+  }
+  return writer.toBytes();
+}
+
+/** Decode the upgrade envelope. The account classifies the inner selector for tag 1. */
+export function decodeUpgradeCalldata(data: BytesLike): UpgradeEnvelope {
+  const reader = operationReader(data, SEL_UPGRADE, "upgrade");
+  const tag = reader.uint8("upgrade.tag");
+  if (tag === 1) {
+    if (reader.remaining === 0) throw new CodecError("upgrade.payload must be nonempty");
+    return { tag, payload: reader.hex(reader.remaining, "upgrade.payload") };
+  }
+  if (tag !== 0) throw new CodecError("unknown upgrade tag");
+  if (reader.length !== UPGRADE_LEN) {
+    throw new CodecError(`upgrade activation must be ${UPGRADE_LEN} bytes, got ${reader.length}`);
+  }
+  const epoch = reader.uint32("upgrade.epoch");
+  const expiry = reader.uint40("upgrade.expiry");
+  const target = reader.address("upgrade.target");
+  const codeHash = reader.hex32("upgrade.codeHash");
+  const opening = readPqOpening(reader, "upgrade.opening");
+  const pair = readPqPair(reader, "upgrade.pair");
+  reader.assertEof("upgrade");
+  return { tag, epoch, expiry, target, codeHash, opening, pair };
 }

@@ -67,6 +67,8 @@ import {
   abiUintWord,
   birthRejection,
   optionalRecord,
+  matchesClone,
+  pinBlockTag,
   readCode,
   requireBlockTag,
   requireChainId,
@@ -848,7 +850,7 @@ export async function recoverFromAA10(
 ): Promise<Aa10Recovery> {
   const rpc = requireProvider(provider);
   const settings = optionalRecord(options, "options", RECOVER_OPTIONS);
-  const blockTag = requireBlockTag(settings["blockTag"]);
+  const tag = requireBlockTag(settings["blockTag"]);
   const initHashValue = resolveInitHash(settings["initHash"], settings["impl"], "options");
   const target = toHex(account, "account", ADDRESS_LENGTH);
   const userOp = canonicalUserOp(op, "op");
@@ -858,9 +860,14 @@ export async function recoverFromAA10(
   const givenBirth =
     settings["birth"] === undefined ? undefined : zeroFingerprintBirth(settings["birth"], "options.birth");
 
+  const blockTag = await pinBlockTag(rpc, tag);
   const code = await readCode(rpc, target, blockTag);
   if (code === "0x") {
     return recovery("undeployed", userOp, false, RECOMMEND_UNDEPLOYED);
+  }
+
+  if (!matchesClone(code, initHashValue)) {
+    return recovery("blocked_state", userOp, false, RECOMMEND_BLOCKED, undefined, undefined, "WRONG_CLONE");
   }
 
   const answer = await tryEthCall(rpc, { to: target, data: ABI_STATE }, blockTag);

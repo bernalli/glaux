@@ -95,7 +95,7 @@ import { verifyCurveSig, verifyPqSig } from "../signers/index.js";
 /** The only descriptor schema this module reads and writes. */
 export const DESCRIPTOR_SCHEMA = "glaux.recovery-descriptor.v1";
 /** Protocol version written into a descriptor that is built without an explicit one. */
-export const DEFAULT_PROTOCOL_VERSION = "0.4.0";
+export const DEFAULT_PROTOCOL_VERSION = "0.5.0";
 
 /** Name of the operation of an update block, as a descriptor writes it. */
 export type UpdateOpName = "REPLACE" | "ADD" | "REMOVE" | "INIT_RESERVE";
@@ -186,6 +186,16 @@ export interface NetworkSnapshot {
   readonly commitment: Hex32;
   readonly pq_root: Hex32;
   readonly mode_pq: boolean;
+  /** Present after activation. All fields describe records at this snapshot's block. */
+  readonly upgrade?: {
+    readonly epoch: number;
+    readonly target: Address;
+    readonly code_hash: Hex32;
+    readonly scheme: Address;
+    readonly scheme_epoch: number;
+    readonly scheme_code_hash: Hex32;
+    readonly publication_key: Hex32;
+  } | null;
   /** Optional signed MIGRA calldata preserved with this network copy. */
   readonly migra?: Hex;
 }
@@ -694,7 +704,26 @@ function readPqChange(value: unknown, name: string): PqChangeRecord {
 }
 
 function readSnapshot(value: unknown, name: string): NetworkSnapshot {
-  const source = readRecord(value, name, SNAPSHOT_KEYS, ["migra"]);
+  const source = readRecord(value, name, SNAPSHOT_KEYS, ["migra", "upgrade"]);
+  const raw = member(source, "upgrade");
+  let upgrade: NetworkSnapshot["upgrade"];
+  if (raw === null) upgrade = null;
+  else if (raw !== undefined) {
+    const record = readRecord(raw, `${name}.upgrade`, ["epoch", "target", "code_hash", "scheme", "scheme_epoch", "scheme_code_hash", "publication_key"]);
+    upgrade = {
+      epoch: readSmallUint(record.epoch, "upgrade.epoch", 32),
+      target: readAddress(record.target, "upgrade.target"),
+      code_hash: readWord(record.code_hash, "upgrade.code_hash"),
+      scheme: readAddress(record.scheme, "upgrade.scheme"),
+      scheme_epoch: readSmallUint(record.scheme_epoch, "upgrade.scheme_epoch", 32),
+      scheme_code_hash: readWord(record.scheme_code_hash, "upgrade.scheme_code_hash"),
+      publication_key: readWord(record.publication_key, "upgrade.publication_key"),
+    };
+    if (!upgrade.epoch || upgrade.target === ZERO_ADDRESS || upgrade.code_hash === ZERO_WORD ||
+      (upgrade.scheme === ZERO_ADDRESS) !== (upgrade.scheme_code_hash === ZERO_WORD)) {
+      throw new CodecError("invalid snapshot upgrade record");
+    }
+  }
   return {
     chain_id: readUint(member(source, "chain_id"), `${name}.chain_id`, 256, 1n),
     block_number: readUint(member(source, "block_number"), `${name}.block_number`, 64),
@@ -703,6 +732,7 @@ function readSnapshot(value: unknown, name: string): NetworkSnapshot {
     pq_epoch: readSmallUint(member(source, "pq_epoch"), `${name}.pq_epoch`, 32),
     commitment: readWord(member(source, "commitment"), `${name}.commitment`),
     pq_root: readWord(member(source, "pq_root"), `${name}.pq_root`),
+    ...(upgrade === undefined ? {} : { upgrade }),
     mode_pq: readBoolean(member(source, "mode_pq"), `${name}.mode_pq`),
     ...readOptionalMigra(source, name),
   };
@@ -960,6 +990,15 @@ export function serializeRecoveryDescriptor(descriptor: RecoveryDescriptor): str
           ["commitment", snapshot.commitment],
           ["pq_root", snapshot.pq_root],
           ["mode_pq", snapshot.mode_pq],
+          ...(snapshot.upgrade === undefined ? [] : [["upgrade", snapshot.upgrade === null ? null : object([
+            ["epoch", BigInt(snapshot.upgrade.epoch)],
+            ["target", snapshot.upgrade.target],
+            ["code_hash", snapshot.upgrade.code_hash],
+            ["scheme", snapshot.upgrade.scheme],
+            ["scheme_epoch", BigInt(snapshot.upgrade.scheme_epoch)],
+            ["scheme_code_hash", snapshot.upgrade.scheme_code_hash],
+            ["publication_key", snapshot.upgrade.publication_key],
+          ])] as const]),
           ...(snapshot.migra === undefined ? [] : [["migra", snapshot.migra] as const]),
         ]),
       ),
@@ -1724,6 +1763,11 @@ function checkSnapshotPair(left: NetworkSnapshot, right: NetworkSnapshot): void 
       left.pq_epoch !== right.pq_epoch ||
       left.commitment !== right.commitment ||
       left.pq_root !== right.pq_root ||
+      (left.upgrade !== undefined && right.upgrade !== undefined && Boolean(left.upgrade) !== Boolean(right.upgrade)) ||
+      (left.upgrade && right.upgrade &&
+        (left.upgrade.publication_key !== right.upgrade.publication_key || left.upgrade.epoch !== right.upgrade.epoch || left.upgrade.target !== right.upgrade.target ||
+         left.upgrade.code_hash !== right.upgrade.code_hash || left.upgrade.scheme !== right.upgrade.scheme ||
+         left.upgrade.scheme_epoch !== right.upgrade.scheme_epoch || left.upgrade.scheme_code_hash !== right.upgrade.scheme_code_hash)) ||
       left.mode_pq !== right.mode_pq
     ) {
       throw new CommitmentError(`${snapshotLabel(left)}: two different states for one block`);
@@ -1734,6 +1778,10 @@ function checkSnapshotPair(left: NetworkSnapshot, right: NetworkSnapshot): void 
   const older = leftIsOlder ? left : right;
   const newer = leftIsOlder ? right : left;
   if (
+    (older.upgrade && newer.upgrade === null) ||
+    (older.upgrade && newer.upgrade && (newer.upgrade.epoch < older.upgrade.epoch ||
+      (newer.upgrade.epoch === older.upgrade.epoch && (newer.upgrade.target !== older.upgrade.target ||
+        newer.upgrade.code_hash !== older.upgrade.code_hash)))) ||
     newer.update_nonce < older.update_nonce ||
     newer.pq_epoch < older.pq_epoch ||
     (older.mode_pq && !newer.mode_pq)
@@ -2174,7 +2222,7 @@ export function mergeRecoveryDescriptors(
       if (known.migra !== undefined && snapshot.migra !== undefined && known.migra !== snapshot.migra) {
         throw new CommitmentError("conflicting MIGRA payloads at the same snapshot");
       }
-      if (snapshot.migra !== undefined) blocks.set(snapshot.block_number, snapshot);
+      blocks.set(snapshot.block_number, { ...known, ...snapshot });
     }
   }
   const snapshots: NetworkSnapshot[] = [];

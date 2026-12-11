@@ -39,6 +39,8 @@ import {
   EquivocationError,
   GlauxError,
   InMemoryJournalStore,
+  checkUpgradeEpoch,
+  upgradeDigest,
   KIND_SECP256K1_EIP712,
   LOCK,
   LOW64,
@@ -51,6 +53,7 @@ import {
   Secp256k1RawSigner,
   SignerError,
   UPDATE_NONCE_MAX,
+  TESTNET_CANDIDATE_K1_MANIFEST,
   UPGRADED,
   WebAuthnP256Signer,
   ZERO_ADDRESS,
@@ -102,7 +105,7 @@ import {
 // Deterministic keys, births, openings and mock EIP-1193 helpers.
 // ---------------------------------------------------------------------------------------------------------------
 
-const IMPL_ADDR: Address = "0x1111111111111111111111111111111111111111";
+const IMPL_ADDR = TESTNET_CANDIDATE_K1_MANIFEST.addresses.I;
 const ENTRY_ADDR: Address = "0x2222222222222222222222222222222222222222";
 const VALIDATOR_ADDR: Address = "0x3333333333333333333333333333333333333333";
 const RECIPIENT_ADDR: Address = "0x4444444444444444444444444444444444444444";
@@ -226,13 +229,13 @@ function anchoredStateWord(commitment: Hex32, flags = 0n): Hex32 {
   return abiWordUint(commitmentBits(commitment) | ANCHORED | ROTATED | flags);
 }
 
-/** The runtime code of a deployed clone, as far as a mock needs it: anything but `0x`. */
-const CLONE_CODE: Hex = "0x363d3d373d3d3d363d73";
+const CLONE_CODE: Hex = bytesToHex(cloneRuntime(IMPL_ADDR));
 
 /** A provider that answers `eth_getCode` with `code` and `state()` with `stateWord`. */
 function stateProvider(code: Hex, stateWord: Hex32): Eip1193Provider {
   return {
     async request({ method, params }) {
+      if (method === "eth_getBlockByNumber") return { number: "0x42" };
       if (method === "eth_getCode") {
         return code;
       }
@@ -896,7 +899,7 @@ describe("ERC-6492 and ERC-1271", () => {
           return `0x${chainId.toString(16)}`;
         }
         if (method === "eth_getBlockByNumber") {
-          return { timestamp: `0x${chainTs.toString(16)}` };
+          return { number: "0x42", timestamp: `0x${chainTs.toString(16)}` };
         }
         throw new Error(`unexpected ${method}`);
       },
@@ -940,6 +943,7 @@ describe("ERC-6492 and ERC-1271", () => {
     let seenValidatorData = "";
     const validatorProvider: Eip1193Provider = {
       async request({ method, params }) {
+        if (method === "eth_getBlockByNumber") return { number: "0x42" };
         if (method === "eth_getCode") {
           return "0x";
         }
@@ -970,8 +974,9 @@ describe("ERC-6492 and ERC-1271", () => {
     );
     const deployedProvider: Eip1193Provider = {
       async request({ method, params }) {
+        if (method === "eth_getBlockByNumber") return { number: "0x42" };
         if (method === "eth_getCode") {
-          return "0x36";
+          return CLONE_CODE;
         }
         if (method === "eth_call") {
           const [tx] = params as readonly [{ to: Address; data: Hex; value?: string }];
@@ -1110,6 +1115,7 @@ describe("ERC-6492 and ERC-1271", () => {
     let validatorCalls = 0;
     const provider: Eip1193Provider = {
       async request({ method }) {
+        if (method === "eth_getBlockByNumber") return { number: "0x42" };
         if (method === "eth_getCode") {
           return "0x";
         }
@@ -1177,8 +1183,9 @@ describe("ERC-6492 and ERC-1271", () => {
 
     const provider = (answer: string | Error, stateWord = pqState): Eip1193Provider => ({
       async request({ method, params }) {
+        if (method === "eth_getBlockByNumber") return { number: "0x42" };
         if (method === "eth_getCode") {
-          return "0x36";
+          return CLONE_CODE;
         }
         if (method === "eth_call") {
           const [tx] = params as readonly [{ data: Hex }];
@@ -1443,4 +1450,55 @@ describe("byte cursors over Node Buffer inputs", () => {
     input.fill(0);
     assert.equal(writer.toHex(), "0xaabbcc03aabbcc");
   });
+});
+
+it("reserves each upgrade digest and persists the maximum epoch separately for each account", async () => {
+  const store = new InMemoryJournalStore();
+  const record = { kind: "upgrade", account: IMPL_ADDR, n: 65537, currentEpoch: 1, target: ENTRY_ADDR,
+    codeHash: bytesToHex(seedBytes(1)), validUntil: 20n, pqRoot: bytesToHex(seedBytes(2)) } as const;
+  const digest = upgradeDigest(IMPL_ADDR, ENTRY_ADDR, record.codeHash, record.n, record.validUntil, record.pqRoot);
+  assert.equal(journalPositionKey(record).payloadHash, digest);
+  let signed = 0;
+  const sign = () => ++signed;
+  await guardBeforeSign(store, record, sign);
+  await guardBeforeSign(store, record, sign);
+  for (const different of [{ target: RECIPIENT_ADDR }, { codeHash: ZERO_WORD }, { validUntil: 21n }, { pqRoot: ZERO_WORD }]) {
+    await assert.rejects(guardBeforeSign(store, { ...record, ...different }, sign), EquivocationError);
+  }
+  await assert.rejects(guardBeforeSign(store, { ...record, currentEpoch: 0 }, sign), CodecError);
+  // The window is mandatory: an exhausting epoch without the account's current epoch is never reserved or signed.
+  const unbounded: Record<string, unknown> = { ...record, n: 0xffffffff };
+  delete unbounded["currentEpoch"];
+  const sizeBefore = store.size;
+  await assert.rejects(guardBeforeSign(store, unbounded as unknown as typeof record, sign), /requires currentEpoch/);
+  assert.throws(() => journalPositionKey(unbounded as unknown as typeof record), CodecError);
+  assert.equal(store.size, sizeBefore);
+  await assert.rejects(guardBeforeSign({ reserveOrVerify: () => ({
+    ...journalPositionKey(record), status: "reserved", highestUpgradeEpoch: 5n,
+  }) }, record, sign), /persist the reserved upgrade epoch/);
+  assert.equal(signed, 2);
+  assert.equal(store.highestUpgradeEpoch(IMPL_ADDR), 65537n);
+  await guardBeforeSign(store, { ...record, n: 3 }, sign);
+  await guardBeforeSign(store, { ...record, account: ENTRY_ADDR, n: 2 }, sign);
+  assert.equal(store.highestUpgradeEpoch(IMPL_ADDR), 65537n);
+  assert.equal(store.highestUpgradeEpoch(ENTRY_ADDR), 2n);
+  assert.equal(store.highestUpgradeEpoch(RECIPIENT_ADDR), undefined);
+  assert.equal(checkUpgradeEpoch(0xffffffff, 0xffff0000), 0xffffffffn);
+  assert.throws(() => checkUpgradeEpoch(0x100000000, 0xffffffff), CodecError);
+});
+
+it("pins the clone family before accepting deployed signature magic for ERC-1271 or ERC-6492", async () => {
+  const unknownCode = bytesToHex(cloneRuntime(RECIPIENT_ADDR));
+  const reads: string[] = [];
+  const provider: Eip1193Provider = { async request({ method, params }) {
+    reads.push(method);
+    if (method === "eth_getBlockByNumber") return { number: "0x12" };
+    assert.equal(params?.at(-1), "0x12");
+    if (method === "eth_getCode") return unknownCode;
+    throw new Error("unexpected account call");
+  } };
+  const expected = { impl: IMPL_ADDR };
+  assert.equal((await verifyErc1271Onchain(provider, ENTRY_ADDR, ZERO_WORD, "0x", expected)).reason, "WRONG_CLONE");
+  assert.equal((await verifyErc6492Offchain(provider, ENTRY_ADDR, ZERO_WORD, "0x", expected)).valid, false);
+  assert.ok(!reads.includes("eth_call"));
 });
