@@ -12,7 +12,7 @@ import {GlauxState} from "./lib/GlauxState.sol";
 import {GlauxVerify} from "./lib/GlauxVerify.sol";
 
 // Runtime hash of GlauxChecks with the testnet-candidate NICK verifier addresses (canonical: false).
-bytes32 constant CHECKS_HASH = 0x07bd106f96a6ae91dc2f514610e46c613da5f7ea45714e4bbe3842a78ce27093;
+bytes32 constant CHECKS_HASH = 0xb08ebf8c79fb1ce79dd4013face5b96bc148674ab6a6b3a09df7d916bb5ec351;
 
 /// @notice Cold account operations executed in the calling account's storage context (spec §5.1).
 contract GlauxCold is GlauxChecksBridge {
@@ -204,7 +204,7 @@ contract GlauxCold is GlauxChecksBridge {
         GlauxCodec.HashOpening memory h = b.opening;
         GlauxCodec.ModulePolicy memory m = b.policy;
         if (
-            h.salt != 0 || h.pqEpoch != 1 || b.pqMask == 0 || (b.pqMask & (b.pqMask - 1)) == 0
+            h.salt != 0 || h.pqEpoch != 1 || (b.pqMask & (b.pqMask - 1)) == 0
                 || !GlauxState.validModuleTriple(m.module, m.codeHash, m.initPolicyHash)
         ) revert G.BadConfig();
         for (uint256 i; i < 4; ++i) {
@@ -560,7 +560,7 @@ contract GlauxCold is GlauxChecksBridge {
         bytes32[4] memory reply;
         assembly ("memory-safe") { reply := data }
         (, uint32 epoch) = GlauxState.unpackModule(schema);
-        if (epoch == type(uint32).max) revert G.BadState();
+        // The checked increment also rejects an exhausted epoch if Checks returns successfully.
         uint32 nextEpoch = epoch + 1;
         uint256 p = 4 + G.PQ_OPENING_LEN;
         if (msg.data.length != p + 84 + G.PQ_PAIR_LEN) revert G.BadState();

@@ -14,7 +14,7 @@ import {GlauxVerify} from "./lib/GlauxVerify.sol";
 import {GlauxState} from "./lib/GlauxState.sol";
 
 // Runtime hash of GlauxCold with the testnet-candidate NICK addresses (canonical: false). Recompute at the canonical ceremony.
-bytes32 constant COLD_HASH = 0x96c4b490da6f987cdfbeaa267ade35dae7406b75ab0343e342ffd09bf256ff3f;
+bytes32 constant COLD_HASH = 0x1446d96577ebc7f0a2660781fdc47fc4ccc5c8d72d282796b3e4a3f1e5f8a044;
 
 /// @notice Account implementation for deterministic clones.
 contract GlauxAccount is GlauxChecksBridge {
@@ -92,8 +92,8 @@ contract GlauxAccount is GlauxChecksBridge {
             return;
         }
 
-        bool selfAdmin = msg.sender == address(this) && st & G.UPGRADED == 0;
-        if (msg.data.length != 0 && st & G.ANCHORED != 0 && (st & G.LOCK == 0 || selfAdmin)) {
+        // An upgrade requires the lock to be clear, and an upgraded frame cannot set it.
+        if (msg.data.length != 0 && st & G.ANCHORED != 0 && (st & G.LOCK == 0 || msg.sender == address(this))) {
             _forwardIfAdmissible(st, false);
         }
         revert G.NoModule();
@@ -113,7 +113,14 @@ contract GlauxAccount is GlauxChecksBridge {
         }
         if (!ok || layout != G.CORE_LAYOUT) revert G.NoModule();
         uint256 st = GlauxState.loadState();
-        if (st & (G.MODE_PQ | G.UPGRADED) == G.MODE_PQ) GlauxState.preservePqScheme();
+        if (st & (G.MODE_PQ | G.UPGRADED) == G.MODE_PQ) {
+            GlauxState.preservePqScheme();
+        } else {
+            uint256 p = G.INIT_POLICY_SLOT;
+            assembly ("memory-safe") {
+                sstore(p, 0)
+            }
+        }
         GlauxState.storeModule(target, uint32(uint256(epoch)), codeHash);
         GlauxState.storeState(st | G.UPGRADED);
         emit Upgraded(uint32(uint256(epoch)), target, codeHash);
@@ -174,7 +181,7 @@ contract GlauxAccount is GlauxChecksBridge {
         }
         bool fixedScheme = z.scheme == f.scheme && z.schemeHash == f.schemeHash;
         uint256 delta = z.st ^ f.st;
-        if (f.st & G.LOCK != 0 || f.st & G.UPGRADED == 0) {
+        if (f.st & G.UPGRADED == 0) {
             if (!fixedScheme || z.root != f.root) return true;
             if (f.st & G.LOCK != 0) return delta != 0;
             unchecked {

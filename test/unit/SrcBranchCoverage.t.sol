@@ -540,7 +540,7 @@ contract SrcBranchCoverageTest is Test {
         GlauxChecks(CHECKS_ADDR).checkUpgrade(0, root, 0, trailingBody);
 
         vm.expectRevert(BadEncoding.selector);
-        GlauxChecks(CHECKS_ADDR).relaySignature(hex"deadbeef");
+        GlauxChecks(CHECKS_ADDR).relaySignature(hex"deadbeef", address(this));
     }
 
     function test_cold_v050_unknownUpgradeTag_and_classifyBadVerdict() public {

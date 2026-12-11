@@ -463,7 +463,7 @@ contract LibHarness is ILibHarness, ILibHarnessPq {
     }
 
     function migraDigest(bytes32 pqRoot, address module, bytes32 moduleCodeHash) external view returns (bytes32) {
-        return GlauxDigest.migraDigest(pqRoot, module, moduleCodeHash);
+        return GlauxDigest.migraDigest(pqRoot, module, moduleCodeHash, bytes32(0));
     }
 
     function pqSpendDigest(bytes32 pqRoot, uint64 nonce, uint40 validUntil, bytes32 callsHash)
@@ -479,7 +479,7 @@ contract LibHarness is ILibHarness, ILibHarnessPq {
         view
         returns (bytes32)
     {
-        return GlauxDigest.pqModuleDigest(pqRoot, moduleEpoch, module, moduleCodeHash);
+        return GlauxDigest.pqModuleDigest(pqRoot, moduleEpoch, module, moduleCodeHash, bytes32(0));
     }
 
     function domainSeparator() external view returns (bytes32) {
@@ -555,11 +555,11 @@ contract LibHarness is ILibHarness, ILibHarnessPq {
     }
 
     function emitMigrated(address module, bytes32 moduleCodeHash) external {
-        emit Migrated(module, moduleCodeHash);
+        emit Migrated(module, moduleCodeHash, bytes32(0));
     }
 
     function emitModuleChanged(uint32 moduleEpoch, address module, bytes32 moduleCodeHash) external {
-        emit ModuleChanged(moduleEpoch, module, moduleCodeHash);
+        emit ModuleChanged(moduleEpoch, module, moduleCodeHash, bytes32(0));
     }
 
     function emitConfigured(
