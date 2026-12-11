@@ -232,8 +232,9 @@ contract GlauxUnknownTest is GlauxTestBase {
         bool certGuardPasses,
         bytes memory stateError
     ) private {
-        bytes4[7] memory sels =
-            [SEL_SPEND, SEL_UPDATE_SPEND, SEL_CONFIG, SEL_PQ_CERT, SEL_MIGRA, SEL_PQ_SPEND, SEL_PQ_MODULE];
+        bytes4[7] memory sels = [
+            SEL_SPEND, SEL_UPDATE_SPEND, SEL_CONFIG, SEL_PQ_CERT, SEL_MIGRA, SEL_PQ_SPEND, SEL_PQ_MODULE
+        ];
         uint256[3] memory values = [uint256(0), 1, 1 ether];
         uint256[4] memory slots = snapshotSlots(acct);
         for (uint256 i = 0; i < sels.length; i++) {

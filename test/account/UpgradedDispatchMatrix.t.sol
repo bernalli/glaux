@@ -169,7 +169,9 @@ contract UpgradedDispatchMatrixTest is UpgradedKit {
             else assertEq(reads.published, 0, "unlocked frame read publication");
             return;
         }
-        assertEq(reads.root + reads.scheme + reads.schemeHash + reads.published, 0, "rejected frame read integrity slots");
+        assertEq(
+            reads.root + reads.scheme + reads.schemeHash + reads.published, 0, "rejected frame read integrity slots"
+        );
         if (route == Route.RejectValue) {
             assertEq(reads.state + reads.target + reads.hash, 0, "value reached the ERC-1271 body");
         } else {

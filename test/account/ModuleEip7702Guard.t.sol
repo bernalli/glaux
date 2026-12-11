@@ -535,9 +535,7 @@ contract ModuleEip7702GuardTest is UpgradedKit {
         assertEq(vm.load(acct, DELEGATE_MARKER_SLOT), bytes32(0), string.concat(tag, ": the delegate ran"));
     }
 
-    function _executeRefusedBeforeModule(address acct, address target, PortCall memory pc, string memory tag)
-        private
-    {
+    function _executeRefusedBeforeModule(address acct, address target, PortCall memory pc, string memory tag) private {
         Photo memory before = photo(acct);
         Observed memory o = _observe(acct, pc, 0);
         assertFalse(o.ok, string.concat(tag, ": execute4337 succeeded"));

@@ -531,7 +531,11 @@ contract SrcBranchCoverageTest is Test {
         bytes memory head = abi.encodePacked(uint32(1), uint40(2000), address(0x1234), bytes32(uint256(1)));
         bytes memory opening = abi.encodePacked(uint32(1), id0, id1, bytes32(0), bytes32(0));
         bytes memory pair = _dummyPqPair(0, pk0, 1, pk1);
-        bytes memory trailingBody = bytes.concat(head, opening, pair, hex"00");
+        bytes memory body = bytes.concat(head, opening, pair);
+        vm.expectRevert(BadAuth.selector);
+        GlauxChecks(CHECKS_ADDR).checkUpgrade(0, root, 0, body);
+
+        bytes memory trailingBody = bytes.concat(body, hex"00");
         vm.expectRevert(BadEncoding.selector);
         GlauxChecks(CHECKS_ADDR).checkUpgrade(0, root, 0, trailingBody);
 

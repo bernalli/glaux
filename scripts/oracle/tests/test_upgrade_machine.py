@@ -287,10 +287,13 @@ def test_known_operational_selector_routes_to_core_before_body(selector):
 
 @pytest.mark.parametrize("flags,expected", [(w.ANCHORED, 0), (READY, 1), (w.ANCHORED | w.UPGRADED, 0)])
 def test_reserve_getter_and_interface(flags, expected):
+    from scripts.oracle.glaux_oracle.errors import OracleModelError
+
     pre = w.make_world(state=flags)
     mode = bytes.fromhex("e5a63915")
     assert w.run(pre, mode).returndata == w.word(expected)
-    assert w.run(pre, mode + b"x").returndata == w.word(expected)
+    with pytest.raises(OracleModelError, match="non-canonical ABI input"):
+        w.run(pre, mode + b"x")
     assert w.run(pre, mode, value=1).returndata == b""
     query = w.abi_call("supportsInterface(bytes4)", ["bytes4"], [bytes.fromhex("c73bddda")])
     assert w.run(pre, query).returndata == w.word(1)
@@ -403,3 +406,57 @@ def test_subsequent_upgrade_cannot_change_core_inside_a_module_frame(pq_signer, 
     w.assert_revert(result, pre, "BadState")
     assert result.frames[1].output == b"would succeed"
     assert result.writes and all(write.reverted for write in result.writes)
+
+
+@pytest.mark.parametrize("name", [
+    "checkCertificates", "checkMigra", "checkPqSpend", "checkPqModule",
+    "checkChange", "checkReserve", "checkReserveProofs", "checkBirthProofs",
+])
+def test_direct_unmodelled_checks_call_is_model_error(ready_for_upgrade, name):
+    from scripts.oracle.glaux_oracle.errors import OracleModelError
+
+    _, pre = ready_for_upgrade
+    sel = keccak(text=f"{name}(uint256,bytes32,bytes32,bytes)")[:4]
+    with pytest.raises(OracleModelError, match="outside the model"):
+        w.run(pre, sel + bytes(160), to=w.CHECKS)
+
+
+def test_noncanonical_relay_signature_is_model_error(ready_for_upgrade):
+    from scripts.oracle.glaux_oracle.errors import OracleModelError
+
+    _, pre = ready_for_upgrade
+    data = w.abi_call("relaySignature(bytes)", ["bytes"], [consts.ABI_IS_VALID_SIGNATURE])
+    with pytest.raises(OracleModelError, match="non-canonical ABI input"):
+        w.run(pre, data + b"x", to=w.CHECKS)
+
+
+def test_direct_layout_probe_matches_module_fixture_and_value_guard(ready_for_upgrade):
+    _, pre = ready_for_upgrade
+    sel_layout = keccak(text="glauxCoreUpgradeLayout()")[:4]
+    res = w.run(pre, sel_layout, to=w.MODULE)
+    assert res.status == "success" and res.returndata == sel_layout
+    val_res = w.run(pre, sel_layout, to=CORE, value=1)
+    assert (val_res.status, val_res.returndata) == ("revert", b"")
+    w.assert_rollback(val_res, pre)
+
+
+def test_direct_layout_probe_write_and_revert():
+    pre = w.make_world()
+    fixture = pre.accounts[w.MODULE].fixture
+    fixture["behavior"] = "revert"
+    result = w.run(pre, consts.SEL_LAYOUT, to=w.MODULE)
+    assert (result.status, result.returndata) == ("revert", fixture["revert_data"])
+
+    fixture["behavior"] = "write"
+    ex = world.Execution(pre, w.context(), w.ORIGIN, profile=Profile.SPEC)
+    static = ex.call("STATICCALL", w.ORIGIN, w.MODULE, 0, consts.SEL_LAYOUT)
+    assert (static.success, static.output) == (False, b"")
+    assert ex.state.accounts[w.MODULE].storage == {}
+    valued = w.run(pre, consts.SEL_LAYOUT, to=w.MODULE, value=1)
+    assert (valued.status, valued.returndata) == ("revert", b"")
+    w.assert_rollback(valued, pre)
+
+    result = w.run(pre, consts.SEL_LAYOUT, to=w.MODULE)
+    assert (result.status, result.returndata) == ("success", b"")
+    assert result.world.accounts[w.MODULE].storage == {fixture["slot"]: fixture["value"]}
+    assert world.read_world(world.world_to_json(result.world)) == result.world

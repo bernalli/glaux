@@ -173,7 +173,7 @@ def test_constants_f20_selector_distinction() -> None:
     executeUserOp is read as the EntryPoint packed-operation tuple plus its
     bytes32 hash; the plan names this function without spelling the tuple.
     """
-    compact = tuple(keccak(text=value)[:4] for value in (*SELECTOR_STRINGS.values(), "glaux.upgrade"))
+    compact = tuple(keccak(text=value)[:4] for value in SELECTOR_STRINGS.values())
     assert consts.COMPACT_SELECTORS == compact
     assert len(set(compact)) == 11
     account_abi = {keccak(text=value)[:4] for value in ABI_SIGNATURES.values()}

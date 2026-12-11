@@ -918,3 +918,18 @@ def test_world_round_trips_scheme_record_and_runtime_bytes() -> None:
     assert reloaded == pre
     assert reloaded.accounts[w.MODULE].runtime() == runtime
     assert_revert(run(reloaded, sel("upgrade") + b"\x01x"), reloaded, "NoModule")
+
+
+def test_code_entry_requires_runtime_bytes_for_non_trivial_contract_size() -> None:
+    from scripts.oracle.glaux_oracle import consts
+    from scripts.oracle.tests import world_support as w
+
+    cfg = Config()
+    pre = make_world(cfg, state=ANCHORED | w.MODE_PQ | w.UPGRADED)
+    pre.accounts[w.MODULE] = replace(pre.accounts[w.MODULE], code_size=23, runtime_code=None)
+    pre.accounts[cfg.address].storage[consts.PQ_SCHEME_SLOT] = (1 << 160) | int.from_bytes(w.MODULE, "big")
+    pre.accounts[cfg.address].storage[consts.PQ_SCHEME_HASH_SLOT] = int.from_bytes(
+        pre.accounts[w.MODULE].code_hash, "big"
+    )
+    with pytest.raises(OracleModelError, match="missing runtimeCode"):
+        run(pre, sel("upgrade") + b"\x01x")

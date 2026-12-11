@@ -228,7 +228,9 @@ abstract contract ReplayEngine is BirthKit {
 
     function _checkComponents(JDoc memory d, uint256 comp) private pure returns (bool splitCore) {
         splitCore = d.find(comp, "cold") != J.NONE;
-        d.requireKeys(comp, splitCore ? "impl,entry,p256Soft,slhVerifier,cold,checks" : "impl,entry,p256Soft,slhVerifier");
+        d.requireKeys(
+            comp, splitCore ? "impl,entry,p256Soft,slhVerifier,cold,checks" : "impl,entry,p256Soft,slhVerifier"
+        );
         if (
             d.getAddr(comp, "impl") != IMPL_ADDR || d.getAddr(comp, "entry") != ENTRY_ADDR
                 || d.getAddr(comp, "p256Soft") != P256_SOFT_ADDR || d.getAddr(comp, "slhVerifier") != SLH_VERIFIER_ADDR
@@ -272,7 +274,13 @@ abstract contract ReplayEngine is BirthKit {
 
     function _validateStorageShape(JDoc memory d, uint256 n, uint256 k) private pure {
         uint256[] memory slots = d.members(d.get(n, "storage"));
-        if (k != K_GLAUX && slots.length != 0) revert ReplayFormat("world.storage", d.start[n]);
+        if (k != K_GLAUX && slots.length != 0) {
+            uint256 fx = d.get(n, "fixture");
+            if (
+                k != K_MODULE || !d.isStr(d.get(fx, "behavior"), "write") || slots.length != 1
+                    || d.keyUint(slots[0], 256) != d.getUint(fx, "slot", 256)
+            ) revert ReplayFormat("world.storage", d.start[n]);
+        }
         for (uint256 j; j < slots.length; ++j) {
             d.keyUint(slots[j], 256);
             d.uintAt(slots[j], 256);
@@ -287,7 +295,10 @@ abstract contract ReplayEngine is BirthKit {
             _validateLedger(d, w, k, n);
         } else if (_isModuleKind(k)) {
             d.requireKeys(
-                n, k == K_CORE_MODULE ? "behavior,slot,value,revertData,layout,layoutRevert" : "behavior,slot,value,revertData"
+                n,
+                k == K_CORE_MODULE
+                    ? "behavior,slot,value,revertData,layout,layoutRevert"
+                    : "behavior,slot,value,revertData"
             );
             d.enumAt(d.get(n, "behavior"), "echo,write,revert");
             d.getUint(n, "slot", 256);
@@ -406,6 +417,9 @@ abstract contract ReplayEngine is BirthKit {
             _buildEntryPoint(d, fx);
         } else if (k == K_ERC20) {
             _buildErc20(d, fx, a);
+        } else if (k == K_MODULE && d.isStr(d.get(fx, "behavior"), "write")) {
+            bytes32 slot = bytes32(d.getUint(fx, "slot", 256));
+            vm.store(a, slot, _slot(d, e, slot));
         }
         vm.deal(a, d.getUint(e, "balance", 256));
         vm.setNonceUnsafe(a, uint64(d.getUint(e, "nonce", 64)));
@@ -566,10 +580,18 @@ abstract contract ReplayEngine is BirthKit {
             _bad(c, C_NONCE, a);
             return;
         }
-        if (k == K_GLAUX) _checkStorage(d, w, i, c);
-        else if (k == K_EP) _checkEntryPoint(d, d.get(e, "fixture"), c);
-        else if (k == K_ERC20) _checkErc20(d, d.get(e, "fixture"), a, c);
-        else if (k == K_CORE_MODULE) _checkCoreLayout(d, d.get(e, "fixture"), a, c);
+        if (k == K_GLAUX) {
+            _checkStorage(d, w, i, c);
+        } else if (k == K_MODULE && d.isStr(d.get(d.get(e, "fixture"), "behavior"), "write")) {
+            bytes32 slot = bytes32(d.getUint(d.get(e, "fixture"), "slot", 256));
+            if (vm.load(a, slot) != _slot(d, e, slot)) _bad(c, string.concat(C_STORAGE, vm.toString(slot)), a);
+        } else if (k == K_EP) {
+            _checkEntryPoint(d, d.get(e, "fixture"), c);
+        } else if (k == K_ERC20) {
+            _checkErc20(d, d.get(e, "fixture"), a, c);
+        } else if (k == K_CORE_MODULE) {
+            _checkCoreLayout(d, d.get(e, "fixture"), a, c);
+        }
     }
 
     function _checkCoreLayout(JDoc memory d, uint256 fx, address a, RpCheck memory c) private view {
@@ -627,8 +649,9 @@ abstract contract ReplayEngine is BirthKit {
                 return;
             }
         }
-        uint256[7] memory known =
-            [STATE_SLOT, PQ_ROOT_SLOT, MODULE_SLOT, MODULE_HASH_SLOT, PUBLISHED_SLOT, PQ_SCHEME_SLOT, PQ_SCHEME_HASH_SLOT];
+        uint256[7] memory known = [
+            STATE_SLOT, PQ_ROOT_SLOT, MODULE_SLOT, MODULE_HASH_SLOT, PUBLISHED_SLOT, PQ_SCHEME_SLOT, PQ_SCHEME_HASH_SLOT
+        ];
         for (uint256 j; j < known.length; ++j) {
             if (_declaresSlot(d, slots, known[j])) continue;
             if (vm.load(a, bytes32(known[j])) != 0) {

@@ -87,17 +87,17 @@
     },
     {
       "path": "codec/codec-operation-10.json",
-      "sha256": "0x00e30365923302d4dece389f8534dbf109f7986bee5fa3e94a906500dabce99a",
+      "sha256": "0xe3d5b34b57adcd5f00d9dbcab920bdddefcc95b01b5e3ab0b46ed20c2aeb5b10",
       "seed": "0x3b89ba2987f86d5f",
       "op": "codec.operation",
-      "count": "0x58d"
+      "count": "0x5a9"
     },
     {
       "path": "codec/codec-operation-11.json",
-      "sha256": "0xf416e560a5f129b6b2f69c51fe3c9dc792c5ebcb9233d26f709d762d74f30079",
+      "sha256": "0xd73146050ce3904ebd8a00aa2036c06c5ed76ea199918db613d94e01815519e0",
       "seed": "0x3b89ba2987f86d5f",
       "op": "codec.operation",
-      "count": "0x1bf"
+      "count": "0x117"
     },
     {
       "path": "codec/codec-operation-2.json",
@@ -108,49 +108,49 @@
     },
     {
       "path": "codec/codec-operation-3.json",
-      "sha256": "0x11cb1e2977e589b117eecce469100681a99f63d6c206447a263a4d81fbb03483",
+      "sha256": "0x288ee1702c7fc7dad0264f8c7f18dd72e24b1ac1ca06a2a7a4312d8e08f34e46",
       "seed": "0x3b89ba2987f86d5f",
       "op": "codec.operation",
-      "count": "0xb1"
+      "count": "0xb4"
     },
     {
       "path": "codec/codec-operation-4.json",
-      "sha256": "0xa828673af641ebf7e56fcbdbddcb45a05a461043cf6adc59ce1bb97c564754aa",
+      "sha256": "0x712313e02fb4beaecd37e3534e568b4f92a6ea2d8b024f458160e2dc69f380ce",
       "seed": "0x3b89ba2987f86d5f",
       "op": "codec.operation",
-      "count": "0x45f"
+      "count": "0x45c"
     },
     {
       "path": "codec/codec-operation-5.json",
-      "sha256": "0xb7f8d91d5a17e27bc747006a9353c0e92079138a918d226ef3602bde29a28410",
+      "sha256": "0x11b940b280da9b0a585cd1a707fb354cc7dae320931d3e6a3ef636254706d248",
       "seed": "0x3b89ba2987f86d5f",
       "op": "codec.operation",
-      "count": "0x47d"
+      "count": "0x4ef"
     },
     {
       "path": "codec/codec-operation-6.json",
-      "sha256": "0x118927a7cdc962fdd95991ada9015f6a2d979d81b4ee050d413d9087da99540a",
+      "sha256": "0x43b80baa698c666a6d3aaea68117f1970a07465c68dd41747fbca9f29bf3e9b8",
       "seed": "0x3b89ba2987f86d5f",
       "op": "codec.operation",
-      "count": "0x540"
+      "count": "0x576"
     },
     {
       "path": "codec/codec-operation-7.json",
-      "sha256": "0x078cad22259b1ed2aeb8de1772f7c5adac12075a768185e7d555c49c1278670d",
+      "sha256": "0xaa069dc559ed4197a5018a445b6e21669dcd3f0986b3b5d6fb19aef5f54810b1",
       "seed": "0x3b89ba2987f86d5f",
       "op": "codec.operation",
-      "count": "0x54e"
+      "count": "0x547"
     },
     {
       "path": "codec/codec-operation-8.json",
-      "sha256": "0x08aa9481c139aab1fca2f05365c77e19a9be2fc34e2e2a90b58e62a37a2b2600",
+      "sha256": "0xe8f31bb9ecae76b9cd300ece44184a19539c4c27ef8cc1650f0ffd57ac997ba4",
       "seed": "0x3b89ba2987f86d5f",
       "op": "codec.operation",
-      "count": "0x60b"
+      "count": "0x5f6"
     },
     {
       "path": "codec/codec-operation-9.json",
-      "sha256": "0xbb164261c92d9145aa96e12b5435990d59e97729b90e06bf2a1c8d17678a8d35",
+      "sha256": "0x1e15907ea8d52f1d20493c4d3af1865f613c21e3a4a670e21a29720e01782bdd",
       "seed": "0x3b89ba2987f86d5f",
       "op": "codec.operation",
       "count": "0x56a"
@@ -472,7 +472,7 @@
     },
     {
       "path": "machine/machine-tx-5.json",
-      "sha256": "0xcca1d1b35ec7c13df7cce07d919ef94a7475af101c9d58cd31b5bee175c1352c",
+      "sha256": "0xe7e94abb764b7403f9adb95a5853351774f2994615b01cd9116890614a4d9cf5",
       "seed": "0x8fd1e4b33e19dbe9",
       "op": "machine.tx",
       "count": "0xf"

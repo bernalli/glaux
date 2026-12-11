@@ -49,9 +49,9 @@ bytes32 constant UPGRADE_TYPEHASH = keccak256(
 bytes4 constant SEL_DECODE_VALIDATION = bytes4(keccak256("decodeValidation(uint8,bytes,bytes,bytes32)"));
 
 function isCompactSelector(bytes4 sel) pure returns (bool) {
-    return sel == SEL_SPEND || sel == SEL_UPDATE_SPEND || sel == SEL_CONFIG || sel == SEL_PQ_CERT
-        || sel == SEL_MIGRA || sel == SEL_PQ_SPEND || sel == SEL_PQ_MODULE || sel == SEL_PUBLISH
-        || sel == SEL_INIT || sel == SEL_EXEC4337 || sel == SEL_UPGRADE;
+    return sel == SEL_SPEND || sel == SEL_UPDATE_SPEND || sel == SEL_CONFIG || sel == SEL_PQ_CERT || sel == SEL_MIGRA
+        || sel == SEL_PQ_SPEND || sel == SEL_PQ_MODULE || sel == SEL_PUBLISH || sel == SEL_INIT || sel == SEL_EXEC4337
+        || sel == SEL_UPGRADE;
 }
 
 bytes32 constant VOTE_TYPEHASH = keccak256("GlauxVote(bytes32 operationDigest,uint8 voterIndex,bytes32 voterSlotHash)");

@@ -582,8 +582,7 @@ abstract contract UpgradedKit is BirthKit {
         bytes memory data = portCall(acct, PORT_1271).data;
         vm.recordLogs();
         startDiff();
-        (bool ok, bytes memory ret) =
-            useStatic ? acct.staticcall{gas: HALT_GAS}(data) : acct.call{gas: HALT_GAS}(data);
+        (bool ok, bytes memory ret) = useStatic ? acct.staticcall{gas: HALT_GAS}(data) : acct.call{gas: HALT_GAS}(data);
         Vm.AccountAccess[] memory a = stopDiff();
         assertFalse(ok, tag);
         assertEq(ret, bytes(""), tag);

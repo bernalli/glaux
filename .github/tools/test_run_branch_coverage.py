@@ -150,3 +150,25 @@ def test_expected_branch_files_filters_interfaces_and_constants(tmp_path: Path) 
         "src/GlauxAccount.sol",
         "src/lib/GlauxCommit.sol",
     }
+
+
+@pytest.mark.parametrize("neighbor", ["", "interface I { function g() external; }", "contract C {}", "library L {}"])
+def test_expected_branch_files_rejects_branching_free_functions(tmp_path: Path, neighbor: str) -> None:
+    repo = tmp_path / "repo"
+    (repo / "src/lib").mkdir(parents=True)
+    (repo / "src/lib/FreeBranch.sol").write_text(
+        neighbor + "\nfunction f(uint256 x) pure returns (uint256) { return x > 0 ? 1 : 0; }\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="branching free functions"):
+        rbc.expected_branch_files(repo)
+
+
+def test_expected_branch_files_scopes_branch_tokens(tmp_path: Path) -> None:
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src/Mixed.sol").write_text(
+        'function label() pure returns (string memory) { return "} // if ?"; }\n'
+        'contract C { function f(bool x) external pure { if (x) revert(); } }\n',
+        encoding="utf-8",
+    )
+    assert rbc.expected_branch_files(tmp_path) == {"src/Mixed.sol"}

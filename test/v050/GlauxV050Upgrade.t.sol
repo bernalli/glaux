@@ -166,7 +166,9 @@ abstract contract V050Fixture is Test, V050FrameSampler {
     }
 
     function _vote(bytes32 pk, bytes32 digest) internal pure returns (bytes memory) {
-        return abi.encodeCall(GlauxSlhVerifier.verifyPure, (abi.encodePacked(pk), "", abi.encodePacked(digest), new bytes(7856)));
+        return abi.encodeCall(
+            GlauxSlhVerifier.verifyPure, (abi.encodePacked(pk), "", abi.encodePacked(digest), new bytes(7856))
+        );
     }
 
     function _upgrade(address target, bytes32 hash, uint32 n, uint40 expiry) internal returns (bytes memory data) {
@@ -206,7 +208,6 @@ abstract contract V050Fixture is Test, V050FrameSampler {
         if (nestedUpgrade.length != 0) _pass(nestedUpgrade);
         else _store(sampleSlot, sampleValue);
     }
-
 }
 
 contract GlauxV050SignedUpgradeTest is V050Fixture {
@@ -219,7 +220,8 @@ contract GlauxV050SignedUpgradeTest is V050Fixture {
         ids[0] = keccak256(abi.encodePacked(pk0));
         ids[2] = keccak256(abi.encodePacked(pk2));
         _anchor();
-        bytes memory frame = abi.encodePacked(hex"0a80223800", uint32(17), EXPIRY, target, target.codehash, _opening(), pair);
+        bytes memory frame =
+            abi.encodePacked(hex"0a80223800", uint32(17), EXPIRY, target, target.codehash, _opening(), pair);
         _refused(frame, G.BadAuth.selector);
         vm.etch(signerAccount, address(account).code);
         account = GlauxAccount(payable(signerAccount));
@@ -228,7 +230,6 @@ contract GlauxV050SignedUpgradeTest is V050Fixture {
         _assertCore(target, 17);
         assertEq(account.state(), INITIAL | G.UPGRADED);
     }
-
 }
 
 contract GlauxV050UpgradeTest is V050Fixture {
@@ -237,9 +238,17 @@ contract GlauxV050UpgradeTest is V050Fixture {
         assertFalse(account.supportsInterface(0xffffffff));
         assertFalse(account.isPqMode());
         bytes memory frame = _upgrade(address(core), address(core).codehash, 13, EXPIRY);
-        bytes32 digest = keccak256(abi.encodePacked(hex"1900", address(account), keccak256(
-            abi.encode(UPGRADE_TYPE, address(core), address(core).codehash, uint32(13), EXPIRY, root, bytes32(0))
-        )));
+        bytes32 digest = keccak256(
+            abi.encodePacked(
+                hex"1900",
+                address(account),
+                keccak256(
+                    abi.encode(
+                        UPGRADE_TYPE, address(core), address(core).codehash, uint32(13), EXPIRY, root, bytes32(0)
+                    )
+                )
+            )
+        );
         vm.expectCall(V, _vote(PK0, digest), 1);
         vm.expectCall(V, _vote(PK2, digest), 1);
         vm.recordLogs();
@@ -340,16 +349,23 @@ contract GlauxV050UpgradeTest is V050Fixture {
         frame[198 + 7889 + 1] ^= 0x01;
         _refused(frame, G.BadAuth.selector);
         frame[198 + 7889 + 1] ^= 0x01;
-        bytes32 digest = keccak256(abi.encodePacked(hex"1900", address(account), keccak256(
-            abi.encode(UPGRADE_TYPE, address(core), address(core).codehash, uint32(1), EXPIRY, root, bytes32(0))
-        )));
+        bytes32 digest = keccak256(
+            abi.encodePacked(
+                hex"1900",
+                address(account),
+                keccak256(
+                    abi.encode(UPGRADE_TYPE, address(core), address(core).codehash, uint32(1), EXPIRY, root, bytes32(0))
+                )
+            )
+        );
         vm.mockCall(V, _vote(PK2, digest), abi.encode(false));
         _refused(frame, G.BadAuth.selector);
         assertEq(account.state(), INITIAL);
     }
 
     function test_rejectCoreDependenciesAndCloneWithValidSentinel() public {
-        (bool ok, bytes memory out) = G.NICK.call(abi.encodePacked(bytes32("other clone"), GlauxCommit.cloneInitCode(address(core))));
+        (bool ok, bytes memory out) =
+            G.NICK.call(abi.encodePacked(bytes32("other clone"), GlauxCommit.cloneInitCode(address(core))));
         assertTrue(ok);
         address other = address(bytes20(out));
         address[5] memory targets = [address(account), impl, cold, address(checks), other];
@@ -362,9 +378,8 @@ contract GlauxV050UpgradeTest is V050Fixture {
     }
 
     function test_upgradeRejectsCloneTargetWithDirtyColdScratch() public {
-        (bool deployed, bytes memory out) = G.NICK.call(
-            abi.encodePacked(bytes32("dirty scratch clone"), GlauxCommit.cloneInitCode(address(core)))
-        );
+        (bool deployed, bytes memory out) =
+            G.NICK.call(abi.encodePacked(bytes32("dirty scratch clone"), GlauxCommit.cloneInitCode(address(core))));
         assertTrue(deployed);
         address target = address(bytes20(out));
         assertEq(target.code.length, 52);
@@ -404,13 +419,14 @@ contract GlauxV050UpgradeTest is V050Fixture {
     function test_bridgeRejectsDirtyDestinationAndWrongHash() public {
         address a = address(core);
         bytes memory frame = _upgrade(a, a.codehash, 1, EXPIRY);
-        vm.mockCall(address(checks), GlauxChecks.checkUpgrade.selector, abi.encode(uint256(uint160(a)) | (1 << 160), a.codehash));
+        vm.mockCall(
+            address(checks), GlauxChecks.checkUpgrade.selector, abi.encode(uint256(uint160(a)) | (1 << 160), a.codehash)
+        );
         _refused(frame, G.BadState.selector);
         vm.mockCall(address(checks), GlauxChecks.checkUpgrade.selector, abi.encode(a, bytes32(0)));
         _refused(frame, G.BadState.selector);
         assertEq(account.state(), INITIAL);
     }
-
 }
 
 contract GlauxV050DispatchTest is V050Fixture {
@@ -423,7 +439,8 @@ contract GlauxV050DispatchTest is V050Fixture {
             assertFalse(ok);
             assertEq(out, abi.encodePacked(G.BadEncoding.selector));
         }
-        bytes memory selectors = hex"d8e7e184d1f6a4a37cee514a34ac886c74e58e5ca9041f7f9fc03d74e8fc13983da5981f6249eb4f0a80223801ffc9a7150b7a02f23a6e61bc197c810023de2919822f7c1626ba7e5b9d295dc19d93fbb86d5298bce633c5229de4cfe5a63915";
+        bytes memory selectors =
+            hex"d8e7e184d1f6a4a37cee514a34ac886c74e58e5ca9041f7f9fc03d74e8fc13983da5981f6249eb4f0a80223801ffc9a7150b7a02f23a6e61bc197c810023de2919822f7c1626ba7e5b9d295dc19d93fbb86d5298bce633c5229de4cfe5a63915";
         assertEq(selectors.length, 24 * 4);
         for (uint256 i; i < selectors.length; i += 4) {
             bytes4 sel;
@@ -478,7 +495,8 @@ contract GlauxV050DispatchTest is V050Fixture {
     function test_ordinarySignatureCallbackInPqSpend() public {
         _migra();
         bytes memory callback = abi.encodeCall(this.checkSpendCallback, ());
-        bytes32 callHash = keccak256(abi.encode(G.CALL_TYPEHASH, address(this), uint256(0), uint32(3_000_000), keccak256(callback)));
+        bytes32 callHash =
+            keccak256(abi.encode(G.CALL_TYPEHASH, address(this), uint256(0), uint32(3_000_000), keccak256(callback)));
         bytes32 callsHash = keccak256(abi.encodePacked(callHash));
         _votes(keccak256(abi.encode(G.PQSPEND_TYPEHASH, root, block.chainid, uint64(9), EXPIRY, callsHash)));
         _pass(abi.encodePacked(G.SEL_PQ_SPEND, EXPIRY, _opening(), _pair(), uint8(1), _item(address(this), callback)));
@@ -600,7 +618,6 @@ contract GlauxV050FrameTest is V050Fixture {
         _rejectDelta(a, G.PQ_ROOT_SLOT, 0);
         _rejectDelta(b, G.STATE_SLOT, bytes32(account.state() + 256));
     }
-
 }
 
 /// @dev Independent OpenSSL Pure SLH-DSA-SHA2-128s votes with empty context, for the fixed clone above.
@@ -609,8 +626,7 @@ contract V050SignedVotes {
     function votes() external pure returns (bytes32 pk0, bytes32 pk2, bytes memory pair) {
         pk0 = 0x952d833b21ca43402bfbb67c543b9f3002f4dd8aedcea343411c15cfd00e15ae;
         pk2 = 0x4d04af6723e3ccf9a3ecbf27dec104c34f6ebf35b47679f5de19f037342ac470;
-        bytes memory sig0 =
-            hex"1d60ef143e5b662d1def5b3d4b282c3ac13b759757d58b083eda0e9bcfa154bd1a4b7b88790b4dcc04a34aa480b363a2"
+        bytes memory sig0 = hex"1d60ef143e5b662d1def5b3d4b282c3ac13b759757d58b083eda0e9bcfa154bd1a4b7b88790b4dcc04a34aa480b363a2"
             hex"03a45953373c84faf0be96626188ebf8692d951175de496d2d235515f2a00120865cd509e8bdb6fb85d05f3159223b59"
             hex"28dfa9b8a653b16c1bfe93b9c68a2dd2f1cf230b2b149c64a7a2cf2375502975a67346679e9d95ecd8c7fce3f7355c9c"
             hex"17bf054948ee7ef0759c2c8e4b6e7f5f5c7d667c21d680c19f8a92a62d8bf5dcc24c92c190055eeb82dfdcf7df884c91"
@@ -774,8 +790,7 @@ contract V050SignedVotes {
             hex"e6c81aee008723c1cba55097949418efbd16d5c098e3b179aa090b27e6f8b36ba0904ead1dc5713d39a02c49d873a6ac"
             hex"2ed7f97ad1670aadd06c7f0195a660c67f8adf06ddb883cf2ca905e49e9e47e256c7240f45f5587c9e070ee8a166bef9"
             hex"2bc5493d7ca40e09e842d7739168e5b19878a2132f8f13acb3dcdb13fab1c66c";
-        bytes memory sig1 =
-            hex"3e57288c637101516720575965a1a648d7804f91644fc1ffc05bf6cca10dc310b6fce4efe8c987b11d79fcae08fbff8e"
+        bytes memory sig1 = hex"3e57288c637101516720575965a1a648d7804f91644fc1ffc05bf6cca10dc310b6fce4efe8c987b11d79fcae08fbff8e"
             hex"5e2cfcec28690e9c33ba5be2d242c9bfd7dc7d2393f4cdf4f9b61df4e94354773f5c0f1b698da3a6103141d573ee2386"
             hex"38b177891f46af8f90491c1218c3e676ad6d48fa42501f1e39385e585ece38213672f575f550c04623cb3ffa695e0271"
             hex"df85afb22216cfb4412db7c50a612bc13fd7498644d5a49207bf627287c4199065604ae0d29ba503ca2a3674b60cc190"

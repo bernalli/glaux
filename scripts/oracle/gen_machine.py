@@ -1734,7 +1734,24 @@ def _row_upgrade_v050() -> list[Group]:
     w = wallet("upgrade pq", pq=True)
     account = address_of(w)
     st = settled(w, consts.ANCHORED | consts.MODE_PQ)
-    core = contract("core_module", {**module_fixture().fixture, "layout": consts.CORE_LAYOUT, "layout_revert": False})
+    core_runtime = (
+        bytes.fromhex("3460425736600414156042575f3560e01c63")
+        + consts.SEL_LAYOUT
+        + bytes.fromhex("14156042577f")
+        + consts.CORE_LAYOUT
+        + bytes.fromhex("5f5260205ff35b5f5ffd")
+    )
+    assert len(core_runtime) == 70
+    core = world.AccountEntry(
+        "core_module",
+        0,
+        1,
+        len(core_runtime),
+        keccak(core_runtime),
+        {},
+        {**module_fixture().fixture, "layout": consts.CORE_LAYOUT, "layout_revert": False},
+        runtime_code=core_runtime,
+    )
     pre = _pq_world(w, st, pack_module(MODULE, 7), MODULE=module_fixture())
     pre.accounts[CORE] = core
     pre.accounts[account].storage[MODULE_HASH_WORD] = int.from_bytes(MODULE_HASH, "big")
@@ -2696,8 +2713,17 @@ def _publish_in_spend(rollback: bool) -> Run:
     if current_profile() is machine.Profile.SPEC:
         publish = _publish(w)
         st = run.state("A", account)
-        calls = (eth(account, 0, publish),)
-        run.step("A", account, spend(w, account, st, calls), "BadState")
+        if rollback:
+            before_recipient = run.worlds["A"][0].accounts[RECIPIENT].balance
+            calls = (eth(RECIPIENT, 1), eth(account, 0, publish))
+            result = run.step("A", account, spend(w, account, st, calls), "BadState")
+            _require(
+                result.world.accounts[RECIPIENT].balance == before_recipient,
+                "S-29: earlier spend child effect rolled back",
+            )
+        else:
+            calls = (eth(account, 0, publish),)
+            run.step("A", account, spend(w, account, st, calls), "BadState")
         run.step("A", account, publish, "success")
         return run
     for generation in range(2):

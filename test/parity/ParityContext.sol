@@ -87,8 +87,7 @@ abstract contract ParityContext is Test {
     bytes32 internal constant BIRTH_TH = keccak256("GlauxBirth(bytes32 config,uint8 index,bytes32 subject)");
     string internal constant VECTORS = "test/vectors/";
     string internal constant MANIFEST = "test/vectors/MANIFEST.json";
-    string internal constant SELECTOR_NAMES =
-        "SEL_SPEND,SEL_UPDATE_SPEND,SEL_CONFIG,SEL_PQ_CERT,SEL_MIGRA,SEL_PQ_SPEND,SEL_PQ_MODULE,SEL_PUBLISH,SEL_INIT,"
+    string internal constant SELECTOR_NAMES = "SEL_SPEND,SEL_UPDATE_SPEND,SEL_CONFIG,SEL_PQ_CERT,SEL_MIGRA,SEL_PQ_SPEND,SEL_PQ_MODULE,SEL_PUBLISH,SEL_INIT,"
         "SEL_EXEC4337,SEL_UPGRADE";
     uint256 internal constant MAX_LOGGED = 30;
     uint256 internal constant INLINE_BYTES_MAX = 256;

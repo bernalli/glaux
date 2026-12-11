@@ -180,10 +180,14 @@ contract GlauxAccount is GlauxChecksBridge {
 
     /// @dev M1-M4 apply to the base module record or to the scheme record owned by an upgraded core.
     function _recordFault(uint256 beforeWord, bytes32 beforeHash, uint256 word, bytes32 hash)
-        private pure returns (bool)
+        private
+        pure
+        returns (bool)
     {
         uint32 step;
-        unchecked { step = uint32((word >> 160) - (beforeWord >> 160)); }
+        unchecked {
+            step = uint32((word >> 160) - (beforeWord >> 160));
+        }
         if (word >> 192 != 0 || step > STEP_MAX) return true;
         if (step == 0) return word != beforeWord || hash != beforeHash;
         return !GlauxState.validModulePair(address(uint160(word)), hash);
@@ -314,7 +318,9 @@ contract GlauxAccount is GlauxChecksBridge {
         uint256 count = GlauxCodec.u8(p, limit);
         ++p;
         for (uint256 i; i < count; ++i) {
-            if (stopOnModeChange && i != 0 && GlauxState.loadState() & (G.MODE_PQ | G.UPGRADED) != 0) revert G.BadState();
+            if (stopOnModeChange && i != 0 && GlauxState.loadState() & (G.MODE_PQ | G.UPGRADED) != 0) {
+                revert G.BadState();
+            }
             GlauxCodec.Call memory item = GlauxCodec.readCall(p, limit);
             p = item.end;
             bytes calldata data = GlauxCodec.bytesAt(item.data, limit);

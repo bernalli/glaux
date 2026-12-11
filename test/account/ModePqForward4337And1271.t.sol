@@ -912,8 +912,8 @@ contract ModePqForward4337And1271Test is UpgradedKit {
         uint256 word,
         string memory tag
     ) private pure {
-        bool viaRelay = bytes4(data) == IGlauxAccount.isValidSignature.selector
-            && word & ANCHORED != 0 && word & (MODE_PQ | UPGRADED) != 0;
+        bool viaRelay = bytes4(data) == IGlauxAccount.isValidSignature.selector && word & ANCHORED != 0
+            && word & (MODE_PQ | UPGRADED) != 0;
         assertEq(delegateCalls(a), viaRelay ? 2 : 1, string.concat(tag, ": implementation frames"));
         if (viaRelay) expectSignatureRelay(a, acct, data);
     }

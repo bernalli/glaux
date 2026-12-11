@@ -1136,9 +1136,9 @@ def _abi_entry(
     if head == consts.ABI_TOKENS_RECEIVED:
         abi_args(calldata, _TOKENS_RECEIVED_TYPES)
         return Plan()
+    abi_args(calldata, ())
     if head == consts.ABI_IS_PQ_MODE:
         return Plan((), word(int(bool(_sload(world, account, consts.STATE_SLOT) & consts.MODE_PQ))))
-    abi_args(calldata, ())
     if head == consts.ABI_STATE:
         return Plan((), word(_sload(world, account, consts.STATE_SLOT)))
     if head == consts.ABI_MODULE:
@@ -1185,7 +1185,11 @@ def _code_entry(world: WorldState, module: bytes) -> AccountEntry:
     entry = world.accounts.get(module)
     if entry is None:
         raise OracleModelError(f"UNDECLARED: module 0x{module.hex()}")
-    if entry.code_size <= 0 or entry.runtime()[:3].ljust(3, b"\x00") == bytes.fromhex("ef0100"):
+    if entry.code_size <= 0:
+        raise fail(ErrorCode.NO_MODULE)
+    if entry.code_size >= 3 and entry.runtime_code is None and entry.kind != "glaux_account":
+        raise OracleModelError(f"UNDECLARED: missing runtimeCode for 0x{module.hex()}")
+    if entry.runtime()[:3].ljust(3, b"\x00") == bytes.fromhex("ef0100"):
         raise fail(ErrorCode.NO_MODULE)
     return entry
 
@@ -1436,27 +1440,44 @@ def check_upgrade(ex: Execution, ctx: CallContext, root: bytes, body: bytes) -> 
     return address_word(upgrade.destination) + upgrade.code_hash
 
 
+#: GlauxChecks ports evaluated inline by the account; direct calls to them are outside the model.
+_CHECKS_UNMODELLED = frozenset(
+    keccak(text=f"{name}(uint256,bytes32,bytes32,bytes)")[:4]
+    for name in (
+        "checkCertificates",
+        "checkMigra",
+        "checkPqSpend",
+        "checkPqModule",
+        "checkChange",
+        "checkReserve",
+        "checkReserveProofs",
+        "checkBirthProofs",
+    )
+)
+
+
 def checks_call(ex: Execution, ctx: CallContext) -> bytes:
     """The three v0.5.0 checks ports used at the upgrade and validation boundaries."""
     if ctx.value:
         raise Revert(b"")
     head = ctx.data[:4]
+    if head in _CHECKS_UNMODELLED:
+        raise OracleModelError(f"direct call to GlauxChecks 0x{head.hex()} is outside the model")
+    if head == consts.RELAY_SIGNATURE_SELECTOR:
+        (payload,) = abi_args(ctx.data, ("bytes",))
+        if not payload.startswith(consts.ABI_IS_VALID_SIGNATURE):
+            raise fail(ErrorCode.BAD_ENCODING)
+        outcome = ex.call("STATICCALL", ctx.address, ctx.sender, 0, payload)
+        _bubble(outcome.success, outcome.output)
+        return outcome.output
     try:
-        if head == consts.RELAY_SIGNATURE_SELECTOR:
-            (payload,) = abi_args(ctx.data, ("bytes",))
-        elif head in (consts.SEL_CLASSIFY, consts.SEL_CHECK_UPGRADE):
+        if head in (consts.SEL_CLASSIFY, consts.SEL_CHECK_UPGRADE):
             number, first, second, body = abi_args(ctx.data, _CHECKS_TYPES)
         else:
             raise Revert(b"")
     except OracleModelError as exc:
         raise Revert(b"") from exc
 
-    if head == consts.RELAY_SIGNATURE_SELECTOR:
-        if not payload.startswith(consts.ABI_IS_VALID_SIGNATURE):
-            raise fail(ErrorCode.BAD_ENCODING)
-        outcome = ex.call("STATICCALL", ctx.address, ctx.sender, 0, payload)
-        _bubble(outcome.success, outcome.output)
-        return outcome.output
     if head == consts.SEL_CHECK_UPGRADE:
         return check_upgrade(ex, ctx, first, body)
     if body or second != consts.ZERO_WORD or not number or (number >= 4 and first[:4] in consts.KNOWN_SELECTORS):

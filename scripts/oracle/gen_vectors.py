@@ -10,7 +10,7 @@ Usage::
 The pure-layer op ids are built here; the state-transition vectors (`machine.tx`) and the
 `glaux.sequence/1` files come from `gen_machine`, generated under `CORPUS_PROFILE`
 (`machine.Profile.SPEC`: the corpus replays against the v0.5.0 runtime, and the reader
-recomputes it under the same profile). The file formats carry no profile field.
+recomputes it under the same profile). Machine and sequence vector contexts carry `"profile": "spec"`.
 
 Every file records the seed of its op: the first 8 bytes of
 `sha256("glaux.vectors/1 seed " + op id)`. Nothing else enters the output (no clock,
@@ -1287,6 +1287,17 @@ class OperationCorpus:
         pair = material.pq_pair(3, 0)
         zero = encoding.PqSetModule(material.pq_opening(0), consts.ZERO_ADDRESS, material.word(), pair)
         self.add("pq-module/zero-root", zero, 3)
+        for n, mutate in ((1, 5), (3, 4)):
+            upgrade = encoding.Upgrade(
+                n,
+                self.rng.randrange(1, 1 << 40),
+                material.address(),
+                material.word(),
+                material.pq_opening(2),
+                material.pq_pair(0, 3),
+            )
+            self.add(f"upgrade/n{n}", upgrade, mutate)
+        self.add("upgrade/scheme", encoding.SchemeCall(b"\x99\xaa\xbb\xcc"), 2)
 
     def boundary_bases(self) -> None:
         """Count and value boundaries of the other selectors."""

@@ -127,11 +127,23 @@ def direct_component(ex: Execution, ctx: CallContext) -> bytes:
 def module_call(ex: Execution, ctx: CallContext) -> bytes:
     """Direct layout probe of a replacement fixture."""
     entry = ex.account(ctx.code_address)
-    if ctx.data == consts.SEL_LAYOUT:
-        if entry.kind == "core_module" and not entry.fixture["layout_revert"]:
-            return entry.fixture["layout"]
-        raise Revert(entry.fixture.get("layout", b""))
-    return direct_component(ex, ctx)
+    if ctx.data != consts.SEL_LAYOUT:
+        return direct_component(ex, ctx)
+    nonpayable(ctx)
+    state = entry.fixture
+    if entry.kind == "core_module":
+        if state["layout_revert"]:
+            raise Revert(state["layout"])
+        return state["layout"]
+    if state["behavior"] == "echo":
+        return ctx.data
+    if state["behavior"] == "revert":
+        raise Revert(state["revert_data"])
+    if ctx.static:
+        raise Revert(b"")
+    # Direct SSTORE changes the fixture's own slot. The writes trace covers clone storage.
+    entry.storage[state["slot"]] = state["value"]
+    return b""
 
 
 SLH_VERIFY_PURE = selector("verifyPure(bytes,bytes,bytes,bytes)")

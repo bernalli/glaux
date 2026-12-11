@@ -501,9 +501,16 @@ contract ModuleFrameTransitionsTest is UpgradedKit {
     }
 
     function _guardedSlots() private pure returns (uint256[7] memory) {
-        return [
-            STATE_SLOT, PQ_ROOT_SLOT, MODULE_SLOT, MODULE_HASH_SLOT, PUBLISHED_SLOT, PQ_SCHEME_SLOT, PQ_SCHEME_HASH_SLOT
-        ];
+        return
+            [
+                STATE_SLOT,
+                PQ_ROOT_SLOT,
+                MODULE_SLOT,
+                MODULE_HASH_SLOT,
+                PUBLISHED_SLOT,
+                PQ_SCHEME_SLOT,
+                PQ_SCHEME_HASH_SLOT
+            ];
     }
 
     function _slotReads(Vm.AccountAccess[] memory a, address acct, uint256 slot, uint256 start, uint256 end)

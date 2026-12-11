@@ -118,7 +118,7 @@ _UNDECLARED = "UNDECLARED: "
 
 @dataclass(frozen=True)
 class AccountEntry:
-    """One declared address: kind, balance, EVM nonce, code, storage (accounts only) and fixture state."""
+    """One declared address with balance, nonce, code, modelled storage and fixture state."""
 
     kind: str
     balance: int
@@ -555,7 +555,12 @@ def _check_entry_consistency(entry: AccountEntry, components: dict[str, bytes], 
     elif entry.code_size == 0:
         _fail("INCONSISTENT", (*path, "codeSize"), "a contract kind has code")
     if entry.kind != "glaux_account" and entry.storage:
-        _fail("INCONSISTENT", (*path, "storage"), "only an account has modelled storage")
+        if not (
+            entry.kind == "module"
+            and entry.fixture["behavior"] == "write"
+            and entry.storage.keys() == {entry.fixture["slot"]}
+        ):
+            _fail("INCONSISTENT", (*path, "storage"), "unexpected storage for this fixture")
 
 
 def _read_account(node: object, path: _JsonPath, declared: frozenset[bytes]) -> AccountEntry:

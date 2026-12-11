@@ -82,9 +82,7 @@ contract GlauxCold is GlauxChecksBridge {
 
     function _classifyScheme() private view {
         bytes calldata payload = msg.data[5:];
-        uint256 reply = _callChecks(
-            GlauxChecks.classify.selector, payload.length, bytes4(payload), 0, payload[:0], 32
-        );
+        uint256 reply = _callChecks(GlauxChecks.classify.selector, payload.length, bytes4(payload), 0, payload[:0], 32);
         uint256 verdict;
         assembly ("memory-safe") { verdict := mload(reply) }
         if (verdict != 1) revert G.BadState();
@@ -105,9 +103,8 @@ contract GlauxCold is GlauxChecksBridge {
         if (msg.data.length != 66 + G.PQ_OPENING_LEN + G.PQ_PAIR_LEN) revert G.BadEncoding();
 
         bytes32 creationHash = _initHash();
-        uint256 data = _callChecks(
-            GlauxChecks.checkUpgrade.selector, st, GlauxState.loadPqRoot(), creationHash, msg.data[5:], 64
-        );
+        uint256 data =
+            _callChecks(GlauxChecks.checkUpgrade.selector, st, GlauxState.loadPqRoot(), creationHash, msg.data[5:], 64);
         uint256 replyTarget;
         bytes32 replyHash;
         assembly ("memory-safe") {

@@ -178,12 +178,9 @@ contract GlauxChecks {
             || sel == uint32(GlauxAccount.tokensReceived.selector)
             || sel == uint32(GlauxAccount.validateUserOp.selector)
             || sel == uint32(GlauxAccount.isValidSignature.selector)
-            || sel == uint32(GlauxAccount.decodeValidation.selector)
-            || sel == uint32(GlauxAccount.state.selector)
-            || sel == uint32(GlauxAccount.module.selector)
-            || sel == uint32(GlauxAccount.initHash.selector)
-            || sel == uint32(GlauxAccount.pqRoot.selector)
-            || sel == uint32(GlauxAccount.isPqMode.selector);
+            || sel == uint32(GlauxAccount.decodeValidation.selector) || sel == uint32(GlauxAccount.state.selector)
+            || sel == uint32(GlauxAccount.module.selector) || sel == uint32(GlauxAccount.initHash.selector)
+            || sel == uint32(GlauxAccount.pqRoot.selector) || sel == uint32(GlauxAccount.isPqMode.selector);
     }
 
     /// @notice Re-enter the calling account with the static flag set, preserving its raw ERC-1271 outcome.
