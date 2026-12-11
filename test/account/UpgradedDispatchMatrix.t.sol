@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity =0.8.28;
 
-import {Vm} from "forge-std/Vm.sol";
+import {Vm, VmSafe} from "forge-std/Vm.sol";
 import {StateWordPlan} from "../base/fixtures/StateWordModule.sol";
 import {UpgradedKit, UpgradedGuardModel, PortCall, Photo} from "./UpgradedKit.sol";
 
@@ -142,7 +142,7 @@ contract UpgradedDispatchMatrixTest is UpgradedKit {
 
     function staticCallsTo(Vm.AccountAccess[] memory a, address target) private pure returns (uint256 n) {
         for (uint256 i = 0; i < a.length; ++i) {
-            if (a[i].kind == Vm.AccountAccessKind.StaticCall && a[i].account == target) ++n;
+            if (a[i].kind == VmSafe.AccountAccessKind.StaticCall && a[i].account == target) ++n;
         }
     }
 
