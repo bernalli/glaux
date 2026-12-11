@@ -348,7 +348,7 @@ contract GlauxCoreRoutingTest is CoreTestBase {
             G.BadState.selector
         );
 
-        // Synthetic ANCHORED | LOCK | UPGRADED: external call reverts before module-slot reads;
+        // Nested or synthetic ANCHORED | LOCK | UPGRADED: external call reverts before module-slot reads;
         // direct self-call forwards under the upgraded return guard.
         setWord(acct, G.PQ_ROOT_SLOT, 1);
         setWord(acct, G.STATE_SLOT, G.ANCHORED | G.LOCK | G.UPGRADED);
@@ -369,6 +369,10 @@ contract GlauxCoreRoutingTest is CoreTestBase {
             if (selfReads[i] == bytes32(G.MODULE_SLOT)) sawModule = true;
         }
         assertTrue(sawModule);
+
+        vm.prank(acct);
+        invoke(acct, abi.encodeCall(CoreModuleFixture.writeWord, (G.PQ_ROOT_SLOT, bytes32(uint256(2)))));
+        assertEq(vm.load(acct, bytes32(G.PQ_ROOT_SLOT)), bytes32(uint256(2)));
 
         vm.prank(acct);
         failed(

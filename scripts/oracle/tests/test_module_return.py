@@ -503,6 +503,11 @@ def test_locked_upgraded_unknown_forwards_only_self_under_upgraded_guard(monkeyp
     assert (result.status, result.returndata) == ("success", data)
     assert (result.frames[-1].kind, result.frames[-1].code_address) == ("DELEGATECALL", w.MODULE)
 
+    _module(monkeypatch, ((w.ROOT_SLOT, 2),))
+    result = w.run(pre, data, sender=_ACCOUNT)
+    assert (result.status, result.returndata) == ("success", _OUTPUT)
+    assert result.world.accounts[_ACCOUNT].storage[w.ROOT_SLOT] == 2
+
     storage = pre.accounts[_ACCOUNT].storage
     faults = (
         (w.STATE_SLOT, storage[w.STATE_SLOT] ^ w.LOCK),
