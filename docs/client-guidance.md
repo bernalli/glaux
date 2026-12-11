@@ -226,6 +226,14 @@ Apply these additional gas and receipt rules:
 - **Receipt verification.** A zero-revert receipt proves only that each call received its signed gas budget and did not bubble a revert. Inspect the transaction receipt, `Executed` log, and target contract events to confirm the intended application effect ([Specification §10.4](spec/spec-part-04.md#104-limits-and-qualification-gates), [Specification §10.5](spec/spec-part-04.md#105-client-and-contract-obligations)).
 - **Fee estimates.** Use the [release measurement method](comparison.md#measurement-method) for the operation, signer configuration, and network shown to the user.
 
+### Optional ERC-7579 adapter
+
+When configuring `Glaux7579Adapter`, commit a nonzero `initPolicyHash` with a fresh random salt, including for an empty initial module list. Compute it as `keccak256(abi.encode("glaux.7579.bootstrap.v1", salt, keccak256(abi.encode(inits))))`. Complete the initial bootstrap before upgrading the core. Epoch rotation after upgrade does not reopen bootstrap.
+
+For Falcon session operations, allowlist only a paymaster that never charges the account. When estimating with a correctly shaped dummy signature, add at least 40,000 gas to the estimated `verificationGasLimit` for reservation and ticket issuance on successful validation. Size the verifier's own gas separately if the dummy signature returns early.
+
+Each installed fallback handler serves one selector. Mutable handlers receive the call value and reject reentrant callbacks during execution. Module installation and removal do not invoke execution hooks.
+
 ## Recovery procedure
 
 ### Keys left and what can be recovered

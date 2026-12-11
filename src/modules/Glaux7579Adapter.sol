@@ -139,9 +139,9 @@ contract Glaux7579Adapter is IERC7579Account, IUserOpExecution, IGlauxValidatorC
         (address module, uint32 epoch) = GlauxState.unpackModule(word);
         bytes32 expected = GlauxState.loadWord(upgraded ? G.PQ_SCHEME_HASH_SLOT : G.MODULE_HASH_SLOT);
         if (address(this) == SELF || module != SELF || !GlauxState.admissible(module, expected)) revert G.NoModule();
-        f.ns = keccak256(
-            abi.encode("erc7579.glaux.v1", f.state & G.MODE_PQ != 0, epoch, GlauxState.loadWord(INIT_POLICY_SLOT))
-        );
+        bytes32 policy = GlauxState.loadWord(INIT_POLICY_SLOT);
+        if (policy == bytes32(0)) revert InvalidPolicy();
+        f.ns = keccak256(abi.encode("erc7579.glaux.v1", f.state & G.MODE_PQ != 0, epoch, policy));
     }
 
     function _intact(Frame memory f) private view {
@@ -185,12 +185,13 @@ contract Glaux7579Adapter is IERC7579Account, IUserOpExecution, IGlauxValidatorC
         return GlauxState.admissible(module, m.records[typeId][module].codeHash);
     }
 
+    /// @dev Commit a fresh salted policy even when the initial module list is empty.
     function bootstrapModules(bytes32 salt, ModuleInit[] calldata inits) external guarded {
         Frame memory f = _frame();
         Modules storage m = _modules(f.ns);
         bytes32 policy = GlauxState.loadWord(INIT_POLICY_SLOT);
         if (
-            m.bootstrapped || policy == 0
+            f.state & G.UPGRADED != 0 || m.bootstrapped
                 || policy != keccak256(abi.encode("glaux.7579.bootstrap.v1", salt, keccak256(abi.encode(inits))))
         ) revert InvalidPolicy();
         m.bootstrapped = true;
@@ -299,10 +300,10 @@ contract Glaux7579Adapter is IERC7579Account, IUserOpExecution, IGlauxValidatorC
     /// The signature itself is validator[20] followed by that validator's signature.
     function isValidSignature(bytes32 hash, bytes calldata signature) external view returns (bytes4) {
         if (msg.sender != CHECKS || msg.data.length < 20) revert Unauthorized();
-        if (
-            signature.length < 20 || uint256(bytes32(msg.data[36:68])) != 64
-                || msg.data.length != 120 + ((signature.length + 31) & ~uint256(31))
-        ) return 0xffffffff;
+        // The signature may be unpadded, but must end before the authenticated sender suffix.
+        if (signature.length < 20 || 36 + uint256(bytes32(msg.data[36:68])) + signature.length > msg.data.length - 20) {
+            return 0xffffffff;
+        }
         address validator = address(bytes20(signature[:20]));
         if (!GlauxState.admissible(validator, _modules(_frame().ns).records[1][validator].codeHash)) return 0xffffffff;
         address sender = address(bytes20(msg.data[msg.data.length - 20:]));
@@ -428,7 +429,7 @@ contract Glaux7579Adapter is IERC7579Account, IUserOpExecution, IGlauxValidatorC
         Execution[] memory calls = GlauxExecution.decode(mode, data, address(this));
         if (msg.sender == G.ENTRYPOINT) _consume(f, _nativeKey(f.ns, msg.data), calls);
         else if (msg.sender != address(this)) revert Unauthorized();
-        _run(f, mode, data, calls);
+        _run(f, IERC7579Account.execute.selector, mode, data, calls);
     }
 
     function executeUserOp(PackedUserOperation calldata op, bytes32 opHash) external guarded {
@@ -438,13 +439,19 @@ contract Glaux7579Adapter is IERC7579Account, IUserOpExecution, IGlauxValidatorC
         if (!wrapped) revert InvalidTicket();
         Execution[] memory calls = GlauxExecution.decode(mode, data, address(this));
         _consume(f, _ticketKey(f.ns, op, opHash, true), calls);
-        _run(f, mode, data, calls);
+        _run(f, IERC7579Account.execute.selector, mode, data, calls);
     }
 
     function executeFromExecutor(bytes32 mode, bytes calldata data) external payable guarded returns (bytes[] memory) {
         Frame memory f = _frame();
         _installed(f.ns, 2, msg.sender);
-        return _run(f, mode, data, GlauxExecution.decode(mode, data, address(this)));
+        return _run(
+            f,
+            IERC7579Account.executeFromExecutor.selector,
+            mode,
+            data,
+            GlauxExecution.decode(mode, data, address(this))
+        );
     }
 
     function _pre(Frame memory f, bytes memory payload) private returns (address hook, bytes memory context) {
@@ -464,11 +471,11 @@ contract Glaux7579Adapter is IERC7579Account, IUserOpExecution, IGlauxValidatorC
         _intact(f);
     }
 
-    function _run(Frame memory f, bytes32 mode, bytes calldata data, Execution[] memory calls)
+    function _run(Frame memory f, bytes4 entry, bytes32 mode, bytes calldata data, Execution[] memory calls)
         private
         returns (bytes[] memory results)
     {
-        (address hook, bytes memory context) = _pre(f, abi.encodeCall(IERC7579Account.execute, (mode, data)));
+        (address hook, bytes memory context) = _pre(f, abi.encodeWithSelector(entry, mode, data));
         results = new bytes[](calls.length);
         for (uint256 i; i < calls.length; ++i) {
             Execution memory item = calls[i];

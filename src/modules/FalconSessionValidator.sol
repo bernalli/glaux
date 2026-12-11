@@ -33,20 +33,21 @@ contract FalconSessionValidator is IValidator, IGlauxNamespaceAware, IFalconSess
     }
 
     struct Session {
-        bytes publicKey;
+        bytes32[32] publicKey;
         uint48 validUntil;
         uint128 perTx;
         uint128 total;
-        uint128 spent;
-        uint128 reservedGas;
         address paymaster;
+        uint128 spent;
     }
 
     address public immutable VERIFIER;
     bytes32 public immutable VERIFIER_HASH;
-    mapping(address account => mapping(bytes32 sessionKey => Session)) private sessions;
-    mapping(address account => mapping(bytes32 permissionKey => bool)) private permissions;
-    mapping(address account => mapping(bytes32 installation => bool)) private initialized;
+    // The final hash preimage starts with the account for ERC-7562 storage association.
+    mapping(bytes32 sessionKey => mapping(address account => Session)) private sessions;
+    mapping(bytes32 permissionKey => mapping(address account => bool)) private permissions;
+    mapping(bytes32 installation => mapping(address account => bool)) private initialized;
+    mapping(bytes32 reservationKey => mapping(address account => uint256)) private reservedGas;
 
     error InvalidSession();
     error BudgetExceeded();
@@ -70,20 +71,21 @@ contract FalconSessionValidator is IValidator, IGlauxNamespaceAware, IFalconSess
     }
 
     /// @param data ABI-encoded SessionConfig[]. A zero paymaster charges gas to the session.
+    /// @dev A whitelisted paymaster must be a pure sponsor that never bills the account.
     function onInstall(bytes calldata data) external payable {
         (bytes32 ns, uint64 generation) = _context();
         bytes32 installation = keccak256(abi.encode(ns, generation));
-        if (initialized[msg.sender][installation]) revert InvalidSession();
-        initialized[msg.sender][installation] = true;
+        if (initialized[installation][msg.sender]) revert InvalidSession();
+        initialized[installation][msg.sender] = true;
         SessionConfig[] memory configs = abi.decode(data, (SessionConfig[]));
         for (uint256 i; i < configs.length; ++i) {
             SessionConfig memory c = configs[i];
             bytes32 key = keccak256(abi.encode(ns, generation, c.sessionId));
-            Session storage s = sessions[msg.sender][key];
+            Session storage s = sessions[key][msg.sender];
             if (s.validUntil != 0 || c.validUntil == 0 || c.publicKey.length != 1024 || c.perTx > c.total) {
                 revert InvalidSession();
             }
-            s.publicKey = c.publicKey;
+            s.publicKey = abi.decode(c.publicKey, (bytes32[32]));
             s.validUntil = c.validUntil;
             s.perTx = c.perTx;
             s.total = c.total;
@@ -91,7 +93,7 @@ contract FalconSessionValidator is IValidator, IGlauxNamespaceAware, IFalconSess
             for (uint256 j; j < c.permissions.length; ++j) {
                 Permission memory p = c.permissions[j];
                 if (p.target == msg.sender) revert InvalidSession();
-                permissions[msg.sender][keccak256(abi.encode(key, p.target, p.selector))] = true;
+                permissions[keccak256(abi.encode(key, p.target, p.selector))][msg.sender] = true;
             }
         }
     }
@@ -108,12 +110,16 @@ contract FalconSessionValidator is IValidator, IGlauxNamespaceAware, IFalconSess
     }
 
     function _gasCost(address paymaster, PackedUserOperation calldata op) private pure returns (uint256) {
-        if (
-            paymaster != address(0) && op.paymasterAndData.length >= 52
-                && address(bytes20(op.paymasterAndData[:20])) == paymaster
-        ) return 0;
+        bytes calldata pmd = op.paymasterAndData;
+        uint256 gasUnits;
+        if (pmd.length != 0) {
+            if (pmd.length < 52) return type(uint256).max;
+            if (paymaster != address(0) && address(bytes20(pmd[:20])) == paymaster) return 0;
+            // A foreign paymaster may bill the account for both verification and postOp gas.
+            gasUnits = uint256(uint128(bytes16(pmd[20:36]))) + uint256(uint128(bytes16(pmd[36:52])));
+        }
         uint256 gasLimits = uint256(op.accountGasLimits);
-        uint256 gasUnits = (gasLimits >> 128) + uint128(gasLimits);
+        gasUnits += (gasLimits >> 128) + uint128(gasLimits);
         uint256 fee = uint128(uint256(op.gasFees));
         if (fee == 0) return 0;
         if (
@@ -124,7 +130,7 @@ contract FalconSessionValidator is IValidator, IGlauxNamespaceAware, IFalconSess
     }
 
     function executionGasCost(bytes32 sessionId, PackedUserOperation calldata op) external view returns (uint256) {
-        return _gasCost(sessions[msg.sender][_key(sessionId)].paymaster, op);
+        return _gasCost(sessions[_key(sessionId)][msg.sender].paymaster, op);
     }
 
     function _withinPolicy(bytes32 key, Session storage s, bytes calldata payload, uint256 gasCost)
@@ -135,14 +141,14 @@ contract FalconSessionValidator is IValidator, IGlauxNamespaceAware, IFalconSess
         if (gasCost > s.perTx) return false;
         (bytes32 mode, bytes calldata data,) = GlauxExecution.unpack(payload);
         Execution[] memory calls = GlauxExecution.decode(mode, data, msg.sender);
-        uint256 remaining = s.total - s.spent - s.reservedGas;
+        uint256 remaining = s.total - s.spent - reservedGas[key][msg.sender];
         if (remaining > s.perTx) remaining = s.perTx;
         if (gasCost > remaining) return false;
         remaining -= gasCost;
         for (uint256 i; i < calls.length; ++i) {
             Execution memory item = calls[i];
             if (item.value > remaining || (item.callData.length != 0 && item.callData.length < 4)) return false;
-            if (!permissions[msg.sender][keccak256(abi.encode(key, item.target, bytes4(item.callData)))]) return false;
+            if (!permissions[keccak256(abi.encode(key, item.target, bytes4(item.callData)))][msg.sender]) return false;
             remaining -= item.value;
         }
         return true;
@@ -153,7 +159,7 @@ contract FalconSessionValidator is IValidator, IGlauxNamespaceAware, IFalconSess
         bytes32 sessionId = bytes32(op.signature[:32]);
         (bytes32 ns, uint64 generation) = _context();
         bytes32 key = keccak256(abi.encode(ns, generation, sessionId));
-        Session storage s = sessions[msg.sender][key];
+        Session storage s = sessions[key][msg.sender];
         uint256 cost = _gasCost(s.paymaster, op);
         if (s.validUntil == 0 || !_withinPolicy(key, s, op.callData, cost)) return 1;
         bytes32 digest = keccak256(
@@ -169,24 +175,28 @@ contract FalconSessionValidator is IValidator, IGlauxNamespaceAware, IFalconSess
             )
         );
         if (!GlauxState.admissible(VERIFIER, VERIFIER_HASH)) return 1;
-        try IFalconVerifier(VERIFIER).verify(digest, s.publicKey, op.signature[32:]) returns (bool valid) {
+        try IFalconVerifier(VERIFIER).verify(digest, abi.encodePacked(s.publicKey), op.signature[32:]) returns (
+            bool valid
+        ) {
             if (!valid) return 1;
         } catch {
             return 1;
         }
         // EntryPoint validates the whole bundle before execution. Reserve the gas ceiling here:
         // the account can still be billed when its subsequent execution frame reverts.
-        s.reservedGas += uint128(cost);
+        reservedGas[key][msg.sender] += cost;
         return uint256(s.validUntil) << 160;
     }
 
     function chargeExecution(bytes32 sessionId, uint256 valueSpent, uint256 maxGasCost) external {
-        Session storage s = sessions[msg.sender][_key(sessionId)];
+        bytes32 key = _key(sessionId);
+        Session storage s = sessions[key][msg.sender];
+        uint256 reserved = reservedGas[key][msg.sender];
         if (
-            s.validUntil == 0 || block.timestamp > s.validUntil || maxGasCost > s.reservedGas || maxGasCost > s.perTx
-                || valueSpent > s.perTx - maxGasCost || valueSpent > s.total - s.spent - s.reservedGas
+            s.validUntil == 0 || block.timestamp > s.validUntil || maxGasCost > reserved || maxGasCost > s.perTx
+                || valueSpent > s.perTx - maxGasCost || valueSpent > s.total - s.spent - reserved
         ) revert BudgetExceeded();
-        s.reservedGas -= uint128(maxGasCost);
+        reservedGas[key][msg.sender] = reserved - maxGasCost;
         s.spent += uint128(valueSpent + maxGasCost);
     }
 

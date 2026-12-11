@@ -173,6 +173,7 @@ contract SmartSessionsMock {
 
 contract SpendingLimitHook {
     bytes32 public lastPayload;
+    bytes4 public lastSelector;
     address public caller;
     uint256 public checks;
     bool public failPost;
@@ -188,8 +189,11 @@ contract SpendingLimitHook {
     }
 
     function preCheck(address sender, uint256, bytes calldata data) external returns (bytes memory) {
-        require(bytes4(data) == IERC7579Account.execute.selector);
-        (bytes32 mode, bytes calldata body,) = GlauxExecution.unpack(data);
+        bytes4 entry = bytes4(data);
+        require(entry == IERC7579Account.execute.selector || entry == IERC7579Account.executeFromExecutor.selector);
+        bytes32 mode = bytes32(data[4:36]);
+        bytes calldata body = data[100:100 + uint256(bytes32(data[68:100]))];
+        require(keccak256(data) == keccak256(abi.encodeWithSelector(entry, mode, body)));
         Execution[] memory calls = GlauxExecution.decode(mode, body, msg.sender);
         uint256 requested;
         for (uint256 i; i < calls.length; ++i) {
@@ -197,6 +201,7 @@ contract SpendingLimitHook {
         }
         require(requested <= 100, "spending limit");
         caller = sender;
+        lastSelector = entry;
         lastPayload = keccak256(data);
         return abi.encode(++checks);
     }
@@ -323,6 +328,7 @@ contract AdapterExecutionTest is ModuleFixture {
         for (uint256 i; i < 2; ++i) {
             PackedUserOperation memory op = _generic(payload, i == 1);
             assertEq(ep.run(op, bytes32(i), 0), 0);
+            assertEq(hook.lastSelector(), IERC7579Account.execute.selector);
             assertEq(hook.lastPayload(), keccak256(payload));
             assertEq(hook.caller(), G.ENTRYPOINT);
             vm.expectRevert(Glaux7579Adapter.InvalidTicket.selector);
@@ -409,6 +415,22 @@ contract AdapterExecutionTest is ModuleFixture {
         bytes memory payload = _native(abi.encodeCall(target.permit, (address(smart))), 0);
         assertEq(ep.run(_generic(payload, false), bytes32(0), 0), 0);
         assertEq(target.calls(), 1);
+        (ok, result) = address(account)
+            .staticcall(
+                abi.encodePacked(
+                    relay.isValidSignature.selector, keccak256("permit"), uint256(64), uint256(40), smart, address(this)
+                )
+            );
+        assertTrue(ok);
+        assertEq(abi.decode(result, (bytes4)), relay.isValidSignature.selector);
+
+        // A declared signature that extends into the relay's sender suffix must fail.
+        (ok, result) = address(account)
+            .staticcall(
+                abi.encodePacked(relay.isValidSignature.selector, keccak256("permit"), uint256(64), uint256(40), smart)
+            );
+        assertTrue(ok);
+        assertEq(abi.decode(result, (bytes4)), bytes4(0xffffffff));
     }
 
     function testFrameRejectsNonceDriftAcrossExecutionPaths() public {
@@ -435,6 +457,7 @@ contract AdapterExecutionTest is ModuleFixture {
         vm.recordLogs();
         vm.prank(address(smart));
         bytes[] memory results = account.executeFromExecutor(tryBatch, abi.encode(calls));
+        assertEq(hook.lastSelector(), IERC7579Account.executeFromExecutor.selector);
         assertEq(results.length, 2);
         Vm.Log[] memory logs = vm.getRecordedLogs();
         assertEq(logs.length, 1);
@@ -470,6 +493,21 @@ contract AdapterExecutionTest is ModuleFixture {
 }
 
 contract AdapterLifecycleTest is ModuleFixture {
+    function testFrameRequiresNonzeroPolicy() public {
+        core.configure(address(impl), 1, true, bytes32(0));
+        vm.expectRevert(Glaux7579Adapter.InvalidPolicy.selector);
+        account.isModuleInstalled(2, address(smart), "");
+    }
+
+    function testUpgradedAccountCannotBootstrapAfterEpochRotation() public {
+        ModuleInit[] memory empty = new ModuleInit[](0);
+        _configure(true, 1, empty);
+        core.configure(address(impl), 2, true, _policy(SALT, empty));
+        core.upgrade(address(target));
+        vm.expectRevert(Glaux7579Adapter.InvalidPolicy.selector);
+        account.bootstrapModules(SALT, empty);
+    }
+
     function testSaltAloneIsolatesPredictedNamespaceAtSameEpoch() public {
         ModuleInit[] memory empty = new ModuleInit[](0);
         _configure(true, 12, empty);
@@ -589,8 +627,12 @@ contract FalconPolicyTest is ModuleFixture {
             FalconSessionValidator.Permission[] memory perms = new FalconSessionValidator.Permission[](2);
             perms[0] = FalconSessionValidator.Permission(address(target), target.ping.selector);
             perms[1] = FalconSessionValidator.Permission(address(target), target.reject.selector);
+            bytes32[32] memory words;
+            for (uint256 i; i < words.length; ++i) {
+                words[i] = bytes32(i + 1);
+            }
             configs[0] =
-                FalconSessionValidator.SessionConfig(SESSION, new bytes(1024), EXPIRY, 100, 150, SPONSOR, perms);
+                FalconSessionValidator.SessionConfig(SESSION, abi.encode(words), EXPIRY, 100, 150, SPONSOR, perms);
         }
         inits = new ModuleInit[](1);
         inits[0] = _init(1, address(falcon), abi.encode(configs));
@@ -638,13 +680,45 @@ contract FalconPolicyTest is ModuleFixture {
         assertEq(target.calls(), 1);
     }
 
-    function testSessionStorageUsesAccountAsOutermostKey() public view {
+    function testPaymasterGasCountsTowardsSessionBudget() public {
+        PackedUserOperation memory op = _op(_native(abi.encodeCall(target.ping, ()), 0), false, 1);
+        address foreign = address(0x8765);
+        op.paymasterAndData = abi.encodePacked(foreign, uint128(0), uint128(1e7));
+        assertEq(ep.validate(op, bytes32(uint256(1)), 0), 1);
+        op.paymasterAndData = abi.encodePacked(foreign, uint128(51), uint128(40));
+        assertEq(ep.validate(op, bytes32(uint256(1)), 0), 1);
+        op.paymasterAndData = abi.encodePacked(foreign, uint128(50), uint128(40));
+        assertEq(ep.run(op, bytes32(uint256(1)), 0), uint256(EXPIRY) << 160);
+    }
+
+    function testTruncatedSponsorDataFailsEvenAtZeroFee() public {
+        PackedUserOperation memory op = _op(_native(abi.encodeCall(target.ping, ()), 0), false, 1);
+        op.gasFees = 0;
+        op.paymasterAndData = abi.encodePacked(SPONSOR, new bytes(31));
+        assertEq(ep.validate(op, bytes32(uint256(1)), 0), 1);
+    }
+
+    function testSessionStorageFollowsErc7562AssociatedSlot() public {
         (bytes32 ns, uint64 generation) = account.validatorContext(address(falcon));
         bytes32 sessionKey = keccak256(abi.encode(ns, generation, SESSION));
-        bytes32 accountBase = keccak256(abi.encode(address(core), uint256(0)));
-        bytes32 sessionSlot = keccak256(abi.encode(sessionKey, accountBase));
-        // The first field is the dynamic 1,024-byte public key, stored out of line.
-        assertEq(uint256(vm.load(address(falcon), sessionSlot)), 2 * 1024 + 1);
+        bytes32 sessionSlot = keccak256(abi.encode(address(core), keccak256(abi.encode(sessionKey, uint256(0)))));
+        for (uint256 i; i < 32; ++i) {
+            assertEq(vm.load(address(falcon), bytes32(uint256(sessionSlot) + i)), bytes32(i + 1));
+        }
+        assertEq(
+            uint256(vm.load(address(falcon), bytes32(uint256(sessionSlot) + 32))),
+            uint256(EXPIRY) | (uint256(100) << 48)
+        );
+        bytes32 permissionKey = keccak256(abi.encode(sessionKey, address(target), target.ping.selector));
+        bytes32 permissionSlot = keccak256(abi.encode(address(core), keccak256(abi.encode(permissionKey, uint256(1)))));
+        assertEq(uint256(vm.load(address(falcon), permissionSlot)), 1);
+        bytes32 installation = keccak256(abi.encode(ns, generation));
+        bytes32 installationSlot = keccak256(abi.encode(address(core), keccak256(abi.encode(installation, uint256(2)))));
+        assertEq(uint256(vm.load(address(falcon), installationSlot)), 1);
+        bytes32 reservationSlot = keccak256(abi.encode(address(core), keccak256(abi.encode(sessionKey, uint256(3)))));
+        PackedUserOperation memory op = _op(_native(abi.encodeCall(target.ping, ()), 0), false, 1);
+        assertEq(ep.validate(op, bytes32(uint256(1)), 0), uint256(EXPIRY) << 160);
+        assertEq(uint256(vm.load(address(falcon), reservationSlot)), 10);
     }
 
     function testValueAndBothGasLimitsChargedOnNativeAndWrappedCalls() public {
@@ -774,7 +848,7 @@ contract AdapterCallbackTest is ModuleFixture {
 
     function testReservedFallbackSelectorAndCallTypeRejected() public {
         HandlerMock handler = new HandlerMock();
-        core.configure(address(impl), 2, false, 0);
+        _configure(false, 2, new ModuleInit[](0));
         bytes memory reserved = abi.encodePacked(G.SEL_SPEND, hex"00");
         vm.expectRevert(Glaux7579Adapter.InvalidModule.selector);
         core.root(abi.encodeCall(IERC7579Account.installModule, (3, address(handler), reserved)));
