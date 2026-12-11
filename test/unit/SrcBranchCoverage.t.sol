@@ -17,6 +17,7 @@ import {
     OP_ADD,
     OP_INIT_RESERVE,
     OP_REMOVE,
+    OP_SET_MODULE,
     PQ_OPENING_LEN,
     PQ_PAIR_LEN,
     PQ_PROOF_LEN,
@@ -578,6 +579,37 @@ contract SrcBranchCoverageTest is Test {
         ConfigurableChecksMock mock = _installChecksMock();
         mock.setReply(GlauxChecks.classify.selector, abi.encode(uint256(2)));
         _expectColdBadState(abi.encodePacked(SEL_UPGRADE, uint8(1), hex"deadbeef"));
+    }
+
+    function test_v060_checksCommitAndSetModuleBadTriple() public {
+        // 1. GlauxCommit.checkCommitmentFor: ROTATED clear -> BadConfig.
+        (uint256 st, bytes memory opening, bytes memory dummySigs) = _secpCurveFixture(3);
+        bytes memory badTripleTail = abi.encodePacked(address(0), bytes32(uint256(1)), bytes32(0));
+        bytes memory setModBody = abi.encodePacked(
+            opening, dummySigs, OP_SET_MODULE, uint8(0), bytes32(0), bytes32(0), bytes32(0), badTripleTail
+        );
+        vm.expectRevert(BadConfig.selector);
+        GlauxChecks(CHECKS_ADDR).checkChange(ANCHORED, bytes32(0), creationHash, setModBody);
+
+        // 2. GlauxChecks._curveChange OP_SET_MODULE invalid module triple -> BadConfig.
+        vm.expectRevert(BadConfig.selector);
+        GlauxChecks(CHECKS_ADDR).checkChange(st, bytes32(0), creationHash, setModBody);
+    }
+
+    function test_v060_coldPqBirthTrailingAndWrongCreate2() public {
+        // GlauxCold._initPqBirth trailing byte -> BadEncoding; wrong CREATE2 address -> BadConfig.
+        bytes32 pk0 = bytes32(uint256(0xB1));
+        bytes32 pk1 = bytes32(uint256(0xB2));
+        bytes memory head =
+            abi.encodePacked(uint8(0), uint32(1), GlauxCommit.keyId(pk0), GlauxCommit.keyId(pk1), new bytes(180));
+        bytes memory pqBirth = bytes.concat(head, _dummyPqPair(0, pk0, 1, pk1));
+        (bool ok, bytes memory ret) = coldFrame.call(abi.encodePacked(SEL_INIT, pqBirth, hex"00"));
+        assertFalse(ok, "expected trailing byte rejection");
+        assertEq(ret, abi.encodePacked(BadEncoding.selector), "expected BadEncoding");
+
+        (ok, ret) = coldFrame.call(abi.encodePacked(SEL_INIT, pqBirth));
+        assertFalse(ok, "expected wrong CREATE2 address rejection");
+        assertEq(ret, abi.encodePacked(BadConfig.selector), "expected BadConfig");
     }
 
     // --------------------------------------------------------------------------- helpers

@@ -857,3 +857,289 @@ contract AdapterCallbackTest is ModuleFixture {
         core.root(abi.encodeCall(IERC7579Account.installModule, (3, address(handler), wrongType)));
     }
 }
+
+contract RegistryMock {
+    function check(address, uint256) external pure {}
+}
+
+contract BadReturnValidator {
+    function isModuleType(uint256 id) external pure returns (bool) {
+        return id == 1;
+    }
+    function onInstall(bytes calldata) external pure {}
+    function onUninstall(bytes calldata) external pure {}
+
+    function validateUserOp(PackedUserOperation calldata, bytes32) external pure returns (uint256) {
+        return 2;
+    }
+}
+
+contract NamespaceValidator {
+    function supportsGlauxNamespace() external pure returns (bool) {
+        return true;
+    }
+
+    function isModuleType(uint256 id) external pure returns (bool) {
+        return id == 1;
+    }
+    function onInstall(bytes calldata) external pure {}
+    function onUninstall(bytes calldata) external pure {}
+
+    function validateUserOp(PackedUserOperation calldata, bytes32) external pure returns (uint256) {
+        return 0;
+    }
+}
+
+contract ReentrantAndRevertingHandler {
+    bytes4 public nestedError;
+
+    function isModuleType(uint256 id) external pure returns (bool) {
+        return id == 3;
+    }
+    function onInstall(bytes calldata) external pure {}
+    function onUninstall(bytes calldata) external pure {}
+
+    function reenter() external {
+        (bool ok, bytes memory reason) = msg.sender.call(abi.encodeCall(this.reenter, ()));
+        require(!ok);
+        nestedError = bytes4(reason);
+    }
+
+    function boom() external {
+        revert("handler boom");
+    }
+}
+
+contract AdapterAndFalconBranchCoverageTest is ModuleFixture {
+    function testAdapterAdminRegistryHookAndFallbackBranches() public {
+        // Constructor zero checks.
+        vm.expectRevert(Glaux7579Adapter.Unauthorized.selector);
+        new Glaux7579Adapter(address(0));
+
+        // Direct call to isValidSignature (msg.sender != CHECKS) and _frame (address(this) == SELF).
+        vm.expectRevert(Glaux7579Adapter.Unauthorized.selector);
+        impl.isValidSignature(bytes32(0), "");
+        vm.store(address(impl), bytes32(G.STATE_SLOT), bytes32(G.ANCHORED));
+        vm.expectRevert(G.NoModule.selector);
+        impl.isModuleInstalled(1, address(smart), "");
+        vm.store(address(impl), bytes32(G.STATE_SLOT), bytes32(0));
+
+        SpendingLimitHook hook1 = new SpendingLimitHook();
+        SpendingLimitHook hook2 = new SpendingLimitHook();
+        HandlerMock readHandler = new HandlerMock();
+        ReentrantAndRevertingHandler edgeHandler = new ReentrantAndRevertingHandler();
+        RegistryMock registry = new RegistryMock();
+
+        ModuleInit[] memory inits = new ModuleInit[](3);
+        inits[0] = _init(1, address(smart), "");
+        inits[1] = _init(3, address(readHandler), abi.encodePacked(readHandler.sender.selector, hex"fe"));
+        inits[2] = _init(4, address(hook1), "");
+        _configure(true, 1, inits);
+
+        // isModuleInstalled non-empty context for non-fallback and unsupported typeId.
+        assertFalse(account.isModuleInstalled(1, address(smart), hex"01"));
+        assertFalse(account.isModuleInstalled(99, address(smart), ""));
+
+        // onlySelf on forceUninstallModule.
+        vm.expectRevert(Glaux7579Adapter.Unauthorized.selector);
+        account.forceUninstallModule(1, address(smart), "");
+
+        // setRegistry inadmissible EOA rejected; admissible registry accepted and invoked during install.
+        vm.expectRevert(Glaux7579Adapter.InvalidModule.selector);
+        core.root(abi.encodeCall(account.setRegistry, (address(0xdead))));
+        core.root(abi.encodeCall(account.setRegistry, (address(registry))));
+        core.root(abi.encodeCall(IERC7579Account.installModule, (2, address(smart), bytes(""))));
+        assertTrue(account.isModuleInstalled(2, address(smart), ""));
+        core.root(abi.encodeCall(account.setRegistry, (address(0))));
+
+        // Second hook rejected, uninstalling nonexistent module rejected, uninstalling hook succeeds.
+        vm.expectRevert(Glaux7579Adapter.InvalidModule.selector);
+        core.root(abi.encodeCall(IERC7579Account.installModule, (4, address(hook2), bytes(""))));
+        vm.expectRevert(Glaux7579Adapter.InvalidModule.selector);
+        core.root(abi.encodeCall(IERC7579Account.uninstallModule, (2, address(0xbeef), bytes(""))));
+        core.root(abi.encodeCall(IERC7579Account.uninstallModule, (4, address(hook1), bytes(""))));
+        assertFalse(account.isModuleInstalled(4, address(hook1), ""));
+
+        // Uninstall fallback with short data rejected.
+        vm.expectRevert(Glaux7579Adapter.InvalidModule.selector);
+        core.root(abi.encodeCall(IERC7579Account.uninstallModule, (3, address(readHandler), hex"00")));
+
+        // Static fallback handler rejects non-zero msg.value.
+        (bool ok, bytes memory ret) = address(core).call{value: 1}(abi.encodeCall(readHandler.sender, ()));
+        assertFalse(ok);
+        assertEq(ret, abi.encodePacked(Glaux7579Adapter.Unauthorized.selector));
+
+        // Call fallback handler re-entry triggers guarded() on _callFallback, and revert bubbles.
+        core.root(
+            abi.encodeCall(
+                IERC7579Account.installModule,
+                (3, address(edgeHandler), abi.encodePacked(edgeHandler.reenter.selector, hex"00"))
+            )
+        );
+        ReentrantAndRevertingHandler(address(core)).reenter();
+        assertEq(edgeHandler.nestedError(), Glaux7579Adapter.Reentrant.selector);
+        core.root(
+            abi.encodeCall(
+                IERC7579Account.uninstallModule,
+                (3, address(edgeHandler), abi.encodePacked(edgeHandler.reenter.selector))
+            )
+        );
+        ReentrantAndRevertingHandler boomHandler = new ReentrantAndRevertingHandler();
+        core.root(
+            abi.encodeCall(
+                IERC7579Account.installModule,
+                (3, address(boomHandler), abi.encodePacked(boomHandler.boom.selector, hex"00"))
+            )
+        );
+        vm.expectRevert(bytes("handler boom"));
+        ReentrantAndRevertingHandler(address(core)).boom();
+
+        // isValidSignature with uninstalled validator returns 0xffffffff.
+        assertEq(
+            ISignatureAccount(address(account))
+                .isValidSignature(bytes32(0), abi.encodePacked(address(0xdead), hex"00")),
+            bytes4(0xffffffff)
+        );
+    }
+
+    function testAdapterValidationTicketAndExecutionBranches() public {
+        SmartSessionsMock smart2 = new SmartSessionsMock();
+        BadReturnValidator badVal = new BadReturnValidator();
+        NamespaceValidator nsVal = new NamespaceValidator();
+
+        ModuleInit[] memory inits = new ModuleInit[](4);
+        inits[0] = _init(1, address(smart), "");
+        inits[1] = _init(1, address(smart2), "");
+        inits[2] = _init(1, address(badVal), "");
+        inits[3] = _init(1, address(nsVal), "");
+        _configure(true, 1, inits);
+
+        // GlauxExecution unpack & decode negatives.
+        PackedUserOperation memory op = _generic(_native("", 0), false);
+        op.callData = hex"deadbeef";
+        vm.expectRevert(GlauxExecution.BadExecution.selector);
+        ep.validate(op, bytes32(0), 0);
+
+        op.callData = abi.encodePacked(IERC7579Account.execute.selector, bytes32(0), uint256(64), uint256(999));
+        vm.expectRevert(GlauxExecution.BadExecution.selector);
+        ep.validate(op, bytes32(0), 0);
+
+        op.callData = bytes.concat(_native("", 0), hex"00");
+        vm.expectRevert(GlauxExecution.BadExecution.selector);
+        ep.validate(op, bytes32(0), 0);
+
+        vm.expectRevert(GlauxExecution.BadExecution.selector);
+        core.root(abi.encodeCall(IERC7579Account.execute, (bytes32(0), hex"1234")));
+
+        // Short signature returns 1; validator returning > 1 reverts Unauthorized.
+        op = _generic(_native("", 0), false);
+        op.signature = hex"1234";
+        assertEq(ep.validate(op, bytes32(0), 0), 1);
+
+        (bytes32 ns, uint64 badGen) = account.validatorContext(address(badVal));
+        PackedUserOperation memory badOp = _generic(_native("", 0), false);
+        badOp.nonce = uint256(uint160(address(badVal))) << 96;
+        badOp.signature = abi.encodePacked(badVal, ns, badGen, hex"42");
+        vm.expectRevert(Glaux7579Adapter.Unauthorized.selector);
+        ep.validate(badOp, bytes32(0), 0);
+
+        // _issue rejects conflicting native ticket authority on identical callData.
+        bytes memory sharedCall = _native(abi.encodeCall(target.ping, ()), 0);
+        PackedUserOperation memory opA = _generic(sharedCall, false);
+        (, uint64 gen2) = account.validatorContext(address(smart2));
+        PackedUserOperation memory opB = _generic(sharedCall, false);
+        opB.nonce = uint256(uint160(address(smart2))) << 96;
+        opB.signature = abi.encodePacked(smart2, ns, gen2, hex"42");
+        vm.expectRevert(Glaux7579Adapter.InvalidTicket.selector);
+        ep.bundle(opA, opB);
+
+        // _consume rejects stale validator generation after uninstall + reinstall in same tx.
+        (, uint64 nsGen) = account.validatorContext(address(nsVal));
+        PackedUserOperation memory nsOp = _generic(sharedCall, false);
+        nsOp.nonce = uint256(uint160(address(nsVal))) << 96;
+        nsOp.signature = abi.encodePacked(nsVal, ns, nsGen, hex"01");
+        assertEq(ep.validate(nsOp, bytes32(uint256(9)), 0), 0);
+        core.root(abi.encodeCall(IERC7579Account.uninstallModule, (1, address(nsVal), bytes(""))));
+        core.root(abi.encodeCall(IERC7579Account.installModule, (1, address(nsVal), bytes(""))));
+        vm.expectRevert(Glaux7579Adapter.InvalidTicket.selector);
+        ep.perform(nsOp, bytes32(uint256(9)));
+
+        // Direct execute / executeUserOp caller and wrapped checks.
+        vm.expectRevert(Glaux7579Adapter.Unauthorized.selector);
+        account.execute(bytes32(0), abi.encodePacked(address(target), uint256(0)));
+        vm.expectRevert(Glaux7579Adapter.Unauthorized.selector);
+        account.executeUserOp(opA, bytes32(0));
+        vm.prank(G.ENTRYPOINT);
+        vm.expectRevert(Glaux7579Adapter.InvalidTicket.selector);
+        account.executeUserOp(opA, bytes32(0));
+    }
+
+    function testFalconDefensiveBranches() public {
+        // Constructor inadmissible verifier.
+        vm.expectRevert(FalconSessionValidator.InvalidSession.selector);
+        new FalconSessionValidator(address(0), bytes32(0));
+
+        FalconVerifierMock verifier = new FalconVerifierMock();
+        FalconSessionValidator falcon = new FalconSessionValidator(address(verifier), address(verifier).codehash);
+
+        bytes32 session = keccak256("cov-session");
+        bytes32[32] memory pkWords;
+        pkWords[0] = bytes32(uint256(1));
+        FalconSessionValidator.Permission[] memory okPerms = new FalconSessionValidator.Permission[](1);
+        okPerms[0] = FalconSessionValidator.Permission(address(target), target.ping.selector);
+
+        // Invalid SessionConfig (validUntil == 0) rejected on install.
+        FalconSessionValidator.SessionConfig[] memory badCfg = new FalconSessionValidator.SessionConfig[](1);
+        badCfg[0] = FalconSessionValidator.SessionConfig(session, abi.encode(pkWords), 0, 10, 20, address(0), okPerms);
+        ModuleInit[] memory badInit = new ModuleInit[](1);
+        badInit[0] = _init(1, address(falcon), abi.encode(badCfg));
+        core.configure(address(impl), 1, true, _policy(SALT, badInit));
+        vm.expectRevert(FalconSessionValidator.InvalidSession.selector);
+        account.bootstrapModules(SALT, badInit);
+
+        // Permission targeting msg.sender rejected on install.
+        FalconSessionValidator.Permission[] memory selfPerms = new FalconSessionValidator.Permission[](1);
+        selfPerms[0] = FalconSessionValidator.Permission(address(core), target.ping.selector);
+        badCfg[0] = FalconSessionValidator.SessionConfig(
+            session, abi.encode(pkWords), 2_000_000_000, 10, 20, address(0), selfPerms
+        );
+        badInit[0] = _init(1, address(falcon), abi.encode(badCfg));
+        core.configure(address(impl), 2, true, _policy(SALT, badInit));
+        vm.expectRevert(FalconSessionValidator.InvalidSession.selector);
+        account.bootstrapModules(SALT, badInit);
+
+        // Valid install, then duplicate onInstall rejected.
+        FalconSessionValidator.SessionConfig[] memory okCfg = new FalconSessionValidator.SessionConfig[](1);
+        okCfg[0] = FalconSessionValidator.SessionConfig(
+            session, abi.encode(pkWords), 2_000_000_000, 100, 200, address(0), okPerms
+        );
+        ModuleInit[] memory okInit = new ModuleInit[](1);
+        okInit[0] = _init(1, address(falcon), abi.encode(okCfg));
+        _configure(true, 3, okInit);
+        vm.prank(address(core));
+        vm.expectRevert(FalconSessionValidator.InvalidSession.selector);
+        falcon.onInstall(abi.encode(new FalconSessionValidator.SessionConfig[](0)));
+
+        // Zero gas fee returns 0 cost.
+        PackedUserOperation memory op;
+        op.sender = address(core);
+        op.callData = _native(abi.encodeCall(target.ping, ()), 0);
+        op.gasFees = 0;
+        vm.prank(address(core));
+        assertEq(falcon.executionGasCost(session, op), 0);
+
+        // Direct validateUserOp with wrong op.sender returns 1.
+        op.sender = address(0x1234);
+        vm.prank(address(core));
+        assertEq(falcon.validateUserOp(op, bytes32(0)), 1);
+
+        // Reverting verifier caught cleanly -> returns 1.
+        (bytes32 ns, uint64 gen) = account.validatorContext(address(falcon));
+        op.sender = address(core);
+        op.gasFees = bytes32(uint256(1));
+        op.signature = abi.encodePacked(falcon, ns, gen, session, new bytes(666));
+        vm.mockCallRevert(address(verifier), bytes(""), bytes("verifier revert"));
+        assertEq(ep.validate(op, bytes32(uint256(1)), 0), 1);
+        vm.clearMockedCalls();
+    }
+}
