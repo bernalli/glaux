@@ -232,7 +232,7 @@ README_REQUIRED_TOKENS: tuple[str, ...] = (
     "docs/comparison.md",
     "docs/milestones.md",
     "docs/faq.md",
-    "bernalli@proton.me",
+    "glaux-eth@protonmail.com",
     "[@bernalli](https://github.com/bernalli)",
 )
 

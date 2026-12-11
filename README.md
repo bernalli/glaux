@@ -154,7 +154,7 @@ The repository is [`github.com/glaux-eth/glaux`](https://github.com/glaux-eth/gl
 
 ## Contact
 
-[bernalli@proton.me](mailto:bernalli@proton.me)
+[glaux-eth@protonmail.com](mailto:glaux-eth@protonmail.com)
 
 ---
 

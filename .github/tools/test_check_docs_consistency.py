@@ -52,7 +52,7 @@ def _write_clean_fixture(root: Path) -> None:
         "- [docs/milestones.md](docs/milestones.md)",
         "- [docs/faq.md](docs/faq.md)",
         "",
-        "Contact: bernalli@proton.me — Author: [@bernalli](https://github.com/bernalli)",
+        "Contact: glaux-eth@protonmail.com — Author: [@bernalli](https://github.com/bernalli)",
         gate.ATTRIBUTION,
     ]
     (root / "README.md").write_text("\n".join(readme_lines) + "\n", encoding="utf-8")
