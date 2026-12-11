@@ -224,11 +224,9 @@ contract Glaux7579Adapter is IERC7579Account, IUserOpExecution, IGlauxValidatorC
         ) revert InvalidModule();
         if (m.registry != address(0)) IModuleRegistry(m.registry).check(module, typeId);
         // History outlives the namespace. Only an explicitly namespace-aware module can be reused.
+        bool nsAware = _probe(module, abi.encodeCall(IGlauxNamespaceAware.supportsGlauxNamespace, ()));
         bytes32 history = keccak256(abi.encode(HISTORY, typeId, module));
-        if (
-            GlauxState.loadWord(uint256(history)) != 0
-                && !_probe(module, abi.encodeCall(IGlauxNamespaceAware.supportsGlauxNamespace, ()))
-        ) revert InvalidModule();
+        if (GlauxState.loadWord(uint256(history)) != 0 && !nsAware) revert InvalidModule();
         assembly ("memory-safe") { sstore(history, 1) }
         r.codeHash = codeHash;
         ++r.generation;
@@ -248,7 +246,8 @@ contract Glaux7579Adapter is IERC7579Account, IUserOpExecution, IGlauxValidatorC
             if (m.hook != address(0)) revert InvalidModule();
             m.hook = module;
         }
-        IModule(module).onInstall(data);
+        if (nsAware) IGlauxNamespaceAware(module).onInstallWithNamespace(f.ns, r.generation, data);
+        else IModule(module).onInstall(data);
         _intact(f);
         emit ModuleInstalled(typeId, module);
     }

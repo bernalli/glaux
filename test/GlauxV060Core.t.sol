@@ -6,7 +6,10 @@ import {Vm} from "forge-std/Vm.sol";
 import {GlauxAccount} from "../src/GlauxAccount.sol";
 import {GlauxChecks} from "../src/GlauxChecks.sol";
 import {GlauxSlhVerifier} from "../src/GlauxSlhVerifier.sol";
+import {IERC7579Account, ModuleInit} from "../src/interfaces/IERC7579Account.sol";
 import {PackedUserOperation} from "../src/interfaces/PackedUserOperation.sol";
+import {FalconSessionValidator} from "../src/modules/FalconSessionValidator.sol";
+import {Glaux7579Adapter} from "../src/modules/Glaux7579Adapter.sol";
 import {ChainCode} from "./base/ChainCode.sol";
 import "../src/lib/GlauxConstants.sol" as G;
 
@@ -234,14 +237,14 @@ contract GlauxCoreBirthTest is CoreTestBase {
 
     function testRuntimeIdentity() public view {
         assertLe(IMPL.code.length, 23076);
-        assertEq(IMPL.code.length, 22972);
+        assertEq(IMPL.code.length, 22956);
         assertEq(R.code.length, 20794);
         assertEq(C.code.length, 21687);
         assertEq(ENTRY.code.length, 6250);
-        assertEq(IMPL.codehash, 0xb6eadb92bcecc61d66f7b5eaa05a9b1d6b9f89cfcabefc7088625caf1afe6738);
+        assertEq(IMPL.codehash, 0x7364195c6178a99525a138d906bbf7b0b4d26da643dd40de376b0a082d5193ad);
         assertEq(R.codehash, 0x52d43c7c23cb019b86bef9188ba50fcb8cdc098f630e9a5214e6647b273a4cba);
         assertEq(C.codehash, 0xb08ebf8c79fb1ce79dd4013face5b96bc148674ab6a6b3a09df7d916bb5ec351);
-        assertEq(ENTRY.codehash, 0xaeac1b22c6d66088b0951689d7f15df11a142c97ccfadf2059b00ed608d78efd);
+        assertEq(ENTRY.codehash, 0x21be2ac762724605878b58a633263d6a82656e4e6b310c70b08dd41fc37233a7);
     }
 }
 
@@ -592,14 +595,107 @@ contract GlauxCoreConfigTest is CoreTestBase {
     function testClassicalUpgradeClearsInitialPolicy() public {
         invoke(acct, bytes.concat(G.SEL_CONFIG, setBlock(1, 0, SALT, MOD, MOD.codehash, POLICY)));
         moduleRecord(acct, MOD, 1, MOD.codehash, POLICY);
+        upgradeCore(1, 0);
+        assertEq(GlauxAccount(payable(acct)).state() & (G.UPGRADED | G.MODE_PQ), G.UPGRADED);
+        upgradeCore(2, 0);
+    }
+
+    function upgradeCore(uint32 epoch, bytes32 policy) private {
         address target = address(new CoreModuleFixture(C));
         uint40 expiry = type(uint40).max;
         bytes32 signed =
-            keccak256(abi.encode(G.UPGRADE_TYPEHASH, target, target.codehash, uint32(1), expiry, root, bytes32(0)));
-        bytes memory head = abi.encodePacked(G.SEL_UPGRADE, hex"00", uint32(1), expiry, target, target.codehash);
+            keccak256(abi.encode(G.UPGRADE_TYPEHASH, target, target.codehash, epoch, expiry, root, bytes32(0)));
+        bytes memory head = abi.encodePacked(G.SEL_UPGRADE, hex"00", epoch, expiry, target, target.codehash);
         invoke(acct, bytes.concat(head, abi.encodePacked(uint32(1), ids), pqPair(signed)));
-        assertEq(GlauxAccount(payable(acct)).state() & (G.UPGRADED | G.MODE_PQ), G.UPGRADED);
-        moduleRecord(acct, target, 1, target.codehash, 0);
+        moduleRecord(acct, target, epoch, target.codehash, policy);
+    }
+
+    function bootstrapAdapter(ModuleInit[] memory inits) private returns (address adapter, bytes32 policy) {
+        adapter = vm.deployCode("Glaux7579Adapter.sol:Glaux7579Adapter", abi.encode(C));
+        policy = keccak256(abi.encode("glaux.7579.bootstrap.v1", SALT, keccak256(abi.encode(inits))));
+        pqUpdate(true, 1, adapter, adapter.codehash, policy);
+        Glaux7579Adapter(payable(acct)).bootstrapModules(SALT, inits);
+    }
+
+    function deployFalcon() private returns (FalconSessionValidator) {
+        // These tests exercise installation and accounting only. MOD stands in for the pinned verifier.
+        return FalconSessionValidator(
+            vm.deployCode("FalconSessionValidator.sol:FalconSessionValidator", abi.encode(MOD, MOD.codehash))
+        );
+    }
+
+    function testSecondUpgradePreservesPqInitPolicyAndAdapter() public {
+        address falcon = address(deployFalcon());
+        ModuleInit[] memory inits = new ModuleInit[](1);
+        inits[0] = ModuleInit(1, falcon, falcon.codehash, abi.encode(new FalconSessionValidator.SessionConfig[](0)));
+        (address adapter, bytes32 policy) = bootstrapAdapter(inits);
+        assertNotEq(policy, bytes32(0));
+        (bytes32 ns, uint64 generation) = Glaux7579Adapter(payable(acct)).validatorContext(falcon);
+        assertEq(ns, keccak256(abi.encode("erc7579.glaux.v1", true, uint32(1), policy)));
+        assertEq(generation, 1);
+        assertTrue(IERC7579Account(acct).isModuleInstalled(1, falcon, ""));
+
+        // After a core upgrade, tag 1 routes the inner call to the preserved PQ scheme.
+        bytes memory prefix = abi.encodePacked(G.SEL_UPGRADE, hex"01");
+        bytes memory context = bytes.concat(prefix, abi.encodeCall(Glaux7579Adapter.validatorContext, (falcon)));
+        bytes memory installed =
+            bytes.concat(prefix, abi.encodeCall(IERC7579Account.isModuleInstalled, (1, falcon, bytes(""))));
+        for (uint32 epoch = 1; epoch <= 2; ++epoch) {
+            upgradeCore(epoch, policy);
+            assertEq(vm.load(acct, bytes32(G.PQ_SCHEME_SLOT)), bytes32((uint256(1) << 160) | uint160(adapter)));
+            assertEq(vm.load(acct, bytes32(G.PQ_SCHEME_HASH_SLOT)), adapter.codehash);
+            assertEq(invoke(acct, context), abi.encode(ns, generation));
+            assertTrue(abi.decode(invoke(acct, installed), (bool)));
+        }
+    }
+
+    function pqSelfCall(uint64 nonce, bytes memory data) private {
+        uint32 budget = 2_000_000;
+        uint40 expiry = type(uint40).max;
+        bytes32 callHash = keccak256(abi.encode(G.CALL_TYPEHASH, acct, uint256(0), budget, keccak256(data)));
+        bytes32 calls = keccak256(abi.encode(callHash));
+        bytes32 signed = keccak256(abi.encode(G.PQSPEND_TYPEHASH, root, block.chainid, nonce, expiry, calls));
+        bytes memory head = abi.encodePacked(G.SEL_PQ_SPEND, expiry, uint32(1), ids, pqPair(signed));
+        invoke(acct, abi.encodePacked(head, uint8(1), acct, uint8(0), budget, uint24(data.length), data));
+        assertEq(GlauxAccount(payable(acct)).state() & (G.NONCE_MAX | G.LOCK), nonce + 1);
+    }
+
+    function testLockedSelfInstallAndReinstallFalconValidatorOnRealCore() public {
+        bootstrapAdapter(new ModuleInit[](0));
+        FalconSessionValidator falcon = deployFalcon();
+        bytes32 session = keccak256("locked session");
+        FalconSessionValidator.SessionConfig[] memory configs = new FalconSessionValidator.SessionConfig[](1);
+        configs[0] = FalconSessionValidator.SessionConfig(
+            session, new bytes(1024), type(uint48).max, 1, 1, address(0), new FalconSessionValidator.Permission[](0)
+        );
+        bytes memory install = abi.encodeCall(IERC7579Account.installModule, (1, address(falcon), abi.encode(configs)));
+        uint256 state = GlauxAccount(payable(acct)).state();
+        setWord(acct, G.STATE_SLOT, state | G.LOCK);
+        failed(acct, install, G.NoModule.selector);
+        setWord(acct, G.STATE_SLOT, state);
+
+        pqSelfCall(0, install);
+        Glaux7579Adapter account = Glaux7579Adapter(payable(acct));
+        (bytes32 ns, uint64 generation) = account.validatorContext(address(falcon));
+        assertEq(generation, 1);
+        // Even an installed validator cannot call back into the locked account to discover its context.
+        state = GlauxAccount(payable(acct)).state();
+        setWord(acct, G.STATE_SLOT, state | G.LOCK);
+        vm.prank(address(falcon));
+        failed(acct, abi.encodeCall(Glaux7579Adapter.validatorContext, (address(falcon))), G.NoModule.selector);
+        setWord(acct, G.STATE_SLOT, state);
+
+        // Exhaust the first session so a second charge requires a freshly initialized generation.
+        vm.prank(acct);
+        falcon.chargeExecution(session, 1, 0);
+        pqSelfCall(1, abi.encodeCall(IERC7579Account.uninstallModule, (1, address(falcon), bytes(""))));
+        assertFalse(account.isModuleInstalled(1, address(falcon), ""));
+        pqSelfCall(2, install);
+        (bytes32 nextNs, uint64 nextGeneration) = account.validatorContext(address(falcon));
+        assertEq(nextNs, ns);
+        assertEq(nextGeneration, 2);
+        vm.prank(acct);
+        falcon.chargeExecution(session, 1, 0);
     }
 
     function mockChecks(bytes4 selector, bytes memory reply) private {

@@ -74,6 +74,15 @@ contract FalconSessionValidator is IValidator, IGlauxNamespaceAware, IFalconSess
     /// @dev A whitelisted paymaster must be a pure sponsor that never bills the account.
     function onInstall(bytes calldata data) external payable {
         (bytes32 ns, uint64 generation) = _context();
+        _installSessions(ns, generation, data);
+    }
+
+    /// @dev The adapter supplies the context because a locked account rejects callbacks from validators.
+    function onInstallWithNamespace(bytes32 ns, uint64 generation, bytes calldata data) external payable {
+        _installSessions(ns, generation, data);
+    }
+
+    function _installSessions(bytes32 ns, uint64 generation, bytes calldata data) private {
         bytes32 installation = keccak256(abi.encode(ns, generation));
         if (initialized[installation][msg.sender]) revert InvalidSession();
         initialized[installation][msg.sender] = true;

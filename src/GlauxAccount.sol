@@ -113,12 +113,14 @@ contract GlauxAccount is GlauxChecksBridge {
         }
         if (!ok || layout != G.CORE_LAYOUT) revert G.NoModule();
         uint256 st = GlauxState.loadState();
-        if (st & (G.MODE_PQ | G.UPGRADED) == G.MODE_PQ) {
-            GlauxState.preservePqScheme();
-        } else {
-            uint256 p = G.INIT_POLICY_SLOT;
-            assembly ("memory-safe") {
-                sstore(p, 0)
+        if (st & G.UPGRADED == 0) {
+            if (st & G.MODE_PQ != 0) {
+                GlauxState.preservePqScheme();
+            } else {
+                uint256 p = G.INIT_POLICY_SLOT;
+                assembly ("memory-safe") {
+                    sstore(p, 0)
+                }
             }
         }
         GlauxState.storeModule(target, uint32(uint256(epoch)), codeHash);
@@ -325,9 +327,9 @@ contract GlauxAccount is GlauxChecksBridge {
     }
 
     /// @dev The signed list was fully parsed before taking the lock. Ignore successful return data.
-    /// The signed `minCallGas` is the exact gas budget of its call. The EIP-150 63/64 threshold checked before
-    /// the call guarantees that the whole budget is available, so a relayer cannot starve a subcall with a low gas
-    /// limit, and `call(m, ...)` forwards that budget and no more, so a target fallback cannot drain unbounded gas.
+    /// The signed `minCallGas` (m) is the CALL gas argument in `call(m, ...)`. The EIP-150 threshold check
+    /// ensures a relayer cannot starve the call by supplying too little gas. For nonzero value the EVM adds
+    /// a 2,300-gas stipend on top of m. This caps the gas a target fallback can consume at m or m + 2,300.
     /// With STOP_ON_MODE_CHANGE set in `p`, every call after the first is refused once the account migrates or upgrades.
     function _runCalls(uint256 p) internal {
         bool stopOnModeChange = p & STOP_ON_MODE_CHANGE != 0;

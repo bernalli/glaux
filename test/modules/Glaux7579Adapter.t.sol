@@ -44,9 +44,17 @@ contract EightSlotAccount {
 
     function upgrade(address next) external {
         require(msg.sender == OWNER);
-        GlauxState.preservePqScheme();
+        uint256 st = GlauxState.loadState();
+        if (st & G.UPGRADED == 0) {
+            if (st & G.MODE_PQ != 0) {
+                GlauxState.preservePqScheme();
+            } else {
+                uint256 slot = POLICY;
+                assembly ("memory-safe") { sstore(slot, 0) }
+            }
+        }
         GlauxState.storeModule(next, 0, next.codehash);
-        GlauxState.storeState(GlauxState.loadState() | G.UPGRADED);
+        GlauxState.storeState(st | G.UPGRADED);
     }
 
     function root(bytes calldata payload) external returns (bytes memory) {
@@ -56,6 +64,14 @@ contract EightSlotAccount {
         (bool ok, bytes memory result) = address(this).call(payload);
         if (!ok) _bubble(result);
         GlauxState.storeState(state);
+        return result;
+    }
+
+    /// @dev Model the unlocked self-call from classical SEL_EXEC4337.
+    function unlockedSelf(bytes calldata payload) external returns (bytes memory) {
+        require(msg.sender == OWNER);
+        (bool ok, bytes memory result) = address(this).call(payload);
+        if (!ok) _bubble(result);
         return result;
     }
 
@@ -78,6 +94,9 @@ contract EightSlotAccount {
             return CHECKS.relaySignature(data, msg.sender);
         }
         uint256 state = GlauxState.loadState();
+        if (data.length == 0 || state & G.ANCHORED == 0 || (state & G.LOCK != 0 && msg.sender != address(this))) {
+            revert G.NoModule();
+        }
         bool upgraded = state & G.UPGRADED != 0;
         address adapter = address(uint160(uint256(GlauxState.loadWord(upgraded ? G.PQ_SCHEME_SLOT : G.MODULE_SLOT))));
         require(
@@ -511,7 +530,7 @@ contract AdapterLifecycleTest is ModuleFixture {
     function testSaltAloneIsolatesPredictedNamespaceAtSameEpoch() public {
         ModuleInit[] memory empty = new ModuleInit[](0);
         _configure(true, 12, empty);
-        core.root(abi.encodeCall(IERC7579Account.installModule, (2, address(smart), bytes(""))));
+        core.unlockedSelf(abi.encodeCall(IERC7579Account.installModule, (2, address(smart), bytes(""))));
         bytes32 fresh = keccak256("new salt");
         core.configure(address(impl), 12, true, _policy(fresh, empty));
         assertFalse(account.isModuleInstalled(2, address(smart), ""));
@@ -777,6 +796,28 @@ contract FalconPolicyTest is ModuleFixture {
         assertEq(ep.validate(op, bytes32(uint256(1)), 0), 1);
     }
 
+    function testLockedInstallAndTwoUpgradesPreserveFalconContext() public {
+        ModuleInit[] memory empty = new ModuleInit[](0);
+        _configure(true, 2, empty);
+        bytes32 policy = _policy(SALT, empty);
+        bytes32 expectedNs = keccak256(abi.encode("erc7579.glaux.v1", true, uint32(2), policy));
+
+        // SmartSessions calls supportsModule on the locked account during installation.
+        vm.expectRevert(G.NoModule.selector);
+        core.root(abi.encodeCall(IERC7579Account.installModule, (2, address(smart), bytes(""))));
+        core.root(abi.encodeCall(IERC7579Account.installModule, (1, address(falcon), _inits(true)[0].initData)));
+        (bytes32 ns, uint64 generation) = account.validatorContext(address(falcon));
+        assertEq(ns, expectedNs);
+        assertEq(generation, 1);
+
+        core.upgrade(address(target));
+        core.upgrade(address(smart));
+        assertEq(vm.load(address(core), bytes32(G.INIT_POLICY_SLOT)), policy);
+        (bytes32 afterNs, uint64 afterGeneration) = account.validatorContext(address(falcon));
+        assertEq(afterNs, ns);
+        assertEq(afterGeneration, generation);
+    }
+
     function testReinstallInFreshNamespaceAndNewGeneration() public {
         PackedUserOperation memory old = _op(_native(abi.encodeCall(target.ping, ()), 0), false, 1);
         core.configure(address(0), 2, true, 0);
@@ -879,6 +920,8 @@ contract NamespaceValidator {
         return true;
     }
 
+    function onInstallWithNamespace(bytes32, uint64, bytes calldata) external payable {}
+
     function isModuleType(uint256 id) external pure returns (bool) {
         return id == 1;
     }
@@ -948,7 +991,7 @@ contract AdapterAndFalconBranchCoverageTest is ModuleFixture {
         vm.expectRevert(Glaux7579Adapter.InvalidModule.selector);
         core.root(abi.encodeCall(account.setRegistry, (address(0xdead))));
         core.root(abi.encodeCall(account.setRegistry, (address(registry))));
-        core.root(abi.encodeCall(IERC7579Account.installModule, (2, address(smart), bytes(""))));
+        core.unlockedSelf(abi.encodeCall(IERC7579Account.installModule, (2, address(smart), bytes(""))));
         assertTrue(account.isModuleInstalled(2, address(smart), ""));
         core.root(abi.encodeCall(account.setRegistry, (address(0))));
 
