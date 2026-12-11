@@ -4,7 +4,7 @@ import { keccak_256 } from "@noble/hashes/sha3";
 
 import {
   type BytesLike, type Hex32, type UintLike,
-  WORD_LENGTH, bytesToHex, concatBytes, toBytes, toUint, uintToBytes, utf8ToBytes,
+  WORD_LENGTH, bytesToHex, concatBytes, toBytes, toHex, toUint, uintToBytes, utf8ToBytes,
 } from "./bytes.js";
 import { CodecError } from "./errors.js";
 import { abiAddressWord, abiBytesTail, abiUintWord, requireRecord } from "./support.js";
@@ -32,6 +32,17 @@ export interface CompactPolicy {
 const COMPACT_POLICY_TYPEHASH = keccak_256(utf8ToBytes(
   "GlauxCompactPolicyV2(address verifier,bytes32 verifierCodeHash,uint8 suiteId,bytes32 keysHash,uint32 verifierGas,uint40 validAfter,uint40 validUntil,bytes32 domainTag)",
 ));
+
+function selector(signature: string) {
+  return bytesToHex(keccak_256(utf8ToBytes(signature)).subarray(0, 4));
+}
+
+export const COMPACT_V2_SELECTORS = Object.freeze({
+  SEL_ENROLL_POLICY: selector("enrollPolicy((address,uint8,uint32,uint40,uint40,bytes32,bytes32,bytes32),bytes)"),
+  SEL_ENROLL_AND_SPEND: selector("glaux.enrollAndSpend.v2"),
+  SEL_COMPACT_SPEND: selector("glaux.compactSpend.v1"),
+  SEL_COMPACT_EXEC4337: selector("glaux.compactExec4337.v1"),
+});
 
 function uintWord(value: UintLike, bits: number, name: string): Uint8Array {
   return uintToBytes(toUint(value, bits, name), WORD_LENGTH, name);
@@ -96,4 +107,24 @@ export function computeCompactPolicyHash(policy: CompactPolicy): Hex32 {
     uintWord(policy.validUntil, 40, "validUntil"),
     toBytes(policy.domainTag, "domainTag", WORD_LENGTH),
   )));
+}
+
+/** Encode abi.encode(Policy, bytes) in CompactModuleV2 struct order, without a selector. */
+export function encodeCompactEnrollment(policy: CompactPolicy, blob: BytesLike): Uint8Array {
+  requireRecord(policy, "policy");
+  const keys = toBytes(blob, "blob");
+  const keysHash = toHex(policy.keysHash, "keysHash", WORD_LENGTH);
+  if (bytesToHex(keccak_256(keys)) !== keysHash) throw new CodecError("blob does not hash to keysHash");
+  return concatBytes(
+    abiAddressWord(policy.verifier, "verifier"),
+    uintWord(policy.suiteId, 8, "suiteId"),
+    uintWord(policy.verifierGas, 32, "verifierGas"),
+    uintWord(policy.validAfter, 40, "validAfter"),
+    uintWord(policy.validUntil, 40, "validUntil"),
+    toBytes(policy.verifierCodeHash, "verifierCodeHash", WORD_LENGTH),
+    toBytes(keysHash, "keysHash", WORD_LENGTH),
+    toBytes(policy.domainTag, "domainTag", WORD_LENGTH),
+    abiUintWord(9 * WORD_LENGTH, "blob offset"),
+    abiBytesTail(keys, "blob"),
+  );
 }

@@ -746,7 +746,10 @@ export * from "./recovery/backup.js";
 export * from "./recovery/fanout.js";
 export * from "./guards/rpId.js";
 export * from "./intent/verifier.js";
-export { type CompactPolicy, type ModuleInit, compute7579BootstrapPolicyHash, compute7579Namespace, computeCompactPolicyHash } from "./policy.js";
+export {
+  type CompactPolicy, type ModuleInit, COMPACT_V2_SELECTORS, compute7579BootstrapPolicyHash,
+  compute7579Namespace, computeCompactPolicyHash, encodeCompactEnrollment,
+} from "./policy.js";
 export {
   type AddressCertificate, type AddressExpectations, type BirthProofMode, type VerifyAddressOptions,
   AddressVerificationError, verifyAddressClaim,

@@ -8,8 +8,8 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
-  NICK, ZERO_ADDRESS, ZERO_WORD, birthpqDigest, bytesToHex, computePqBirthCommitment,
-  create2Address, encodeBirthSegment, hexToBytes, initHash, signSlhDsaSha2_128s, slhKeygen, type Hex,
+  NICK, TESTNET_CANDIDATE_MANIFESTS, ZERO_ADDRESS, ZERO_WORD, birthpqDigest, bytesToHex, computePqBirthCommitment,
+  create2Address, encodeBirthSegment, hexToBytes, initHash, keyId, signSlhDsaSha2_128s, slhKeygen, type Hex,
 } from "../src/index.js";
 import { verifyAddressClaim, AddressVerificationError } from "../src/verifyAddress.js";
 
@@ -18,6 +18,7 @@ const sdk = join(root, "sdk");
 const corpus = join(root, "test", "birthpq-vectors");
 const python = process.env.GLAUX_VERIFY_ADDRESS_PY ?? join(root, "scripts", "tools", "verify_address.py");
 const missingPython = !process.env.GLAUX_VERIFY_ADDRESS_PY && !existsSync(python) && "standalone Python verifier unavailable";
+if (missingPython && process.env.CI) throw new Error("CI requires the standalone Python verifier for parity");
 const impl = "0x000000000000000000000000000000000000a001";
 const hash = initHash(impl);
 const manifest = { canonical: true, deployer: NICK, implementation: impl, init_hash: hash };
@@ -50,11 +51,14 @@ function readHybrids(): Claim[] {
   assert.equal(cases.length, JSON.parse(readFileSync(join(corpus, "metadata.json"), "utf8")).vector.counts.A);
   return cases;
 }
-function nativeBirth(): Claim {
-  const keys = [0x51, 0x52].map(tag => slhKeygen(new Uint8Array(48).fill(tag)));
+const keys = [0x51, 0x52].map(tag => slhKeygen(new Uint8Array(48).fill(tag)));
+const pqPublicKeys = keys.map(k => k.pk);
+const committedModule = { initialModule: "0x00000000000000000000000000000000000000c0" as Hex,
+  initialModuleCodeHash: `0x${"11".repeat(32)}` as Hex, initPolicyHash: `0x${"22".repeat(32)}` as Hex };
+function nativeBirth(module = { initialModule: ZERO_ADDRESS, initialModuleCodeHash: ZERO_WORD, initPolicyHash: ZERO_WORD }): Claim {
   const keyIds = [keys[0]!.keyId, ZERO_WORD, ZERO_WORD, keys[1]!.keyId];
   const opening = { n: 0 as const, slotHashes: [], pqEpoch: 1, keyIds, salt: ZERO_WORD,
-    initialModule: ZERO_ADDRESS, initialModuleCodeHash: ZERO_WORD, initPolicyHash: ZERO_WORD };
+    ...module };
   const c = computePqBirthCommitment(opening);
   const account = create2Address(c, hash);
   const pqProofs = keys.map((k, i) => {
@@ -81,14 +85,46 @@ function tsCli(input: string | Buffer, ...args: string[]) {
 test("full verification of every published hybrid birth and sparse, two-key native birth", () => {
   const kinds = new Set<number>();
   for (const c of [...hybrids, native]) {
-    const cert = verifyAddressClaim(c, { initHash: hash });
+    const bare = verifyAddressClaim(c, { initHash: hash });
+    assert.equal(bare.status, "PARTIAL_VERIFIED");
+    assert.deepEqual(bare.unverified, ["independent key expectations"]);
+    const expect = { curveKeys: bare.curveKeys, pqPublicKeys: bare.pqPublicKeys.filter((pk): pk is Hex => pk !== null) };
+    const cert = verifyAddressClaim(c, { initHash: hash, expect });
     assert.equal(cert.status, "VERIFIED");
     assert.equal(cert.address, c.address);
     assert.equal(cert.commitment, c.commitment);
     assert.equal(cert.proofs_checked, cert.n + cert.m);
     cert.curveKeys.forEach(k => kinds.add(k.kind));
+    if (expect.curveKeys.length) {
+      const partial = verifyAddressClaim({ ...c, expect }, { initHash: hash, expect: { ...expect, curveKeys: expect.curveKeys.slice(1) } });
+      assert.deepEqual(partial.unverified, ["independent key expectations"]);
+    }
   }
   assert.deepEqual([...kinds].sort(), [1, 2, 3, 4]);
+});
+
+test("full native verification binds every PQ key and each committed module field independently", () => {
+  const expect = { pqPublicKeys, ...committedModule };
+  const c = { ...nativeBirth(committedModule), expect };
+  const verify = (independent: Partial<typeof expect>) => verifyAddressClaim(c, { initHash: hash, expect: independent });
+  assert.deepEqual(verify({}).unverified, ["independent key expectations", "independent module expectations"]);
+  assert.deepEqual(verify({ ...expect, pqPublicKeys: pqPublicKeys.slice(1) }).unverified, ["independent key expectations"]);
+  for (const field of ["initialModule", "initialModuleCodeHash", "initPolicyHash"] as const) {
+    const partial: Partial<typeof expect> = { ...expect };
+    delete partial[field];
+    assert.deepEqual(verify(partial).unverified, ["independent module expectations"]);
+  }
+  assert.equal(verify(expect).status, "VERIFIED");
+});
+
+test("n = 0 BirthSegment lengths with a committed module match the wire format", () => {
+  for (const [m, length] of [[2, 16027], [3, 23916], [4, 31805]] as const) {
+    const pks = Array.from({ length: m }, (_, i) => bytesToHex(new Uint8Array(32).fill(0x61 + i)));
+    const keyIds = Array.from({ length: 4 }, (_, i) => i < m ? keyId(pks[i]!) : ZERO_WORD);
+    const opening = { n: 0 as const, slotHashes: [], pqEpoch: 1, keyIds, salt: ZERO_WORD, ...committedModule };
+    const pqProofs = pks.map((pk, index) => ({ index, pk, sig: bytesToHex(new Uint8Array(7856)) }));
+    assert.equal(encodeBirthSegment({ opening, pqProofs, curveProofs: [] }).length, length);
+  }
 });
 
 test("partial modes keep every key and deployment binding and check exactly the requested signatures", () => {
@@ -114,7 +150,7 @@ test("deployment trust and expectations bind the claim, descriptor and independe
     deployment: { deployer: NICK, implementation: impl, init_hash: hash }, updates: [], snapshots: [] };
   assert.deepEqual(verifyAddressClaim(descriptor, { manifest }), verifyAddressClaim(native, { manifest }));
   for (const input of [native, descriptor]) {
-    assert.deepEqual(verifyAddressClaim(input).unverified, ["independent deployment pin"]);
+    assert.deepEqual(verifyAddressClaim(input).unverified, ["independent deployment pin", "independent key expectations"]);
     assert.equal(verifyAddressClaim(input).status, "PARTIAL_VERIFIED");
     assert.throws(() => verifyAddressClaim(input, { address: ZERO_ADDRESS }), code("ACCOUNT_MISMATCH"));
     assert.throws(() => verifyAddressClaim(input, { initHash: ZERO_WORD }), code("INIT_HASH_MISMATCH"));
@@ -126,7 +162,12 @@ test("deployment trust and expectations bind the claim, descriptor and independe
   const candidate = { ...manifest, canonical: false };
   assert.throws(() => verifyAddressClaim(native, { manifest: candidate }), code("NONCANONICAL_MANIFEST"));
   assert.equal(verifyAddressClaim(native, { manifest: candidate, allowNonCanonical: true }).status, "PARTIAL_VERIFIED");
-  assert.equal(verifyAddressClaim(native, { manifest: candidate, allowNonCanonical: true, initHash: hash }).status, "VERIFIED");
+  assert.equal(verifyAddressClaim(native, { manifest: candidate, allowNonCanonical: true, initHash: hash, expect: { pqPublicKeys } }).status, "VERIFIED");
+  for (const { addresses } of Object.values(TESTNET_CANDIDATE_MANIFESTS)) {
+    for (const pins of [{ implementation: addresses.I }, { init_hash: initHash(addresses.I) }]) {
+      assert.throws(() => verifyAddressClaim(native, { manifest: { canonical: true, ...pins }, allowNonCanonical: true }), code("NONCANONICAL_MANIFEST"));
+    }
+  }
   const dag = readFileSync(join(root, "deploy", "glaux-k1-testnet-candidate.json"), "utf8");
   const wrongRole = { ...descriptor, deployment: { ...descriptor.deployment, entry: ZERO_ADDRESS } };
   assert.throws(() => verifyAddressClaim(wrongRole, { manifest: dag, allowNonCanonical: true }), code("MANIFEST_ADDRESS_MISMATCH[Entry]"));
@@ -137,7 +178,7 @@ test("deployment trust and expectations bind the claim, descriptor and independe
 
 test("CLI accepts binary, hex and JSON on stdin and preserves full, partial and failing exit codes", () => {
   for (const input of [Buffer.from(hexToBytes(native.birthSegment)), native.birthSegment, JSON.stringify(native)]) {
-    const r = tsCli(input, "--account-impl", impl, "--address", native.address, "--json");
+    const r = tsCli(input, "--account-impl", impl, "--address", native.address, ...pqPublicKeys.flatMap(pk => ["--expect-pq-pk", pk]), "--json");
     assert.equal(r.status, 0, r.stderr || r.stdout);
     assert.equal(JSON.parse(r.stdout).status, "VERIFIED");
   }

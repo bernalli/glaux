@@ -7,10 +7,13 @@ import {
   type CompactPolicy,
   type Hex,
   type ModuleInit,
+  COMPACT_V2_SELECTORS,
   CodecError,
+  bytesToHex,
   compute7579BootstrapPolicyHash,
   compute7579Namespace,
   computeCompactPolicyHash,
+  encodeCompactEnrollment,
 } from "../src/index.js";
 
 function repeatByte(byte: string, length: number): Hex {
@@ -53,6 +56,35 @@ test("namespace binds mode, module epoch, and policy commitment", () => {
 test("compact singleton policy hash binds the verifier, suite, key blob, gas, validity and domain", () => {
   assert.equal(computeCompactPolicyHash(policy),
     "0x8b1bd4bdff0720f9e8c1af508410d467bf87c6f32f8c6cf70a9a4afa14f63019");
+});
+
+test("compact enrollment matches the canonical ABI tuple and padded bytes tail", () => {
+  const keysHash = "0x22ae6da6b482f9b1b19b0b897c3fd43884180a1c5ee361e1107a1bc635649dda";
+  const enrollmentPolicy = { ...policy, keysHash } as const;
+  // cast abi-encode for (Policy, bytes) with blob 0x0102.
+  const expected = [
+    "000000000000000000000000abababababababababababababababababababab",
+    "0000000000000000000000000000000000000000000000000000000000000002",
+    "00000000000000000000000000000000000000000000000000000000ffffffff",
+    "0000000000000000000000000000000000000000000000000000000102030405",
+    "000000000000000000000000000000000000000000000000000000ffffffffff",
+    "1111111111111111111111111111111111111111111111111111111111111111",
+    "22ae6da6b482f9b1b19b0b897c3fd43884180a1c5ee361e1107a1bc635649dda",
+    "3333333333333333333333333333333333333333333333333333333333333333",
+    "0000000000000000000000000000000000000000000000000000000000000120",
+    "0000000000000000000000000000000000000000000000000000000000000002",
+    "0102000000000000000000000000000000000000000000000000000000000000",
+  ];
+  assert.equal(bytesToHex(encodeCompactEnrollment(enrollmentPolicy, "0x0102")), "0x" + expected.join(""));
+  assert.throws(() => encodeCompactEnrollment(enrollmentPolicy, "0x0103"), CodecError);
+  assert.throws(() => encodeCompactEnrollment({ ...enrollmentPolicy, validUntil: 1n << 40n }, "0x0102"), CodecError);
+});
+
+test("compact selectors match the singleton entry points", () => {
+  assert.deepEqual(COMPACT_V2_SELECTORS, {
+    SEL_ENROLL_POLICY: "0x3e4d6499", SEL_ENROLL_AND_SPEND: "0xf04b7382",
+    SEL_COMPACT_SPEND: "0x6b43db6f", SEL_COMPACT_EXEC4337: "0xb53d6683",
+  });
 });
 
 test("policy hashes reject malformed ABI values before encoding", () => {

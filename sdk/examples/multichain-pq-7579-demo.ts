@@ -248,7 +248,7 @@ async function setup(chain: Chain, raw: { steps: { calldata: Hex }[] }, manifest
   const deploy = async (data: Hex) => {
     const r = await chain.send(null, data);
     assert.ok(r.contractAddress);
-    return r.contractAddress;
+    return g.toHex(r.contractAddress.toLowerCase(), "contractAddress", 20);
   };
   const registry = await deploy(artifacts.registry);
   const verifier = await deploy(artifacts.verifier);
@@ -296,7 +296,9 @@ function compactPolicy(s: Setup) {
     verifierGas: VERIFIER_GAS, validAfter: 0, validUntil: UNTIL, domainTag: id("glaux.local-demo.compact") };
   const policyHash = g.computeCompactPolicyHash(fields);
   const tuple = packed(...[s.verifier, 2, VERIFIER_GAS, 0, UNTIL, FALCON_HASH as Hex, fields.keysHash, fields.domainTag].map(word));
-  return { seats, policyHash, enrollment: abi(tuple, { dynamic: tail(blob) }) };
+  const enrollment = g.bytesToHex(g.encodeCompactEnrollment(fields, blob));
+  assert.equal(enrollment, abi(tuple, { dynamic: tail(blob) }), "compact enrollment ABI");
+  return { seats, policyHash, enrollment };
 }
 type Policy = ReturnType<typeof compactPolicy>;
 const spendType = id("GlauxCompactSpendV1(bytes32 pqRoot,uint256 chainId,uint32 schemeEpoch,address scheme,bytes32 schemeCodeHash,bytes32 policyHash,uint64 nonce,uint40 validUntil,bytes32 callsHash,uint8 seatA,uint8 seatB,uint8 voterIndex)");
@@ -311,8 +313,8 @@ function compactFields(chain: Chain, a: Accounts, s: Setup, p: Policy, epoch: nu
 }
 function falconSpend(chain: Chain, a: Accounts, s: Setup, p: Policy, who: Address, epoch: number, nonce: bigint, enroll: boolean) {
   const sig = compactSignature(p, who, spendType, [...compactFields(chain, a, s, p, epoch), nonce, UNTIL, g.callsHash(calls)]);
-  const prefix = enroll ? packed(selector("glaux.enrollAndSpend.v2"), number(size(p.enrollment), 2), p.enrollment)
-    : selector("glaux.compactSpend.v1");
+  const prefix = enroll ? packed(g.COMPACT_V2_SELECTORS.SEL_ENROLL_AND_SPEND, number(size(p.enrollment), 2), p.enrollment)
+    : g.COMPACT_V2_SELECTORS.SEL_COMPACT_SPEND;
   return packed(prefix, sig, batch());
 }
 function handleOps(op: PackedUserOperation) {
@@ -412,7 +414,8 @@ function measuredGas(r: Receipt, trace: Frame, account: Address, s: Setup, op: P
   const validation = findAccount(selector("validateUserOp(" + OP_TUPLE + ",bytes32,uint256)"));
   const execution = findAccount(selector("execute(bytes32,bytes)"));
   return { verifier: Number(BigInt(verifier[0]!.gasUsed)), validation, execution, receipt: Number(BigInt(r.gasUsed)),
-    packedUserOperationBytes: size(handleOps(op)) - 4 - 128, accountValidationHeadroom: 500000 - validation };
+    packedUserOperationBytes: size(handleOps(op)) - 4 - 128,
+    accountValidationHeadroom: Number(g.unpackAccountGasLimits(op.accountGasLimits).verificationGasLimit) - validation };
 }
 async function sessionLane(chain: Chain, a: Accounts, second: g.CurveSigner, startSalt: Hex, s: Setup, p: Policy, rows: Row[]) {
   const first = sessionPlan(s, p, id("glaux.local-demo.bootstrap.1"));
@@ -520,7 +523,7 @@ async function hybridLane(left: Chain, right: Chain, a: Accounts, s: Setup, p: P
     assert.equal(eventCount(r, a.hybrid, g.TOPIC_MIGRATED), 1);
     assert.equal(await chain.storage(a.hybrid, g.STATE_SLOT) & g.MODE_PQ, g.MODE_PQ);
     await assert.rejects(() => chain.call(a.hybrid, initialSpend), e => isRevert(e, "BadState()"));
-    await chain.send(a.hybrid, packed(selector("enrollPolicy((address,uint8,uint32,uint40,uint40,bytes32,bytes32,bytes32),bytes)"), p.enrollment));
+    await chain.send(a.hybrid, packed(g.COMPACT_V2_SELECTORS.SEL_ENROLL_POLICY, p.enrollment));
     const epoch = Number((await chain.storage(a.hybrid, g.MODULE_SLOT)) >> 160n);
     assert.equal(epoch, chain === left ? 4 : 1);
     const spend = falconSpend(chain, a, s, p, a.hybrid, epoch, 1n, false);

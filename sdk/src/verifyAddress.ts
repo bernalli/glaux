@@ -8,7 +8,7 @@ import {
 } from "./codec/index.js";
 import { commitX, create2Address, initHash, keyId, pqRoot, slotHash, slotMaterialLength } from "./commitment.js";
 import { EMPTY_CODE_HASH, KIND_SECP256K1_EIP712, NICK, ZERO_ADDRESS, ZERO_WORD } from "./constants.js";
-import { loadDeploymentManifest } from "./deployments.js";
+import { CANDIDATE_INIT_HASH, V040_CANDIDATE_INIT_HASH, loadDeploymentManifest } from "./deployments.js";
 import { birthStructHash, birthpqDigest, wrap } from "./digests.js";
 import { NonCanonicalManifestError } from "./errors.js";
 import { DESCRIPTOR_SCHEMA, JsonScanner } from "./recovery/descriptor.js";
@@ -31,6 +31,7 @@ export interface VerifyAddressOptions {
   readonly accountImpl?: Hex;
   readonly deployer?: Hex;
   readonly address?: Hex;
+  /** Independently obtained keys and committed module fields required for full birth verification. */
   readonly expect?: AddressExpectations;
 }
 
@@ -186,6 +187,9 @@ function deploymentPins(input: unknown, allowNonCanonical: boolean) {
   const impl = optionalHex(doc.implementation, "implementation", 20);
   const hash = agree("INIT_HASH_MISMATCH", optionalHex(doc.init_hash, "init_hash", 32), impl === undefined ? undefined : initHash(impl));
   if (!hash) bad("manifest lacks an implementation or init hash");
+  if (doc.canonical && (hash === CANDIDATE_INIT_HASH || hash === V040_CANDIDATE_INIT_HASH)) {
+    throw new NonCanonicalManifestError("known test deployment labelled canonical");
+  }
   return { canonical: doc.canonical, deployer: optionalHex(doc.deployer, "deployer", 20), impl, hash, addresses: undefined };
 }
 
@@ -195,7 +199,8 @@ function verify(input: unknown, options: VerifyAddressOptions) {
   if (!["all", "pq", "none"].includes(proofs)) bad("proofs must be all, pq or none");
   if (options.allowNonCanonical !== undefined && typeof options.allowNonCanonical !== "boolean") bad("allowNonCanonical must be boolean");
   const claim = claimInput(input);
-  const expectationsToCheck = [expectations(claim.expect), expectations(options.expect)];
+  const claimed = expectations(claim.expect);
+  const independent = expectations(options.expect);
   const manifest = deploymentPins(options.manifest, options.allowNonCanonical === true);
   const roles = { entry: "Entry", cold: "R", checks: "C", p256_soft: "F", slh_verifier: "V" } as const;
   if (claim.descriptor && manifest?.addresses) {
@@ -248,7 +253,7 @@ function verify(input: unknown, options: VerifyAddressOptions) {
   const module = native?.initialModule ?? ZERO_ADDRESS;
   const moduleHash = native?.initialModuleCodeHash ?? ZERO_WORD;
   const policy = native?.initPolicyHash ?? ZERO_WORD;
-  for (const expect of expectationsToCheck) {
+  for (const expect of [claimed, independent]) {
     for (const k of expect.curveKeys) {
       if (!curveKeys.some(key => key.kind === k.kind && key.key === k.key)) finding("EXPECTED_CURVE_KEY_ABSENT");
     }
@@ -264,6 +269,13 @@ function verify(input: unknown, options: VerifyAddressOptions) {
   if (proofs !== "all") unverified.push("classical birth signatures");
   if (proofs === "none") unverified.push("PQ birth signatures");
   if (!manifest?.canonical && !pinnedImpl && !pinnedHash) unverified.push("independent deployment pin");
+  const keysBound = curveKeys.every(k => independent.curveKeys.some(e => e.kind === k.kind && e.key === k.key))
+    && segment.pqProofs.every(p => independent.pqPublicKeys.includes(p.pk));
+  if (!keysBound) unverified.push("independent key expectations");
+  if (module !== ZERO_ADDRESS && (independent.initialModule === undefined ||
+      independent.initialModuleCodeHash === undefined || independent.initPolicyHash === undefined)) {
+    unverified.push("independent module expectations");
+  }
   return {
     status: unverified.length === 0 ? "VERIFIED" as const : "PARTIAL_VERIFIED" as const,
     scope: "birth" as const, proofs, n: opening.n, m, address, pqRoot: root, X: x, commitment: c,

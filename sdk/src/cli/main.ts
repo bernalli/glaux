@@ -18,7 +18,9 @@ Read an address claim, recovery descriptor, hex segment, or binary segment.
   --expect-module ADDR:HEX32   --expect-init-policy HEX32
   --proofs all|pq|none  (default: all)   --json
 
-Full verification requires an independent manifest, implementation, or init hash.
+Full verification requires an independently obtained canonical manifest, implementation, or init hash.
+Supply independent --expect-curve-key or --expect-pq-pk values for every revealed key.
+For a committed module, also supply --expect-module ADDR:HEX32 and --expect-init-policy HEX32.
 The certificate covers birth only. Both partial modes report PARTIAL_VERIFIED.`;
 
 const started = performance.now();
