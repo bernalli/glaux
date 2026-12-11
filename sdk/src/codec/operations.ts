@@ -332,6 +332,7 @@ export function readBirthSegment(reader: ByteReader, name = "birth"): BirthSegme
     const opening: PqBirthOpening = { n: 0, slotHashes: [], ...vector, salt, initialModule: triple.module,
       initialModuleCodeHash: triple.moduleCodeHash, initPolicyHash: triple.initPolicyHash };
     const pqProofs = readPqProofs(reader, nonzeroMask(vector.keyIds), `${name}.pqProofs`);
+    assertModuleTriple(triple);
     checkPqBirth(opening, pqProofs);
     return { opening, curveProofs: [], pqProofs };
   }
