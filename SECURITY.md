@@ -1,13 +1,14 @@
 # Security Policy
 
-**glaux is an unaudited reference implementation.** Release `v0.5.0` is an unbroadcast candidate for the local test bench only. The pins in `codehash.lock` and the manifest in `deploy/glaux-k1-testnet-candidate.json` are marked `canonical: false`. There are no chain deployment records (`chains: {}`). The 2026-12-10 broadcasts on Arbitrum Sepolia, Base Sepolia, and Ethereum Sepolia deployed `v0.4.0`. Do not use the candidate to hold real funds. No network is qualified yet.
+**glaux is an unaudited reference implementation.** Release `v0.6.0` is an unbroadcast candidate for the local test bench only. The pins in `codehash.lock` and the manifest in `deploy/glaux-k1-testnet-candidate.json` are marked `canonical: false`. There are no chain deployment records (`chains: {}`). The 2026-12-10 broadcasts on Arbitrum Sepolia, Base Sepolia, and Ethereum Sepolia deployed `v0.4.0`. Do not use the candidate to hold real funds. No network is qualified yet.
 
 ## Supported versions
 
 | Version | Status | Supported for security reports |
 |---|---|---|
-| `v0.5.0` | Unaudited reference implementation with the PQ-only core upgrade channel, static ERC-1271 relay, and TypeScript SDK support for the unbroadcast candidate | Yes |
-| `v0.4.0` | Historical candidate deployed on three Sepolia testnets on 2026-12-10 | No (superseded by v0.5.0) |
+| `v0.6.0` | Unaudited, unbroadcast candidate with native PQ birth, opt-in module configuration, and a sender-aware static ERC-1271 relay | Yes |
+| `v0.5.0` | Historical pre-canonical candidate with the PQ-only core upgrade channel | No (superseded by `v0.6.0`) |
+| `v0.4.0` | Historical candidate deployed on three Sepolia testnets on 2026-12-10 | No (superseded by `v0.6.0`) |
 | `v0.3.0` | Superseded pre-canonical reference build (`O(1)` update memory + linearity gate, dead `ROTATED`/`UPGRADED` branch removal + branch coverage gate, ERC-4337 recovery unwrapping & offline signature verification, local ERC-6492 E2E, bundler probe, testnet manifest/qualifier, pre-audit assurance suite) | No (superseded by `v0.4.0`) |
 | `v0.2.0` | Superseded pre-canonical reference build (`Discover` event, readable `kind = 4` typed data, `MODE_PQ` ERC-4337/ERC-1271 module forwarding, EIP-7702 module guard, `P256_SOFT_HASH` constructor pin) | No (superseded by `v0.4.0`) |
 | `v0.1.0`–`v0.1.2` | Superseded initial reference builds (local test bench only) | No (superseded by `v0.4.0`) |

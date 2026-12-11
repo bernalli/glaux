@@ -48,6 +48,10 @@ The 52-byte EIP-1167 minimal proxy deployed at the account address ([Specificati
 
 The hash of a contract's deployed code, used to check that a contract is exactly the expected one ([Specification §5.1](spec/spec-part-02.md#51-components-and-addresses), [Specification §6.5](spec/spec-part-02.md#65-spending-after-migra)).
 
+### CompactModule v2
+
+An optional external Falcon-512 singleton for day-to-day post-quantum spending through ERC-4337 v0.7. A holder can commit it at native PQ birth or authorize it through `MIGRA` or `SEL_PQ_MODULE`. See the [architecture overview](overview.md#components).
+
 ### Configuration
 
 The set of key slots, the post-quantum reserve and a salt that together define an account ([Specification §5.3](spec/spec-part-02.md#53-configuration-commitment)).
@@ -94,7 +98,7 @@ The key type (`SECP256K1_EIP712`) whose signer signs a flat, readable EIP-712 st
 
 ### EIP-7702 delegation designator
 
-The 23-byte code `0xef0100 ‖ address` that EIP-7702 places on a delegated account. The account never forwards to a post-quantum module whose code starts with `0xef0100`, and clients refuse such a target before signing MIGRA or `pqSetModule` ([Specification §5.10](spec/spec-part-02.md#510-dispatch-and-standard-interfaces), [Client guidance](client-guidance.md#11-check-module-code-before-signing-migra-or-pqsetmodule)).
+The 23-byte code `0xef0100 ‖ address` that EIP-7702 places on a delegated account. The account never forwards to a post-quantum module whose code starts with `0xef0100`, and clients refuse such a target before signing MIGRA or `pqSetModule` ([Specification §5.10](spec/spec-part-02.md#510-dispatch-and-standard-interfaces), [Client guidance](client-guidance.md#11-check-module-code-before-signing-op_set_module-migra-or-pqsetmodule)).
 
 ### Entry contract
 
@@ -138,6 +142,12 @@ The keccak256 hash of an SLH-DSA public key, committed into the account ([Specif
 
 An optional classical key registered at creation (`n = 4`) or added later to a three-key account (`ADD`) with two current signatures and an incoming possession proof ([Specification §5.8](spec/spec-part-02.md#58-atomic-creation-with-full-proofs), [§7.6](spec/spec-part-03.md#76-fourth-key-addition-and-removal)).
 
+## G
+
+### Glaux7579Adapter
+
+An optional external singleton that connects glaux to ERC-7579 validator, executor, and hook interfaces. Its instance namespace binds the account mode, module epoch, and initialization policy hash. See the [adapter specification](spec/spec-part-02.md#sender-aware-adapter-and-bootstrap).
+
 ## H
 
 ### Hash opening
@@ -149,6 +159,10 @@ The data a transaction supplies to show that it matches the stored configuration
 ### Independent exit pair
 
 Two distinct classical keys (`C+D`) kept outside the everyday phone and cloud sync domain and usable without relying on the original wallet vendor or a single fragile relying-party domain ([Client guidance](client-guidance.md#optional-independent-exit-profile-and-recovery-descriptor)).
+
+### INIT_POLICY_SLOT
+
+The core-guarded storage slot for the module initialization policy hash. The adapter checks this commitment when bootstrapping its configuration. See the [module frame guard](spec/spec-part-02.md#module-frame-return-guard).
 
 ## K
 
@@ -189,6 +203,10 @@ The lattice-based signature standard of FIPS 204; not accepted in the reserve to
 Optional code, installed at or after MIGRA by two post-quantum keys, that can add a cheaper everyday post-quantum scheme; never an EIP-7702 delegation designator ([Specification §6.4](spec/spec-part-02.md#64-migra), [Specification §6.5](spec/spec-part-02.md#65-spending-after-migra), [Specification §7.8](spec/spec-part-03.md#78-migra-spending-and-module-replacement)).
 
 ## N
+
+### n = 0
+
+Native post-quantum birth with no classical slots, two to four SLH-DSA fingerprints, and an optional initial module. The account starts in `MODE_PQ`. See [atomic creation](spec/spec-part-02.md#58-atomic-creation-with-full-proofs).
 
 ### Native path
 
@@ -246,7 +264,7 @@ A non-secret, versioned public record (protocol version, deployment manifest ref
 
 ### Reference implementation
 
-Code published to show and test the design. The `v0.4.0` deployments on three Sepolia testnets are historical. The unaudited v0.5.0 candidate is computed and unbroadcast. Do not use real funds.
+Code published to show and test the design. The `v0.4.0` deployments on three Sepolia testnets are historical. The unaudited v0.6.0 candidate is computed and unbroadcast. Do not use real funds.
 
 ### Relayer
 

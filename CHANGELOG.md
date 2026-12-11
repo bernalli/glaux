@@ -6,6 +6,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-11
+
+**Unaudited reference release.** The deterministic testnet candidate is for the local test bench only. The lock and manifest are marked `canonical: false`, and the candidate manifest has `chains: {}`. The `v0.6.0` candidate is unbroadcast. The 2026-12-10 broadcasts on Arbitrum Sepolia, Base Sepolia, and Ethereum Sepolia deployed `v0.4.0`. Do not use the candidate to hold real funds.
+
+### Added
+
+- **Opt-in ERC-7579 modularity (OFF by default) with 8-slot core frame guard and `O(1)` kill-switch.**
+  - Classical accounts can now opt into an external code-hash-pinned module before `MIGRA` via `OP_SET_MODULE = 5` (authorized by two distinct classical keys), The post-quantum quorum can authorize a module through `MIGRA`, `SEL_PQ_MODULE`, or the native `n = 0` birth commitment. With ERC-7579 OFF (default), accounts execute zero third-party `DELEGATECALL`s and contain zero roles, delays, or single-key authority.
+  - Added the optional external singleton `Glaux7579Adapter` for ERC-7579 validators, executors, and hooks for spending limits, timelocks, or role-based execution. Compatibility with specific third-party ERC-7579 modules is not yet verified.
+  - Every delegated module frame is checked on return by the **8-slot core frame guard** (`_moduleFrameFault`). Any change to the eight core-guarded storage slots (state word, post-quantum root, module and scheme records, published-configuration key, and initialization policy) outside the transitions allowed by [Specification §5.10](docs/spec/spec-part-02.md#510-dispatch-and-standard-interfaces) reverts the whole call.
+  - The holder retains an **`O(1)` kill-switch**. A quorum-signed epoch rotation or module revocation cuts off module authority on each network where it is delivered. Lagging networks keep the old module until delivery. A fresh `initPolicyHash` for the new activation orphans adapter state pre-written for a future epoch.
+- **Native `100% PQ-only` birth (`n = 0`) and `CompactModule v2`.**
+  - Accounts can now initialize directly in `MODE_PQ` from block 0 with `n = 0` classical slots and `2 <= m <= 4` `SLH-DSA-SHA2-128s` reserve fingerprints, eliminating all classical elliptic-curve paths (`ecrecover` and `P-256`) from creation with the option to commit an initial daily post-quantum module triple in the `CREATE2` address.
+  - Added support for `CompactModule v2`, an external Falcon-512 daily post-quantum singleton supporting ERC-4337 v0.7 `validateUserOp` and optional paymasters, usable from block 0 on `n = 0` accounts or installed through `MIGRA` or `SEL_PQ_MODULE` alongside built-in two-key `SLH-DSA` fallback spending (`pqSpend`).
+- **Zero-dependency offline counterfactual address and birth-proof verifier (`scripts/tools/verify_address.py`).**
+  - Verifies the deterministic `CREATE2` clone address and every classical and `SLH-DSA` birth proof offline (`python3 -I -S scripts/tools/verify_address.py --proofs all`) with zero third-party packages or network calls.
+
+### Changed
+
+- **Public documentation overhaul.** Updated [`README.md`](README.md), [docs/overview.md](docs/overview.md), [docs/comparison.md](docs/comparison.md), and [docs/client-guidance.md](docs/client-guidance.md) for `v0.6.0`, covering opt-in ERC-7579 (`Glaux7579Adapter`, 8-slot `_moduleFrameFault` guard, `O(1)` `INIT_POLICY_SLOT`-bound kill-switch), coexistence of hybrid birth + `MIGRA` and native `n = 0` `100% PQ-only` birth with optional `CompactModule v2`, single-device everyday UX without a mandatory second daily hardware device (`A+B` everyday vs disjoint `C+D` exit), principled rejection of EIP-7702 as a root authority, offline counterfactual verification (`verify_address.py --proofs all`), and updated comparisons against Safe, ZeroDev Kernel, Coinbase Smart Wallet, Biconomy Nexus, and EIP-7702.
+- **Frozen bytecode, candidate deployment, and verification.** The [candidate evidence](docs/evidence.md#v060-pre-canonical-candidate) tracks the release freeze for runtime and initcode sizes, deterministic addresses, constructor pins, and verification counts. [`codehash.lock`](codehash.lock) records bytecode hashes. The [candidate manifest](deploy/glaux-k1-testnet-candidate.json) records deterministic addresses and constructor pins.
+- **Module wire and relay changes.** Module configuration commits `initPolicyHash`. Native PQ birth, `MIGRA`, and `pqSetModule` encode the module triple. The static ERC-1271 relay preserves the original sender for sender-aware validators. The cold runtime handles `publishConfig`.
+
 ## [0.5.0] - 2026-12-11
 
 **Unaudited reference release.** The deterministic testnet candidate is for the local test bench only. The lock and manifest are marked `canonical: false`, and the SDK loads the manifest with `chains: {}`. The v0.5.0 candidate is unbroadcast. The 2026-12-10 broadcasts on Arbitrum Sepolia, Base Sepolia, and Ethereum Sepolia deployed `v0.4.0`. Do not use the candidate to hold real funds.
@@ -188,7 +211,8 @@ First pre-release of the glaux reference implementation. **Unaudited; runs in th
 - Specific device compatibility, runtime ERC-4337 bundler acceptance of P-256 validation, and end-to-end ERC-6492 checks are not yet verified.
 - Formal post-quantum proofs and quorum-independence proof obligations for correlated or third-party keys remain declared work in [docs/milestones.md](docs/milestones.md).
 
-[Unreleased]: https://github.com/glaux-eth/glaux/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/glaux-eth/glaux/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/glaux-eth/glaux/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/glaux-eth/glaux/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/glaux-eth/glaux/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/glaux-eth/glaux/compare/v0.2.0...v0.3.0

@@ -1,10 +1,10 @@
 # Milestones and Public Roadmap
 
-This page records releases through `v0.5.0` and the qualification work required before mainnet use. Acceptance criteria for each claim live in [docs/evidence.md](evidence.md).
+This page records releases through `v0.6.0` and the qualification work required before mainnet use. Acceptance criteria for each claim live in [docs/evidence.md](evidence.md).
 
 ## Status
 
-**Unaudited reference implementation.** Release `v0.5.0` is an unbroadcast candidate for the local test bench only. The computed manifest in `deploy/glaux-k1-testnet-candidate.json` and the pins in `codehash.lock` are marked `canonical: false`. There are no chain deployment records (`chains: {}`). The 2026-12-10 broadcasts on Arbitrum Sepolia, Base Sepolia, and Ethereum Sepolia deployed `v0.4.0`. Do not use the candidate to hold real funds. No network is qualified. End-to-end multi-testnet qualification, an external audit, and the post-audit canonical ceremony remain open. No canonical salts or deployment exist, and no bug bounty is active.
+**Unaudited reference implementation.** Release `v0.6.0` is an unbroadcast candidate for the local test bench only. The computed manifest in `deploy/glaux-k1-testnet-candidate.json` and the pins in `codehash.lock` are marked `canonical: false`. There are no chain deployment records (`chains: {}`). The 2026-12-10 broadcasts on Arbitrum Sepolia, Base Sepolia, and Ethereum Sepolia deployed `v0.4.0`. Do not use the candidate to hold real funds. No network is qualified. End-to-end multi-testnet qualification, an external audit, and the post-audit canonical ceremony remain open. No canonical salts or deployment exist, and no bug bounty is active.
 
 ## What v0.1.0 delivers
 
@@ -67,6 +67,10 @@ Release `v0.4.0` hardened the core contracts and the recovery, oracle, and quali
 - **Recovery and discovery hardening ([Issue #28](https://github.com/glaux-eth/glaux/issues/28)).** `scripts/recovery/` authenticates `pqCert`/`MIGRA` certificates, handles indirect and Multicall3-wrapped deliveries, re-reads the pinned block and raises `ReorgError` when its hash changed, and records each `sign-update` intent in a write-before-sign journal (`scripts/recovery/journal.py`).
 - **Oracle, comparative fixtures, and qualification alignment ([Issue #29](https://github.com/glaux-eth/glaux/issues/29)).** The Python oracle models `CALL_OVERHEAD_NEW_ACCOUNT`. The harness for that release deployed the `v0.4.0` NICK CREATE2 DAG. The replay curves measure the release bytecode in the local Foundry fixture, and `scripts/testnet/qualify_network.py` adds the `call_overhead` qualification gate.
 - **Testnet-qualification candidate (`canonical: false`).** The historical 2026-12-10 broadcast deployed the `v0.4.0` `I` and `Entry` alongside the four supporting contracts from 2026-12-08. That DAG used deterministic NICK CREATE2 salts (`keccak256("glaux/deploy/v1/" || role)`) and the `P256_SOFT_HASH`, `SLH_VERIFIER_HASH`, `CHECKS_HASH`, and `COLD_HASH` constructor pins. See the [deployment record](evidence.md#public-testnet-candidate-deployment-canonical-false) and the [local fixture results](evidence.md#current-ci-scope-and-exclusions).
+
+## v0.6.0 candidate
+
+The candidate specifies native PQ birth, opt-in ERC-7579 module configuration, a sender-aware ERC-1271 relay, and offline verification of counterfactual addresses and birth proofs. Deployment figures and verification counts are pending the release freeze. [Changelog](../CHANGELOG.md#060---2026-12-11), [candidate evidence](evidence.md#v060-pre-canonical-candidate)
 
 ## What v0.5.0 adds
 

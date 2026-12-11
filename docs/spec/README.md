@@ -1,13 +1,13 @@
 # glaux specification
 
-Normative English specification for the **glaux** smart account (`v0.5.0` candidate).
+Normative English specification for the **glaux** smart account (`v0.6.0` candidate).
 
 ## Scope and conventions
 
 - **RFC 2119 keywords:** The key words `MUST`, `MUST NOT`, `REQUIRED`, `SHALL`, `SHALL NOT`, `SHOULD`, `SHOULD NOT`, `RECOMMENDED`, `MAY`, and `OPTIONAL` in this specification are to be interpreted as described in RFC 2119.
 - **Numbered sections:** Public sections are numbered [`§0`](spec-part-01.md#0-qualification-requirements), [`§0.1`](spec-part-01.md#01-creation-and-qualification-requirements), [`§1`](spec-part-01.md#1-intent-and-non-goals), [`§3`](spec-part-01.md#3-assumptions)–[`§11`](spec-part-04.md#11-property-tests) (including standalone [`§11.3-bis`](spec-part-04.md#113-bis-reserve-and-wrapper-qualification)), and [`§14`](spec-part-04.md#14-specification-boundaries). Sections `2`, `12`, and `13` are intentionally omitted from the public specification; all normative requirements needed by implementers and reviewers reside in the published parts below.
-- **Network boundary.** Release `v0.5.0` is an unbroadcast candidate for the local test bench only. The computed manifest in `deploy/glaux-k1-testnet-candidate.json` and the pins in `codehash.lock` are marked `canonical: false`. There are no chain deployment records (`chains: {}`). The 2026-12-10 broadcasts on Arbitrum Sepolia, Base Sepolia, and Ethereum Sepolia deployed `v0.4.0`. Do not use the candidate to hold real funds. The post-audit canonical ceremony determines canonical salts and addresses. No mainnet use with real funds is authorised until the release and qualification conditions in [`§0.1`](spec-part-01.md#01-creation-and-qualification-requirements), [`§4.4`](spec-part-01.md#44-network-and-release-qualification), [`§10`](spec-part-04.md#10-threat-model), and [`§14`](spec-part-04.md#14-specification-boundaries) are satisfied. Creation is planned for Ethereum, Base, and Arbitrum, with the final network set subject to deployment and funding.
-- **Candidate implementation.** The compiled account has 11 compact selectors and 13 public ABI functions. The checks contract has ten bridge ports plus the static ERC-1271 relay. The cold runtime serves eight entries, counting both upgrade tags separately. The account emits eight event types, including `Upgraded`. [§5.6](spec-part-02.md#56-compact-calldata-format), [§7.10](spec-part-03.md#710-errors-and-events), [§8](spec-part-03.md#8-code-upgrades)
+- **Network boundary.** Release `v0.6.0` is an unbroadcast candidate for the local test bench only. The computed manifest in `deploy/glaux-k1-testnet-candidate.json` and the pins in `codehash.lock` are marked `canonical: false`. There are no chain deployment records (`chains: {}`). The 2026-12-10 broadcasts on Arbitrum Sepolia, Base Sepolia, and Ethereum Sepolia deployed `v0.4.0`. Do not use the candidate to hold real funds. The post-audit canonical ceremony determines canonical salts and addresses. No mainnet use with real funds is authorised until the release and qualification conditions in [`§0.1`](spec-part-01.md#01-creation-and-qualification-requirements), [`§4.4`](spec-part-01.md#44-network-and-release-qualification), [`§10`](spec-part-04.md#10-threat-model), and [`§14`](spec-part-04.md#14-specification-boundaries) are satisfied. Creation is planned for Ethereum, Base, and Arbitrum, with the final network set subject to deployment and funding.
+- **Candidate implementation.** The compiled account has 11 compact selectors and 13 public ABI functions. The checks contract has ten bridge ports plus the static ERC-1271 relay. The cold runtime serves ten entries, counting both upgrade tags separately. The account emits eight event types, including `Upgraded`. [§5.6](spec-part-02.md#56-compact-calldata-format), [§7.10](spec-part-03.md#710-errors-and-events), [§8](spec-part-03.md#8-code-upgrades)
 
 ## Parts
 
@@ -48,8 +48,11 @@ Normative English specification for the **glaux** smart account (`v0.5.0` candid
   - [`§5.6` Compact calldata format](spec-part-02.md#56-compact-calldata-format)
   - [`§5.7` Signature domains](spec-part-02.md#57-signature-domains)
   - [`§5.8` Atomic creation with full proofs](spec-part-02.md#58-atomic-creation-with-full-proofs)
+    - [Native PQ birth](spec-part-02.md#native-pq-birth-sel_init-n--0)
   - [`§5.9` Receiving assets](spec-part-02.md#59-receiving-assets)
   - [`§5.10` Dispatch and standard interfaces](spec-part-02.md#510-dispatch-and-standard-interfaces)
+    - [Module frame return guard](spec-part-02.md#module-frame-return-guard)
+    - [Sender-aware adapter and bootstrap](spec-part-02.md#sender-aware-adapter-and-bootstrap)
 - [`§6` Post-quantum reserve](spec-part-02.md#6-post-quantum-reserve)
   - [`§6.1` Reserve at creation](spec-part-02.md#61-reserve-at-creation)
   - [`§6.2` Reserve vector and epoch](spec-part-02.md#62-reserve-vector-and-epoch)
