@@ -13,6 +13,9 @@ import {MigraKit, MigraWorld, ScriptedChecks} from "./MigraKit.sol";
 /// @dev No signature is verified in this file: the operations carry blank signature fields, and the state diff is
 /// safe to use.
 contract MigraCustodyTest is MigraKit {
+    /// @dev keccak256("glaux.account.initPolicy") - 1 (src/lib/GlauxConstants.sol).
+    uint256 private constant INIT_POLICY_SLOT_ = uint256(keccak256("glaux.account.initPolicy")) - 1;
+
     address private acct;
     ScriptedChecks private scripted;
     bytes private plainData;
@@ -31,8 +34,9 @@ contract MigraCustodyTest is MigraKit {
         chainData = chainMigra(w, blankSigs());
         plainRef = plainReply(w, w.module, w.moduleCodeHash);
         chainRef = chainReply(w);
-        assertEq(plainRef.length, 32 * MIGRA_REPLY_WORDS, "reference reply: 25 words");
-        assertEq(chainRef.length, 32 * MIGRA_REPLY_WORDS, "reference reply: 25 words");
+        assertEq(plainRef.length, 832, "reference reply: 832 bytes");
+        assertEq(chainRef.length, 32 * MIGRA_REPLY_WORDS, "reference reply: 26 words");
+        assertEq(MIGRA_REPLY_WORDS, 26, "reply words: 26 (word 25 is initPolicyHash)");
         scripted = installScriptedChecks();
     }
 
@@ -48,8 +52,77 @@ contract MigraCustodyTest is MigraKit {
         assertEq(logs.length, 1, "one event");
         assertMigratedLog(logs[0], acct, w.module, w.moduleCodeHash);
         assertMigrated(acct, before, w.root0, w.module, w.moduleCodeHash, "no certificate");
-        assertEq(writes.length, 3, "three writes");
+        // v0.6.0: state, module word, module hash and the initPolicy slot.
+        assertEq(writes.length, 4, "four writes");
         assertEq(writesTo(writes, PQ_ROOT_SLOT), 0, "the root slot is not written");
+        assertEq(writesTo(writes, INIT_POLICY_SLOT_), 1, "the initPolicy slot is written once");
+        assertEq(vm.load(acct, bytes32(INIT_POLICY_SLOT_)), bytes32(0), "initPolicy slot");
+    }
+
+    /// @notice A non-zero initPolicyHash with a module is part of the operation: echoed by the reply, it is accepted,
+    /// stored in the initPolicy slot and emitted as the third word of Migrated.
+    function test_custody_initPolicyHash_echoed_accepted() public {
+        MigraWorld memory w = loadWorld();
+        bytes32 policy = keccak256("glaux.migra.custody.initPolicy");
+        scripted.script(_policyReply(w, w.module, w.moduleCodeHash, policy), false);
+        (Vm.Log[] memory logs, bytes32[] memory writes) =
+            _accepted(_policyMigra(w, w.module, w.moduleCodeHash, policy));
+        assertEq(logs.length, 1, "one event");
+        assertMigratedLog(logs[0], acct, w.module, w.moduleCodeHash, policy);
+        assertEq(logs[0].data.length, 96, "Migrated carries three words");
+        assertEq(writes.length, 4, "four writes");
+        assertEq(vm.load(acct, bytes32(INIT_POLICY_SLOT_)), policy, "initPolicy slot");
+    }
+
+    /// @notice An initPolicyHash without a module is invalid, even when the checks contract echoes it.
+    function test_custody_initPolicyHash_withoutModule_badState() public {
+        MigraWorld memory w = loadWorld();
+        bytes32 policy = keccak256("glaux.migra.custody.initPolicy");
+        scripted.script(_policyReply(w, address(0), bytes32(0), policy), false);
+        expectRefused(
+            acct, _policyMigra(w, address(0), bytes32(0), policy), errBadState(), "initPolicyHash without a module"
+        );
+    }
+
+    /// @notice The reply and the operation must agree on the initPolicyHash.
+    function test_custody_initPolicyHash_mismatch_badState() public {
+        MigraWorld memory w = loadWorld();
+        bytes32 policy = keccak256("glaux.migra.custody.initPolicy");
+        scripted.script(_policyReply(w, w.module, w.moduleCodeHash, bytes32(0)), false);
+        expectRefused(
+            acct,
+            _policyMigra(w, w.module, w.moduleCodeHash, policy),
+            errBadState(),
+            "operation carries a policy, reply does not"
+        );
+        scripted.script(_policyReply(w, w.module, w.moduleCodeHash, policy), false);
+        expectRefused(acct, plainData, errBadState(), "reply carries a policy, operation does not");
+    }
+
+    function _policyReply(MigraWorld memory w, address module, bytes32 codeHash, bytes32 policy)
+        private
+        pure
+        returns (bytes memory)
+    {
+        uint32[4] memory epochs;
+        bytes32[4][4] memory vectors;
+        return migraReply(w.root0, module, codeHash, policy, 0, epochs, vectors);
+    }
+
+    function _policyMigra(MigraWorld memory w, address module, bytes32 codeHash, bytes32 policy)
+        private
+        pure
+        returns (bytes memory)
+    {
+        return GlauxEncoder.opMigra(
+            new ECert[](0),
+            EPqOpening(1, w.ids0),
+            module,
+            codeHash,
+            policy,
+            EPqSig(0, w.pk0, blankSig()),
+            EPqSig(2, w.pk2, blankSig())
+        );
     }
 
     function test_custody_faithfulReply_twoCertificates_accepted() public {
@@ -62,7 +135,7 @@ contract MigraCustodyTest is MigraKit {
         assertPqChanged(logs[1], acct, 3, w.ids2);
         assertMigratedLog(logs[2], acct, w.module, w.moduleCodeHash);
         assertMigrated(acct, before, w.root2, w.module, w.moduleCodeHash, "two certificates");
-        assertEq(writes.length, 4, "four writes");
+        assertEq(writes.length, 5, "five writes");
         assertEq(writesTo(writes, PQ_ROOT_SLOT), 1, "the root slot is written once");
     }
 
@@ -80,7 +153,7 @@ contract MigraCustodyTest is MigraKit {
     // One altered word at a time
     // =========================================================================================================
 
-    /// @notice Each of the 25 words, altered in three ways, with no certificate and with two: BadState, no write, no
+    /// @notice Each of the 26 words (word 25 is initPolicyHash), altered in three ways, with no certificate and with two: BadState, no write, no
     /// event. The words of the unused records are zero and must stay zero.
     function test_custody_everyWordAltered_badState() public {
         _everyWord(plainData, plainRef, "no certificate");
@@ -149,7 +222,9 @@ contract MigraCustodyTest is MigraKit {
     // =========================================================================================================
 
     function test_custody_replyLength_badState() public {
-        uint16[7] memory lengths = [0, 4, 32, 768, 799, 801, 832];
+        // Every length except 832 (26 words) is refused. 800 is the pre-v0.6.0 25-word length, 864 is one word too
+        // many. The 832-byte reply is the faithful one (see the controls above).
+        uint16[9] memory lengths = [0, 4, 32, 768, 799, 800, 801, 831, 833];
         for (uint256 i = 0; i < lengths.length; i++) {
             bytes memory reply = new bytes(lengths[i]);
             for (uint256 j = 0; j < reply.length && j < plainRef.length; j++) {

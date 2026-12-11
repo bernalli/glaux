@@ -18,6 +18,8 @@ contract MigraConformanceTest is MigraKit {
     bytes32 private constant HASH = keccak256("glaux.migra.message");
     bytes4 private constant MAGIC = 0x1626ba7e;
     bytes4 private constant NOT_MAGIC = 0xffffffff;
+    /// @dev keccak256("glaux.account.initPolicy") - 1 (src/lib/GlauxConstants.sol).
+    uint256 private constant INIT_POLICY_SLOT_ = uint256(keccak256("glaux.account.initPolicy")) - 1;
 
     /// @dev The curve operations of one account, signed on its state after the birth.
     struct CurveOps {
@@ -100,11 +102,15 @@ contract MigraConformanceTest is MigraKit {
         assertEq(ret.length, 0, "MIGRA returns nothing");
         assertMigrated(acct, before, finalRoot, module, moduleCodeHash, "MIGRA");
         bool rootChanged = finalRoot != storedRoot;
-        assertEq(writes.length, rootChanged ? 4 : 3, "storage writes");
+        // v0.6.0: the initPolicy slot is written with the two module slots (zero here: the signed operations carry
+        // initPolicyHash = 0).
+        assertEq(writes.length, rootChanged ? 5 : 4, "storage writes");
         assertEq(writesTo(writes, STATE_SLOT), 1, "STATE_SLOT written once");
         assertEq(writesTo(writes, PQ_ROOT_SLOT), rootChanged ? 1 : 0, "root slot written only when it changes");
         assertEq(writesTo(writes, MODULE_SLOT), 1, "MODULE_SLOT written once");
         assertEq(writesTo(writes, MODULE_HASH_SLOT), 1, "MODULE_HASH_SLOT written once");
+        assertEq(writesTo(writes, INIT_POLICY_SLOT_), 1, "INIT_POLICY_SLOT written once");
+        assertEq(vm.load(acct, bytes32(INIT_POLICY_SLOT_)), bytes32(0), "INIT_POLICY_SLOT value");
         assertEq(publishedOf(acct), 0, "PUBLISHED_SLOT");
     }
 
@@ -122,8 +128,8 @@ contract MigraConformanceTest is MigraKit {
         expectRefused(other, signedPlainModule(w), errBadAuth(), "signatures of another account");
     }
 
-    /// @notice Port 2 called by a stranger with the request of the account: BadAuth. Called by the account: the 25
-    /// words of the reference reply of this kit, for no certificate and for two.
+    /// @notice Port 2 called by a stranger with the request of the account: BadAuth. Called by the account: the 26
+    /// words (word 25 is initPolicyHash) of the reference reply of this kit, for no certificate and for two.
     function test_port2_bindsItsCaller_andRepliesAsTheReference() public {
         MigraWorld memory w = loadWorld();
         bytes memory plain = migraRequest(w.root0, signedPlainModule(w));
@@ -321,7 +327,8 @@ contract MigraConformanceTest is MigraKit {
         sigs = chainSigs(w);
         sigs[4] = blankSig();
         data = chainMigra(w, sigs);
-        uint256 tail = data.length - (132 + 20 + 32 + 2 * 7889);
+        // PqOpening(132) || module(20) || moduleCodeHash(32) || initPolicyHash(32) || PqPair.
+        uint256 tail = data.length - (132 + 20 + 32 + 32 + 2 * 7889);
         data[tail + 3] ^= bytes1(uint8(1));
         expectRefused(w.b.acct, data, errBadAuth(), "new-key proof before tail root");
     }
@@ -351,7 +358,8 @@ contract MigraConformanceTest is MigraKit {
         expectRefused(acct, right, errBadConfig(), "stored root zero");
     }
 
-    /// @notice The exact end is checked before the module pair, and the module pair before the signature pair.
+    /// @notice The exact end is checked before the module triple (`module(20) || moduleCodeHash(32) ||
+    /// initPolicyHash(32)`, 84 B), and the module triple before the signature pair.
     function test_order_exactEnd_modulePair_thenPair() public {
         MigraWorld memory w = loadWorld();
         born(w);
@@ -367,6 +375,17 @@ contract MigraConformanceTest is MigraKit {
         expectRefused(acct, bad, errBadConfig(), "code hash without module before the pair");
         bad = _tail(open, w.module, EMPTY_CODE_HASH, _blank(2, w.pk2), _blank(0, w.pk0));
         expectRefused(acct, bad, errBadConfig(), "hash of the empty code before the pair");
+        // An initPolicyHash without a module is an invalid triple.
+        bad = GlauxEncoder.opMigra(
+            new ECert[](0),
+            open,
+            address(0),
+            bytes32(0),
+            keccak256("glaux.migra.initPolicy"),
+            _blank(2, w.pk2),
+            _blank(0, w.pk0)
+        );
+        expectRefused(acct, bad, errBadConfig(), "initPolicyHash without a module before the pair");
 
         // Valid module pair: the pair is refused without a verification.
         address m = w.module;

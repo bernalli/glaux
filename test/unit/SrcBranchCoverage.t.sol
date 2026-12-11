@@ -174,8 +174,18 @@ contract SrcBranchCoverageTest is Test {
         vm.expectRevert(BadEncoding.selector);
         lib.readUint33(new bytes(64));
 
+        // v0.6.0: op 5 (OP_SET_MODULE) is a valid tail (84-byte module triple), so the first bad op is 6.
         vm.expectRevert(BadEncoding.selector);
-        lib.updateTailOp(5, new bytes(64));
+        lib.updateTailOp(6, new bytes(64));
+
+        vm.expectRevert(BadEncoding.selector);
+        lib.updateTailOp(0, new bytes(64));
+
+        // Op 5 reads exactly 84 bytes from the cursor (68) when they are there, and is BadEncoding when they are not.
+        // msg.data = selector(4) || op(32) || offset(32) || length(32) || 64 data bytes = 164 B.
+        assertEq(lib.updateTailOp(5, new bytes(64)), 68 + 84, "op 5 tail end");
+        vm.expectRevert(BadEncoding.selector);
+        lib.updateTailOp(5, "");
     }
 
     function test_verifyFor_keyLengths_and_p256RawExtras() public view {
@@ -224,15 +234,27 @@ contract SrcBranchCoverageTest is Test {
         bytes memory opening = abi.encodePacked(uint32(1), ids[0], ids[1], ids[2], ids[3]);
         bytes memory dummyPair = _dummyPqPair(0, bytes32(uint256(10)), 1, bytes32(uint256(20)));
 
-        // Trailing byte after valid-length moduleTail -> BadEncoding (GlauxChecks.sol:146).
-        bytes memory withTrailing = abi.encodePacked(opening, address(0), bytes32(0), dummyPair, uint8(0));
+        // v0.6.0: the module tail is the 84-byte triple module(20) || moduleCodeHash(32) || initPolicyHash(32).
+        // Trailing byte after valid-length moduleTail -> BadEncoding (GlauxChecks.sol:213).
+        bytes memory withTrailing = abi.encodePacked(opening, address(0), bytes32(0), bytes32(0), dummyPair, uint8(0));
         vm.expectRevert(BadEncoding.selector);
         GlauxChecks(CHECKS_ADDR).checkPqModule(0, root, 0, withTrailing);
 
-        // Invalid module pair (module == 0, codeHash != 0) -> BadConfig (GlauxChecks.sol:148).
-        bytes memory badPair = abi.encodePacked(opening, address(0), bytes32(uint256(1)), dummyPair);
+        // The pre-v0.6.0 52-byte tail is a short frame: the pair is read 32 bytes too early and the frame does not
+        // end where the grammar ends -> BadEncoding.
+        bytes memory legacy52 = abi.encodePacked(opening, address(0), bytes32(0), dummyPair);
+        vm.expectRevert(BadEncoding.selector);
+        GlauxChecks(CHECKS_ADDR).checkPqModule(0, root, 0, legacy52);
+
+        // Invalid module pair (module == 0, codeHash != 0) -> BadConfig (GlauxChecks.sol:215).
+        bytes memory badPair = abi.encodePacked(opening, address(0), bytes32(uint256(1)), bytes32(0), dummyPair);
         vm.expectRevert(BadConfig.selector);
         GlauxChecks(CHECKS_ADDR).checkPqModule(0, root, 0, badPair);
+
+        // Invalid module triple (module == 0, initPolicyHash != 0) -> BadConfig.
+        bytes memory badPolicy = abi.encodePacked(opening, address(0), bytes32(0), bytes32(uint256(1)), dummyPair);
+        vm.expectRevert(BadConfig.selector);
+        GlauxChecks(CHECKS_ADDR).checkPqModule(0, root, 0, badPolicy);
     }
 
     function test_checks_certificates_duplicateKeyId_underTwoKeys_badProofKey_and_trailingByte() public {
@@ -283,7 +305,10 @@ contract SrcBranchCoverageTest is Test {
     function test_cold_birthProofs_badVerdict_revertsBadState() public {
         ConfigurableChecksMock mock = _installChecksMock();
         mock.setReply(GlauxChecks.checkBirthProofs.selector, abi.encode(uint256(0)));
-        _expectColdBadState(abi.encodePacked(SEL_INIT, hex"00"));
+        // v0.6.0: the first byte after SEL_INIT is the opening count n. 0 selects the PQ birth (_initPqBirth), which
+        // parses a PQ birth segment and gives BadEncoding on this input. A non-zero first byte reaches _birthProofs
+        // and its verdict check.
+        _expectColdBadState(abi.encodePacked(SEL_INIT, hex"03"));
     }
 
     function test_cold_applyUpdate_replyMismatch_badIndexDomain_and_curveChangeMismatch() public {

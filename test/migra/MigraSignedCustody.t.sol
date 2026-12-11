@@ -22,10 +22,11 @@ contract MigraReplyFilter {
     fallback(bytes calldata request) external returns (bytes memory result) {
         bool ok;
         (ok, result) = copy.delegatecall(request);
-        if (!ok || result.length != 800) revert Duplicate();
+        // v0.6.0: the MigraReply is 26 words (832 bytes), word 25 is initPolicyHash.
+        if (!ok || result.length != 832) revert Duplicate();
         if (replacement.length != 0) {
             (ok, result) = copy.delegatecall(replacement);
-            if (!ok || result.length != 800) revert Duplicate();
+            if (!ok || result.length != 832) revert Duplicate();
         } else {
             result[32 * word + 31] ^= bytes1(uint8(1));
         }

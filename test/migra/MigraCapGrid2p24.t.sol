@@ -178,9 +178,9 @@ contract MigraCapGrid2p24Test is MigraKit {
         uint256 mark = _gridMark();
         GridChain memory ch = _gridChain(base, _gridPath(k, q), false);
         bytes memory data = _migraCalldata(base, ch, _gridCellFile(k, q));
-        // selector(4) || k(1) || k x (PqOpening(132) || newKeyIds(128)) || PqOpening(132) || module pair(52), and
-        // one PqSig per verification.
-        assertEq(data.length, 189 + 260 * k + (2 + 2 * k + q) * PQ_SIG_LENGTH, "MIGRA: calldata length");
+        // selector(4) || k(1) || k x (PqOpening(132) || newKeyIds(128)) || PqOpening(132) || module triple(84:
+        // module(20) || moduleCodeHash(32) || initPolicyHash(32)), and one PqSig per verification.
+        assertEq(data.length, 221 + 260 * k + (2 + 2 * k + q) * PQ_SIG_LENGTH, "MIGRA: calldata length");
         GridGas memory g = _migraRun(base, ch, data);
         _gridReport(_migraLabel(k, q), g, _gridModel(k, q));
         _gridRelease(mark);

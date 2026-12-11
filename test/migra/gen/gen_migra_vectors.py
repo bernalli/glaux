@@ -49,7 +49,7 @@ raw = corpus.raw
 TYPE_STRINGS = {
     "PQCERT": "GlauxPqCert(bytes32 oldPqRoot,bytes32 newPqRoot)",
     "PQCERTKEY": "GlauxPqCertKey(bytes32 oldPqRoot,bytes32 newPqRoot,uint8 index,bytes32 subject)",
-    "MIGRA": "GlauxMigra(bytes32 pqRoot,address module,bytes32 moduleCodeHash)",
+    "MIGRA": "GlauxMigra(bytes32 pqRoot,address module,bytes32 moduleCodeHash,bytes32 initPolicyHash)",
 }
 
 #: The module pair of plain.module and of chain: any address and any hash other than zero and the empty-code hash.
@@ -106,12 +106,13 @@ def build() -> dict[str, Any]:
     root2 = commitment.pq_root(3, grown)
     module_word = address_word(MODULE)
 
-    d_module = family("MIGRA", account, root0, module_word, MODULE_CODE_HASH)
-    d_none = family("MIGRA", account, root0, ZERO, ZERO)
+    # v0.6.0: the MIGRA struct has a 4th word, initPolicyHash, always zero in these vectors.
+    d_module = family("MIGRA", account, root0, module_word, MODULE_CODE_HASH, ZERO)
+    d_none = family("MIGRA", account, root0, ZERO, ZERO, ZERO)
     d_cert0 = family("PQCERT", account, root0, root1)
     d_cert1 = family("PQCERT", account, root1, root2)
     d_proof = family("PQCERTKEY", account, root1, root2, (1).to_bytes(32, "big"), new_id)
-    d_chain = family("MIGRA", account, root2, module_word, MODULE_CODE_HASH)
+    d_chain = family("MIGRA", account, root2, module_word, MODULE_CODE_HASH, ZERO)
 
     signatures = [
         signed("plain.module.a", seeds[0], d_module),

@@ -74,14 +74,16 @@ contract GlauxCoreGatesTest is CurveFixture {
 
     // ----------------------------------------------------------------------------------- immutable address loads
 
-    /// @notice The account loads COLD once. It loads CHECKS for the bridge, the ERC-1271 sender gate and the
-    /// relay call. The cold runtime loads CHECKS for its bridge and its upgrade target exclusion.
+    /// @notice The account loads COLD once. In v0.6.0 it loads CHECKS at four sites: the bridge (`_callChecks`), the
+    /// ERC-1271 sender gate in `_forwardIfAdmissible` (`msg.sender != CHECKS`), the same gate in `isValidSignature`,
+    /// and the relay call (`_relaySignature`). The cold runtime loads CHECKS for its bridge and its upgrade target
+    /// exclusion.
     function test_GATE_coldAndChecks_immutableReadingSites() public view {
         bytes32[] memory account = _immutableWords(ACCOUNT_ARTIFACT, IMPL);
         assertEq(_count(account, _word(COLD)), 1, "account: sites that read the cold address");
         assertEq(_occurrences20(IMPL.code, COLD), 1, "account: raw occurrences of the cold address");
-        assertEq(_count(account, _word(CHECKS)), 3, "account: sites that read the checks address");
-        assertEq(_occurrences20(IMPL.code, CHECKS), 3, "account: raw occurrences of the checks address");
+        assertEq(_count(account, _word(CHECKS)), 4, "account: sites that read the checks address");
+        assertEq(_occurrences20(IMPL.code, CHECKS), 4, "account: raw occurrences of the checks address");
 
         bytes32[] memory cold = _immutableWords(COLD_ARTIFACT, COLD);
         assertEq(_count(cold, _word(CHECKS)), 2, "cold runtime: sites that read the checks address");

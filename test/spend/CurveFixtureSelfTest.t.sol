@@ -736,6 +736,11 @@ contract CurveFixtureSelfTest is CurveFixture {
             u.newKind = uint8(R.readUint(v, ".expected.value.newKind", 8));
             u.newKey = R.readBytes(v, ".expected.value.newKey");
             u.newSig = _sig(v, ".expected.value.possessionSig");
+        } else if (u.op == GlauxEncoder.SET_MODULE) {
+            // Op 5 (OP_SET_MODULE): the tail is module(20) || moduleCodeHash(32) || initPolicyHash(32), 84 B.
+            u.module = R.readAddress(v, ".expected.value.module");
+            u.moduleCodeHash = R.readBytes32(v, ".expected.value.moduleCodeHash");
+            u.initPolicyHash = R.readBytes32(v, ".expected.value.initPolicyHash");
         }
         assertEq(GlauxEncoder.updateBlock(u), want, id);
         assertEq(GlauxRef.openingC(u.opening), R.readBytes32(v, ".expected.value.opening.c"), id);

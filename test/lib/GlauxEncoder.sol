@@ -60,6 +60,10 @@ struct EUpdate {
     bytes32[4] newKeyIds;
     EPqOpening oldPq;
     EPqSig[] reserveProofs;
+    // Op 5 (SET_MODULE) tail: `module(20) || moduleCodeHash(32) || initPolicyHash(32)` = 84 B. Zero for every other op.
+    address module;
+    bytes32 moduleCodeHash;
+    bytes32 initPolicyHash;
 }
 
 struct EHashOpening {
@@ -129,6 +133,7 @@ library GlauxEncoder {
     uint8 internal constant ADD = 2;
     uint8 internal constant REMOVE = 3;
     uint8 internal constant INIT_RESERVE = 4;
+    uint8 internal constant SET_MODULE = 5;
 
     uint256 internal constant SLH_SIG_BYTES = 7856;
 
@@ -212,6 +217,9 @@ library GlauxEncoder {
         }
         if (u.op == INIT_RESERVE) {
             return reserveTail(u.oldPq, u.newKeyIds, u.reserveProofs);
+        }
+        if (u.op == SET_MODULE) {
+            return abi.encodePacked(u.module, u.moduleCodeHash, u.initPolicyHash);
         }
         return "";
     }
@@ -439,11 +447,41 @@ library GlauxEncoder {
         return concatAll(parts);
     }
 
+    /// @dev v0.6.0: `PqOpening || module || moduleCodeHash || initPolicyHash (84 B) || PqPair`, initPolicyHash = 0.
     function opPqModule(EPqOpening memory o, address module, bytes32 moduleCodeHash, EPqSig memory a, EPqSig memory b)
         internal
         pure
         returns (bytes memory)
     {
+        return opPqModule(o, module, moduleCodeHash, bytes32(0), a, b);
+    }
+
+    /// @dev v0.6.0: `PqOpening || module(20) || moduleCodeHash(32) || initPolicyHash(32) || PqPair`.
+    function opPqModule(
+        EPqOpening memory o,
+        address module,
+        bytes32 moduleCodeHash,
+        bytes32 initPolicyHash,
+        EPqSig memory a,
+        EPqSig memory b
+    ) internal pure returns (bytes memory) {
+        bytes[] memory parts = new bytes[](4);
+        parts[0] = abi.encodePacked(PQ_MODULE);
+        parts[1] = pqOpening(o);
+        parts[2] = abi.encodePacked(module, moduleCodeHash, initPolicyHash);
+        parts[3] = pqPair(a, b);
+        return concatAll(parts);
+    }
+
+    /// @dev The pre-v0.6.0 52-byte layout `PqOpening || module(20) || moduleCodeHash(32) || PqPair`. Only for the
+    /// legacy `UpgradedMigraReferenceModule` signatures; the v0.6.0 account rejects it.
+    function opPqModuleLegacy52(
+        EPqOpening memory o,
+        address module,
+        bytes32 moduleCodeHash,
+        EPqSig memory a,
+        EPqSig memory b
+    ) internal pure returns (bytes memory) {
         bytes[] memory parts = new bytes[](4);
         parts[0] = abi.encodePacked(PQ_MODULE);
         parts[1] = pqOpening(o);
@@ -452,8 +490,41 @@ library GlauxEncoder {
         return concatAll(parts);
     }
 
-    /// @dev `k = certs.length || certs || PqOpening || module || moduleCodeHash || PqPair`.
+    /// @dev v0.6.0, initPolicyHash = 0: `k || certs || PqOpening || module || moduleCodeHash || initPolicyHash || PqPair`.
     function opMigra(
+        ECert[] memory certs,
+        EPqOpening memory o,
+        address module,
+        bytes32 moduleCodeHash,
+        EPqSig memory a,
+        EPqSig memory b
+    ) internal pure returns (bytes memory) {
+        return opMigra(certs, o, module, moduleCodeHash, bytes32(0), a, b);
+    }
+
+    /// @dev `k = certs.length || certs || PqOpening || module(20) || moduleCodeHash(32) || initPolicyHash(32) || PqPair`.
+    function opMigra(
+        ECert[] memory certs,
+        EPqOpening memory o,
+        address module,
+        bytes32 moduleCodeHash,
+        bytes32 initPolicyHash,
+        EPqSig memory a,
+        EPqSig memory b
+    ) internal pure returns (bytes memory) {
+        bytes[] memory parts = new bytes[](certs.length + 4);
+        parts[0] = abi.encodePacked(MIGRA, uint8(certs.length));
+        for (uint256 i = 0; i < certs.length; i++) {
+            parts[1 + i] = cert(certs[i]);
+        }
+        parts[certs.length + 1] = pqOpening(o);
+        parts[certs.length + 2] = abi.encodePacked(module, moduleCodeHash, initPolicyHash);
+        parts[certs.length + 3] = pqPair(a, b);
+        return concatAll(parts);
+    }
+
+    /// @dev The pre-v0.6.0 52-byte layout `k || certs || PqOpening || module(20) || moduleCodeHash(32) || PqPair`.
+    function opMigraLegacy52(
         ECert[] memory certs,
         EPqOpening memory o,
         address module,
@@ -751,6 +822,11 @@ library GlauxGen {
             // Preserved keys (W == V at every non-zero position): reserveMask is 0, the tail carries no proof.
             u.oldPq = makePqOpening(r, 0xb, 1);
             u.newKeyIds = copy4(u.oldPq.keyIds);
+        } else if (op == GlauxEncoder.SET_MODULE) {
+            // Op 5 tail: module(20) || moduleCodeHash(32) || initPolicyHash(32). Element grammar only: no validity rule.
+            u.module = address(uint160(uint256(word(r))));
+            u.moduleCodeHash = word(r);
+            u.initPolicyHash = word(r);
         }
     }
 

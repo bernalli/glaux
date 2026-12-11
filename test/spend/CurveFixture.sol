@@ -579,6 +579,11 @@ library CurveOps {
     // subject. No spend test needs it; an op 4 block signed through this function would carry subject zero.
     function subjectOf(EUpdate memory u) internal pure returns (bytes32) {
         if (u.op == GlauxEncoder.REPLACE || u.op == GlauxEncoder.ADD) return GlauxRef.slotHash(u.newKind, u.newKey);
+        // Op 5 (SET_MODULE, v0.6.0): subject = keccak256(module || moduleCodeHash || initPolicyHash). `change` does not
+        // build op 5; this keeps the layout helpers and any caller that signs a hand-built op 5 block consistent.
+        if (u.op == GlauxEncoder.SET_MODULE) {
+            return keccak256(abi.encodePacked(u.module, u.moduleCodeHash, u.initPolicyHash));
+        }
         return 0;
     }
 

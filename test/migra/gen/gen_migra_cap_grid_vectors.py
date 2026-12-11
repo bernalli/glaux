@@ -147,7 +147,8 @@ def plan_cells(pk_of: KeyLookup, strict: bool) -> Plan:
                 for j in range(path[-1]):
                     proof = corpus.domain("PQCERTKEY", account, old_root, root, j, state[1][j])
                     jobs.append((f"cert.proof.{j}", state[2][j], proof))
-            tail = corpus.domain("MIGRA", account, root, bytes(12) + MODULE, MODULE_CODE_HASH)
+            # v0.6.0: the MIGRA struct has a 4th word, initPolicyHash, zero in the grid.
+            tail = corpus.domain("MIGRA", account, root, bytes(12) + MODULE, MODULE_CODE_HASH, ZERO)
             jobs += [("tail.a", state[2][0], tail), ("tail.b", state[2][1], tail)]
             fields = {"id": f"cell-k{k}-q{q}", "account": hx(account), "k": k, "q": q, "path": path, "pqRoot": hx(root)}
             documents[f"cell-k{k}-q{q}.json"] = (fields, jobs)

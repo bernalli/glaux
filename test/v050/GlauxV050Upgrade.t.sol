@@ -183,8 +183,10 @@ abstract contract V050Fixture is Test, V050FrameSampler {
 
     function _migra() internal {
         address b = address(scheme);
-        _votes(keccak256(abi.encode(G.MIGRA_TYPEHASH, root, b, b.codehash)));
-        _pass(abi.encodePacked(G.SEL_MIGRA, uint8(0), _opening(), b, b.codehash, _pair()));
+        // v0.6.0: the MIGRA digest has a 4th word and the tail carries the 84-byte module triple
+        // module(20) || moduleCodeHash(32) || initPolicyHash(32), with initPolicyHash = 0 here.
+        _votes(keccak256(abi.encode(G.MIGRA_TYPEHASH, root, b, b.codehash, bytes32(0))));
+        _pass(abi.encodePacked(G.SEL_MIGRA, uint8(0), _opening(), b, b.codehash, bytes32(0), _pair()));
     }
 
     function _record(address a, uint32 epoch) internal pure returns (bytes32) {
@@ -293,8 +295,9 @@ contract GlauxV050UpgradeTest is V050Fixture {
 
     function test_removedSchemeEpochSurvivesActivation() public {
         _migra();
-        _votes(keccak256(abi.encode(G.PQMODULE_TYPEHASH, root, uint32(2), address(0), bytes32(0))));
-        _pass(abi.encodePacked(G.SEL_PQ_MODULE, _opening(), address(0), bytes32(0), _pair()));
+        // v0.6.0: GlauxPqModule carries initPolicyHash, and the tail is the 84-byte module triple.
+        _votes(keccak256(abi.encode(G.PQMODULE_TYPEHASH, root, uint32(2), address(0), bytes32(0), bytes32(0))));
+        _pass(abi.encodePacked(G.SEL_PQ_MODULE, _opening(), address(0), bytes32(0), bytes32(0), _pair()));
         _activate(address(core), 1);
         _assertScheme(address(0), 2, 0);
         _refused(hex"0a80223801ab", G.NoModule.selector);
@@ -617,6 +620,9 @@ contract GlauxV050FrameTest is V050Fixture {
         _rejectDelta(a, G.PQ_SCHEME_HASH_SLOT, bytes32(uint256(17)));
         _rejectDelta(a, G.PQ_ROOT_SLOT, 0);
         _rejectDelta(b, G.STATE_SLOT, bytes32(account.state() + 256));
+        // v0.6.0: the initPolicy slot is part of the frame integrity snapshot, for the core and for the scheme.
+        _rejectDelta(a, G.INIT_POLICY_SLOT, bytes32(uint256(17)));
+        _rejectDelta(b, G.INIT_POLICY_SLOT, bytes32(uint256(17)));
     }
 }
 
