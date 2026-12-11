@@ -18,7 +18,7 @@ This page tracks what is specified, what has been exercised in the local test be
 Every acceptance item below states a core protocol or ownership claim, the test required to prove it, and its recorded qualification status. Failed or partial configurations are recorded openly alongside passing ones.
 
 | Claim to establish | Required test protocol and preconditions | Recorded qualification status |
-|---|---|
+|---|---|---|
 | Daily mobile convenience and real prompts | Enroll a device-bound P-256 key and a synchronized passkey; record actual OS prompts, confirmation counts, supported OS versions, and observed failure modes. | Open (unverified on real devices) |
 | Reversible dependency (`A+B` to `C+D` exit) | Create a 4-key account, spend with `A+B`, lose access to `A`, `B`, and the original app, recover with `C+D` in a separately written client, execute two sequential `REPLACE` transitions, and spend from the same address. | Independent local CLI prototype (`scripts/recovery/`, zero oracle imports) with EntryPoint v0.7 unwrapping and offline signature verification exercised on two local Anvil instances (`v0.3.0`: `73/73` unit tests and `1/1` live two-chain Anvil E2E pass); real-device and multi-testnet exit pending ([Issue #5](https://github.com/glaux-eth/glaux/issues/5)) |
 | Future-network continuity | Retire initial keys after two valid rotations; initialize and operate an untouched eligible network (including receive-only deposits) using `BirthSegment` and signed history without retired private keys. | Local two-chain Anvil E2E test (including pre-creation receive-only deposit via `scripts/recovery/`) passes; multi-testnet demo pending ([Issue #3](https://github.com/glaux-eth/glaux/issues/3)) |

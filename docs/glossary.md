@@ -84,7 +84,7 @@ A widely used contract that deploys code at addresses that depend only on the co
 
 ### Discover event
 
-The event `Discover(bytes32 indexed slotHash)`, emitted for each active slot at creation and for each incoming key of `REPLACE` and `ADD`, so a holder can locate candidate accounts from one classical key. Any contract can emit a spoofed `Discover`, and after MIGRA an installed module can emit one from the account address. Clients therefore trust an emitter only if, at one fixed block `B`, its code is the canonical 52-byte clone runtime, its state word has `ANCHORED` set and `MODE_PQ` clear, and the slot hash holds a seat in the active configuration reconstructed from the account's own events; keys that were later replaced or removed are rejected ([Specification §7.9](spec/spec-part-03.md#79-recovery), [Client guidance](client-guidance.md#12-verify-discover-candidates-before-trusting-them)).
+The event `Discover(bytes32 indexed slotHash)`, emitted for each active slot at creation and for each incoming key of `REPLACE` and `ADD`, so a holder can locate candidate accounts from one classical key. Any contract can emit a spoofed `Discover`, and any installed module (after MIGRA, or before it once `OP_SET_MODULE` has installed one) can emit one from the account address. Clients therefore trust an emitter only if, at one fixed block `B`, its code is the canonical 52-byte clone runtime, its state word has `ANCHORED` set and `MODE_PQ` clear, and the slot hash holds a seat in the active configuration reconstructed from the account's own events; keys that were later replaced or removed are rejected ([Specification §7.9](spec/spec-part-03.md#79-recovery), [Client guidance](client-guidance.md#12-verify-discover-candidates-before-trusting-them)).
 
 ## E
 
@@ -94,11 +94,11 @@ An EVM network whose execution semantics and precompiles can support canonical g
 
 ### EIP-712 envelope
 
-The key type (`SECP256K1_EIP712`) whose signer signs a flat, readable EIP-712 struct for each role (`GlauxBirth`, `GlauxConfig`, `GlauxConfigVote`, `GlauxReserveConfigVote`, `GlauxSpendVote`, `GlauxUserOpVote`, `GlauxMessageVote`) under a domain without `chainId`, so that common wallets can display and sign the operation fields; no blind digest wrapper is accepted ([Specification §5.2](spec/spec-part-02.md#52-key-types), [Client guidance](client-guidance.md#readable-typed-data-for-key-type-4)).
+The key type (`SECP256K1_EIP712`) whose signer signs a flat, readable EIP-712 struct for each role (`GlauxBirth`, `GlauxConfig`, `GlauxConfigVote`, `GlauxReserveConfigVote`, `GlauxModuleConfigVote`, `GlauxSpendVote`, `GlauxUserOpVote`, `GlauxMessageVote`) under a domain without `chainId`, so that common wallets can display and sign the operation fields; no blind digest wrapper is accepted ([Specification §5.2](spec/spec-part-02.md#52-key-types), [Client guidance](client-guidance.md#readable-typed-data-for-key-type-4)).
 
 ### EIP-7702 delegation designator
 
-The 23-byte code `0xef0100 ‖ address` that EIP-7702 places on a delegated account. The account never forwards to a post-quantum module whose code starts with `0xef0100`, and clients refuse such a target before signing MIGRA or `pqSetModule` ([Specification §5.10](spec/spec-part-02.md#510-dispatch-and-standard-interfaces), [Client guidance](client-guidance.md#11-check-module-code-before-signing-op_set_module-migra-or-pqsetmodule)).
+The 23-byte code `0xef0100 ‖ address` that EIP-7702 places on a delegated account. The account never forwards to a module whose code starts with `0xef0100`, and clients refuse such a target before signing `OP_SET_MODULE`, MIGRA, or `pqSetModule` ([Specification §5.10](spec/spec-part-02.md#510-dispatch-and-standard-interfaces), [Client guidance](client-guidance.md#11-check-module-code-before-signing-op_set_module-migra-or-pqsetmodule)).
 
 ### Entry contract
 

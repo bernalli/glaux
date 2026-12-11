@@ -83,10 +83,13 @@ validateUserOp(op, userOpHash, missing) returns (uint256 validationData):
   st = sload(STATE_SLOT)
   if msg.sender != ENTRYPOINT: return 1
   if st & (LOCK | MODE_PQ | UPGRADED) != 0:
-
-    // With MODE_PQ set, ANCHORED set, and LOCK/UPGRADED clear, forward to the admissible §6.5 module.
-    if st & (LOCK | ANCHORED | UPGRADED) == ANCHORED: forwardIfAdmissible(st)
-    return 1                                                  // LOCK/UPGRADED set, unanchored, or no admissible module; zero prefund
+    if st & UPGRADED == 0 && op.callData.length >= 4 && bytes4(op.callData[:4]) == SEL_EXEC4337: return 1
+    // With ANCHORED set and LOCK clear, forward to the admissible module or replacement core.
+    if st & (LOCK | ANCHORED) == ANCHORED: forwardIfAdmissible(st)
+    return 1                                                  // LOCK set, unanchored, or no admissible module; zero prefund
+  if st & ANCHORED != 0 && (op.callData.length < 4 || bytes4(op.callData[:4]) != SEL_EXEC4337):
+    forwardIfAdmissible(st)
+    return 1
   try this.decodeValidation(0, emptyBytes, op.signature, bytes32(0)) returns (a,b,c):
     prefixEnd = a; birthLength = b
   catch: return 1  // generic catch, including empty revert and internal OOG
@@ -95,6 +98,7 @@ validateUserOp(op, userOpHash, missing) returns (uint256 validationData):
   if birthLength != op.signature.length - prefixEnd: return 1
   birthOk = true
   if birthLength != 0 && st == 0:
+    if op.signature[prefixEnd] == 0: return 1  // reject accidental native PQ birth via classical signature prefix
     // non-static self CALL to the EXISTING compact SEL_INIT, value 0, no returndata copy
     birthOk = lowLevelSelfCall(SEL_INIT || op.signature[prefixEnd:], value=0)
     // failure rolls back all writes/events of initialize; false includes empty revert and inner OOG
@@ -110,14 +114,16 @@ validateUserOp(op, userOpHash, missing) returns (uint256 validationData):
 
 isValidSignature(hash, signature) nonpayable returns (bytes4):
   st = sload(STATE_SLOT)
-  if st & MODE_PQ != 0:
-
-    // With MODE_PQ set, ANCHORED set, and UPGRADED clear, delegate to the §6.5 module (LOCK set or clear); §5.10 check.
-    if st & (ANCHORED | UPGRADED) == ANCHORED: forwardIfAdmissible(st)
-    return 0xffffffff                                          // unanchored, UPGRADED set, or no admissible module
-  try this.decodeValidation(2, emptyBytes, signature, hash) returns (a,b,c):
-    return a == 1 ? 0x1626ba7e : 0xffffffff
-  catch: return 0xffffffff
+  if msg.sender == CHECKS:                                   // static relay re-entry (§5.10)
+    if st & ANCHORED != 0: forwardIfAdmissible(st)           // static frame, eight-slot guard
+    return 0xffffffff
+  if st & (MODE_PQ | UPGRADED) == 0:
+    try this.decodeValidation(2, emptyBytes, signature, hash) returns (a,b,c):
+      if a == 1: return 0x1626ba7e
+    catch: {}
+  if st & ANCHORED != 0 && admissible(MODULE_SLOT):
+    return relaySignature(msg.data, msg.sender)              // STATICCALL CHECKS; raw data/revert propagated
+  return 0xffffffff
 ```
 
 The split decodes the ordinary prefix using `GlauxCodec` parsers (`validUntil`, `CurveOpening`, and two `CurveSig`s): the boundary comes strictly from key kinds and grammatical lengths, never from searching for a valid suffix, with no pre-scan and no second grammar. `GlauxCodec` keeps its revert-only interface; the split and new productions live in `GlauxCodec` ([§5.6](spec-part-02.md#56-compact-calldata-format)). The birth self-call uses `SEL_INIT`, adding no thirteenth ABI function. `decodeValidation` returns three static `uint256` words (`96 B`); in the immutable core, no branch returns dynamic types or decodes revert data. In the wrappers, ABI argument encoding, copies, and memory allocation can exhaust the frame's gas, and ABI access to the tuple fields actually read by `validateUserOp` can revert before a caught call, as specified in [§7.3](#73-message-signatures). After successful ABI access, compact parsing and verification failures are caught by the base wrappers. ABI function arguments must pass ABI dispatch and, in `validateUserOp`, ABI reading of accessed tuple fields ([§7.3](#73-message-signatures)); codec negative tests govern compact `bytes` inside the arguments. A `CALL` with `callvalue > 0` to the `view` function lies outside admitted inputs ([§5.10](spec-part-02.md#510-dispatch-and-standard-interfaces)): the wrapper non-revert rule applies over the admitted ABI domain above (not to dispatch-rejected ABI calldata or `CALL` with value to `view` or `nonpayable` functions), and neither converts `view` to `payable` nor introduces an alternative ABI dispatcher.
@@ -227,7 +233,7 @@ applyUpdate(st, p, currentPqRoot, selector) returns (st', p', pqRoot'):
   X' = keccak256(0x11 || pqRoot' || newSalt)
   c' = keccak256(0x10 || n' || h'[0..n'-1] || X')
   OP_SET_MODULE:
-    nextEpoch = oldEpoch + 1
+    nextEpoch = uint32(sload(MODULE_SLOT) >> 160) + 1   // bounded by updateNonce <= 65,535; unchecked
     store MODULE_SLOT = pack(module, nextEpoch)
     store MODULE_HASH_SLOT = moduleCodeHash
     store INIT_POLICY_SLOT = initPolicyHash
@@ -470,7 +476,7 @@ This outcome is the same whether the module is zero, codeless, hash-mismatched, 
     2. `eth_getStorageAt(acct, STATE_SLOT, B)` ([§5.4](spec-part-02.md#54-state-word)) has `ANCHORED` set and `MODE_PQ` clear. A non-zero word without `ANCHORED` does not qualify. Curve-key discovery MUST reject every candidate with `MODE_PQ` set at `B`, whatever its logs and its other storage show: under `MODE_PQ`, curve seats authorize nothing ([§6.4](spec-part-02.md#64-migra)), and module code installed by `MIGRA` or `pqSetModule` runs by `DELEGATECALL` in the clone's frame ([§5.10](spec-part-02.md#510-dispatch-and-standard-interfaces)). That code can emit forged `Discover` and `Configured` logs from the account address, so steps 1 and 3 alone cannot tell such a candidate from a genuine account.
     3. The current configuration, reconstructed from the candidate's own `Configured`, `KeyChanged`, and `PqChanged` events up to `B` as specified in this section, passes `checkCommitment` against the state word read at `B`, its PQ root equals `pqRoot()` at `B`, and the queried `slotHash` occupies a current seat.
 
-    A candidate failing any step is ignored. A `Discover` log of a key that has since been replaced or removed remains in history and fails step 3. A genuine classical `Discover` log must precede the authenticated transition to `MODE_PQ`. A `Migrated` log alone cannot prove that transition. When `MODE_PQ` is clear and the module address is nonzero, step 3 is the binding control. Reconstruct the verified classical configuration and accept only discovery emitted by the authorized birth, `REPLACE`, or `ADD` paths. Check the `OP_SET_MODULE` history to identify delegated frames whose logs can be forged. `MODE_PQ` is monotonic and never clears once set ([§11.3](spec-part-04.md#113-state-transitions)). So `MODE_PQ` clear at `B` means that no PQ scheme module installed by `MIGRA` or `pqSetModule` has run in the clone's frame up to `B`. If `UPGRADED` is also clear at `B`, no module has run there, and every `Discover`, `Configured`, `KeyChanged`, and `PqChanged` log of the candidate up to `B` was emitted by the immutable core. If `UPGRADED` is set, the replacement core activated under [§8](#8-code-upgrades) by two current reserve keys has served every compact operation other than `SEL_UPGRADE` since its `Upgraded` log and can emit any log; it must preserve these event semantics ([§8.1](#81-upgrade-requirements) item 4(f)). Curve-key discovery has no `MODE_PQ` branch: a client that needs to locate a post-`MIGRA` account uses its retained address or birth artifacts and reads its PQ state by the procedure above. That procedure does not make the account a curve-key discovery result.
+    A candidate failing any step is ignored. A `Discover` log of a key that has since been replaced or removed remains in history and fails step 3. A genuine classical `Discover` log must precede the authenticated transition to `MODE_PQ`. A `Migrated` log alone cannot prove that transition. When `MODE_PQ` is clear and the module address is nonzero, step 3 is the binding control. Reconstruct the verified classical configuration and accept only discovery emitted by the authorized birth, `REPLACE`, or `ADD` paths. Check the `OP_SET_MODULE` history to identify delegated frames whose logs can be forged. `MODE_PQ` is monotonic and never clears once set ([§11.3](spec-part-04.md#113-state-transitions)). So `MODE_PQ` clear at `B` means that no module installed by native PQ birth, `MIGRA`, or `pqSetModule` has run in the clone's frame up to `B`. If `UPGRADED` is also clear at `B` and the `moduleEpoch` field of `MODULE_SLOT` (bits 160–191) read at `B` is zero, no `OP_SET_MODULE` has been applied on that copy and no module has run there, and every `Discover`, `Configured`, `KeyChanged`, and `PqChanged` log of the candidate up to `B` was emitted by the immutable core. If `UPGRADED` is set, the replacement core activated under [§8](#8-code-upgrades) by two current reserve keys has served every compact operation other than `SEL_UPGRADE` since its `Upgraded` log and can emit any log; it must preserve these event semantics ([§8.1](#81-upgrade-requirements) item 4(f)). Curve-key discovery has no `MODE_PQ` branch: a client that needs to locate a post-`MIGRA` account uses its retained address or birth artifacts and reads its PQ state by the procedure above. That procedure does not make the account a curve-key discovery result.
   - `KeyChanged` carries `newSalt` and `subject`, and `PqChanged` carries the new vector; combined with `Configured`, configuration is reconstructed from an up-to-date chain and PQ state is verified as above. `Discover` logs carry no configuration data and are not an input to reconstruction. Signed blocks reside in transaction calldata indexed by events; client tooling extracts immutable authorizations and reconstructs openings for target chains per [§6.3](spec-part-02.md#63-deferred-post-quantum-certificate), verifying the full root (subject to RPC log-pruning limits). Unpublished certificates are absent from on-chain history and cannot be reconstructed from events or retired keys alone.
 
 ### 7.10 Errors and events
