@@ -80,7 +80,7 @@ The `BirthSegment` of an account is its opening plus one proof of possession per
 `digests.ts` reproduces every digest the contracts verify ([Specification §5.7](spec/spec-part-02.md#57-signature-domains)):
 
 - **Ballots and votes.** `spendBallot`, `configBallot`, `useropBallot`, `messageBallot`, `reserveConfigBallot`, then `voteDigest` / `voterSigningHash` for one seat. Kinds 1 to 3 sign these 32-byte digests.
-- **Readable typed data (kind 4).** `buildEip712TypedData`, `eip712TypedDigest`, `EIP712_TYPES` and `domainSeparator` build the seven readable structs (`GlauxSpendVote`, `GlauxConfigVote`, `GlauxUserOpVote`, `GlauxMessageVote`, `GlauxReserveConfigVote`, `GlauxBirth`, `GlauxConfig`). The domain carries no `chainId`. The network is a field of the struct where it applies.
+- **Readable typed data (kind 4).** `buildEip712TypedData`, `eip712TypedDigest`, `EIP712_TYPES` and `domainSeparator` build the eight readable structs (`GlauxSpendVote`, `GlauxConfigVote`, `GlauxModuleConfigVote`, `GlauxUserOpVote`, `GlauxMessageVote`, `GlauxReserveConfigVote`, `GlauxBirth`, `GlauxConfig`). The domain carries no `chainId`. The network is a field of the struct where it applies.
 - **Proofs and post-quantum families.** `birthDigest`, `birthpqDigest`, `configDigest`, `pqcertDigest`, `pqcertkeyDigest`, `pqreservekeyDigest`, `migraDigest`, `pqspendDigest`, `pqmoduleDigest`, `upgradeDigest`, plus the matching `*StructHash` functions.
 - **WebAuthn.** `webAuthnChallengeBase64Url` and `buildWebAuthnClientDataJson` produce the challenge and `clientDataJSON` an authenticator must sign.
 
