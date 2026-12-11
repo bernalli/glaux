@@ -294,6 +294,11 @@ export interface VerifyErc6492Options {
   readonly entry?: BytesLike;
   /** The block that is read. It defaults to `latest`. */
   readonly blockTag?: string;
+  /**
+   * The address that is set as `from` of the `eth_call` of the deployed account and of the validator, for accounts
+   * that answer `isValidSignatureWithSender` per caller. Without it those calls carry no `from`.
+   */
+  readonly from?: BytesLike;
 }
 
 /** The path a verification took. */
@@ -314,7 +319,7 @@ export interface Erc6492Verification {
   readonly erc1271?: Erc1271Verification;
 }
 
-const VERIFY_OPTIONS = ["validatorAddress", "initHash", "impl", "entry", "blockTag"] as const;
+const VERIFY_OPTIONS = ["validatorAddress", "initHash", "impl", "entry", "blockTag", "from"] as const;
 
 function verdict(
   valid: boolean,
@@ -389,7 +394,7 @@ function localRejection(
   } catch {
     return "MALFORMED_INNER_SIGNATURE";
   }
-  if (inner.validUntil === 0n || inner.validUntil <= chain.timestamp) {
+  if (inner.validUntil === 0n || chain.timestamp > inner.validUntil) {
     return "EXPIRED";
   }
   if (curveOpeningCommitment(inner.opening) !== c) {
@@ -437,12 +442,12 @@ function encodeValidatorCalldata(signer: Address, hash: Hex32, signature: Hex): 
  *     calldata of a birth with no fingerprint and no account calldata, whose commitment gives the address `signer`
  *     under `options.initHash` or `options.impl`. Every proof of the birth must verify, and the inner signature
  *     must be two votes of two distinct keys of that birth on `GlauxMessage(chainId, hash, validUntil)`, for the
- *     chain id the provider reports and a `validUntil` later than the timestamp of the block that is read.
+ *     chain id the provider reports and a `validUntil` at least equal to the timestamp of the block that is read.
  *
  * Local verification requires `options.entry` and either `options.initHash` or `options.impl`. The creation
  * hash is what binds the keys of the birth to the address: without it, anyone could present a birth of their own
- * keys as the birth of any address. The account itself accepts a `validUntil` equal to the block timestamp; the
- * local verification does not, since such a signature expires with that block.
+ * keys as the birth of any address. Like the account, the local verification accepts a `validUntil` equal to the
+ * block timestamp (`validUntil >= block.timestamp`) and refuses only a later block.
  *
  * A signature that does not verify is reported with `valid: false` and a `reason`, never thrown. What is thrown is
  * an argument that is not what it must be (`null`, an array or an unknown option for `options`, bytes of a wrong
@@ -465,6 +470,7 @@ export async function verifyErc6492Offchain(
       : toHex(settings["validatorAddress"], "options.validatorAddress", ADDRESS_LENGTH);
   const pinnedEntry =
     settings["entry"] === undefined ? undefined : toHex(settings["entry"], "options.entry", ADDRESS_LENGTH);
+  const sender = settings["from"] === undefined ? undefined : toHex(settings["from"], "options.from", ADDRESS_LENGTH);
   const initHashValue = resolveInitHash(settings["initHash"], settings["impl"], "options");
   // The validator path reads no creation hash: given both, one of the two would be ignored without a word.
   if (validator !== undefined && initHashValue !== undefined) {
@@ -498,7 +504,9 @@ export async function verifyErc6492Offchain(
     }
     const inner = fields === undefined ? full : fields.innerSignature;
     const answer = await verifyErc1271Onchain(rpc, account, message, inner, {
-      blockTag, ...(initHashValue === undefined ? {} : { initHash: initHashValue }),
+      blockTag,
+      ...(initHashValue === undefined ? {} : { initHash: initHashValue }),
+      ...(sender === undefined ? {} : { from: sender }),
     });
     const state = answer.state;
     const zeroState = state !== undefined && Object.values(state).every((value) => value === 0n || value === 0 || value === false);
@@ -521,7 +529,11 @@ export async function verifyErc6492Offchain(
 
   if (validator !== undefined) {
     const data = encodeValidatorCalldata(account, message, full);
-    const answer = await tryEthCall(rpc, { to: validator, value: "0x0", data }, blockTag);
+    const answer = await tryEthCall(
+      rpc,
+      { to: validator, value: "0x0", data, ...(sender === undefined ? {} : { from: sender }) },
+      blockTag,
+    );
     if (!answer.ok) {
       return verdict(false, deployed, true, "validator", "VALIDATOR_CALL_FAILED");
     }

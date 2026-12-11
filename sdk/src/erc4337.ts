@@ -296,6 +296,78 @@ export function encodePackedUserOpForRpc(op: Encodable<PackedUserOperation>): Pa
   };
 }
 
+/**
+ * A user operation as an EntryPoint v0.7 bundler receives it through `eth_sendUserOperation` and
+ * `eth_estimateUserOperationGas`: the packed fields are unpacked, and `factory`, `factoryData` and the paymaster
+ * fields are present only when the operation has them.
+ */
+export interface UserOperationV07Rpc {
+  readonly sender: Address;
+  readonly nonce: Hex;
+  readonly factory?: Address;
+  readonly factoryData?: Hex;
+  readonly callData: Hex;
+  readonly callGasLimit: Hex;
+  readonly verificationGasLimit: Hex;
+  readonly preVerificationGas: Hex;
+  readonly maxFeePerGas: Hex;
+  readonly maxPriorityFeePerGas: Hex;
+  readonly paymaster?: Address;
+  readonly paymasterVerificationGasLimit?: Hex;
+  readonly paymasterPostOpGasLimit?: Hex;
+  readonly paymasterData?: Hex;
+  readonly signature: Hex;
+}
+
+/** Length of the paymaster address, of its two gas limits and of the shortest `paymasterAndData`. */
+const PAYMASTER_HEAD_LENGTH = ADDRESS_LENGTH + 2 * HALF_LENGTH;
+
+/**
+ * A packed user operation in the unpacked form of the v0.7 bundler JSON-RPC: `accountGasLimits` and `gasFees` become
+ * four hex quantities, `initCode` becomes `factory` and `factoryData`, and `paymasterAndData` becomes `paymaster`,
+ * its two gas limits and `paymasterData`. An empty `initCode` or `paymasterAndData` leaves its fields out.
+ *
+ * A non-empty `initCode` shorter than 20 bytes and a non-empty `paymasterAndData` shorter than 52 bytes are refused
+ * with `CodecError`.
+ */
+export function encodeUserOpForBundlerRpc(op: Encodable<PackedUserOperation>): UserOperationV07Rpc {
+  const canonical = canonicalUserOp(op, "op");
+  const { verificationGasLimit, callGasLimit } = unpackAccountGasLimits(canonical.accountGasLimits);
+  const { maxPriorityFeePerGas, maxFeePerGas } = unpackGasFees(canonical.gasFees);
+  const rpc: Mutable<UserOperationV07Rpc> = {
+    sender: canonical.sender,
+    nonce: toQuantity(canonical.nonce) as Hex,
+    callData: canonical.callData,
+    callGasLimit: toQuantity(callGasLimit) as Hex,
+    verificationGasLimit: toQuantity(verificationGasLimit) as Hex,
+    preVerificationGas: toQuantity(canonical.preVerificationGas) as Hex,
+    maxFeePerGas: toQuantity(maxFeePerGas) as Hex,
+    maxPriorityFeePerGas: toQuantity(maxPriorityFeePerGas) as Hex,
+    signature: canonical.signature,
+  };
+  if (canonical.initCode !== "0x") {
+    const initBytes = hexToBytes(canonical.initCode, "op.initCode");
+    if (initBytes.length < ADDRESS_LENGTH) {
+      throw new CodecError("op.initCode must be empty or at least 20 bytes");
+    }
+    rpc.factory = bytesToHex(initBytes.subarray(0, ADDRESS_LENGTH)) as Address;
+    rpc.factoryData = bytesToHex(initBytes.subarray(ADDRESS_LENGTH));
+  }
+  if (canonical.paymasterAndData !== "0x") {
+    const pmBytes = hexToBytes(canonical.paymasterAndData, "op.paymasterAndData");
+    if (pmBytes.length < PAYMASTER_HEAD_LENGTH) {
+      throw new CodecError("op.paymasterAndData must be empty or at least 52 bytes");
+    }
+    rpc.paymaster = bytesToHex(pmBytes.subarray(0, ADDRESS_LENGTH)) as Address;
+    rpc.paymasterVerificationGasLimit = toQuantity(
+      bytesToUint(pmBytes.subarray(ADDRESS_LENGTH, ADDRESS_LENGTH + HALF_LENGTH)),
+    ) as Hex;
+    rpc.paymasterPostOpGasLimit = toQuantity(bytesToUint(pmBytes.subarray(ADDRESS_LENGTH + HALF_LENGTH, PAYMASTER_HEAD_LENGTH))) as Hex;
+    rpc.paymasterData = bytesToHex(pmBytes.subarray(PAYMASTER_HEAD_LENGTH));
+  }
+  return rpc;
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // The birth of an account inside a user operation.
 // ---------------------------------------------------------------------------------------------------------------
@@ -453,7 +525,8 @@ const BUILD_FIELDS = [
  * A `callGasLimit` below
  * the floor is refused with `CommitmentError`; when it is omitted, it is the floor plus `callGasBuffer`. With both
  * overheads at their default of zero the floor covers the calls only, not what the account spends around them:
- * pass measured overheads, a buffer or an estimated `callGasLimit` to cover that.
+ * pass measured overheads, a buffer or an estimated `callGasLimit` to cover that. A `callGasLimit` of zero, given or
+ * computed, is refused with `CommitmentError`: even an empty batch needs positive gas.
  *
  * With `birth`, the operation creates the account: `initCode` is `buildGlauxInitCode(entry, birth, sender)`. The
  * birth must have no post-quantum fingerprint, its commitment must be `expectedConfig`, `expectedUpdateNonce` must
@@ -518,6 +591,11 @@ export function buildUserOperation(params: BuildUserOperationParams): BuiltUserO
         `params.callGasLimit (${callGasLimit}) is below the gas floor of the calls (${callGasFloor})`,
       );
     }
+  }
+  if (callGasLimit === 0n) {
+    throw new CommitmentError(
+      "callGasLimit must be positive: even an empty execute4337 batch requires dispatch and state-check gas",
+    );
   }
 
   let initCode: Hex;

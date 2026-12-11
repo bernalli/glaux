@@ -90,6 +90,13 @@ function planCopy({ descriptor, timeline }: History, target: MultichainCopyStatu
   if (target.updateNonce > head.updateNonce || target.pqEpoch > head.pqEpoch) {
     return diverged("Target update nonce or PQ epoch is ahead of the signed history");
   }
+  const birth = decodeBirthSegment(descriptor.birth.segment_bytes);
+  // A native PQ account never runs in classical mode. Its fresh copy initializes directly into PQ mode.
+  const birthIsPq = "initialModule" in birth.opening || birth.opening.n === 0;
+  if (target.anchored && birthIsPq && !target.modePq) {
+    return diverged("A native PQ copy cannot be anchored in classical mode");
+  }
+  const effectiveModePq = target.anchored ? target.modePq : birthIsPq;
   const birthState = timeline[0]!.state;
   let classical = birthState;
   let reserve = birthState;
@@ -120,20 +127,19 @@ function planCopy({ descriptor, timeline }: History, target: MultichainCopyStatu
   const actions: MultichainFanoutAction[] = [];
   const to = descriptor.account;
   if (!target.anchored) {
-    const birth = decodeBirthSegment(descriptor.birth.segment_bytes);
     actions.push({ kind: "initialize", to, calldata: bytesToHex(encodeInitializeCalldata({ birth })) });
   }
   let batch: PendingCertificate[] = [];
   const flush = (): void => {
     if (batch.length > 0) {
-      actions.push({ kind: "pq_cert", to, calldata: encodeCertificates(batch, target.modePq) });
+      actions.push({ kind: "pq_cert", to, calldata: encodeCertificates(batch, effectiveModePq) });
       batch = [];
     }
   };
   for (const { record, state } of timeline) {
     if (record === null) continue;
     if ("block_bytes" in record) {
-      if (target.modePq || record.update_nonce <= classical.updateNonce) continue;
+      if (effectiveModePq || record.update_nonce <= classical.updateNonce) continue;
       flush();
       const signed = decodeUpdateBlock(record.block_bytes);
       // Rebuild only unsigned transport when the copy received certificates in a different order.

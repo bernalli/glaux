@@ -134,10 +134,32 @@ def test_activation_copies_previous_scheme_only_in_pq_mode(pq_signer, ready_for_
     assert len(bridge.input) == 16_164 and len(bridge.output) == 64
     assert result.frames[1].output == w.word(1) + bytes(96)
     assert [write.slot for write in result.writes] == [
-        *([w.SCHEME_SLOT, w.SCHEME_HASH_SLOT] if mode != "curve" else []),
+        *([w.SCHEME_SLOT, w.SCHEME_HASH_SLOT] if mode != "curve" else [w.INIT_POLICY_SLOT]),
         w.MODULE_SLOT, w.MODULE_HASH_SLOT, w.STATE_SLOT,
     ]
     w.assert_revert(w.run(result.world, data), result.world, "BadState")
+
+
+@pytest.mark.parametrize("mode", ["curve", "pq"])
+def test_first_activation_clears_init_policy_only_outside_pq_mode(pq_signer, ready_for_upgrade, mode):
+    cfg, pre = ready_for_upgrade
+    account = cfg.address
+    st = pre.accounts[account].storage
+    if mode == "pq":
+        st[w.STATE_SLOT] |= w.MODE_PQ
+        install(pre, account, w.MODULE, epoch=7)
+    st[w.INIT_POLICY_SLOT] = 321
+    first = w.run(pre, wire(cfg, pre, pq_signer, n=5))
+    assert first.status == "success"
+    after = first.world.accounts[account].storage
+    assert after[w.INIT_POLICY_SLOT] == (321 if mode == "pq" else 0)
+    assert after[w.STATE_SLOT] & w.UPGRADED
+
+    # A later activation replaces the core of an upgraded account and never touches the policy again.
+    second = w.run(first.world, wire(cfg, first.world, pq_signer, n=6, target=NEXT_CORE))
+    assert second.status == "success"
+    assert second.world.accounts[account].storage[w.INIT_POLICY_SLOT] == after[w.INIT_POLICY_SLOT]
+    assert w.INIT_POLICY_SLOT not in [write.slot for write in second.writes]
 
 
 def test_replacement_preserves_scheme_with_unavailable_old_core(pq_signer, ready_for_upgrade):

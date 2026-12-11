@@ -370,7 +370,18 @@ describe("constants", () => {
   it("has the eight storage slots", () => {
     assert.equal(Object.keys(STORAGE_SLOTS).length, 8);
     assert.equal(new Set(Object.values(STORAGE_SLOTS)).size, 8);
-    assert.equal(slots.size, 6 + Number(slots.has("PUBLISHED_SLOT")) + Number(slots.has("INIT_POLICY_SLOT")));
+    const expectedSlotNames = [
+      "STATE_SLOT",
+      "PQ_ROOT_SLOT",
+      "MODULE_SLOT",
+      "MODULE_HASH_SLOT",
+      "PQ_SCHEME_SLOT",
+      "PQ_SCHEME_HASH_SLOT",
+      "PUBLISHED_SLOT",
+      "INIT_POLICY_SLOT",
+    ];
+    assert.deepEqual([...slots.keys()].sort(), [...expectedSlotNames].sort());
+    assert.equal(slots.size, 8);
     assert.equal(STORAGE_SLOTS.INIT_POLICY_SLOT, hex(uintWord(BigInt(keccakText("glaux.account.initPolicy")) - 1n)));
     for (const [name, value] of slots) {
       assert.equal((STORAGE_SLOTS as Record<string, string>)[name], value, name);
@@ -378,6 +389,21 @@ describe("constants", () => {
     }
     assert.equal(PUBLISHED_SLOT, "0x950e3542763b5b6397dce247df4262e41d629b8ac6f68d02015a578f47699b6f");
     assert.equal(STORAGE_SLOTS.PUBLISHED_SLOT, PUBLISHED_SLOT);
+  });
+
+  it("names and versions the lockfile root like the package", () => {
+    const read = (file: string): Record<string, unknown> =>
+      JSON.parse(readFileSync(path.join(HERE, "..", file), "utf8")) as Record<string, unknown>;
+    const pkg = read("package.json");
+    const lock = read("package-lock.json");
+    const root = (lock["packages"] as Record<string, Record<string, unknown>>)[""];
+    assert.ok(root, "the lockfile has a root package");
+    assert.equal(typeof pkg["name"], "string");
+    assert.equal(typeof pkg["version"], "string");
+    assert.equal(lock["name"], pkg["name"]);
+    assert.equal(lock["version"], pkg["version"]);
+    assert.equal(root["name"], pkg["name"]);
+    assert.equal(root["version"], pkg["version"]);
   });
 
   it("has the two fixed addresses of the Solidity source", () => {

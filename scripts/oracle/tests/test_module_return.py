@@ -1,6 +1,7 @@
 """Unknown calldata dispatch and module frame outcomes (spec §5.10)."""
 
 from collections.abc import Callable
+from dataclasses import replace
 
 import pytest
 
@@ -368,8 +369,6 @@ def test_unknown_callback_during_spend_calls_meets_the_lock(pq_signer: w.PqSigne
 
 @pytest.mark.parametrize("field", tuple(ModuleFrame.__dataclass_fields__))
 def test_locked_frame_checks_all_eight_words(field):
-    from dataclasses import replace
-
     # A locked frame compares every full word, even if the root is zero and the epoch has high bits.
     before = ModuleFrame(w.ANCHORED | w.LOCK, 1 << 250, 1, 0, 0, 0, 0)
     assert not module_frame_fault(before, before)
@@ -393,7 +392,7 @@ def test_locked_frame_checks_all_eight_words(field):
         ("root changed", False, True),
         ("root cleared", True, True),
         ("policy", True, True),
-        ("published", False, True),
+        ("published", True, True),
     ],
 )
 def test_upgraded_core_and_scheme_frame_matrix(monkeypatch, scheme, change, core_reverts, scheme_reverts):
@@ -484,6 +483,22 @@ def test_locked_classical_module_admin_accepts_only_self(operation):
     result = w.run(pre, data, sender=_ACCOUNT)
     assert result.status == "success"
     assert result.frames[-1].kind == "DELEGATECALL"
+
+
+def test_locked_classical_self_call_admits_any_unknown_selector():
+    pre = _world(w.ANCHORED | w.LOCK)
+    data = b"\x99\x88\x77\x66\x55"
+    w.assert_revert(w.run(pre, data), pre, "NoModule")
+    result = w.run(pre, data, sender=_ACCOUNT)
+    assert result.status == "success"
+    assert result.frames[-1].kind == "DELEGATECALL"
+
+
+@pytest.mark.parametrize("scheme", [False, True], ids=["core", "scheme"])
+def test_upgraded_frame_faults_on_any_published_word_change(scheme):
+    before = ModuleFrame(_READY | w.UPGRADED, 1, 1, 1, 1, 1)
+    assert not module_frame_fault(before, before, scheme=scheme)
+    assert module_frame_fault(before, replace(before, published=1 << 48), scheme=scheme)
 
 
 @pytest.mark.parametrize("catch", [True, False])

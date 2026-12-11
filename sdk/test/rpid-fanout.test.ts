@@ -8,13 +8,13 @@ import {
   assertNoCorrelatedRpIds, auditPasskeyRpIds, normalizeRpId,
   concatBytes, hexToBytes, utf8ToBytes, decodePqCertificate, encodeMigraCalldata, migraDigest,
   parseRecoveryDescriptor, serializeRecoveryDescriptor, validateRecoveryDescriptor,
-  type Ballot, type PqChangeRecord, type RecoveryDescriptor,
+  type Ballot, type Hex, type PqChangeRecord, type RecoveryDescriptor,
   CodecError, CommitmentError, DEFAULT_PROTOCOL_VERSION, DESCRIPTOR_SCHEMA,
   InMemorySlhCounterStore, LocalSlhSigner, NonCanonicalManifestError, OP_INIT_RESERVE,
   OP_REMOVE, Secp256k1RawSigner, TESTNET_CANDIDATE_K1_MANIFEST, ZERO_WORD,
-  birthDigest, bytesToHex, commitX, configBallot, create2Address, decodeConfigCalldata,
+  birthDigest, birthpqDigest, bytesToHex, commitX, computePqBirthCommitment, configBallot, create2Address, decodeConfigCalldata,
   decodeInitializeCalldata, decodePqCertCalldata, deploymentInitHash, encodeBirthSegment,
-  encodePqCertificate, encodeUpdateBlock, hashOpeningCommitment, pqRoot, pqcertDigest,
+  encodePqBirthSegment, encodePqCertificate, encodeUpdateBlock, hashOpeningCommitment, pqRoot, pqcertDigest,
   pqreservekeyDigest, reserveConfigBallot, slhKeygen,
 } from "../src/index.js";
 import { type MultichainCopyStatus, planMultichainFanout } from "../src/recovery/fanout.js";
@@ -198,6 +198,57 @@ test("fanout replays INIT_RESERVE, an intervening certificate, REMOVE, then batc
   assert.deepEqual(rebuilt.sig0, decodeConfigCalldata(classical[3]!.calldata).block.sig0);
   assert.deepEqual(targets[10]!.actions.map(a => a.kind), ["pq_cert"]);
   assert.deepEqual(decodePqCertCalldata(targets[10]!.actions[0]!.calldata, false).certificates.map(c => c.opening.pqEpoch), [5, 6]);
+});
+
+async function signedNativePqHistory() {
+  const reserve = [0x61, 0x62].map(tag => new LocalSlhSigner(slhKeygen(new Uint8Array(48).fill(tag)).sk, {
+    counterStore: new InMemorySlhCounterStore(), deterministic: true,
+  }));
+  const ids = [reserve[0]!.keyId, reserve[1]!.keyId, ZERO_WORD, ZERO_WORD];
+  const opening = { n: 0 as const, slotHashes: [] as Hex[], pqEpoch: 1, keyIds: ids, salt: ZERO_WORD,
+    initialModule: ZERO_ADDRESS, initialModuleCodeHash: ZERO_WORD, initPolicyHash: ZERO_WORD };
+  const commitment = computePqBirthCommitment(opening);
+  const account = create2Address(commitment, deployment.init_hash);
+  const pqProofs = await Promise.all(reserve.map((s, i) => s.signPqLeg(i, birthpqDigest(account, commitment, i, s.keyId))));
+  const birth = encodePqBirthSegment({ opening, curveProofs: [], pqProofs });
+  const digest = pqcertDigest(account, pqRoot(1, ids), pqRoot(2, ids));
+  const certificate = { opening: { pqEpoch: 1, keyIds: ids }, newKeyIds: ids, proofs: [],
+    pair: { a: await reserve[0]!.signPqLeg(0, digest), b: await reserve[1]!.signPqLeg(1, digest) } };
+  const descriptor: RecoveryDescriptor = {
+    schema: DESCRIPTOR_SCHEMA, protocol_version: DEFAULT_PROTOCOL_VERSION, account, deployment,
+    birth: { commitment, segment_bytes: bytesToHex(birth), anchor: null },
+    updates: [], snapshots: [],
+    pq_changes: [{ pq_epoch: 2, after_update_nonce: 0, key_ids: ids, certificate: bytesToHex(encodePqCertificate(certificate)) }],
+  };
+  return { descriptor, certificate, birthRoot: pqRoot(1, ids) };
+}
+
+test("an unanchored native PQ copy initializes and replays pending certificates in PQ mode", async () => {
+  const { descriptor, certificate } = await signedNativePqHistory();
+  const { targets } = planMultichainFanout(descriptor, [{ ...anchored, anchored: false }]);
+  const plan = targets[0]!;
+  assert.equal(plan.status, "catch_up");
+  assert.deepEqual(plan.actions.map(a => a.kind), ["initialize", "pq_cert"]);
+  const initialized = decodeInitializeCalldata(plan.actions[0]!.calldata).birth;
+  assert.equal(initialized.opening.n, 0);
+  assert.ok("initialModule" in initialized.opening);
+  const batch = decodePqCertCalldata(plan.actions[1]!.calldata, true);
+  assert.ok(batch.modePq);
+  assert.deepEqual(batch.certificates.map(c => bytesToHex(encodePqCertificate(c))), [bytesToHex(encodePqCertificate(certificate))]);
+});
+
+test("an anchored classical-mode target is divergent for a native PQ descriptor", async () => {
+  const { descriptor, birthRoot } = await signedNativePqHistory();
+  const copy = { ...anchored, updateNonce: 0, pqEpoch: 1, currentRoot: birthRoot };
+  const { targets } = planMultichainFanout(descriptor, [
+    { ...copy, modePq: false },
+    { ...copy, chainId: 2n, modePq: true },
+  ]);
+  assert.equal(targets[0]!.status, "diverged");
+  assert.ok(targets[0]!.status === "diverged" && targets[0]!.reason.includes("native PQ"));
+  assert.deepEqual(targets[0]!.actions, []);
+  assert.equal(targets[1]!.status, "catch_up");
+  assert.deepEqual(targets[1]!.actions.map(a => a.kind), ["pq_cert"]);
 });
 
 describe("passkey relying-party correlation", () => {

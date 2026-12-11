@@ -3,7 +3,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -55,12 +56,13 @@ const keys = [0x51, 0x52].map(tag => slhKeygen(new Uint8Array(48).fill(tag)));
 const pqPublicKeys = keys.map(k => k.pk);
 const committedModule = { initialModule: "0x00000000000000000000000000000000000000c0" as Hex,
   initialModuleCodeHash: `0x${"11".repeat(32)}` as Hex, initPolicyHash: `0x${"22".repeat(32)}` as Hex };
-function nativeBirth(module = { initialModule: ZERO_ADDRESS, initialModuleCodeHash: ZERO_WORD, initPolicyHash: ZERO_WORD }): Claim {
+function nativeBirth(module = { initialModule: ZERO_ADDRESS, initialModuleCodeHash: ZERO_WORD, initPolicyHash: ZERO_WORD },
+  cloneHash: Hex = hash): Claim {
   const keyIds = [keys[0]!.keyId, ZERO_WORD, ZERO_WORD, keys[1]!.keyId];
   const opening = { n: 0 as const, slotHashes: [], pqEpoch: 1, keyIds, salt: ZERO_WORD,
     ...module };
   const c = computePqBirthCommitment(opening);
-  const account = create2Address(c, hash);
+  const account = create2Address(c, cloneHash);
   const pqProofs = keys.map((k, i) => {
     const index = i === 0 ? 0 : 3;
     return { index, pk: k.pk, sig: bytesToHex(signSlhDsaSha2_128s(k.sk, birthpqDigest(account, c, index, k.keyId), { deterministic: true })) };
@@ -190,6 +192,54 @@ test("CLI accepts binary, hex and JSON on stdin and preserves full, partial and 
   assert.equal(wrong.status, 1);
   assert.equal(JSON.parse(wrong.stdout).error, "INIT_HASH_MISMATCH");
   assert.equal(tsCli("{}", "--json").status, 2);
+});
+
+test("the Python verifier agrees on a full deployment manifest, its descriptor roles and a corrupt DAG", { skip: missingPython }, () => {
+  const candidate = TESTNET_CANDIDATE_MANIFESTS["0.6.0"];
+  const a = candidate.addresses;
+  const candidateHash = initHash(a.I);
+  const birth = nativeBirth(undefined, candidateHash);
+  const full = { entry: a.Entry, cold: a.R, checks: a.C, p256_soft: a.F, slh_verifier: a.V };
+  const descriptor = (conflict: Record<string, string> = {}) => ({ schema: "glaux.recovery-descriptor.v1", account: birth.address,
+    protocol_version: "0.6.0", birth: { segment_bytes: birth.birthSegment, commitment: birth.commitment, anchor: null },
+    deployment: { deployer: NICK, implementation: a.I, init_hash: candidateHash, ...full, ...conflict }, updates: [], snapshots: [] });
+  // The deployment file spells addresses in EIP-55 case: corrupt a lowercase copy so only the DAG disagrees.
+  const tweak = (value: string) => { const lower = value.toLowerCase(); return lower.slice(0, -1) + (lower.endsWith("0") ? "1" : "0"); };
+  type Dag = { nick_dag: { nodes: { salt: string; initcode_keccak: string; args: string[] }[] } };
+  const corrupt = (edit: (manifest: Dag) => void): string => {
+    const manifest = JSON.parse(readFileSync(join(root, "deploy", "glaux-k1-testnet-candidate.json"), "utf8")) as Dag;
+    edit(manifest);
+    return JSON.stringify(manifest);
+  };
+  const valid = readFileSync(join(root, "deploy", "glaux-k1-testnet-candidate.json"), "utf8");
+  const dir = mkdtempSync(join(tmpdir(), "glaux-manifest-"));
+  try {
+    const cases: readonly (readonly [string, string, ReturnType<typeof descriptor>, string | undefined])[] = [
+      ["valid candidate", valid, descriptor(), undefined],
+      ["conflicting entry", valid, descriptor({ entry: ZERO_ADDRESS }), "MANIFEST_ADDRESS_MISMATCH[Entry]"],
+      ["conflicting cold", valid, descriptor({ cold: ZERO_ADDRESS }), "MANIFEST_ADDRESS_MISMATCH[R]"],
+      ["corrupt salt", corrupt(m => { m.nick_dag.nodes[0]!.salt = tweak(m.nick_dag.nodes[0]!.salt); }), descriptor(), ""],
+      ["corrupt creation hash", corrupt(m => { m.nick_dag.nodes[4]!.initcode_keccak = tweak(m.nick_dag.nodes[4]!.initcode_keccak); }), descriptor(), ""],
+      ["corrupt args", corrupt(m => { m.nick_dag.nodes[2]!.args[0] = tweak(m.nick_dag.nodes[2]!.args[0]!); }), descriptor(), ""],
+    ];
+    cases.forEach(([name, manifest, claimInput, expected], index) => {
+      const file = join(dir, `manifest-${index}.json`);
+      writeFileSync(file, manifest);
+      const py = spawnSync(process.env.GLAUX_PYTHON || "python3", ["-I", "-S", python, "--claim", "-", "--manifest", file, "--allow-non-canonical", "--json"],
+        { input: JSON.stringify(claimInput, null, 1), encoding: "utf8" });
+      const run = () => verifyAddressClaim(claimInput, { manifest, allowNonCanonical: true });
+      if (expected === undefined) {
+        assert.equal(py.status, 0, `${name}: ${py.stderr || py.stdout}`);
+        assert.equal(run().status, JSON.parse(py.stdout).status, name);
+      } else {
+        assert.notEqual(py.status, 0, name);
+        assert.throws(run, error => error instanceof Error && (expected === "" || (error as AddressVerificationError).code === expected), name);
+        if (expected !== "") assert.equal(JSON.parse(py.stdout).error, expected, name);
+      }
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("the Python verifier independently agrees on the entire birth corpus", { skip: missingPython }, () => {

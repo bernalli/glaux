@@ -264,13 +264,17 @@ def module_frame_fault(before: ModuleFrame, after: ModuleFrame, *, scheme: bool 
     """Compare all guarded words after returning from module code."""
     if before.st & consts.LOCK:
         return before != after
-    if (before.word, before.code_hash, before.init_policy) != (after.word, after.code_hash, after.init_policy):
+    if (before.word, before.code_hash, before.published, before.init_policy) != (
+        after.word,
+        after.code_hash,
+        after.published,
+        after.init_policy,
+    ):
         return True
     delta = before.st ^ after.st
     if not before.st & consts.UPGRADED:
         return (
-            (before.scheme, before.scheme_hash, before.root, before.published)
-            != (after.scheme, after.scheme_hash, after.root, after.published)
+            (before.scheme, before.scheme_hash, before.root) != (after.scheme, after.scheme_hash, after.root)
             or bool(delta >> consts.NONCE_BITS) or not 0 <= after.st - before.st <= STEP_MAX
         )
     if delta & (_MODULE_RETURN_MASK | (before.st & consts.MODE_PQ)) or after.root == 0:
@@ -279,9 +283,7 @@ def module_frame_fault(before: ModuleFrame, after: ModuleFrame, *, scheme: bool 
         if delta >> consts.NONCE_BITS or (after.st - before.st) & _NONCE_MASK > STEP_MAX:
             return True
     if scheme:
-        return (before.scheme, before.scheme_hash, before.root, before.published) != (
-            after.scheme, after.scheme_hash, after.root, after.published
-        )
+        return (before.scheme, before.scheme_hash, before.root) != (after.scheme, after.scheme_hash, after.root)
     return bool(_record_fault(before.scheme, before.scheme_hash, after.scheme, after.scheme_hash))
 
 
@@ -1235,11 +1237,6 @@ def _abi_entry(
 # ---------------------------------------------------------------------------
 
 
-_MODULE_ADMIN = frozenset(keccak(text=name)[:4] for name in (
-    "installModule(uint256,address,bytes)", "uninstallModule(uint256,address,bytes)"
-))
-
-
 def check_unknown(
     world: WorldState,
     ctx: WorldContext,
@@ -1255,7 +1252,7 @@ def check_unknown(
     st = _sload(world, account, consts.STATE_SLOT)
     ready = st & (consts.ANCHORED | consts.LOCK) == consts.ANCHORED
     if profile is Profile.SPEC:
-        self_admin = sender == account and not st & consts.UPGRADED and calldata[:4] in _MODULE_ADMIN
+        self_admin = sender == account and not st & consts.UPGRADED
         ready = bool(st & consts.ANCHORED) and (ready or self_admin)
         active = bool(calldata)
     else:
@@ -1633,11 +1630,14 @@ def _activate_core(ex: Execution, ctx: CallContext) -> None:
     if reply != address_word(target) + code_hash:
         raise fail(ErrorCode.BAD_STATE, "UPGRADE: checks reply mismatch")
     _require_core_target(ex, ctx, target, code_hash)
-    if st & (consts.MODE_PQ | consts.UPGRADED) == consts.MODE_PQ:
-        saved_word = ex.sload(account, consts.MODULE_SLOT)
-        saved_hash = ex.sload(account, consts.MODULE_HASH_SLOT)
-        ex.sstore(ctx, consts.PQ_SCHEME_SLOT, saved_word)
-        ex.sstore(ctx, consts.PQ_SCHEME_HASH_SLOT, saved_hash)
+    if not st & consts.UPGRADED:
+        if st & consts.MODE_PQ:
+            saved_word = ex.sload(account, consts.MODULE_SLOT)
+            saved_hash = ex.sload(account, consts.MODULE_HASH_SLOT)
+            ex.sstore(ctx, consts.PQ_SCHEME_SLOT, saved_word)
+            ex.sstore(ctx, consts.PQ_SCHEME_HASH_SLOT, saved_hash)
+        else:
+            ex.sstore(ctx, consts.INIT_POLICY_SLOT, 0)
     ex.sstore(ctx, consts.MODULE_SLOT, pack_module(target, n))
     ex.sstore(ctx, consts.MODULE_HASH_SLOT, int.from_bytes(code_hash, "big"))
     ex.sstore(ctx, consts.STATE_SLOT, st | consts.UPGRADED)

@@ -262,6 +262,21 @@ KNOWN_TEST_INIT_HASHES = frozenset(
 )
 
 
+# The deployment graph of `create2-dag-manifest/1` in creation order: (node role, contract, argument node roles).
+DAG: Final = (
+    ("F", "P256Verifier", ()),
+    ("V", "GlauxSlhVerifier", ()),
+    ("C", "GlauxChecks", ("F", "V")),
+    ("R", "GlauxCold", ("F", "C")),
+    ("I", "GlauxAccount", ("F", "R", "C")),
+    ("E", "GlauxEntry", ("I",)),
+)
+# The entry contract is node `E` of the graph and `Entry` in the address map of a manifest.
+ADDRESS_ROLE: Final = {"F": "F", "V": "V", "C": "C", "R": "R", "I": "I", "E": "Entry"}
+# Ancillary contracts of a descriptor deployment, by the address-map role of the manifest.
+DESCRIPTOR_ROLES: Final = {"entry": "Entry", "cold": "R", "checks": "C", "p256_soft": "F", "slh_verifier": "V"}
+
+
 def clone_hash(implementation: bytes) -> bytes:
     head = bytes.fromhex("3d603480600a3d3981f33615603257363d3d373d3d3d363d73")
     tail = bytes.fromhex("5af43d82803e903d91603057fd5bf35b00")
@@ -566,6 +581,7 @@ class Bindings:
         "initialModule": 20,
         "initialModuleCodeHash": 32,
         "initPolicyHash": 32,
+        **dict.fromkeys(DESCRIPTOR_ROLES.values(), 20),
     }
 
     def __init__(self):
@@ -664,6 +680,8 @@ def read_claim(raw, bindings):
         bindings.bind("implementation", deployment["implementation"])
         bindings.bind("init_hash", deployment["init_hash"])
         bindings.deployment(deployment)
+        # The other contracts of the deployment are checked against a full manifest, when one is supplied.
+        bindings.project(deployment, DESCRIPTOR_ROLES)
         return hex_bytes(birth["segment_bytes"])
     if data.get("schema") != "glaux.address-claim.v1":
         raise ValueError("unsupported claim schema")
@@ -682,6 +700,35 @@ def read_claim(raw, bindings):
     return hex_bytes(data["birthSegment"])
 
 
+def read_dag(dag, deployer):
+    """Check the six nodes of `nick_dag` like the SDK loader and return their addresses by node role."""
+    nodes = array(dag.get("nodes"), "nick_dag.nodes")
+    if len(nodes) != len(DAG):
+        raise ValueError(f"nick_dag.nodes must have {len(DAG)} entries")
+    resolved = {}
+    for index, (role, contract, dependencies) in enumerate(DAG):
+        label = f"nick_dag.nodes[{index}]"
+        node = obj(nodes[index], label)
+        if node.get("role") != role or node.get("contract") != contract:
+            raise ValueError(f"{label} must be node {role} of {contract}")
+        salt = hex_bytes(node.get("salt"), 32)
+        initcode_keccak = hex_bytes(node.get("initcode_keccak"), 32)
+        hex_bytes(node.get("runtime_codehash"), 32)
+        address = hex_bytes(node.get("address"), 20)
+        require(
+            address == keccak256(b"\xff" + deployer + salt + initcode_keccak)[12:],
+            f"MANIFEST_CREATE2_MISMATCH[{role}]",
+        )
+        arguments = array(node.get("args"), f"{label}.args")
+        require(
+            len(arguments) == len(dependencies)
+            and all(hex_bytes(arg, 20) == resolved[name] for arg, name in zip(arguments, dependencies, strict=True)),
+            f"MANIFEST_ARGS_MISMATCH[{role}]",
+        )
+        resolved[role] = address
+    return resolved
+
+
 def read_manifest(raw, bindings, allow_noncanonical):
     manifest = document(raw)
     canonical = manifest.get("canonical", False)
@@ -698,19 +745,21 @@ def read_manifest(raw, bindings, allow_noncanonical):
         mode = obj(manifest.get("checks_hash", {}), "checks_hash").get("mode")
         if mode is not None and (mode == "canonical") != canonical:
             raise ValueError("manifest canonical disagrees with checks_hash.mode")
-        dag =obj(manifest["nick_dag"], "nick_dag")
+        dag = obj(manifest["nick_dag"], "nick_dag")
         pins.bind("deployer", dag["deployer"])
-        nodes = {}
-        for node in array(dag["nodes"], "nick_dag.nodes"):
-            obj(node, "manifest node")
-            role = node["role"]
-            if not isinstance(role, str) or role in nodes:
-                raise ValueError("invalid or duplicate manifest role")
-            nodes[role] = hex_bytes(node["address"], 20)
-        pins.bind_bytes("implementation", nodes["I"])
-        for role, address in obj(manifest.get("addresses", {}), "addresses").items():
-            match_role = ("Entry" if "Entry" in nodes else "E") if role in ("Entry", "E") else role
-            require(nodes[match_role] == hex_bytes(address, 20), f"MANIFEST_ADDRESS_MISMATCH[{role}]")
+        resolved = read_dag(dag, pins.values["deployer"])
+        pins.bind_bytes("implementation", resolved["I"])
+        addresses = obj(manifest.get("addresses"), "addresses")
+        if addresses.keys() != set(ADDRESS_ROLE.values()):
+            raise ValueError("addresses must name exactly the roles F, V, C, R, I and Entry")
+        for node_role, role in ADDRESS_ROLE.items():
+            require(hex_bytes(addresses[role], 20) == resolved[node_role], f"MANIFEST_ADDRESS_MISMATCH[{role}]")
+            if role != "I":
+                pins.bind_bytes(role, resolved[node_role])
+        # A descriptor that names the other contracts of its deployment must name the ones of the manifest.
+        for role in DESCRIPTOR_ROLES.values():
+            if role in bindings.values:
+                require(bindings.values[role] == pins.values[role], f"MANIFEST_ADDRESS_MISMATCH[{role}]")
         for chain in obj(manifest.get("chains", {}), "chains").values():
             pins.deployment(obj(chain, "chain"))
     else:

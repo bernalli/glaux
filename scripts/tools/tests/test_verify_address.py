@@ -438,6 +438,90 @@ def test_manifest_and_pins_must_agree(tmp_path):
     rejected(run_cli("--claim", path, "--manifest", CANDIDATE))
 
 
+def full_descriptor(birth, manifest):
+    """A descriptor that names every contract of the deployment, as the manifest does."""
+    descriptor = birth.descriptor()
+    addresses = manifest["addresses"]
+    descriptor["deployment"].update(
+        entry=addresses["Entry"],
+        cold=addresses["R"],
+        checks=addresses["C"],
+        p256_soft=addresses["F"],
+        slh_verifier=addresses["V"],
+    )
+    return descriptor
+
+
+def test_full_manifest_accepts_the_candidate_and_a_matching_descriptor(tmp_path):
+    birth = native()
+    manifest = json.loads(CANDIDATE.read_bytes())
+    path = write_claim(tmp_path, full_descriptor(birth, manifest))
+    result = run_cli(
+        "--claim", path, "--manifest", CANDIDATE, "--allow-non-canonical", "--init-hash", hx(birth.init_hash),
+        *birth.pins(), "--json",
+    )
+    check_certificate(result, birth, 0, 2)
+
+
+@pytest.mark.parametrize("role", ["entry", "cold", "checks", "p256_soft", "slh_verifier"])
+def test_descriptor_contracts_must_match_the_full_manifest(role, tmp_path):
+    birth = native()
+    manifest = json.loads(CANDIDATE.read_bytes())
+    descriptor = full_descriptor(birth, manifest)
+    descriptor["deployment"][role] = hx(flipped(raw(descriptor["deployment"][role]), -1))
+    path = write_claim(tmp_path, descriptor)
+    expected = {"entry": "Entry", "cold": "R", "checks": "C", "p256_soft": "F", "slh_verifier": "V"}[role]
+    result = run_cli("--claim", path, "--manifest", CANDIDATE, "--allow-non-canonical", *birth.pins(), "--json")
+    rejected(result)
+    assert f"MANIFEST_ADDRESS_MISMATCH[{expected}]" in result.stdout
+
+
+def corrupt_node(manifest, index, field):
+    node = manifest["nick_dag"]["nodes"][index]
+    if field == "args":
+        node["args"][0] = hx(flipped(raw(node["args"][0]), -1))
+    elif field == "swap":
+        nodes = manifest["nick_dag"]["nodes"]
+        nodes[index], nodes[index + 1] = nodes[index + 1], nodes[index]
+    elif field == "truncate":
+        del manifest["nick_dag"]["nodes"][-1]
+    elif field == "addresses":
+        manifest["addresses"]["Entry"] = hx(flipped(raw(manifest["addresses"]["Entry"]), -1))
+    elif field == "missing-role":
+        del manifest["addresses"]["V"]
+    else:
+        node[field] = hx(flipped(raw(node[field]), -1))
+
+
+@pytest.mark.parametrize(
+    "index,field",
+    [
+        (0, "salt"),
+        (1, "initcode_keccak"),
+        (2, "address"),
+        (3, "salt"),
+        (4, "initcode_keccak"),
+        (5, "salt"),
+        (2, "args"),
+        (3, "args"),
+        (4, "args"),
+        (5, "args"),
+        (0, "swap"),
+        (0, "truncate"),
+        (0, "addresses"),
+        (0, "missing-role"),
+    ],
+)
+def test_full_manifest_rejects_a_corrupt_dag(index, field, tmp_path):
+    birth = native()
+    manifest = json.loads(CANDIDATE.read_bytes())
+    corrupt_node(manifest, index, field)
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text(json.dumps(manifest))
+    path = write_claim(tmp_path, full_descriptor(birth, json.loads(CANDIDATE.read_bytes())))
+    rejected(run_cli("--claim", path, "--manifest", manifest_path, "--allow-non-canonical", "--json"))
+
+
 def test_known_test_manifest_cannot_be_relabelled_canonical(tmp_path):
     birth = native()
     path = write_claim(tmp_path, birth.descriptor())
