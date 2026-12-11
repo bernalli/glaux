@@ -5,12 +5,13 @@ import dataclasses
 import functools
 import json
 from collections.abc import Callable, Sequence
+from pathlib import Path
 from typing import Any
 
 import pytest
 
 from scripts.oracle.glaux_oracle import slh as oracle_slh
-from scripts.recovery import codec, crypto, descriptor, signers
+from scripts.recovery import cli, codec, crypto, descriptor, signers
 
 IMPL = bytes.fromhex("f1" * 20)
 ENTRY = bytes.fromhex("e2" * 20)
@@ -458,7 +459,7 @@ def test_descriptor_rejects_equivocation_and_non_contiguous_updates() -> None:
 
 
 def test_descriptor_rejects_broken_chain_and_snapshot_mismatch() -> None:
-    """Op label mismatch, broken snapshot commitment, or duplicate snapshot chain_id fails."""
+    """Op label mismatch, broken commitment, or competing hashes for the same block fail."""
     bad_op = _build_fixture_descriptor(n=4, with_updates=True)
     bad_op["updates"][0]["op"] = "ADD"  # type: ignore[index]
     with pytest.raises(descriptor.DescriptorError):
@@ -471,6 +472,7 @@ def test_descriptor_rejects_broken_chain_and_snapshot_mismatch() -> None:
 
     dup_chain = _build_fixture_descriptor(n=4, with_updates=False)
     dup_chain["snapshots"][1]["chain_id"] = 11155111  # type: ignore[index]
+    dup_chain["snapshots"][1]["block_number"] = dup_chain["snapshots"][0]["block_number"]  # type: ignore[index]
     with pytest.raises(descriptor.DescriptorError):
         descriptor.validate_descriptor(descriptor.load_descriptor_json(json.dumps(dup_chain)))
 
@@ -736,3 +738,76 @@ def test_descriptor_rejects_tampered_birth_update_possession_and_slh_signatures(
     with pytest.raises(descriptor.DescriptorError, match=pq_message):
         descriptor.validate_descriptor(pq_parsed)
     assert descriptor.validate_descriptor(pq_parsed, verify_signatures=False) == pq_born
+
+
+def _sdk_upgrade_record() -> dict[str, object]:
+    return {
+        "epoch": 1,
+        "target": "0x" + "12" * 20,
+        "code_hash": "0x" + "34" * 32,
+        "scheme": "0x" + "00" * 20,
+        "scheme_epoch": 0,
+        "scheme_code_hash": "0x" + "00" * 32,
+        "publication_key": "0x" + "56" * 32,
+    }
+
+
+@pytest.mark.parametrize(
+    "version,mode_pq,upgrade_state",
+    [
+        ("0.4.0", False, "absent"),
+        ("0.5.0", False, "base"),
+        ("0.5.0", True, "base"),
+        ("0.5.0", True, "upgraded"),
+    ],
+)
+def test_sdk_snapshot_wire_roundtrip(tmp_path: Path, version: str, mode_pq: bool, upgrade_state: str) -> None:
+    payload = _build_fixture_descriptor(with_updates=mode_pq)
+    payload["protocol_version"] = version
+    base = payload["snapshots"][0]
+    later = {**base, "block_number": base["block_number"] + 1, "mode_pq": mode_pq}
+    if upgrade_state != "absent":
+        base["upgrade"] = None
+        later["upgrade"] = _sdk_upgrade_record() if upgrade_state == "upgraded" else None
+    payload["snapshots"] = [later, base]
+    parsed = descriptor.load_descriptor_json(json.dumps(payload))
+    descriptor.validate_descriptor(parsed)
+    exported = descriptor.dump_descriptor_json(parsed)
+    assert json.loads(exported) == payload
+    path = tmp_path / "descriptor.json"
+    path.write_text(exported, encoding="utf-8")
+    assert cli.main(["validate-descriptor", "--descriptor", str(path)]) == 0
+
+
+@pytest.mark.parametrize(
+    "key,invalid",
+    [
+        ("epoch", 0),
+        ("epoch", 2**32),
+        ("epoch", True),
+        ("target", "0x11"),
+        ("code_hash", "0x22"),
+        ("code_hash", "0x" + "00" * 32),
+        ("unknown", 1),
+    ],
+)
+def test_invalid_snapshot_upgrade(key: str, invalid: object) -> None:
+    payload = _build_fixture_descriptor(with_updates=False)
+    payload["snapshots"][0]["upgrade"] = {**_sdk_upgrade_record(), key: invalid}
+    with pytest.raises(descriptor.DescriptorError):
+        _validate(payload)
+
+
+def test_same_chain_snapshot_contradictions() -> None:
+    payload = _build_fixture_descriptor(with_updates=False)
+    base = {**payload["snapshots"][0], "upgrade": None}
+    upgraded = {**base, "upgrade": _sdk_upgrade_record(), "block_number": base["block_number"] + 1}
+    for conflict in (
+        {"upgrade": None},
+        {"upgrade": {**upgraded["upgrade"], "target": "0x" + "13" * 20}},
+        {"upgrade": {**upgraded["upgrade"], "scheme": "0x" + "34" * 20, "scheme_code_hash": "0x" + "ef" * 32}},
+        {"block_number": upgraded["block_number"], "block_hash": "0x" + "bb" * 32},
+    ):
+        later = {**upgraded, "block_number": upgraded["block_number"] + 1, **conflict}
+        with pytest.raises(descriptor.DescriptorError):
+            _validate({**payload, "snapshots": [later, base, upgraded]})

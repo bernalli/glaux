@@ -28,6 +28,7 @@ import {
   ANCHORED,
   CodecError,
   CommitmentError,
+  EMPTY_CODE_HASH,
   ENTRYPOINT,
   Eip5792Error,
   EquivocationError,
@@ -1169,7 +1170,9 @@ describe("Recovery chain reconstruction and authenticated discovery", () => {
           const topic0 = filter.topics?.[0];
           if (topic0 === TOPIC_DISCOVER) {
             const wanted = filter.topics?.[1] as readonly Hex32[];
-            return [discoverMineLog, discoverSpoofLog, discoverReplacementLog].filter((log) => wanted.includes(log.topics[1]!));
+            const secondSlot = { ...discoverMineLog, topics: [TOPIC_DISCOVER, f.s1.slotHash], logIndex: "0x2" };
+            return [discoverMineLog, discoverSpoofLog, discoverReplacementLog, secondSlot]
+              .filter((log) => wanted.includes(log.topics[1]!));
           }
           if (topic0 === TOPIC_CONFIGURED && filter.address === undefined) {
             return [configuredBirthLog, spoofConfiguredLog];
@@ -1438,6 +1441,9 @@ describe("Recovery chain reconstruction and authenticated discovery", () => {
     });
     assert.equal(discovered.account, account);
     assert.equal(discovered.pqEpoch, 2);
+    const bounded = { ...discoveryOptions, maxCandidates: 1 };
+    assert.equal((await discoverAccount({ ...bounded, slotHashes: [f.candRep.slotHash] })).account, account);
+    await assert.rejects(discoverAccount({ ...bounded, slotHashes: [f.candRep.slotHash, f.s1.slotHash] }), /incomplete/i);
 
     // RPC error must propagate as GlauxError instead of counting as rejected spoofer
     failRpcOnAccount = true;
@@ -2231,7 +2237,7 @@ describe("Upgraded log", () => {
     const target = TEST_MANIFEST.addresses.I;
     const hash = TEST_MANIFEST.pins.COLD_HASH.value;
     const word = (value: bigint) => bytesToHex(uintToBytes(value, 32));
-    const event = { address: target, blockNumber: 8n, txHash: hash, logIndex: 2, topics: [EVENT_UPGRADED],
+    const event = { address: TEST_MANIFEST.addresses.C, blockNumber: 8n, txHash: hash, logIndex: 2, topics: [EVENT_UPGRADED],
       data: bytesToHex(concatBytes(uintToBytes(4n, 32), wordAddress(target), hexToBytes(hash))) };
     assert.deepEqual(decodeUpgradedLog(event), { epoch: 4, target, codeHash: hash, blockNumber: 8n, txHash: hash, logIndex: 2 });
     for (const invalid of [{ topics: [ZERO_WORD] }, { topics: [EVENT_UPGRADED, word(4n), word(BigInt(target))], data: hash },
@@ -2239,6 +2245,13 @@ describe("Upgraded log", () => {
       { data: `${word(1n << 32n)}${event.data.slice(66)}` as Hex },
       { data: `${word(4n)}${word(1n << 160n).slice(2)}${hash.slice(2)}` as Hex }]) {
       assert.throws(() => decodeUpgradedLog({ ...event, ...invalid }), CodecError);
+    }
+    for (const [epoch, destination, codeHash] of [
+      [0n, target, hash], [4n, ZERO_ADDRESS, hash], [4n, event.address, hash],
+      [4n, target, ZERO_WORD], [4n, target, EMPTY_CODE_HASH],
+    ] as const) {
+      const data = bytesToHex(concatBytes(uintToBytes(epoch, 32), wordAddress(destination), hexToBytes(codeHash)));
+      assert.throws(() => decodeUpgradedLog({ ...event, data }), CodecError);
     }
   });
 });

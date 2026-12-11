@@ -38,8 +38,9 @@ Do not send private keys or sensitive credentials.
 ### In scope
 
 - The immutable core contracts (`GlauxAccount`, `GlauxCold`, `GlauxChecks`), the entry contract (`GlauxEntry`), and the deterministic deployment and initialization paths ([Specification §5.1](docs/spec/spec-part-02.md#51-components-and-addresses), [§5.8](docs/spec/spec-part-02.md#58-atomic-creation-with-full-proofs)).
-- The signature verifiers (`GlauxSlhVerifier`, `P256SoftVerifier`), compact encoding grammar, signing domains, configuration commitment, post-quantum reserve governance, and MIGRA migration paths ([Specification §5.2](docs/spec/spec-part-02.md#52-key-types)–[§5.7](docs/spec/spec-part-02.md#57-signature-domains), [§6.1](docs/spec/spec-part-02.md#61-reserve-at-creation)–[§6.7](docs/spec/spec-part-02.md#67-consequences-of-broken-curves), [§7.1](docs/spec/spec-part-03.md#71-native-spending)–[§7.10](docs/spec/spec-part-03.md#710-errors-and-events)).
+- The signature verifiers (`GlauxSlhVerifier`, `P256Verifier`), compact encoding grammar, signing domains, configuration commitment, post-quantum reserve governance, and MIGRA migration paths ([Specification §5.2](docs/spec/spec-part-02.md#52-key-types)–[§5.7](docs/spec/spec-part-02.md#57-signature-domains), [§6.1](docs/spec/spec-part-02.md#61-reserve-at-creation)–[§6.7](docs/spec/spec-part-02.md#67-consequences-of-broken-curves), [§7.1](docs/spec/spec-part-03.md#71-native-spending)–[§7.10](docs/spec/spec-part-03.md#710-errors-and-events)).
 - The user-controlled upgrade channel ([Specification §8](docs/spec/spec-part-03.md#8-code-upgrades)), including `SEL_UPGRADE`, PQ-only authorization by two distinct current reserve keys, the `MODE_PQ | UPGRADED` frame invariants, and the static ERC-1271 relay.
+- The security-critical `@glaux-eth/sdk` components for independent intent verification ([`intent/verifier.ts`](sdk/src/intent/verifier.ts)), anti-equivocation journaling ([`journal.ts`](sdk/src/journal.ts)), post-quantum seed custody ([`signers/pqCustody.ts`](sdk/src/signers/pqCustody.ts)), and recovery ([`recovery/`](sdk/src/recovery/)).
 - Reproducible build integrity, code-hash lock checks, and reference verification code in this repository.
 
 ### Out of scope and declared limits
@@ -47,7 +48,7 @@ Do not send private keys or sensitive credentials.
 The following items are known declared limits or outside the scope of this repository (see [docs/threat-model.md](docs/threat-model.md) and [docs/milestones.md](docs/milestones.md)):
 
 - Classical signature compromise before MIGRA: ordinary spending uses classical signatures until MIGRA is delivered on a network, and whoever breaks those classical signatures first can spend. There is no automatic alarm.
-- Compromise of two classical keys, loss of too many keys for the 2-key threshold, or equivocation across networks (signing two different changes for the same change counter or post-quantum root).
+- Compromise of two classical keys, loss of too many keys for the 2-key threshold, or equivocation across networks. Equivocation includes signing conflicting configuration changes at the same change counter, conflicting reserve certificates or conflicting MIGRA authorizations for the same post-quantum root, conflicting scheme changes for the same post-quantum root and module epoch, or conflicting core replacements at the same core upgrade epoch.
 - Hostile or pruned RPC nodes, loss of off-chain creation artifacts or undelivered signed changes, faulty network P-256 precompiles, or replay across distinct networks that reuse the same chain ID.
 - Open assurance work already tracked in [docs/milestones.md](docs/milestones.md), including formal post-quantum proofs (QROM analysis) and the open quorum-independence question for correlated or third-party-supplied keys.
 - External wallet applications, hardware devices, relayers, bundlers, and paymasters. Specific device compatibility and runtime ERC-4337 bundler acceptance are not yet verified.

@@ -23,6 +23,7 @@ import {
   type PqSig,
   CodecError,
   CommitmentError,
+  EMPTY_CODE_HASH,
   EquivocationError,
   InMemorySlhCounterStore,
   KIND_SECP256K1_EIP712,
@@ -52,6 +53,7 @@ import {
   decodePqCertificate,
   deploymentInitHash,
   encodeBirthSegment,
+  encodeMigraCalldata,
   encodePqCertificate,
   encodeUpdateBlock,
   hashOpeningCommitment,
@@ -59,6 +61,7 @@ import {
   initHash,
   keyId,
   loadDeploymentManifest,
+  migraDigest,
   pqRoot,
   pqcertDigest,
   pqcertkeyDigest,
@@ -90,7 +93,7 @@ const REPO_ROOT = path.resolve(HERE, "..", "..");
 function findPython(): string {
   const fromEnv = process.env.GLAUX_PYTHON;
   if (fromEnv && existsSync(fromEnv)) {
-    return fromEnv;
+    return path.resolve(fromEnv);
   }
   const venv = path.join(REPO_ROOT, ".venv", "bin", "python");
   if (existsSync(venv)) {
@@ -99,14 +102,15 @@ function findPython(): string {
   return "python3";
 }
 
-function runPythonDescriptor(jsonText: string, mode: "roundtrip" | "validate"): { status: number; stdout: string; stderr: string } {
+function runPythonDescriptor(jsonText: string, mode: "roundtrip" | "validated-roundtrip" | "validate"): { status: number; stdout: string; stderr: string } {
   const py = findPython();
   const script =
-    mode === "roundtrip"
+    mode !== "validate"
       ? [
           "import sys",
           "from scripts.recovery import descriptor as rd",
           "parsed = rd.load_descriptor_json(sys.stdin.read())",
+          ...(mode === "validated-roundtrip" ? ["rd.validate_descriptor(parsed)"] : []),
           "sys.stdout.write(rd.dump_descriptor_json(parsed))",
         ].join("\n")
       : [
@@ -200,6 +204,7 @@ interface BuiltHistory {
   readonly account: Address;
   readonly classicalDescriptor: RecoveryDescriptor;
   readonly pqReserveDescriptor: RecoveryDescriptor;
+  readonly migration: Hex;
   readonly replaceRewrittenBlock: Hex;
   /** The certificate of `pqReserveDescriptor.pq_changes[0]`, decoded. */
   readonly certificate: PqCertificate;
@@ -474,6 +479,7 @@ async function buildSignedHistories(): Promise<BuiltHistory> {
     ],
   };
 
+  const migrationDigest = migraDigest(account, pqRootCert2, ZERO_ADDRESS, ZERO_WORD);
   const pqReserveDescriptor: RecoveryDescriptor = {
     ...classicalDescriptor,
     updates: [
@@ -517,6 +523,16 @@ async function buildSignedHistories(): Promise<BuiltHistory> {
     account,
     classicalDescriptor,
     pqReserveDescriptor,
+    migration: bytesToHex(encodeMigraCalldata({
+      certificates: [certificate],
+      opening: { pqEpoch: 2, keyIds: certKeyIds },
+      module: ZERO_ADDRESS,
+      moduleCodeHash: ZERO_WORD,
+      pair: {
+        a: { index: 0, pk: pq0.pk, sig: await pq0.signDigest(migrationDigest) },
+        b: { index: 1, pk: pq2.pk, sig: await pq2.signDigest(migrationDigest) },
+      },
+    })),
     replaceRewrittenBlock: upd1Rewritten,
     certificate,
   };
@@ -577,6 +593,38 @@ describe("Recovery Descriptor (v1) parse, serialize, validate, merge", () => {
       assert.equal(tsState.pqEpoch, pySummary.pq_epoch);
       assert.equal(tsState.commitment, pySummary.commitment);
     }
+  });
+
+  it("round-trips historical, base, migrated, upgraded and accumulated SDK snapshots through Python", async () => {
+    const { classicalDescriptor, pqReserveDescriptor, migration } = await getHistory();
+    const base = { ...pqReserveDescriptor.snapshots[1]!, upgrade: null };
+    const migrated = { ...base, block_number: base.block_number + 1n, mode_pq: true, migra: migration };
+    const upgraded = {
+      ...migrated, block_number: migrated.block_number + 1n,
+      upgrade: { epoch: 1, target: pqReserveDescriptor.deployment.cold, code_hash: base.block_hash,
+        scheme: ZERO_ADDRESS, scheme_epoch: 0, scheme_code_hash: ZERO_WORD, publication_key: base.pq_root },
+    };
+    for (const desc of [
+      { ...classicalDescriptor, protocol_version: "0.4.0" },
+      { ...pqReserveDescriptor, snapshots: [base] },
+      { ...pqReserveDescriptor, snapshots: [migrated], migra: migration },
+      { ...pqReserveDescriptor, snapshots: [upgraded] },
+      { ...pqReserveDescriptor, snapshots: [upgraded, base, migrated] },
+    ]) {
+      const encoded = serializeRecoveryDescriptor(desc);
+      const result = runPythonDescriptor(encoded, "validated-roundtrip");
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.stdout, encoded);
+      const imported = parseRecoveryDescriptor(result.stdout);
+      assert.equal(validateRecoveryDescriptor(imported).updateNonce, desc.updates.length);
+    }
+
+    const lastByte = migration.endsWith("00") ? "01" : "00";
+    const forged = (migration.slice(0, -2) + lastByte) as Hex;
+    const invalid = serializeRecoveryDescriptor({ ...pqReserveDescriptor, migra: forged });
+    const validation = runPythonDescriptor(invalid, "validate");
+    assert.notEqual(validation.status, 0);
+    assert.match(validation.stderr, /MIGRA signature/);
   });
 
   it("strictly rejects duplicate JSON keys, malformed hex, floats, unknown fields, and bad options", async () => {
@@ -961,4 +1009,30 @@ describe("Recovery Descriptor (v1) parse, serialize, validate, merge", () => {
       EquivocationError,
     );
   });
+});
+
+it("binds a scheme epoch to its address and code hash within each chain", async () => {
+  const { pqReserveDescriptor } = await getHistory();
+  const base = pqReserveDescriptor.snapshots[1]!;
+  const upgrade = {
+    epoch: 1, target: TRUSTED_MANIFEST.addresses.I, code_hash: bytesToHex(seed(1)),
+    scheme_epoch: 3, scheme: TRUSTED_MANIFEST.addresses.C, scheme_code_hash: bytesToHex(seed(2)),
+    publication_key: ZERO_WORD,
+  };
+  const earlier = { ...base, mode_pq: true, upgrade };
+  const later = { ...earlier, block_number: earlier.block_number + 1n, block_hash: bytesToHex(seed(3)) };
+  const validate = (next: typeof later) => validateRecoveryDescriptor({
+    ...pqReserveDescriptor, snapshots: [next, earlier],
+  }, { verifySignatures: false });
+  validate(later);
+  for (const change of [{ scheme: TRUSTED_MANIFEST.addresses.R }, { scheme_code_hash: bytesToHex(seed(4)) }]) {
+    const changed = { ...later, upgrade: { ...upgrade, ...change } };
+    assert.throws(() => validate(changed), CommitmentError);
+    validate({ ...changed, chain_id: changed.chain_id + 1n });
+    validate({ ...changed, upgrade: { ...changed.upgrade, scheme_epoch: upgrade.scheme_epoch + 1 } });
+  }
+  // keccak256("") names no runtime: refused for the core and the scheme, as the Python reader refuses it.
+  for (const change of [{ code_hash: EMPTY_CODE_HASH }, { scheme_code_hash: EMPTY_CODE_HASH }]) {
+    assert.throws(() => validate({ ...later, upgrade: { ...upgrade, ...change } }), CodecError);
+  }
 });

@@ -31,6 +31,7 @@ import {
   CALL_OVERHEAD,
   CodecError,
   CommitmentError,
+  EMPTY_CODE_HASH,
   ENTRYPOINT,
   EPOCH_MAX,
   ERC1271_INVALID,
@@ -52,6 +53,7 @@ import {
   Secp256k1Eip712Signer,
   Secp256k1RawSigner,
   SignerError,
+  SlhAuthorizationJournal,
   UPDATE_NONCE_MAX,
   TESTNET_CANDIDATE_K1_MANIFEST,
   UPGRADED,
@@ -1452,39 +1454,141 @@ describe("byte cursors over Node Buffer inputs", () => {
   });
 });
 
-it("reserves each upgrade digest and persists the maximum epoch separately for each account", async () => {
-  const store = new InMemoryJournalStore();
-  const record = { kind: "upgrade", account: IMPL_ADDR, n: 65537, currentEpoch: 1, target: ENTRY_ADDR,
-    codeHash: bytesToHex(seedBytes(1)), validUntil: 20n, pqRoot: bytesToHex(seedBytes(2)) } as const;
-  const digest = upgradeDigest(IMPL_ADDR, ENTRY_ADDR, record.codeHash, record.n, record.validUntil, record.pqRoot);
-  assert.equal(journalPositionKey(record).payloadHash, digest);
-  let signed = 0;
-  const sign = () => ++signed;
-  await guardBeforeSign(store, record, sign);
-  await guardBeforeSign(store, record, sign);
-  for (const different of [{ target: RECIPIENT_ADDR }, { codeHash: ZERO_WORD }, { validUntil: 21n }, { pqRoot: ZERO_WORD }]) {
-    await assert.rejects(guardBeforeSign(store, { ...record, ...different }, sign), EquivocationError);
-  }
-  await assert.rejects(guardBeforeSign(store, { ...record, currentEpoch: 0 }, sign), CodecError);
-  // The window is mandatory: an exhausting epoch without the account's current epoch is never reserved or signed.
-  const unbounded: Record<string, unknown> = { ...record, n: 0xffffffff };
-  delete unbounded["currentEpoch"];
-  const sizeBefore = store.size;
-  await assert.rejects(guardBeforeSign(store, unbounded as unknown as typeof record, sign), /requires currentEpoch/);
-  assert.throws(() => journalPositionKey(unbounded as unknown as typeof record), CodecError);
-  assert.equal(store.size, sizeBefore);
-  await assert.rejects(guardBeforeSign({ reserveOrVerify: () => ({
-    ...journalPositionKey(record), status: "reserved", highestUpgradeEpoch: 5n,
-  }) }, record, sign), /persist the reserved upgrade epoch/);
-  assert.equal(signed, 2);
-  assert.equal(store.highestUpgradeEpoch(IMPL_ADDR), 65537n);
-  await guardBeforeSign(store, { ...record, n: 3 }, sign);
-  await guardBeforeSign(store, { ...record, account: ENTRY_ADDR, n: 2 }, sign);
-  assert.equal(store.highestUpgradeEpoch(IMPL_ADDR), 65537n);
-  assert.equal(store.highestUpgradeEpoch(ENTRY_ADDR), 2n);
-  assert.equal(store.highestUpgradeEpoch(RECIPIENT_ADDR), undefined);
-  assert.equal(checkUpgradeEpoch(0xffffffff, 0xffff0000), 0xffffffffn);
-  assert.throws(() => checkUpgradeEpoch(0x100000000, 0xffffffff), CodecError);
+describe("upgrade reservations and SLH authorizations", () => {
+  const record = {
+    kind: "upgrade", account: IMPL_ADDR, n: 6n, currentEpoch: 5n, target: ENTRY_ADDR,
+    codeHash: bytesToHex(seedBytes(1)), validUntil: 20n, pqRoot: bytesToHex(seedBytes(2)),
+  } as const;
+
+  it("allocates contiguous epochs from the higher of observed and reserved state per account", async () => {
+    const store = new InMemoryJournalStore();
+    let unexpectedSignatures = 0;
+    const sign = () => ++unexpectedSignatures;
+    await assert.rejects(guardBeforeSign(store, { ...record, n: 7n }, sign), EquivocationError);
+    assert.equal(store.size, 0);
+    assert.equal(store.highestUpgradeEpoch(IMPL_ADDR), undefined);
+
+    await assert.rejects(guardBeforeSign(store, record, () => { throw new Error("signer offline"); }), /signer offline/);
+    const digest = upgradeDigest(IMPL_ADDR, ENTRY_ADDR, record.codeHash, 6n, 20n, record.pqRoot);
+    assert.equal(store.get(journalPositionKey(record).key), digest);
+    assert.equal(store.highestUpgradeEpoch(IMPL_ADDR), 6n);
+    await assert.rejects(guardBeforeSign(store, { ...record, n: 4n, currentEpoch: 0n }, sign), EquivocationError);
+    await assert.rejects(guardBeforeSign(store, { ...record, n: 8n }, sign), EquivocationError);
+    assert.equal(store.size, 1);
+    assert.equal(store.reserveOrVerify({ ...record, n: 7n }).status, "reserved");
+    assert.equal(store.reserveOrVerify({ ...record, n: 11n, currentEpoch: 10n }).status, "reserved");
+    assert.equal(store.reserveOrVerify(record).status, "existing");
+    await assert.rejects(guardBeforeSign(store, { ...record, validUntil: 21n }, sign), EquivocationError);
+    assert.equal(store.highestUpgradeEpoch(IMPL_ADDR), 11n);
+    assert.equal(store.reserveOrVerify({ ...record, account: RECIPIENT_ADDR, currentEpoch: 0n, n: 1n }).status, "reserved");
+    assert.equal(store.highestUpgradeEpoch(RECIPIENT_ADDR), 1n);
+    assert.equal(unexpectedSignatures, 0);
+  });
+
+  it("renews only the highest unchanged upgrade with a strictly later expiry", async () => {
+    const store = new InMemoryJournalStore();
+    await guardBeforeSign(store, record, () => "signed");
+    const renewal = { ...record, validUntil: 21n, target: hexToBytes(record.target) };
+    const position = journalPositionKey(renewal);
+    await guardBeforeSign(store, renewal, () => assert.equal(store.get(position.key), position.payloadHash));
+    assert.equal(store.reserveOrVerify(renewal).status, "existing");
+    assert.equal(store.size, 1);
+    let unexpectedSignatures = 0;
+    for (const change of [
+      { validUntil: 20n }, { target: RECIPIENT_ADDR }, { codeHash: bytesToHex(seedBytes(3)) },
+      { pqRoot: bytesToHex(seedBytes(4)) },
+    ]) {
+      await assert.rejects(guardBeforeSign(store, { ...record, validUntil: 22n, ...change },
+        () => ++unexpectedSignatures), EquivocationError);
+    }
+    assert.equal(store.get(position.key), position.payloadHash);
+    assert.equal(store.highestUpgradeEpoch(IMPL_ADDR), 6n);
+    assert.equal(unexpectedSignatures, 0);
+  });
+
+  it("validates the transition reported by an external store before signing", async () => {
+    const previousUpgrade = { n: 6n, validUntil: 20n, payloadHash: journalPositionKey(record).payloadHash };
+    let unexpectedSignatures = 0;
+    for (const [request, receipt, error] of [
+      [{ ...record, n: 8n }, { highestUpgradeEpoch: 8n, previousUpgrade }, EquivocationError],
+      [{ ...record, n: 4n, currentEpoch: 0n }, { highestUpgradeEpoch: 6n, previousUpgrade }, EquivocationError],
+      [record, { highestUpgradeEpoch: 5n, previousUpgrade: null }, GlauxError],
+      [{ ...record, n: 8n }, { highestUpgradeEpoch: 8n }, CodecError],
+      [{ ...record, validUntil: 19n }, { highestUpgradeEpoch: 6n, previousUpgrade }, EquivocationError],
+      [{ ...record, validUntil: 21n, target: RECIPIENT_ADDR }, { highestUpgradeEpoch: 6n, previousUpgrade }, EquivocationError],
+    ] as const) {
+      const store: JournalStore = {
+        reserveOrVerify: () => ({ ...journalPositionKey(request), status: "reserved", ...receipt }),
+      };
+      await assert.rejects(guardBeforeSign(store, request, () => ++unexpectedSignatures), error);
+    }
+    assert.equal(unexpectedSignatures, 0);
+  });
+
+  it("uses the same store status for receipt validation and the upgrade transition", async () => {
+    const request = { ...record, n: 8n };
+    let statusReads = 0;
+    let signCalls = 0;
+    const store: JournalStore = {
+      reserveOrVerify: () => ({
+        ...journalPositionKey(request), highestUpgradeEpoch: 8n, previousUpgrade: null,
+        get status() { return ++statusReads === 1 ? "reserved" as const : "existing" as const; },
+      }),
+    };
+    await assert.rejects(guardBeforeSign(store, request, () => ++signCalls), GlauxError);
+    assert.equal(signCalls, 0);
+  });
+
+  it("keeps the original upgrade window mandatory and bounded", async () => {
+    const store = new InMemoryJournalStore();
+    const { currentEpoch: _, ...unbounded } = record;
+    let unexpectedSignatures = 0;
+    for (const request of [unbounded, { ...record, n: 5n }, { ...record, n: 65542n }]) {
+      await assert.rejects(guardBeforeSign(store, request as typeof record, () => ++unexpectedSignatures), CodecError);
+    }
+    assert.equal(store.size, 0);
+    assert.equal(unexpectedSignatures, 0);
+    assert.equal(checkUpgradeEpoch(65541, 5), 65541n);
+    assert.equal(checkUpgradeEpoch(0xffffffff, 0xffff0000), 0xffffffffn);
+    assert.throws(() => checkUpgradeEpoch(0x100000000, 0xffffffff), CodecError);
+  });
+
+  it("rejects empty identities and zero sequence numbers before reserving or signing", async () => {
+    const invalid: JournalEntryRecord[] = [
+      { ...record, target: ZERO_ADDRESS }, { ...record, codeHash: ZERO_WORD }, { ...record, codeHash: EMPTY_CODE_HASH },
+      { ...record, pqRoot: ZERO_WORD }, { ...record, validUntil: 0n },
+      { kind: "update", account: IMPL_ADDR, updateNonce: 0, payloadHash: record.codeHash },
+      { kind: "pqCert", account: IMPL_ADDR, oldPqRoot: ZERO_WORD, payloadHash: record.codeHash },
+      { kind: "migra", account: IMPL_ADDR, pqRoot: ZERO_WORD, payloadHash: record.codeHash },
+      { kind: "pqSetModule", account: IMPL_ADDR, pqRoot: ZERO_WORD, moduleEpoch: 1, payloadHash: record.codeHash },
+      { kind: "pqSetModule", account: IMPL_ADDR, pqRoot: record.pqRoot, moduleEpoch: 0, payloadHash: record.codeHash },
+    ];
+    const store = new InMemoryJournalStore();
+    let unexpectedSignatures = 0;
+    let reservations = 0;
+    for (const request of invalid) {
+      assert.throws(() => store.reserveOrVerify(request), CodecError);
+      await assert.rejects(guardBeforeSign({
+        reserveOrVerify(rec) { reservations++; return store.reserveOrVerify(rec); },
+      }, request, () => ++unexpectedSignatures), CodecError);
+    }
+    assert.equal(store.size, 0);
+    assert.equal(reservations, 0);
+    assert.equal(unexpectedSignatures, 0);
+  });
+
+  it("refuses a curve update before reserving a position or invoking an SLH signer", async () => {
+    const store = new InMemoryJournalStore();
+    const journal = new SlhAuthorizationJournal(store);
+    let calls = 0;
+    await assert.rejects(async () => journal.sign({
+      kind: "update", account: IMPL_ADDR, updateNonce: 1n, payloadHash: record.codeHash,
+    }, {
+      pk: record.pqRoot, keyId: record.codeHash, async signDigest() { calls++; return "0x"; },
+    }), GlauxError);
+    assert.equal(store.size, 0);
+    assert.equal(calls, 0);
+  });
 });
 
 it("pins the clone family before accepting deployed signature magic for ERC-1271 or ERC-6492", async () => {

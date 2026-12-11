@@ -601,7 +601,7 @@ def test_cli_validate_inspect_export_discover_plan_and_sign_update(
     assert exported_summary["update_nonce"] == 1
     assert desc_out.exists()
     # Without --protocol-version the descriptor carries the current protocol version.
-    assert descriptor.load_descriptor_json(desc_out.read_text(encoding="utf-8")).protocol_version == "0.4.0"
+    assert descriptor.load_descriptor_json(desc_out.read_text(encoding="utf-8")).protocol_version == "0.5.0"
 
     # 2) validate-descriptor
     rc = cli.main(["validate-descriptor", "--descriptor", str(desc_out)], rpc_factory=rpc_factory)
@@ -783,7 +783,7 @@ def test_export_descriptor_after_certificate_snapshots_the_live_pq_epoch() -> No
 
     exported = signers.export_descriptor_from_view(view, deployment=dep)
     # The default protocol version is the current one; an explicit version is kept as given.
-    assert exported.protocol_version == "0.4.0"
+    assert exported.protocol_version == "0.5.0"
     explicit = signers.export_descriptor_from_view(view, deployment=dep, protocol_version="0.3.0")
     assert descriptor.load_descriptor_json(descriptor.dump_descriptor_json(explicit)).protocol_version == "0.3.0"
     (snap,) = exported.snapshots
@@ -907,14 +907,14 @@ def test_merge_rejects_conflicting_birth_anchor_and_snapshot_regression() -> Non
             dataclasses.replace(desc, snapshots=(later_snap2,)),
         )
 
-    # Forward progression keeps the newest snapshot regardless of argument order.
+    # Forward progression preserves both pinned blocks regardless of argument order.
     earlier_snap2 = dataclasses.replace(snap2, block_number=30)
     for base_snap, incoming_snap in ((snap3, earlier_snap2), (earlier_snap2, snap3)):
         merged = signers.merge_descriptors(
             dataclasses.replace(desc, snapshots=(base_snap,)),
             dataclasses.replace(desc, snapshots=(incoming_snap,)),
         )
-        assert merged.snapshots == (snap3,)
+        assert merged.snapshots == (earlier_snap2, snap3)
 
 
 def _deployment_json(dep: descriptor.DeploymentRef, *extra: tuple[str, object]) -> str:

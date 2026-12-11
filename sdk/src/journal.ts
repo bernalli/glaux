@@ -16,8 +16,8 @@
  *     pqSetModule   account, pqRoot, moduleEpoch     a module change
  *
  * A journal store holds one payload hash per position. `guardBeforeSign` reserves the position before the signing
- * function runs: the same payload may be signed again, another payload for the same position is refused with
- * `EquivocationError` and nothing is signed.
+ * function runs. The same payload may be signed again. Only the highest upgrade can replace its digest,
+ * by extending the expiry of the same release.
  *
  * The payload hash is any 32-byte hash that identifies exactly what is signed. The digest of the operation is one:
  * `configDigest`, `pqcertDigest`, `migraDigest` or `pqmoduleDigest`. A spend is not journaled here: it carries a
@@ -35,6 +35,7 @@ import {
   toHex,
   toUint,
 } from "./bytes.js";
+import { EMPTY_CODE_HASH, ZERO_ADDRESS, ZERO_WORD } from "./constants.js";
 import { upgradeDigest } from "./digests.js";
 import { CodecError, EquivocationError, GlauxError, isGlauxErrorLike } from "./errors.js";
 import type { SlhSigner } from "./signers/types.js";
@@ -47,7 +48,7 @@ const MODULE_EPOCH_BITS = 32;
 /** Leading text of every position key. It changes if the form of the keys ever does. */
 const KEY_PREFIX = "glaux-journal-v1";
 
-/** A configuration change at `updateNonce`, from 0 to `UPDATE_NONCE_MAX`. */
+/** A configuration change at `updateNonce`, from 1 to `UPDATE_NONCE_MAX`. */
 export interface UpdateJournalRecord {
   readonly kind: "update";
   readonly account: BytesLike;
@@ -71,7 +72,7 @@ export interface MigraJournalRecord {
   readonly payloadHash: BytesLike;
 }
 
-/** A module change signed by the keys of `pqRoot` for `moduleEpoch`, from 0 to `EPOCH_MAX`. */
+/** A module change signed by the keys of `pqRoot` for `moduleEpoch`, from 1 to `EPOCH_MAX`. */
 export interface PqSetModuleJournalRecord {
   readonly kind: "pqSetModule";
   readonly account: BytesLike;
@@ -124,13 +125,20 @@ export interface JournalPosition {
   readonly payloadHash: Hex32;
 }
 
+interface UpgradeCheckpoint {
+  readonly n: bigint;
+  readonly validUntil: bigint;
+  readonly payloadHash: Hex32;
+}
+
 /**
- * The answer of a journal store: `reserved` when the position was free and now holds the payload, `existing` when
- * it already held the same payload.
+ * The store answers `reserved` for a new position or a renewed upgrade and `existing` for an identical retry.
  */
 export interface JournalReservationResult {
   /** Required for an upgrade reservation. The account maximum written atomically with the payload. */
   readonly highestUpgradeEpoch?: bigint;
+  /** Required for a new or renewed upgrade. The previous highest reservation in the same transaction, or null. */
+  readonly previousUpgrade?: UpgradeCheckpoint | null;
   readonly status: "reserved" | "existing";
   readonly key: string;
   readonly payloadHash: Hex32;
@@ -145,8 +153,11 @@ export interface JournalReservationResult {
  * can be signed twice. The key of a position is `journalPositionKey(record).key`, and the answer carries that key
  * and the payload hash the position holds.
  *
- * For upgrades the same reservation must persist the maximum reserved epoch per account, including when
- * signing subsequently fails. Reservations at earlier epochs cannot lower this maximum.
+ * For an upgrade, persist the account's highest reservation in the same transaction as the payload. A new
+ * epoch must immediately follow the greater of currentEpoch and the highest reserved epoch. Only the highest
+ * reservation may replace its digest, and only by extending validUntil while keeping the release identity.
+ * Return the post-write highestUpgradeEpoch and, for a write, the pre-write previousUpgrade. A failed
+ * signature leaves the reservation intact.
  * `get` returns the payload hash a position holds, or `undefined` for a free one.
  */
 export interface JournalStore {
@@ -177,6 +188,18 @@ interface CanonicalRecord {
   readonly record: JournalEntryRecord;
 }
 
+function positiveUint(value: unknown, bits: number, name: string): bigint {
+  const result = toUint(value, bits, name);
+  if (result === 0n) throw new CodecError(`${name} must be positive`);
+  return result;
+}
+
+function nonzeroRoot(value: unknown, name: string): Hex32 {
+  const root = toHex(value, name, WORD_LENGTH);
+  if (root === ZERO_WORD) throw new CodecError(`${name} must be nonzero`);
+  return root;
+}
+
 function canonicalRecord(value: unknown): CanonicalRecord {
   const fields: Fields = requireRecord(value, "record");
   const kind = requireKind(fields["kind"]);
@@ -189,10 +212,11 @@ function canonicalRecord(value: unknown): CanonicalRecord {
     const currentEpoch = toUint(fields.currentEpoch, 32, "currentEpoch");
     const n = checkUpgradeEpoch(toUint(fields.n, 32, "n"), currentEpoch);
     const target = toHex(fields.target, "target", ADDRESS_LENGTH);
+    if (target === ZERO_ADDRESS) throw new CodecError("upgrade target must be nonzero");
     const codeHash = toHex(fields.codeHash, "codeHash", WORD_LENGTH);
-    const validUntil = toUint(fields.validUntil, 40, "validUntil");
-    if (!validUntil) throw new CodecError("upgrade validUntil must be positive");
-    const pqRoot = toHex(fields.pqRoot, "pqRoot", WORD_LENGTH);
+    if (codeHash === ZERO_WORD || codeHash === EMPTY_CODE_HASH) throw new CodecError("upgrade requires a runtime code hash");
+    const validUntil = positiveUint(fields.validUntil, 40, "validUntil");
+    const pqRoot = nonzeroRoot(fields.pqRoot, "pqRoot");
     const payloadHash = upgradeDigest(account, target, codeHash, n, validUntil, pqRoot);
     return {
       position: Object.freeze({ key: `${scope}:${n}`, payloadHash }),
@@ -205,26 +229,26 @@ function canonicalRecord(value: unknown): CanonicalRecord {
   let record: JournalEntryRecord;
   switch (kind) {
     case "update": {
-      const updateNonce = toUint(fields["updateNonce"], UPDATE_NONCE_BITS, "record.updateNonce");
+      const updateNonce = positiveUint(fields["updateNonce"], UPDATE_NONCE_BITS, "record.updateNonce");
       key = `${scope}:${updateNonce.toString(10)}`;
       record = { kind, account, updateNonce, payloadHash };
       break;
     }
     case "pqCert": {
-      const oldPqRoot = toHex(fields["oldPqRoot"], "record.oldPqRoot", WORD_LENGTH);
+      const oldPqRoot = nonzeroRoot(fields["oldPqRoot"], "record.oldPqRoot");
       key = `${scope}:${oldPqRoot}`;
       record = { kind, account, oldPqRoot, payloadHash };
       break;
     }
     case "migra": {
-      const pqRoot = toHex(fields["pqRoot"], "record.pqRoot", WORD_LENGTH);
+      const pqRoot = nonzeroRoot(fields["pqRoot"], "record.pqRoot");
       key = `${scope}:${pqRoot}`;
       record = { kind, account, pqRoot, payloadHash };
       break;
     }
     default: {
-      const pqRoot = toHex(fields["pqRoot"], "record.pqRoot", WORD_LENGTH);
-      const moduleEpoch = toUint(fields["moduleEpoch"], MODULE_EPOCH_BITS, "record.moduleEpoch");
+      const pqRoot = nonzeroRoot(fields["pqRoot"], "record.pqRoot");
+      const moduleEpoch = positiveUint(fields["moduleEpoch"], MODULE_EPOCH_BITS, "record.moduleEpoch");
       key = `${scope}:${pqRoot}:${moduleEpoch.toString(10)}`;
       record = { kind, account, pqRoot, moduleEpoch, payloadHash };
       break;
@@ -241,11 +265,26 @@ function canonicalRecord(value: unknown): CanonicalRecord {
  *
  * Refused with `CodecError`: a record that is not an object, an unknown `kind`, a field that the kind does not
  * have, an `account` that is not 20 bytes, a root or a payload hash that is not 32 bytes, an `updateNonce` outside
- * 0 to `UPDATE_NONCE_MAX` and a `moduleEpoch` outside 0 to `EPOCH_MAX`. An upgrade record is also refused without
- * `currentEpoch`, with `n` outside `currentEpoch < n <= currentEpoch + 65536`, or with a zero `validUntil`.
+ * 1 to `UPDATE_NONCE_MAX`, a `moduleEpoch` outside 1 to `EPOCH_MAX`, or a zero root. An upgrade requires
+ * `currentEpoch < n <= currentEpoch + 65536`, a nonzero target and expiry, and a nonzero, nonempty code hash.
  */
 export function journalPositionKey(record: JournalEntryRecord): JournalPosition {
   return canonicalRecord(record).position;
+}
+
+/** Check a write against the pre-write maximum. Identical retries require no write. */
+function checkUpgradeWrite(record: UpgradeJournalRecord, previous: UpgradeCheckpoint | null): void {
+  const n = BigInt(record.n);
+  if (previous?.n === n) {
+    const oldDigest = upgradeDigest(record.account, record.target, record.codeHash, n, previous.validUntil, record.pqRoot);
+    if (oldDigest !== previous.payloadHash || BigInt(record.validUntil) <= previous.validUntil) {
+      throw new EquivocationError("an upgrade renewal must keep the same release and extend its expiry");
+    }
+    return;
+  }
+  const current = BigInt(record.currentEpoch);
+  const maximum = previous && previous.n > current ? previous.n : current;
+  if (n !== maximum + 1n) throw new EquivocationError("a new upgrade must use the next epoch after the account maximum");
 }
 
 /**
@@ -255,10 +294,10 @@ export function journalPositionKey(record: JournalEntryRecord): JournalPosition 
  * A wallet needs a store that outlives it and that every device signing for the account shares.
  */
 export class InMemoryJournalStore implements JournalStore {
-  readonly #upgradeEpochs = new Map<Address, bigint>();
+  readonly #latestUpgrades = new Map<Address, UpgradeCheckpoint>();
 
   highestUpgradeEpoch(account: BytesLike): bigint | undefined {
-    return this.#upgradeEpochs.get(toHex(account, "account", ADDRESS_LENGTH));
+    return this.#latestUpgrades.get(toHex(account, "account", ADDRESS_LENGTH))?.n;
   }
 
   readonly #entries = new Map<string, Hex32>();
@@ -272,6 +311,19 @@ export class InMemoryJournalStore implements JournalStore {
     const canonical = canonicalRecord(record);
     const { key, payloadHash } = canonical.position;
     const held = this.#entries.get(key);
+    if (canonical.record.kind === "upgrade") {
+      const upgrade = canonical.record;
+      const account = toHex(upgrade.account, "account", ADDRESS_LENGTH);
+      const previousUpgrade = this.#latestUpgrades.get(account) ?? null;
+      if (held === payloadHash && previousUpgrade !== null) {
+        return { status: "existing", key, payloadHash, highestUpgradeEpoch: previousUpgrade.n };
+      }
+      checkUpgradeWrite(upgrade, previousUpgrade);
+      const n = BigInt(upgrade.n);
+      this.#entries.set(key, payloadHash);
+      this.#latestUpgrades.set(account, Object.freeze({ n, validUntil: BigInt(upgrade.validUntil), payloadHash }));
+      return { status: "reserved", key, payloadHash, highestUpgradeEpoch: n, previousUpgrade };
+    }
     if (held !== undefined && held !== payloadHash) {
       throw new EquivocationError(
         `the journal holds the payload ${held} for ${key}: signing ${payloadHash} as well would fork the account`,
@@ -279,14 +331,6 @@ export class InMemoryJournalStore implements JournalStore {
     }
     const status = held === undefined ? "reserved" : "existing";
     this.#entries.set(key, payloadHash);
-    if (canonical.record.kind === "upgrade") {
-      const account = toHex(canonical.record.account, "account", ADDRESS_LENGTH);
-      const n = BigInt(canonical.record.n);
-      const previous = this.#upgradeEpochs.get(account) ?? 0n;
-      const highestUpgradeEpoch = n > previous ? n : previous;
-      this.#upgradeEpochs.set(account, highestUpgradeEpoch);
-      return { status, key, payloadHash, highestUpgradeEpoch };
-    }
     return { status, key, payloadHash };
   }
 
@@ -316,12 +360,27 @@ function checkReservation(answer: unknown, { position: expected, record }: Canon
     throw new GlauxError("the journal store did not answer a reservation: nothing was signed");
   }
   const reservation = answer as Fields;
-  if (reservation["status"] !== "reserved" && reservation["status"] !== "existing") {
+  const status = reservation.status;
+  if (status !== "reserved" && status !== "existing") {
     throw new GlauxError("the journal store answered an unknown status: nothing was signed");
   }
   if (record.kind === "upgrade") {
     const highest = toUint(reservation.highestUpgradeEpoch, 32, "reservation.highestUpgradeEpoch");
     if (highest < BigInt(record.n)) throw new GlauxError("the journal did not persist the reserved upgrade epoch");
+    if (status === "reserved") {
+      if (highest !== BigInt(record.n)) throw new EquivocationError("the journal wrote an upgrade below its maximum");
+      const previous = reservation.previousUpgrade;
+      if (previous === null) {
+        checkUpgradeWrite(record, null);
+      } else {
+        const checkpoint = requireRecord(previous, "reservation.previousUpgrade");
+        checkUpgradeWrite(record, {
+          n: positiveUint(checkpoint.n, 32, "previousUpgrade.n"),
+          validUntil: positiveUint(checkpoint.validUntil, 40, "previousUpgrade.validUntil"),
+          payloadHash: toHex(checkpoint.payloadHash, "previousUpgrade.payloadHash", WORD_LENGTH),
+        });
+      }
+    }
   }
   if (reservation["key"] !== expected.key) {
     throw new GlauxError(
@@ -353,8 +412,7 @@ function checkReservation(answer: unknown, { position: expected, record }: Canon
  * the code `EQUIVOCATION`. Any other error of the store is wrapped in a `GlauxError` that carries it as its cause.
  *
  * The store is given the record in canonical form. Signing the same payload again is allowed: the position stays
- * reserved whether or not `signFn` succeeds, so a failed signature is retried with the same payload and never
- * replaced by another one.
+ * reserved whether or not `signFn` succeeds. The latest upgrade can also be renewed by extending its expiry.
  *
  * A `store` that is not an object with a `reserveOrVerify` function and a `signFn` that is not a function are
  * refused with `GlauxError`, and a malformed record with `CodecError`, before the store is asked anything.
@@ -393,8 +451,9 @@ export class SlhAuthorizationJournal {
     this.#store = requireStore(store);
   }
 
-  sign(record: JournalEntryRecord, signer: SlhSigner): Promise<Hex> {
+  async sign(record: JournalEntryRecord, signer: SlhSigner): Promise<Hex> {
     const canonical = canonicalRecord(record);
+    if (canonical.record.kind === "update") throw new CodecError("a configuration update requires curve signatures");
     return guardBeforeSign(this.#store, canonical.record, () => signer.signDigest(canonical.position.payloadHash));
   }
 }

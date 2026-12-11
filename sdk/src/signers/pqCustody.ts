@@ -105,8 +105,18 @@ type Header = Omit<PqSeedEnvelope, "ciphertext">;
 
 function aesParams(h: Header) {
   const aad = JSON.stringify(["glaux.pq-custody", h.version, h.account, h.slotIndex, h.fingerprint, h.factorKind]);
-  return { name: "AES-GCM", iv: hexToBytes(h.iv).buffer as ArrayBuffer,
-    additionalData: utf8ToBytes(aad).buffer as ArrayBuffer, tagLength: TAG_BYTES * 8 };
+  return { name: "AES-GCM", iv: new Uint8Array(hexToBytes(h.iv)),
+    additionalData: new Uint8Array(utf8ToBytes(aad)), tagLength: TAG_BYTES * 8 };
+}
+
+function validateNewWrappingKey(kind: PqFactorKind, key: PqWrappingKey): void {
+  if (typeof key === "string") {
+    if (!key.length) throw new SignerError("a nonempty passphrase is required");
+    // Unicode mode treats a valid pair as a single supplementary code point.
+    if (/\p{Surrogate}/u.test(key)) throw new SignerError("passphrase contains an unpaired surrogate");
+  } else if (kind === "passphrase") {
+    throw new SignerError("passphrase required");
+  }
 }
 
 async function wrappingKey(key: PqWrappingKey, w: Wrapping, usage: "encrypt" | "decrypt"): Promise<CryptoKey> {
@@ -124,7 +134,7 @@ async function wrappingKey(key: PqWrappingKey, w: Wrapping, usage: "encrypt" | "
   try {
     const base = await subtle.importKey("raw", password, "PBKDF2", false, ["deriveKey"]);
     return await subtle.deriveKey({
-      name: "PBKDF2", hash: "SHA-256", iterations: w.iterations, salt: hexToBytes(w.salt).buffer as ArrayBuffer,
+      name: "PBKDF2", hash: "SHA-256", iterations: w.iterations, salt: new Uint8Array(hexToBytes(w.salt)),
     }, base, { name: "AES-GCM", length: 256 }, false, [usage]);
   } finally {
     password.fill(0);
@@ -138,7 +148,7 @@ export async function sealPqSeed(
   const account = toHex(b.account, "account", ADDRESS_LENGTH);
   const slotIndex = slot(b.slotIndex);
   const factorKind = factor(b.factorKind);
-  if (factorKind === "passphrase" && typeof key !== "string") throw new SignerError("passphrase required");
+  validateNewWrappingKey(factorKind, key);
   const material = new Uint8Array(assertBytes(seed, "seed", SLH_SEED_LEN));
   try {
     const sk = deriveSlhSecretKey(material);
@@ -165,7 +175,7 @@ export async function sealPqSeed(
 
 /**
  * Decrypt and authenticate the seed, then run `use`. `use` is awaited inside the `try`, so the seed and secret key
- * stay valid until it settles, are cleared afterwards, and every failure leaves as one generic `SignerError`.
+ * stay valid until it settles and are then cleared. Authentication errors share one generic message.
  */
 async function withOpenSeed<T>(
   envelope: PqSeedEnvelope, key: PqWrappingKey, use: (seed: Uint8Array, sk: Uint8Array) => T | Promise<T>,
@@ -173,16 +183,18 @@ async function withOpenSeed<T>(
   let seed: Uint8Array | undefined;
   let sk: Uint8Array | undefined;
   try {
-    const aes = await wrappingKey(key, envelope.wrapping, "decrypt");
-    seed = new Uint8Array(await globalThis.crypto.subtle.decrypt(
-      aesParams(envelope), aes, hexToBytes(envelope.ciphertext).buffer as ArrayBuffer,
-    ));
-    sk = deriveSlhSecretKey(seed);
-    const pk = slhPublicKeyFromSecret(sk);
-    if (pk !== envelope.pk || keyId(pk) !== envelope.fingerprint) throw new SignerError("custody key mismatch");
+    try {
+      const aes = await wrappingKey(key, envelope.wrapping, "decrypt");
+      seed = new Uint8Array(await globalThis.crypto.subtle.decrypt(
+        aesParams(envelope), aes, new Uint8Array(hexToBytes(envelope.ciphertext)),
+      ));
+      sk = deriveSlhSecretKey(seed);
+      const pk = slhPublicKeyFromSecret(sk);
+      if (pk !== envelope.pk || keyId(pk) !== envelope.fingerprint) throw new SignerError("custody key mismatch");
+    } catch {
+      throw new SignerError("could not open custody seed");
+    }
     return await use(seed, sk);
-  } catch {
-    throw new SignerError("could not open custody seed");
   } finally {
     seed?.fill(0);
     sk?.fill(0);
@@ -200,8 +212,7 @@ export async function rekeyPqSeedEnvelope(
   const e = validatePqSeedEnvelope(envelope);
   const binding = { account: e.account, slotIndex: e.slotIndex, factorKind: factor(newFactor) };
   // Refuse an unusable replacement before the old credential decrypts anything.
-  if (binding.factorKind === "passphrase" && typeof newKey !== "string") throw new SignerError("passphrase required");
-  if (typeof newKey === "string" && !newKey.length) throw new SignerError("a nonempty passphrase is required");
+  validateNewWrappingKey(binding.factorKind, newKey);
   const replacement = typeof newKey === "string" ? newKey : new Uint8Array(assertBytes(newKey, "wrapping key", 32));
   try {
     return await withOpenSeed(e, oldKey, async seed => {

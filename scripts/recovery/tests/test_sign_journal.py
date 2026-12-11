@@ -176,6 +176,54 @@ def test_fresh_sign_writes_journal_entry_before_the_first_signature(
     assert not [p for p in tmp_path.iterdir() if p.name.endswith(".tmp")]
 
 
+@pytest.mark.parametrize("alias", ["same", "relative", "symlink", "hardlink"])
+def test_descriptor_output_cannot_alias_the_sign_journal(
+    birth_descriptor: tuple[Path, bytes], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, alias: str
+) -> None:
+    desc_path, _ = birth_descriptor
+    journal_path = _default_journal(desc_path)
+    assert _sign(desc_path, tmp_path / "signed.json") == 0
+    before = journal_path.read_bytes()
+    signatures = _count_signatures(monkeypatch)
+    out = journal_path
+    if alias == "relative":
+        monkeypatch.chdir(tmp_path)
+        out = Path(journal_path.name)
+    elif alias == "symlink":
+        out = tmp_path / "alias"
+        out.symlink_to(journal_path)
+    elif alias == "hardlink":
+        out = tmp_path / "alias"
+        out.hardlink_to(journal_path)
+    assert _sign(desc_path, out) == 2
+    assert signatures == []
+    assert journal_path.read_bytes() == before
+
+
+def test_failed_in_place_descriptor_replace_preserves_descriptor_and_journal(
+    birth_descriptor: tuple[Path, bytes], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    desc_path, _ = birth_descriptor
+    before = desc_path.read_bytes()
+    real_replace = os.replace
+
+    def fail_descriptor_replace(src: Path, dst: Path) -> None:
+        if dst == desc_path:
+            raise OSError("descriptor write interrupted")
+        real_replace(src, dst)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(cli.os, "replace", fail_descriptor_replace)
+        assert _sign(desc_path, desc_path) == 2
+    assert "descriptor write interrupted" in capsys.readouterr().err
+    assert desc_path.read_bytes() == before
+    assert len(_entries(_default_journal(desc_path))) == 1
+    assert not list(desc_path.parent.glob("*.tmp"))
+    assert _sign(desc_path, desc_path) == 0
+    assert json.loads(capsys.readouterr().out)["journal_entry"] == journal.STATUS_ALREADY_RECORDED
+    assert len(descriptor.load_descriptor_json(desc_path.read_text(encoding="utf-8")).updates) == 1
+
+
 def test_identical_re_sign_is_idempotent_and_leaves_journal_unchanged(
     birth_descriptor: tuple[Path, bytes], tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -1029,7 +1029,7 @@ export async function discoverAccountsBySlotHash(options: DiscoverOptions): Prom
 
 /**
  * The view of one account: `options.account` when given, else the verified clone that matches the most of
- * `options.slotHashes`. Two accounts that match equally are refused: the caller must name one.
+ * `options.slotHashes`. Refuses a tie or a search with more authenticated matches than `maxCandidates`.
  */
 export async function discoverAccount(
   options: Omit<DiscoverOptions, "slotHashes"> & { readonly account?: Address; readonly slotHashes?: readonly BytesLike[] },
@@ -1043,7 +1043,13 @@ export async function discoverAccount(
   if (slotHashes === undefined) {
     throw new CodecError("options must name an account or the slot hashes to look for");
   }
-  const found = await discoverAccountsBySlotHash({ ...shared, slotHashes, maxCandidates } as unknown as DiscoverOptions);
+  const limit = maxCandidates === undefined ? Number.MAX_SAFE_INTEGER : positiveInteger(maxCandidates, "options.maxCandidates");
+  // Probe one match past the limit so an exactly full, complete result can still be ranked.
+  const probeLimit = limit === Number.MAX_SAFE_INTEGER ? undefined : limit + 1;
+  const found = await discoverAccountsBySlotHash({ ...shared, slotHashes, maxCandidates: probeLimit } as unknown as DiscoverOptions);
+  if (found.candidates.length > limit) {
+    throw new GlauxError("incomplete account search: raise maxCandidates or name the account");
+  }
   const matches = new Map<Address, number>();
   for (const candidate of found.candidates) {
     matches.set(candidate.account, (matches.get(candidate.account) ?? 0) + 1);

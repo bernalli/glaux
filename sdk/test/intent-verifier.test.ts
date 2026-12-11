@@ -17,7 +17,7 @@ import {
 import {
   upgradeDigest, callsHash, configDigest, migraDigest, pqcertDigest, pqmoduleDigest, pqspendDigest, spendDigest, useropDigest,
 } from "../src/digests.js";
-import { computeUserOpHash } from "../src/erc4337.js";
+import { type PackedUserOperation, computeUserOpHash, packAccountGasLimits, packGasFees } from "../src/erc4337.js";
 import { CodecError, CommitmentError } from "../src/errors.js";
 import { inspectAccountCalldata, verifyClearSigningIntent } from "../src/intent/verifier.js";
 
@@ -69,10 +69,39 @@ it("recomputes operation digests, displays all compact selectors and rejects tra
     assert.equal(result.selector, selector);
     assert.equal(result.digest, digest);
     assert.ok(result.displayLines.some((line) => line.includes(account)));
+    const chainBound = [SEL_SPEND, SEL_PQ_SPEND, SEL_UPDATE_SPEND, SEL_EXEC4337].includes(selector);
+    assert.equal(result.displayLines.includes("Chain ID 1"), chainBound);
+    assert.equal(result.displayLines.includes("Scope: All chains (chain-agnostic)"), !chainBound);
     if (risk) assert.ok(result.risks.includes(risk));
     if (selector === SEL_UPDATE_SPEND) assert.deepEqual(result.digests.map((d) => d.digest), [expectedChange, expectedSpend]);
     assert.throws(() => inspectAccountCalldata(`${bytesToHex(calldata)}ff`), CodecError);
     assert.throws(() => inspectAccountCalldata(calldata.subarray(0, -1)), CodecError);
+  }
+});
+
+it("anchors each PQ operation to the supplied root before applying any certificates", () => {
+  const secondOpening = { pqEpoch: 2, keyIds: cert.newKeyIds };
+  const second = { ...cert, opening: secondOpening, newKeyIds: pqOpening.keyIds };
+  const finalOpening = { pqEpoch: 3, keyIds: second.newKeyIds };
+  const certificates = [cert, second];
+  const hashCertificates = certificates.map((entry) => ({
+    ...entry, opening: { ...entry.opening, n: 3, slotHashes: state.slotHashes, salt: id },
+  }));
+  for (const calldata of [
+    encodePqSpendCalldata({ ...spend, opening: pqOpening, pair }),
+    encodePqSetModuleCalldata(module),
+    encodePqCertCalldata({ modePq: true, certificates }),
+    encodePqCertCalldata({ modePq: false, certificates: hashCertificates }),
+    encodeMigraCalldata({ ...module, certificates: [] }),
+    encodeMigraCalldata({ ...module, certificates, opening: finalOpening }),
+  ]) {
+    const original = verifyClearSigningIntent({ ...context, calldata });
+    const checked = verifyClearSigningIntent({ ...context, calldata, currentPqRoot: pqOpeningRoot(pqOpening) });
+    assert.deepEqual(checked.digests, original.digests);
+    for (const stale of [ZERO_WORD, pqOpeningRoot(secondOpening), pqOpeningRoot(finalOpening)]) {
+      assert.throws(() => inspectAccountCalldata(calldata, { currentPqRoot: stale }), CommitmentError);
+    }
+    assert.throws(() => inspectAccountCalldata(calldata, { currentPqRoot: "0x" }), CodecError);
   }
 });
 
@@ -181,6 +210,47 @@ it("leaves malformed, noncanonical and foreign ABI data blind", () => {
   }
 });
 
+it("uses the high bit of the uint160 Permit2 amount for unlimited approvals", () => {
+  for (const [amount, risk] of [
+    [0n, undefined], [(1n << 159n) - 1n, "NONZERO_APPROVAL"], [1n << 159n, "UNLIMITED_APPROVAL"],
+    [(1n << 160n) - 1n, "UNLIMITED_APPROVAL"],
+  ] as const) {
+    const result = inspectCall(abi("87517c45", token, recipient, amount, 123n));
+    assert.deepEqual(result.risks, risk ? ["PERMIT2_APPROVAL", risk] : ["PERMIT2_APPROVAL"]);
+  }
+});
+
+it("displays the ERC-4337 envelope and its absolute fee cap before signing", () => {
+  const calldata = encodeExecute4337Calldata({ expectedConfig: id, expectedUpdateNonce: 4, calls: spend.calls });
+  const base = { sender: account, nonce: 3n, initCode: "0x", callData: bytesToHex(calldata),
+    accountGasLimits: packAccountGasLimits(20, 40), preVerificationGas: 10n, gasFees: packGasFees(2, 5),
+    paymasterAndData: "0x", signature: "0x" } as const;
+  const paymaster = (address: Address, verification: number, postOp: number, data = "abcd"): Hex =>
+    `${address}${verification.toString(16).padStart(32, "0")}${postOp.toString(16).padStart(32, "0")}${data}`;
+  // Inspect the unsigned operation without an expiry so a digest cannot distinguish the summaries.
+  const display = (fields: Partial<PackedUserOperation> = {}) =>
+    inspectAccountCalldata(calldata, { ...context, userOperation: { ...base, ...fields } }).displayLines;
+  const self = display();
+  for (const line of ["Nonce: 3", "Init code: none", "Paymaster: Self-funded", "Max authorized fee: 350 wei"]) {
+    assert.ok(self.includes(line), line);
+  }
+  const sponsored = { initCode: account, paymasterAndData: paymaster(token, 60, 70) };
+  const summary = display(sponsored);
+  for (const line of ["Init code: present", `Paymaster: ${token}`, "Max authorized fee: 1000 wei"]) {
+    assert.ok(summary.includes(line), line);
+  }
+  for (const changes of [
+    { nonce: 4n }, { initCode: recipient }, { accountGasLimits: packAccountGasLimits(21, 39) },
+    { accountGasLimits: packAccountGasLimits(19, 40), preVerificationGas: 11n },
+    { gasFees: packGasFees(3, 5) }, { gasFees: packGasFees(2, 6) },
+    { paymasterAndData: paymaster(token, 61, 69) }, { paymasterAndData: paymaster(recipient, 60, 70) },
+    { paymasterAndData: paymaster(token, 60, 70, "abce") },
+  ]) assert.notDeepEqual(display({ ...sponsored, ...changes }), summary);
+  for (const truncated of ["0x01", token, paymaster(token, 60, 70, "").slice(0, -2)] as const) {
+    assert.throws(() => display({ paymasterAndData: truncated as Hex }), CodecError);
+  }
+});
+
 it("binds the full ERC-4337 envelope and its expiry to the inspected callData", () => {
   const calldata = encodeExecute4337Calldata({ expectedConfig: id, expectedUpdateNonce: 4, calls: spend.calls });
   const userOperation = { sender: account, nonce: 3n, initCode: "0x", callData: bytesToHex(calldata),
@@ -206,6 +276,8 @@ it("binds the cross-chain activation to the account, full reserve, target, expir
   const input = { account, chainId: 99, calldata, currentEpoch: 1, currentPqRoot: pqRoot, expectedSelector: SEL_UPGRADE };
   const expectedDigest = upgradeDigest(account, recipient, id, op.epoch, op.expiry, pqRoot);
   const result = verifyClearSigningIntent({ ...input, expectedDigest });
+  assert.ok(result.displayLines.includes("Scope: All chains (chain-agnostic)"));
+  assert.ok(!result.displayLines.includes("Chain ID 99"));
   assert.deepEqual(result.upgrade, { tag: 0, account, target: recipient, codeHash: id, currentEpoch: 1n,
     n: 65537n, validUntil: 12345n, pqRoot, chainId: 0n, seats: [0, 1] });
   for (const field of [account, recipient, id, pqRoot, "65537", "12345", "chainId=0"]) {
@@ -237,6 +309,8 @@ it("verifies the exact opaque transport payload and refuses reserved inner selec
   const payload = "0xdeadbeef01";
   const calldata = encodeUpgradeCalldata({ tag: 1, payload });
   const result = verifyClearSigningIntent({ calldata, account, expectedSchemePayload: payload });
+  assert.ok(result.displayLines.includes("Scope: All chains (chain-agnostic)"));
+  assert.ok(result.displayLines.includes("Inner authorization scope: determined by the PQ scheme"));
   assert.deepEqual(result.upgrade, { tag: 1, account, payload });
   assert.ok(result.risks.includes("BLIND_CALLDATA"));
   assert.equal(result.digest, undefined);

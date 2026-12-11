@@ -488,9 +488,15 @@ export function decodeConfiguredLog(log: RpcLog): ConfiguredEvent {
 /** The Solidity event has one signature topic and three non-indexed ABI words. */
 export function decodeUpgradedLog(log: RpcLog): UpgradedEvent {
   const data = logData(log, [EVENT_UPGRADED], 3, "Upgraded");
-  return { ...positionOf(log), epoch: smallAt(data, 0, 0xffffffff, "Upgraded.n"),
-    target: addressAt(data, WORD_LENGTH, "Upgraded.destination"),
-    codeHash: hex32At(data, 2 * WORD_LENGTH, "Upgraded.codeHash") };
+  const epoch = smallAt(data, 0, 0xffffffff, "Upgraded.n");
+  const target = addressAt(data, WORD_LENGTH, "Upgraded.destination");
+  const codeHash = hex32At(data, 2 * WORD_LENGTH, "Upgraded.codeHash");
+  if (epoch === 0) throw new CodecError("Upgraded.n must be positive");
+  if (target === ZERO_ADDRESS || target === lower(log.address)) {
+    throw new CodecError("Upgraded.destination must be a nonzero address distinct from the account");
+  }
+  if (codeHash === ZERO_WORD || codeHash === EMPTY_CODE_HASH) throw new CodecError("Upgraded requires a runtime code hash");
+  return { ...positionOf(log), epoch, target, codeHash };
 }
 
 /** Decode `KeyChanged(uint16 updateNonce, uint8 op, uint8 index, bytes32 subject, bytes32 newSalt)`. */

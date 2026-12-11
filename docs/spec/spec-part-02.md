@@ -39,8 +39,8 @@ Purity of `C` (MUST):
 - Deployed runtime code of `C` has no proxy, initializer, administrator, storage, or events.
 - Excluding data sections and `PUSH` immediates, `C`'s runtime bytecode MUST NOT contain `SLOAD`, `SSTORE`, `TLOAD`, `TSTORE`, `LOG0`–`LOG4`, `CREATE`, `CREATE2`, `SELFDESTRUCT`, `CALL`, `CALLCODE`, `DELEGATECALL`, `ADDRESS`, `BALANCE`, `SELFBALANCE`, or `ORIGIN`.
 - Every port and the constructor reject nonzero `callvalue`. Any force-sent balance remains inert because `C` has no value-transferring paths.
-- `C` uses `STATICCALL` to its pinned SLH verifier `V` and software P-256 verifier `F`, and to precompiles `0x01`, `0x02`, and `0x100`. The ERC-1271 relay additionally uses `STATICCALL` to `CALLER` with the original ERC-1271 calldata.
-- `C` makes no callbacks to the account. `C` reads `CALLER`, `CHAINID`, and `TIMESTAMP` from its own execution context, which reflect the account's transaction context.
+- `C` uses `STATICCALL` to its pinned SLH verifier `V` and software P-256 verifier `F`, and to precompiles `0x01`, `0x02`, and `0x100`. Its immutable `relaySignature` path uses `STATICCALL` to `msg.sender` (`CALLER`) with the original ERC-1271 calldata, re-entering `GlauxAccount` through the calling clone.
+- The `relaySignature` call is the only permitted callback from `C` to the account. `C` reads `CALLER`, `CHAINID`, and `TIMESTAMP` from its own execution context, which reflect the account's transaction context.
 
 Account identity inside `C` (MUST):
 

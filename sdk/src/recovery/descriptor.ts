@@ -719,7 +719,10 @@ function readSnapshot(value: unknown, name: string): NetworkSnapshot {
       scheme_code_hash: readWord(record.scheme_code_hash, "upgrade.scheme_code_hash"),
       publication_key: readWord(record.publication_key, "upgrade.publication_key"),
     };
+    // Admissible module pairs only, as the account and the Python reader require: the core carries a runtime code
+    // hash, and the scheme is absent (zero address and hash) or carries one too. `keccak256("")` is no runtime.
     if (!upgrade.epoch || upgrade.target === ZERO_ADDRESS || upgrade.code_hash === ZERO_WORD ||
+      upgrade.code_hash === EMPTY_CODE_HASH || upgrade.scheme_code_hash === EMPTY_CODE_HASH ||
       (upgrade.scheme === ZERO_ADDRESS) !== (upgrade.scheme_code_hash === ZERO_WORD)) {
       throw new CodecError("invalid snapshot upgrade record");
     }
@@ -1777,6 +1780,10 @@ function checkSnapshotPair(left: NetworkSnapshot, right: NetworkSnapshot): void 
   const leftIsOlder = left.block_number < right.block_number;
   const older = leftIsOlder ? left : right;
   const newer = leftIsOlder ? right : left;
+  if (older.upgrade && newer.upgrade && older.upgrade.scheme_epoch === newer.upgrade.scheme_epoch &&
+    (older.upgrade.scheme !== newer.upgrade.scheme || older.upgrade.scheme_code_hash !== newer.upgrade.scheme_code_hash)) {
+    throw new CommitmentError(`${snapshotLabel(newer)}: contradictory scheme records at one scheme epoch`);
+  }
   if (
     (older.upgrade && newer.upgrade === null) ||
     (older.upgrade && newer.upgrade && (newer.upgrade.epoch < older.upgrade.epoch ||

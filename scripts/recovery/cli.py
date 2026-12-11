@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import os
 import sys
@@ -243,6 +244,21 @@ def _cmd_export_descriptor(args: argparse.Namespace, rpc_factory: RpcFactory) ->
         view, deployment=dep, protocol_version=args.protocol_version, allow_mode_pq=args.allow_mode_pq
     )
     out_path = Path(args.out)
+    _write_descriptor_file(out_path, desc)
+    _emit_json(
+        {
+            "written": str(out_path),
+            "account": "0x" + desc.account.hex(),
+            "update_nonce": len(desc.updates),
+            "snapshots_count": len(desc.snapshots),
+            **_view_report(view),
+            **_release_report(release),
+        }
+    )
+    return 0
+
+
+def _write_descriptor_file(out_path: Path, desc: descriptor.RecoveryDescriptor) -> None:
     data = descriptor.dump_descriptor_json(desc)
     tmp_path: Path | None = None
     try:
@@ -260,17 +276,6 @@ def _cmd_export_descriptor(args: argparse.Namespace, rpc_factory: RpcFactory) ->
                 tmp_path.unlink(missing_ok=True)
     except OSError as exc:
         raise descriptor.DescriptorError(f"failed writing descriptor {out_path}: {exc}") from exc
-    _emit_json(
-        {
-            "written": str(out_path),
-            "account": "0x" + desc.account.hex(),
-            "update_nonce": len(desc.updates),
-            "snapshots_count": len(desc.snapshots),
-            **_view_report(view),
-            **_release_report(release),
-        }
-    )
-    return 0
 
 
 def _slot_hash_metrics_json(metrics: chain.SlotHashDiscoveryMetrics) -> dict[str, object]:
@@ -468,6 +473,8 @@ def _cmd_sign_update(args: argparse.Namespace) -> int:
         raise signers.SignerError("REMOVE takes no candidate key: drop --new-kind and --new-key-env")
 
     journal_path = _sign_journal_path(args)
+    out_path = Path(args.out)
+    _require_separate_output(out_path, journal_path)
 
     v0 = _signer_from_env(args.voter0_kind, args.voter0_env, rp_id=args.rp_id)
     v1 = _signer_from_env(args.voter1_kind, args.voter1_env, rp_id=args.rp_id)
@@ -482,6 +489,8 @@ def _cmd_sign_update(args: argparse.Namespace) -> int:
     def _journal_before_sign(intent: signers.UpdateIntent) -> None:
         # Durable before the first signature: a conflicting intent is refused here and nothing gets signed.
         journal_status.append(journal.record_intent(journal_path, intent))
+        # A newly created journal can reveal a filesystem alias that had no inode at preflight.
+        _require_separate_output(out_path, journal_path)
 
     block, next_state = signers.build_update_block(
         state,
@@ -501,19 +510,9 @@ def _cmd_sign_update(args: argparse.Namespace) -> int:
         block_bytes=codec.encode_update_block(block),
         published_on=(),
     )
-    updated_desc = descriptor.RecoveryDescriptor(
-        schema=desc.schema,
-        protocol_version=desc.protocol_version,
-        account=desc.account,
-        deployment=desc.deployment,
-        birth=desc.birth,
-        updates=desc.updates + (new_rec,),
-        snapshots=desc.snapshots,
-        pq_changes=desc.pq_changes,
-    )
+    updated_desc = dataclasses.replace(desc, updates=desc.updates + (new_rec,))
     descriptor.validate_descriptor(updated_desc)
-    out_path = Path(args.out)
-    out_path.write_text(descriptor.dump_descriptor_json(updated_desc), encoding="utf-8")
+    _write_descriptor_file(out_path, updated_desc)
     _emit_json(
         {
             "written": str(out_path),
@@ -528,6 +527,16 @@ def _cmd_sign_update(args: argparse.Namespace) -> int:
         }
     )
     return 0
+
+
+def _require_separate_output(out_path: Path, journal_path: Path) -> None:
+    if out_path.resolve() != journal_path.resolve():
+        try:
+            if not out_path.samefile(journal_path):
+                return
+        except FileNotFoundError:
+            return
+    raise journal.JournalError("--out and the sign journal must refer to different files")
 
 
 def _sign_journal_path(args: argparse.Namespace) -> Path:

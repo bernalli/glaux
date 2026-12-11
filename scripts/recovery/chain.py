@@ -127,6 +127,10 @@ class OnChainState:
     raw_word: int
     pq_root: bytes
 
+    @property
+    def base_curve_mode(self) -> bool:
+        return not self.mode_pq and not self.upgraded
+
 
 @dataclass(frozen=True, slots=True)
 class RpcLog:
@@ -216,9 +220,7 @@ class ChainAccountView:
     # `Configured` logs of an account under MODE_PQ that match no state of its history. They are left out of
     # `published_configs`: module code can emit any log from the account address.
     unauthenticated_configured_logs: int = 0
-    # False under MODE_PQ: the curve commitment is no longer maintained there and module code can rewrite the
-    # state word and the root slot, so neither the curve seats nor `pqRoot()` of the view are authenticated
-    # against the active module.
+    # False under MODE_PQ or UPGRADED: the active module's authority cannot be inferred from the base curve seats.
     curve_view_authenticated: bool = True
     # Findings that do not fail the read and that a caller must show to the user.
     warnings: tuple[str, ...] = ()
@@ -1692,10 +1694,12 @@ _MODE_PQ_WARNING: Final = (
 
 
 def _live_warnings(live: OnChainState, unauthenticated_logs: int = 0) -> tuple[str, ...]:
-    """Return the warnings a view of the anchored state `live` carries."""
+    """Return the warnings a view of the state `live` carries."""
     warnings: list[str] = []
     if live.mode_pq:
         warnings.append(_MODE_PQ_WARNING)
+    if live.upgraded:
+        warnings.append("UPGRADED is set: base curve history does not authenticate the active implementation's keys")
     if unauthenticated_logs:
         warnings.append(
             f"{unauthenticated_logs} Configured log(s) match no state of the signed history and were ignored: under "
@@ -1761,9 +1765,9 @@ def reconstruct_chain_state(
     calldata: every `Configured` log after the birth is authenticated by its content against the replayed history
     (`_match_publications`), and `indirect_publications` counts those whose `publishConfig` call was not found.
 
-    Under MODE_PQ the view sets `curve_view_authenticated` to False and says why in `warnings`: module code can
-    then rewrite the state word and the root slot and emit any log from the account address. `Configured` logs
-    that match no state of the history are counted in `unauthenticated_configured_logs` and left out.
+    Under UPGRADED or MODE_PQ the view sets `curve_view_authenticated` to False and says why in `warnings`.
+    Under MODE_PQ module code can rewrite the state word and the root slot and emit any log from the account
+    address. `Configured` logs that match no state of the history are counted in `unauthenticated_configured_logs`.
 
     Once every read is done, the pinned block is read again: a different hash raises `ReorgError`
     (`_verify_pinned_block`).
@@ -1827,6 +1831,8 @@ def _reconstruct_chain_state_unchecked(
             needs_birth=True,
             reconstructed_from_descriptor=False,
             published_configs=(),
+            curve_view_authenticated=live.base_curve_mode,
+            warnings=_live_warnings(live),
         )
 
     configured_logs, _ = _query_logs_chunked(
@@ -1918,7 +1924,7 @@ def _reconstruct_chain_state_unchecked(
         pq_changes=pq_changes,
         indirect_publications=indirect_publications,
         unauthenticated_configured_logs=unauthenticated_logs,
-        curve_view_authenticated=not live.mode_pq,
+        curve_view_authenticated=live.base_curve_mode,
         warnings=_live_warnings(live, unauthenticated_logs),
     )
 
@@ -1939,6 +1945,16 @@ def _check_live_against_snapshot(
     two must be equal, root included. `pq_epoch` is the verified live epoch; while it is still unknown (`None`)
     the epoch and the root are left out. A contradiction raises `StateMismatchError`.
     """
+    # UPGRADED is irreversible. A legacy snapshot omitted the upgrade field and pins neither value.
+    snapshot_upgraded = isinstance(snap.upgrade, descriptor.UpgradeSnapshot)
+    if (
+        (block_number >= snap.block_number and snapshot_upgraded and not live.upgraded)
+        or (block_number <= snap.block_number and snap.upgrade is None and live.upgraded)
+    ):
+        raise StateMismatchError(
+            f"UPGRADED={live.upgraded} at block {block_number} contradicts the descriptor snapshot "
+            f"of block {snap.block_number}"
+        )
     live_snap = descriptor.NetworkSnapshot(
         chain_id=snap.chain_id,
         block_number=block_number,
@@ -1975,9 +1991,8 @@ def _check_live_against_snapshot(
 
 def _check_snapshot_anchor(
     rpc: RpcClient,
-    desc: descriptor.RecoveryDescriptor,
+    snap: descriptor.NetworkSnapshot,
     *,
-    chain_id: int,
     target_block: int,
     target_hash: bytes,
     head_block: int,
@@ -1985,7 +2000,7 @@ def _check_snapshot_anchor(
     live: OnChainState | None,
     accept_reorg: bool,
 ) -> tuple[descriptor.NetworkSnapshot | None, tuple[str, ...]]:
-    """Check that the chain behind `rpc` still contains the snapshot the descriptor holds for `chain_id`.
+    """Check one descriptor snapshot against the RPC for its chain.
 
     A snapshot records that, at one block of one network, the account was anchored with given counters. Three
     facts follow for every later read of that network, and each is checked:
@@ -2000,12 +2015,10 @@ def _check_snapshot_anchor(
        compared; the caller compares again once the live `pq_epoch` is verified.
 
     Returns the snapshot when the caller still has to compare the verified `pq_epoch`, else `None`, and the
-    warnings for the view. No snapshot for `chain_id` returns `(None, ())`. After an accepted reorganization the
+    warnings for the view. After an accepted reorganization the
     counters are not compared: the snapshot describes a block the chain no longer holds.
     """
-    snap = next((item for item in desc.snapshots if item.chain_id == chain_id), None)
-    if snap is None:
-        return None, ()
+    chain_id = snap.chain_id
     warnings: list[str] = []
     anchored = live is not None and live.anchored
 
@@ -2073,7 +2086,7 @@ def reconstruct_with_descriptor(
     The view lists in `pq_changes` the certificates of the descriptor this copy applied. A certificate recorded
     right after the live update nonce and not yet run on this copy is left out: the copy is read at its own root.
 
-    When the descriptor holds a snapshot of this network, the chain the RPC serves must still contain it
+    For every snapshot of this network in the descriptor, the chain the RPC serves must still contain it
     (`_check_snapshot_anchor`): a head behind the snapshot, an account that no longer exists at or after it, a
     block hash that differs, or counters behind it raise `StateMismatchError`. The check runs before the view of
     an untouched network is returned, so an RPC that answers with an empty account cannot turn a known copy into a
@@ -2113,17 +2126,18 @@ def _reconstruct_with_descriptor_unchecked(
     target_to, target_hash, head_block = _resolve_target_and_head(rpc, to_block)
 
     deployed, live = read_live_state(rpc, desc.account, desc.deployment, block_number=target_to)
-    anchor_snap, anchor_warnings = _check_snapshot_anchor(
-        rpc,
-        desc,
-        chain_id=chain_id,
-        target_block=target_to,
-        target_hash=target_hash,
-        head_block=head_block,
-        explicit_to_block=to_block is not None,
-        live=live,
-        accept_reorg=accept_reorg,
-    )
+    anchors: list[descriptor.NetworkSnapshot] = []
+    anchor_warnings: list[str] = []
+    for snap in desc.snapshots:
+        if snap.chain_id != chain_id:
+            continue
+        anchor, warnings = _check_snapshot_anchor(
+            rpc, snap, target_block=target_to, target_hash=target_hash, head_block=head_block,
+            explicit_to_block=to_block is not None, live=live, accept_reorg=accept_reorg,
+        )
+        anchor_warnings.extend(warnings)
+        if anchor is not None:
+            anchors.append(anchor)
     if not deployed or live is None or not live.anchored:
         return ChainAccountView(
             chain_id=chain_id,
@@ -2138,7 +2152,8 @@ def _reconstruct_with_descriptor_unchecked(
             needs_birth=True,
             reconstructed_from_descriptor=True,
             published_configs=(),
-            warnings=anchor_warnings,
+            curve_view_authenticated=live is None or live.base_curve_mode,
+            warnings=tuple(anchor_warnings) + (_live_warnings(live) if live else ()),
         )
 
     if live.update_nonce > len(desc.updates):
@@ -2186,7 +2201,7 @@ def _reconstruct_with_descriptor_unchecked(
         to_block=target_to,
         chunk_size=chunk_size,
     )
-    if anchor_snap is not None:
+    for anchor_snap in anchors:
         # The live epoch is known only now, verified against the root: the counters are compared again with it.
         _check_live_against_snapshot(
             anchor_snap, block_number=target_to, block_hash=target_hash, live=live, pq_epoch=live_pq_epoch
@@ -2207,8 +2222,8 @@ def _reconstruct_with_descriptor_unchecked(
         published_configs=(),
         pq_epoch=live_pq_epoch,
         pq_changes=applied_changes,
-        curve_view_authenticated=not live.mode_pq,
-        warnings=anchor_warnings + _live_warnings(live),
+        curve_view_authenticated=live.base_curve_mode,
+        warnings=tuple(anchor_warnings) + _live_warnings(live),
     )
 
 
@@ -2223,10 +2238,10 @@ def _authenticated_curve_seats(
 ) -> tuple[bytes, ...] | None:
     """Authenticate one clone emitter at fixed block `to_block` and return its current curve seats, else `None`.
 
-    The account qualifies only when its code is the clone, its state word has `ANCHORED` set and `MODE_PQ` clear,
-    and its configuration rebuilt from its own events passes the commitment and root checks against the state read
+    The account must have clone code, with `ANCHORED` set and both `MODE_PQ` and `UPGRADED` clear.
+    Its configuration rebuilt from its own events must pass the commitment and root checks against the state read
     at `to_block` (Specification §7.9). The state word is read before any of the account's logs: an unanchored or
-    `MODE_PQ` emitter is rejected without fetching or decoding its history.
+    `MODE_PQ` or `UPGRADED` emitter is rejected without fetching or decoding its history.
 
     An emitter whose code, state, logs or history fail verification, whose transactions carry calldata that
     cannot be parsed, or whose history the node no longer serves, is rejected here, so it cannot abort the
@@ -2234,7 +2249,7 @@ def _authenticated_curve_seats(
     """
     try:
         deployed, live = read_live_state(rpc, account, deployment, block_number=to_block)
-        if not deployed or live is None or not live.anchored or live.mode_pq:
+        if not deployed or live is None or not live.anchored or not live.base_curve_mode:
             # Curve seats authorize nothing under MODE_PQ (Specification §6.4). The curve commitment is no longer
             # maintained there, and module code can emit any log from the account address and rewrite the word:
             # the logs of such an emitter are hostile input and are never read.
@@ -2243,7 +2258,7 @@ def _authenticated_curve_seats(
             rpc, account, deployment, from_block=from_block, to_block=to_block, chunk_size=chunk_size
         )
         # The reconstruction reads the state again at the same block: it must agree with the first read.
-        if view.state is None or not view.state.anchored or view.state.mode_pq or view.birth is None:
+        if view.state is None or not view.state.anchored or not view.curve_view_authenticated or view.birth is None:
             return None
         # The reconstruction above verified the signatures of this history: here it is replayed for its seats.
         derived = descriptor.validate_descriptor(
