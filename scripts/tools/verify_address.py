@@ -250,6 +250,15 @@ BIRTH = keccak256(b"GlauxBirth(bytes32 config,uint8 index,bytes32 subject)")
 BIRTHPQ = keccak256(b"GlauxBirthPq(bytes32 config,uint8 index,bytes32 subject)")
 DOMAIN = keccak256(b"EIP712Domain(string name,string version,address verifyingContract)")
 DOMAIN_PREFIX = DOMAIN + keccak256(b"Glaux") + keccak256(b"1")
+# Clone init hashes of published test deployments (SDK `TEST_CANDIDATE_IDENTIFIERS`). Never canonical.
+KNOWN_TEST_INIT_HASHES = frozenset(
+    bytes.fromhex(value)
+    for value in (
+        "e7aa4c93f7865c4eabfa5d1c7c58b2daea3024f58bb060142f3e83c6b274bd7a",  # testnet candidate (v0.5.0+)
+        "e69d9c52a1a0b2399091e19a04441cd563c78e1dba278dd28cebdb5b5e428952",  # v0.4.0 Sepolia candidate
+        "8447dabf3bee9808548b9786b3c393767b54c849979d11fe8a23300f36d0efe9",  # v0.3.0 candidate
+    )
+)
 
 
 def clone_hash(implementation: bytes) -> bytes:
@@ -562,9 +571,18 @@ class Bindings:
         self.values = {"deployer": NICK}
         self.curve_keys = []
         self.pq_keys = []
+        # Expectations given on the command line. A claim or descriptor is the material under test: its own
+        # `expect` block may bind (a conflict fails) but can never make a verdict VERIFIED.
+        self.independent = set()
+        self.independent_curve_keys = []
+        self.independent_pq_keys = []
 
     def bind(self, field, value):
         self.bind_bytes(field, hex_bytes(value, self.sizes[field]))
+
+    def pin(self, field, value):
+        self.bind(field, value)
+        self.independent.add(field)
 
     def bind_bytes(self, field, raw):
         if field in self.values:
@@ -589,10 +607,19 @@ class Bindings:
             },
         )
 
-    def curve_key(self, kind, key):
+    def curve_key(self, kind, key, independent=False):
         if type(kind) is not int or kind not in (1, 2, 3, 4):
             raise ValueError("invalid expected curve kind")
-        self.curve_keys.append({"kind": kind, "key": hx(hex_bytes(key, 64 if kind <= 2 else 20))})
+        entry = {"kind": kind, "key": hx(hex_bytes(key, 64 if kind <= 2 else 20))}
+        self.curve_keys.append(entry)
+        if independent:
+            self.independent_curve_keys.append(entry)
+
+    def pq_key(self, key, independent=False):
+        entry = hx(hex_bytes(key, 32))
+        self.pq_keys.append(entry)
+        if independent:
+            self.independent_pq_keys.append(entry)
 
     def check_result(self, cert):
         self.bind("account", cert["address"])
@@ -602,6 +629,19 @@ class Bindings:
             require(curve in cert["curveKeys"], "EXPECTED_CURVE_KEY_ABSENT")
         for key in self.pq_keys:
             require(key in cert["pqPublicKeys"], "EXPECTED_PQ_KEY_ABSENT")
+
+    def coverage_gaps(self, cert):
+        """SDK parity: every revealed key, and a nonzero module triple, must be pinned independently."""
+        gaps = []
+        keys_bound = all(curve in self.independent_curve_keys for curve in cert["curveKeys"]) and all(
+            key in self.independent_pq_keys for key in cert["pqPublicKeys"] if key is not None
+        )
+        if not keys_bound:
+            gaps.append("independent key expectations")
+        triple = {"initialModule", "initialModuleCodeHash", "initPolicyHash"}
+        if cert["initialModule"] != hx(bytes(20)) and not triple <= self.independent:
+            gaps.append("independent module expectations")
+        return gaps
 
 
 def read_claim(raw, bindings):
@@ -637,7 +677,7 @@ def read_claim(raw, bindings):
         obj(curve, "curve key", ("kind", "key"))
         bindings.curve_key(curve["kind"], curve["key"])
     for key in array(expect.get("pqPublicKeys", []), "expect.pqPublicKeys"):
-        bindings.pq_keys.append(hx(hex_bytes(key, 32)))
+        bindings.pq_key(key)
     return hex_bytes(data["birthSegment"])
 
 
@@ -654,7 +694,10 @@ def read_manifest(raw, bindings, allow_noncanonical):
     if "schema" in manifest or "nick_dag" in manifest:
         if manifest.get("schema") != "create2-dag-manifest/1":
             raise ValueError("unknown deployment manifest schema")
-        dag = obj(manifest["nick_dag"], "nick_dag")
+        mode = obj(manifest.get("checks_hash", {}), "checks_hash").get("mode")
+        if mode is not None and (mode == "canonical") != canonical:
+            raise ValueError("manifest canonical disagrees with checks_hash.mode")
+        dag =obj(manifest["nick_dag"], "nick_dag")
         pins.bind("deployer", dag["deployer"])
         nodes = {}
         for node in array(dag["nodes"], "nick_dag.nodes"):
@@ -675,6 +718,8 @@ def read_manifest(raw, bindings, allow_noncanonical):
         pins.bind_bytes("init_hash", clone_hash(pins.values["implementation"]))
     if "init_hash" not in pins.values:
         raise ValueError("manifest lacks an implementation or init hash")
+    if canonical and pins.values["init_hash"] in KNOWN_TEST_INIT_HASHES:
+        raise ValueError("KNOWN_TEST_DEPLOYMENT: a test deployment cannot be loaded as canonical")
     for field, raw_value in pins.values.items():
         bindings.bind_bytes(field, raw_value)
     return canonical
@@ -722,16 +767,17 @@ def run(args):
         ("initPolicyHash", args.expected_policy_hash),
     ):
         if value is not None:
-            bindings.bind(field, value)
+            bindings.pin(field, value)
     if args.expected_module is not None:
         module, delimiter, code = args.expected_module.partition(":")
-        bindings.bind("initialModule", module)
+        bindings.pin("initialModule", module)
         if delimiter:
-            bindings.bind("initialModuleCodeHash", code)
+            bindings.pin("initialModuleCodeHash", code)
     for expected in args.expect_curve_key:
         kind, key = expected.split(":", 1)
-        bindings.curve_key(int(kind), key)
-    bindings.pq_keys.extend(hx(hex_bytes(key, 32)) for key in args.expect_pq_pk)
+        bindings.curve_key(int(kind), key, independent=True)
+    for key in args.expect_pq_pk:
+        bindings.pq_key(key, independent=True)
     trusted = bool(args.init_hash or args.account_impl)
     if args.manifest is not None:
         canonical = read_manifest(read_file(args.manifest), bindings, args.allow_non_canonical)
@@ -749,6 +795,7 @@ def run(args):
         skipped.append("PQ birth signatures")
     if not trusted:
         skipped.append("independent deployment pin")
+    skipped.extend(bindings.coverage_gaps(cert))
     cert.update(
         scope="birth",
         deployer=hx(NICK),
@@ -772,9 +819,9 @@ def main():
         result, code = {"status": "FAILED", "error": str(exc)}, 1
     except (ValueError, KeyError, OSError, RecursionError) as exc:
         result, code = {"status": "ERROR", "error": str(exc)}, 2
-    elapsed_ms = (time.perf_counter() - start) * 1000
+    elapsed_ms = round((time.perf_counter() - start) * 1000, 3)
     if args.json:
-        print(json.dumps(result, sort_keys=True))
+        print(json.dumps({**result, "elapsed_ms": elapsed_ms}, sort_keys=True))
     elif code:
         print(f"verify_address: {result['status']} {result['error']}", file=sys.stderr)
     else:

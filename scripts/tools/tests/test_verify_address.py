@@ -63,10 +63,28 @@ class Birth:
     module: bytes = ZERO_ADDR
     code_hash: bytes = ZERO
     policy: bytes = ZERO
+    curve_keys: tuple = ()
+    pq_keys: tuple = ()
 
     @property
     def init_hash(self):
         return keccak(clone_init_code(self.impl))
+
+    def pins(self):
+        """Independent caller expectations covering every revealed key and a nonzero module triple."""
+        args = []
+        for kind, key in self.curve_keys:
+            args += ["--expect-curve-key", f"{kind}:{hx(key)}"]
+        for pk in self.pq_keys:
+            args += ["--expect-pq-pk", hx(pk)]
+        if self.module != ZERO_ADDR:
+            args += [
+                "--expected-module",
+                f"{hx(self.module)}:{hx(self.code_hash)}",
+                "--expected-policy-hash",
+                hx(self.policy),
+            ]
+        return args
 
     def descriptor(self):
         return {
@@ -117,6 +135,8 @@ def hybrid(name="n3-mask1000"):
         raw(row["c"]),
         raw(row["account"]),
         (0xA001).to_bytes(20, "big"),
+        curve_keys=tuple((c["kind"], raw(c["key"])) for c in row["curves"]),
+        pq_keys=tuple(raw(q["pk"]) for q in row["pqProofs"]),
     )
 
 
@@ -149,7 +169,8 @@ def native(count=2):
         digest = keccak(b"\x19\x00" + account + struct)
         proofs.append(bytes([i]) + pk + signer.sign(i, digest))
     segment = b"\x00" + epoch + ids + ZERO + triple + b"".join(proofs)
-    return Birth(segment, root, x, commitment, account, impl, module, code_hash, policy)
+    pks = tuple(signer.public(i) for i in indices)
+    return Birth(segment, root, x, commitment, account, impl, module, code_hash, policy, pq_keys=pks)
 
 
 def write_claim(tmp_path, obj):
@@ -165,6 +186,7 @@ def check_certificate(result, birth, n, m):
     assert result.returncode == 0, (result.stdout, result.stderr)
     cert = json.loads(result.stdout)
     assert cert["status"] == "VERIFIED"
+    assert isinstance(cert["elapsed_ms"], (int, float))
     assert (cert["n"], cert["m"]) == (n, m)
     for name, value in (
         ("address", birth.account),
@@ -225,7 +247,10 @@ def test_json_certificate_is_repeatable(tmp_path):
     args = ("--claim", path, "--init-hash", hx(birth.init_hash), "--json")
     first, second = run_cli(*args), run_cli(*args)
     assert first.returncode == second.returncode == 0
-    assert first.stdout == second.stdout
+    doc1, doc2 = json.loads(first.stdout), json.loads(second.stdout)
+    assert isinstance(doc1.pop("elapsed_ms"), (int, float))
+    assert isinstance(doc2.pop("elapsed_ms"), (int, float))
+    assert doc1 == doc2
 
 
 @pytest.mark.parametrize("name", ["n3-mask1000", "n3-mask0001", "n4-mask0000", "n4-mask1111-maximum"])
@@ -234,7 +259,14 @@ def test_default_checks_full_hybrid_corpus_transcript(name, tmp_path):
     path = write_claim(tmp_path, (hx(birth.segment) + "\n").encode())
     start = time.perf_counter()
     result = run_cli(
-        "--claim", path, "--init-hash", hx(birth.init_hash), "--expected-account", hx(birth.account), "--json"
+        "--claim",
+        path,
+        "--init-hash",
+        hx(birth.init_hash),
+        "--expected-account",
+        hx(birth.account),
+        *birth.pins(),
+        "--json",
     )
     elapsed = time.perf_counter() - start
     check_certificate(result, birth, birth.segment[0], int(name.split("mask")[1][:4], 2).bit_count())
@@ -247,17 +279,7 @@ def test_default_checks_full_native_transcript(count, size, tmp_path):
     assert len(birth.segment) == size
     path = write_claim(tmp_path, birth.segment)
     start = time.perf_counter()
-    result = run_cli(
-        "--claim",
-        path,
-        "--init-hash",
-        hx(birth.init_hash),
-        "--expected-module",
-        hx(birth.module),
-        "--expected-policy-hash",
-        hx(birth.policy),
-        "--json",
-    )
+    result = run_cli("--claim", path, "--init-hash", hx(birth.init_hash), *birth.pins(), "--json")
     elapsed = time.perf_counter() - start
     check_certificate(result, birth, 0, count)
     print(f"n0-m{count} full isolated verification: {elapsed * 1000:.1f} ms")
@@ -329,8 +351,36 @@ def test_deployment_requires_independent_pin(source, tmp_path):
         assert json.loads(result.stdout)["status"] == "PARTIAL_VERIFIED"
     else:
         rejected(result)
-    result = run_cli("--claim", path, "--init-hash", hx(birth.init_hash), "--json")
+    result = run_cli("--claim", path, "--init-hash", hx(birth.init_hash), *birth.pins(), "--json")
     check_certificate(result, birth, 0, 2)
+
+
+def test_verified_requires_independent_key_and_module_pins(tmp_path):
+    birth = native()
+    path = write_claim(tmp_path, birth.claim())
+    base = ("--claim", path, "--init-hash", hx(birth.init_hash), "--json")
+    pq = [arg for pk in birth.pq_keys for arg in ("--expect-pq-pk", hx(pk))]
+    module = ["--expected-module", f"{hx(birth.module)}:{hx(birth.code_hash)}"]
+    policy = ["--expected-policy-hash", hx(birth.policy)]
+
+    def status(*extra):
+        result = run_cli(*base, *extra)
+        assert result.returncode == 0, result
+        doc = json.loads(result.stdout)
+        assert isinstance(doc["elapsed_ms"], (int, float))
+        return doc["status"]
+
+    assert status(*pq, *module, *policy) == "VERIFIED"
+    assert status() == "PARTIAL_VERIFIED"  # the claim's own `expect` block is not independent
+    assert status(*pq[2:], *module, *policy) == "PARTIAL_VERIFIED"
+    assert status(*pq, "--expected-module", hx(birth.module), *policy) == "PARTIAL_VERIFIED"
+    assert status(*pq, *module) == "PARTIAL_VERIFIED"
+    hybrid_birth = hybrid("n4-mask0000")
+    hpath = write_claim(tmp_path, hybrid_birth.segment)
+    hbase = ("--claim", hpath, "--init-hash", hx(hybrid_birth.init_hash), "--json")
+    pins = hybrid_birth.pins()
+    assert json.loads(run_cli(*hbase, *pins).stdout)["status"] == "VERIFIED"
+    assert json.loads(run_cli(*hbase, *pins[2:]).stdout)["status"] == "PARTIAL_VERIFIED"
 
 
 @pytest.mark.parametrize(
@@ -375,18 +425,35 @@ def test_descriptor_projection_cannot_override_trusted_values(field, tmp_path):
 def test_manifest_and_pins_must_agree(tmp_path):
     birth = native()
     path = write_claim(tmp_path, birth.descriptor())
+    args = ("--claim", path, "--manifest", CANDIDATE, "--allow-non-canonical")
+    result = run_cli(*args, *birth.pins(), "--json")
+    assert result.returncode == 0 and json.loads(result.stdout)["status"] == "PARTIAL_VERIFIED", result
+    rejected(run_cli(*args, "--init-hash", hx(flipped(birth.init_hash, 0))))
+    rejected(run_cli(*args, "--deployer", hx(flipped(NICK, 0))))
+    manifest = json.loads(CANDIDATE.read_bytes())
+    manifest["addresses"]["I"] = hx(flipped(birth.impl, 0))
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text(json.dumps(manifest))
+    rejected(run_cli("--claim", path, "--manifest", manifest_path, "--allow-non-canonical", "--json"))
+    rejected(run_cli("--claim", path, "--manifest", CANDIDATE))
+
+
+def test_known_test_manifest_cannot_be_relabelled_canonical(tmp_path):
+    birth = native()
+    path = write_claim(tmp_path, birth.descriptor())
     manifest = json.loads(CANDIDATE.read_bytes())
     manifest["canonical"] = True
     manifest_path = tmp_path / "manifest.json"
     manifest_path.write_text(json.dumps(manifest))
-    args = ("--claim", path, "--manifest", manifest_path)
-    check_certificate(run_cli(*args, "--json"), birth, 0, 2)
-    rejected(run_cli(*args, "--init-hash", hx(flipped(birth.init_hash, 0))))
-    rejected(run_cli(*args, "--deployer", hx(flipped(NICK, 0))))
-    manifest["addresses"]["I"] = hx(flipped(birth.impl, 0))
+    rejected(run_cli("--claim", path, "--manifest", manifest_path, *birth.pins(), "--json"))
+    manifest["checks_hash"]["mode"] = "canonical"
     manifest_path.write_text(json.dumps(manifest))
-    rejected(run_cli(*args, "--json"))
-    rejected(run_cli("--claim", path, "--manifest", CANDIDATE))
+    rejected(run_cli("--claim", path, "--manifest", manifest_path, *birth.pins(), "--json"))
+
+
+def test_candidate_init_hash_is_on_the_known_test_list():
+    impl = raw(json.loads(CANDIDATE.read_bytes())["addresses"]["I"])
+    assert verify_address.clone_hash(impl) in verify_address.KNOWN_TEST_INIT_HASHES
 
 
 def test_strict_json_rejects_duplicate_and_unknown_claim_fields(tmp_path):
