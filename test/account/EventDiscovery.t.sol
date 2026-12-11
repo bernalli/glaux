@@ -101,7 +101,11 @@ contract DiscoveryModuleStub {
 contract EventDiscoveryTest is EconomicPortsKit {
     /// @dev topic 0 of Discover(bytes32 indexed slotHash). topic 1 is the slot hash; the data is empty.
     bytes32 private constant D_DISCOVER_TOPIC = keccak256("Discover(bytes32)");
-    bytes32 private constant D_MODULE_CHANGED_TOPIC = keccak256("ModuleChanged(uint32,address,bytes32)");
+    /// @dev v0.6.0: the module triple (module, moduleCodeHash, initPolicyHash) is logged and signed whole.
+    bytes32 private constant D_MODULE_CHANGED_TOPIC = keccak256("ModuleChanged(uint32,address,bytes32,bytes32)");
+    bytes32 private constant D_MIGRATED_TOPIC = keccak256("Migrated(address,bytes32,bytes32)");
+    bytes32 private constant D_MIGRA_TYPEHASH =
+        keccak256("GlauxMigra(bytes32 pqRoot,address module,bytes32 moduleCodeHash,bytes32 initPolicyHash)");
     bytes32 private constant D_PQSPEND_TYPEHASH =
         keccak256("GlauxPqSpend(bytes32 pqRoot,uint256 chainId,uint64 nonce,uint40 validUntil,bytes32 callsHash)");
     /// @dev The only function of the SLH-DSA verifier that the checks contract calls.
@@ -419,7 +423,9 @@ contract EventDiscoveryTest is EconomicPortsKit {
         bytes memory data = GlauxEncoder.opMigra(new ECert[](0), v, address(0), bytes32(0), _pqLeg(0, 0), _pqLeg(1, 1));
         Vm.Log[] memory logs = _recordOk(b.acct, data);
         assertEq(stateOf(b.acct), st0 | MODE_PQ, "SEL_MIGRA: state word");
-        _assertOnlyAccountLog(logs, b.acct, P_MIGRATED_TOPIC, abi.encode(address(0), bytes32(0)), "SEL_MIGRA");
+        _assertOnlyAccountLog(
+            logs, b.acct, D_MIGRATED_TOPIC, abi.encode(address(0), bytes32(0), bytes32(0)), "SEL_MIGRA"
+        );
     }
 
     /// @notice SEL_PQ_MODULE on an account in PQ mode at module epoch 7: one ModuleChanged(8, module, codeHash), no
@@ -436,7 +442,11 @@ contract EventDiscoveryTest is EconomicPortsKit {
             _recordOk(b.acct, GlauxEncoder.opPqModule(v, module, codeHash, _pqLeg(0, 0), _pqLeg(1, 1)));
         assertEq(moduleHashOf(b.acct), codeHash, "SEL_PQ_MODULE: module code hash");
         _assertOnlyAccountLog(
-            logs, b.acct, D_MODULE_CHANGED_TOPIC, abi.encode(uint32(8), module, codeHash), "SEL_PQ_MODULE"
+            logs,
+            b.acct,
+            D_MODULE_CHANGED_TOPIC,
+            abi.encode(uint32(8), module, codeHash, bytes32(0)),
+            "SEL_PQ_MODULE"
         );
     }
 
@@ -804,11 +814,13 @@ contract EventDiscoveryTest is EconomicPortsKit {
     }
 
     /// @dev SEL_MIGRA of `b` (m >= 2 at positions 0 and 1) with no certificate and the module pair (module, its code
-    /// hash): PqPair of positions 0 and 1 bound to wrap(account, keccak256(abi.encode(MIGRA_TYPEHASH, pqRoot, module,
-    /// moduleCodeHash))) (spec §5.7, §7.8).
+    /// hash, initPolicyHash = 0): PqPair of positions 0 and 1 bound to wrap(account, keccak256(abi.encode(
+    /// MIGRA_TYPEHASH, pqRoot, module, moduleCodeHash, initPolicyHash))) (spec §5.7, §7.8).
     function _migraTo(BBirth memory b, bytes32[4] memory pks, address module) private view returns (bytes memory) {
         bytes32 codeHash = module.codehash;
-        bytes32 d = wrapFor(b.acct, keccak256(abi.encode(P_MIGRA_TYPEHASH, rootOf(b.h), module, codeHash)));
+        bytes32 d = wrapFor(
+            b.acct, keccak256(abi.encode(D_MIGRA_TYPEHASH, rootOf(b.h), module, codeHash, bytes32(0)))
+        );
         return GlauxEncoder.opMigra(
             new ECert[](0),
             EPqOpening(b.h.pqEpoch, b.h.keyIds),

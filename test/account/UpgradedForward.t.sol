@@ -34,6 +34,14 @@ contract RefusingPortModule {
     }
 }
 
+/// @dev A typed reader with the ABI of validateUserOp. It follows `op.callData` the way the account does before any
+/// routing (v0.6.0: the length, then the first four bytes), so it reverts exactly when the account cannot read it.
+contract UserOpCallDataReader {
+    function validateUserOp(PackedUserOperation calldata op, bytes32, uint256) external pure returns (bool) {
+        return op.callData.length >= 4 && bytes4(op.callData[:4]) == GlauxEncoder.EXEC4337;
+    }
+}
+
 /// @dev Single-call batch and spend for the lock tests (§7.1, §7.2). The fixture admits one signed spend
 /// at nonce zero. The test exercises the same bytes on the base account before installing this module.
 contract NestedSpendModule {
@@ -198,7 +206,7 @@ contract UpgradedForwardTest is UpgradedKit {
         Vm.AccountAccess[] memory a = expectPropagated(acct, module, pc, 0, false, abi.encode(MAGIC_WORD), "ERC-1271");
         Vm.Log[] memory logs = vm.getRecordedLogs();
         assertEq(delegateCalls(a), relayed ? 3 : 2);
-        if (relayed) expectSignatureRelay(a, acct, pc.data);
+        if (relayed) expectSignatureRelay(a, acct, pc.data, pc.from);
         if (countWrites(a, acct, true) != 0) effects |= 1;
         if (logs.length != 0) effects |= 2;
         if (_callsWithValue(a) != 0) effects |= 4;
@@ -407,8 +415,13 @@ contract UpgradedForwardTest is UpgradedKit {
 
     // ============================================================ validateUserOp: head rule and malformed fields
 
-    /// @notice An admitted ABI head preserves malformed inner fields for the module when the EntryPoint calls.
-    /// The caller and module gates return word 1. ABI head failures revert before either gate.
+    /// @notice An admitted ABI head preserves malformed inner fields for the module when the EntryPoint calls and
+    /// the account can read `op.callData`. The caller gate returns word 1 before any field is read. From v0.6.0 the
+    /// EntryPoint path reads the length and the first four bytes of callData before routing (SEL_EXEC4337 is native
+    /// only when UPGRADED is off), so a head whose callData reference cannot be followed reverts for the EntryPoint
+    /// before the module gate, with or without an admissible module. The other malformed fields (initCode,
+    /// paymasterAndData and the signature, which only the native path reads) still reach the module untouched.
+    /// ABI head failures revert before either gate.
     function test_FWD_validateUserOp_headRule_malformedFields_foreignCaller_modePqOff() public {
         _validateHeadAndFields(false);
     }
@@ -423,6 +436,10 @@ contract UpgradedForwardTest is UpgradedKit {
         assertEq(_word(canonical, 4), 0x60, "canonical offset of the user operation");
         bytes[] memory admitted = _admittedHeads(canonical);
 
+        // The compiler's own reading of callData, in the account's order: it decides which heads the EntryPoint can
+        // get past the first field read of validateUserOp.
+        bool[] memory readable = _readableHeads(admitted);
+
         // Foreign caller is rejected by core with word 1 before forwarding (even with an admissible module).
         address good = deployModule(conformantPlan(OUT));
         installModule(acct, good, 2);
@@ -430,21 +447,13 @@ contract UpgradedForwardTest is UpgradedKit {
             _closedPort(acct, PortCall(CALLER, admitted[i]), false, true, abi.encode(uint256(1)), "foreign caller");
         }
 
-        // The EntryPoint reaches the same module with each admitted head and the original inner bytes.
-        for (uint256 i = 0; i < admitted.length; i++) {
-            address reader = address(new RefusingPortModule(ENTRYPOINT, admitted[i]));
-            installModule(acct, reader, 2);
-            expectPropagated(
-                acct, reader, PortCall(ENTRYPOINT, admitted[i]), 0, false, abi.encode(uint256(1)), "admitted head"
-            );
-        }
+        // The EntryPoint reaches the same module with each admitted head and the original inner bytes, unless its
+        // callData cannot be read: then the call reverts before the module is looked up.
+        _entryPointWithModule(acct, admitted, readable);
 
-        // Inadmissible modules: EntryPoint gets word 1 with no forward.
+        // Inadmissible modules: EntryPoint gets word 1 with no forward, when callData can be read.
         for (uint256 kind = 0; kind < 4; kind++) {
-            string memory tag = _installInvalid(acct, good, kind);
-            for (uint256 i = 0; i < admitted.length; i++) {
-                _closedPort(acct, PortCall(ENTRYPOINT, admitted[i]), false, true, abi.encode(uint256(1)), tag);
-            }
+            _entryPointWithoutModule(acct, good, _installInvalid(acct, good, kind), admitted, readable);
         }
 
         // The head is refused: revert before the body for both callers, with and without an admissible module.
@@ -455,6 +464,49 @@ contract UpgradedForwardTest is UpgradedKit {
             for (uint256 i = 0; i < refused.length; i++) {
                 _expectHeadRefused(acct, good, CALLER, refused[i]);
                 _expectHeadRefused(acct, good, ENTRYPOINT, refused[i]);
+            }
+        }
+    }
+
+    /// @dev Whether `op.callData` of each head can be followed. At least one head must be readable and one not.
+    function _readableHeads(bytes[] memory heads) private returns (bool[] memory readable) {
+        UserOpCallDataReader reader = new UserOpCallDataReader();
+        readable = new bool[](heads.length);
+        uint256 count;
+        for (uint256 i = 0; i < heads.length; i++) {
+            (readable[i],) = address(reader).staticcall(heads[i]);
+            if (readable[i]) count++;
+        }
+        assertGt(count, 0, "test: no admitted head has readable callData");
+        assertLt(count, heads.length, "test: every admitted head has readable callData");
+    }
+
+    function _entryPointWithModule(address acct, bytes[] memory heads, bool[] memory readable) private {
+        for (uint256 i = 0; i < heads.length; i++) {
+            address refusing = address(new RefusingPortModule(ENTRYPOINT, heads[i]));
+            installModule(acct, refusing, 2);
+            if (readable[i]) {
+                expectPropagated(
+                    acct, refusing, PortCall(ENTRYPOINT, heads[i]), 0, false, abi.encode(uint256(1)), "admitted head"
+                );
+            } else {
+                _expectHeadRefused(acct, refusing, ENTRYPOINT, heads[i]);
+            }
+        }
+    }
+
+    function _entryPointWithoutModule(
+        address acct,
+        address good,
+        string memory tag,
+        bytes[] memory heads,
+        bool[] memory readable
+    ) private {
+        for (uint256 i = 0; i < heads.length; i++) {
+            if (readable[i]) {
+                _closedPort(acct, PortCall(ENTRYPOINT, heads[i]), false, true, abi.encode(uint256(1)), tag);
+            } else {
+                _expectHeadRefused(acct, good, ENTRYPOINT, heads[i]);
             }
         }
     }
@@ -701,7 +753,11 @@ contract UpgradedForwardTest is UpgradedKit {
         _assertSignatureRejectsValue(b.acct, data);
     }
 
-    /// @notice Spec §8.1 point 3: the same on the rejecting paths of the base ports, with arbitrary bodies.
+    /// @notice Spec §8.1 point 3 (v0.6.0): with UPGRADED off the compact selectors, SEL_EXEC4337 included, and
+    /// validateUserOp whose callData starts with SEL_EXEC4337 stay native, whatever their bodies: the module record
+    /// is never read. The three open ports (unknown selector, ERC-1271 once the native check failed, validateUserOp
+    /// with other callData) read the module record of an anchored account only to find that no module is
+    /// admissible, and under LOCK the unknown selector and validateUserOp do not read it at all.
     function test_FWD_bitOff_rejectedOperations_readNoModuleSlot() public {
         (address acct,) = reachableAnchoredClone();
         bytes4[5] memory sels = [SEL_SPEND, SEL_UPDATE_SPEND, SEL_CONFIG, SEL_PUBLISH, SEL_INIT];
@@ -709,11 +765,48 @@ contract UpgradedForwardTest is UpgradedKit {
             _quietCall(acct, address(this), abi.encodePacked(sels[i], randBytes(90)));
         }
         _quietCall(acct, ENTRYPOINT, abi.encodePacked(SEL_EXEC4337, randBytes(40)));
-        for (uint8 port = PORT_VALIDATE; port <= PORT_1271; port++) {
-            if (port == PORT_EXEC4337) continue;
-            PortCall memory pc = portCall(acct, port);
-            (bool ok,) = _quietCall(acct, pc.from, pc.data);
-            assertTrue(ok, "a wrapper reverted on admitted ABI input");
+
+        // validateUserOp(SEL_EXEC4337 || body) enters the native decoder: answer 1, no module slot, no prefund.
+        PackedUserOperation memory op = anyUserOp(acct);
+        op.callData = abi.encodePacked(SEL_EXEC4337, randBytes(40));
+        (bool ok, bytes memory ret) = _quietCall(
+            acct, ENTRYPOINT, abi.encodeCall(IGlauxAccount.validateUserOp, (op, nextWord(), 0))
+        );
+        assertTrue(ok, "a wrapper reverted on admitted ABI input");
+        assertEq(ret, abi.encode(uint256(1)), "native validation of a malformed operation");
+
+        _optInPortsReadTheRecord(acct);
+
+        // Under LOCK the unknown selector and validateUserOp stop at the state word.
+        setWord(acct, stateOf(acct) | LOCK);
+        PortCall memory unknown = portCall(acct, PORT_UNKNOWN);
+        (ok, ret) = _quietCall(acct, unknown.from, unknown.data);
+        assertFalse(ok, "unknown selector under LOCK");
+        assertEq(ret, errNoModule(), "unknown selector under LOCK");
+        PortCall memory validate = validateCall(acct, 0);
+        (ok, ret) = _quietCall(acct, validate.from, validate.data);
+        assertTrue(ok, "validateUserOp under LOCK reverted");
+        assertEq(ret, abi.encode(uint256(1)), "validateUserOp under LOCK");
+    }
+
+    /// @dev On an anchored, unlocked account with UPGRADED and MODE_PQ clear and no module installed, the three open
+    /// ports ask `_forwardIfAdmissible`: both module words are read, no module runs, and the answers are the closed
+    /// ones of the core (v0.6.0 pre-MIGRA opt-in).
+    function _optInPortsReadTheRecord(address acct) private {
+        PortCall[] memory pcs = new PortCall[](3);
+        pcs[0] = validateCall(acct, 0);
+        pcs[1] = portCall(acct, PORT_1271);
+        pcs[2] = portCall(acct, PORT_UNKNOWN);
+        bytes[3] memory expected = [abi.encode(uint256(1)), abi.encode(NOT_MAGIC_WORD), errNoModule()];
+        for (uint256 i = 0; i < pcs.length; i++) {
+            startDiff();
+            (bool ok, bytes memory ret) = send(acct, pcs[i], 0);
+            Vm.AccountAccess[] memory a = stopDiff();
+            assertEq(ok, i != 2, "opt-in port: outcome");
+            assertEq(ret, expected[i], "opt-in port: closed answer");
+            assertGt(moduleSlotAccesses(a, acct), 0, "opt-in port: the module record was not read");
+            assertEq(_callsWithValue(a), 0, "opt-in port: payment");
+            _assertNoStorageWrites(a);
         }
     }
 
@@ -763,7 +856,8 @@ contract UpgradedForwardTest is UpgradedKit {
         address acct = upgradedAccount(modePq);
         PortCall memory pc = portCall(acct, PORT_1271);
         pc.from = CALLER;
-        address module = address(new RefusingPortModule(CHECKS_ADDR, pc.data));
+        // v0.6.0: the relay re-enters the account with the calldata followed by the 20 bytes of the original sender.
+        address module = address(new RefusingPortModule(CHECKS_ADDR, abi.encodePacked(pc.data, pc.from)));
         installModule(acct, module, 2);
         Photo memory before = photo(acct);
         vm.recordLogs();
@@ -771,7 +865,7 @@ contract UpgradedForwardTest is UpgradedKit {
             expectPropagated(acct, module, pc, 0, false, abi.encode(MAGIC_WORD), "isValidSignature by CALL");
         assertNoLogs(vm.getRecordedLogs());
         expectCoreDelegations(a, 2, 0, "isValidSignature by CALL");
-        expectSignatureRelay(a, acct, pc.data);
+        expectSignatureRelay(a, acct, pc.data, pc.from);
         assertEq(delegateCalls(a), 3, "two implementation delegations and one module delegation");
         assertPhoto(acct, before, "isValidSignature by CALL");
 
@@ -789,7 +883,8 @@ contract UpgradedForwardTest is UpgradedKit {
         assertEq(ret, abi.encode(NOT_MAGIC_WORD), "isValidSignature by STATICCALL: not the module's bytes");
         assertEq(delegateCallsTo(a, quiet), 1, "isValidSignature by STATICCALL: module not reached once");
         expectCoreDelegations(a, 2, 0, "isValidSignature by STATICCALL");
-        expectSignatureRelay(a, acct, pc.data);
+        // The STATICCALL is made by this contract, whatever `pc.from` says.
+        expectSignatureRelay(a, acct, pc.data, address(this));
         assertEq(delegateCalls(a), 3, "two implementation delegations and one module delegation");
         assertPhoto(acct, before, "isValidSignature by STATICCALL");
     }
@@ -819,7 +914,7 @@ contract UpgradedForwardTest is UpgradedKit {
                 PortCall memory pc = portCall(acct, port);
                 Vm.AccountAccess[] memory a = expectPropagated(acct, module, pc, 0, reverts, p.out, tag);
                 if (port == PORT_1271) {
-                    expectSignatureRelay(a, acct, pc.data);
+                    expectSignatureRelay(a, acct, pc.data, pc.from);
                     expectCoreDelegations(a, 2, 0, tag);
                 }
                 assertPhoto(acct, before, tag);
@@ -956,15 +1051,12 @@ contract UpgradedForwardTest is UpgradedKit {
         assertEq(ok, success, tag);
         assertEq(ret, expected, tag);
         if (ok) assertNoLogsFrom(logs, acct);
-        if (closedCore == IMPL_ADDR && bytes4(pc.data) == IGlauxAccount.isValidSignature.selector) {
-            expectCoreDelegations(a, 2, 0, tag);
-            expectSignatureRelay(a, acct, pc.data);
-            assertEq(delegateCalls(a), 2, "only the implementation delegates on either pass");
-        } else {
-            _assertSingleCore(a, closedCore);
-            assertEq(_callsIssuedByAccount(a, acct), 0, "unexpected child call");
-            if (pc.from == CALLER) assertEq(moduleSlotAccesses(a, acct), 0, "foreign caller read the module");
-        }
+        // v0.6.0: admissibility is decided before the signature relay is asked, so a refused module answers every
+        // known port from one frame of the core: one delegation, no call of the account, no round-trip through the
+        // checks contract (ERC-1271 included).
+        _assertSingleCore(a, closedCore);
+        assertEq(_callsIssuedByAccount(a, acct), 0, "unexpected child call");
+        if (pc.from == CALLER) assertEq(moduleSlotAccesses(a, acct), 0, "foreign caller read the module");
         _assertNoStorageWrites(a);
         assertEq(_callsWithValue(a), 0, "unexpected payment");
         assertPhoto(acct, before, tag);

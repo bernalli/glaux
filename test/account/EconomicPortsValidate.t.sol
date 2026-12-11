@@ -140,8 +140,17 @@ contract EconomicPortsValidateTest is EconomicPortsKit {
         assertEq(countWrites(r.diff, b.acct, true), 0, "storage write in validation");
         assertNoLogsFrom(r.logs, b.acct);
         assertSlotsUnchanged(b.acct, before);
-        if (fromEntryPoint && missing != 0 && _splits(b.acct, f.sig)) _assertPaid(r, b.acct, missing);
-        else _assertNotPaid(r, b.acct);
+        // v0.6.0: on a born account, callData that does not start with SEL_EXEC4337 never reaches the native decoder.
+        if (fromEntryPoint && missing != 0 && _isNativeExec(f.cd) && _splits(b.acct, f.sig)) {
+            _assertPaid(r, b.acct, missing);
+        } else {
+            _assertNotPaid(r, b.acct);
+        }
+    }
+
+    /// @dev The wrapper's native rung: callData of at least four bytes that starts with SEL_EXEC4337.
+    function _isNativeExec(bytes memory cd) private pure returns (bool) {
+        return cd.length >= 4 && bytes4(cd) == SEL_EXEC4337;
     }
 
     struct FuzzOp {
@@ -251,7 +260,8 @@ contract EconomicPortsValidateTest is EconomicPortsKit {
         _checkPair(acct, _cut(data, data.length - 32), true, refused);
     }
 
-    /// @notice Spec §7.3. An empty signature stops the split. Empty callData after a valid split reaches prefund.
+    /// @notice Spec §7.3. An empty signature stops the split. Empty callData is not SEL_EXEC4337: on a born account
+    /// without a module the wrapper answers 1 before the split and offers no prefund (v0.6.0).
     function test_dispatch_validate_topBitFieldOffset_readsEmpty_byCaller() public {
         (BBirth memory b, bytes memory canon, uint256 vd) = _validOpCalldata(0xab7);
         _abiControl(b.acct, canon, vd);
@@ -261,7 +271,7 @@ contract EconomicPortsValidateTest is EconomicPortsKit {
             bytes memory data = _patched(canon, 68, missing);
             for (uint256 i = 0; i < 2; i++) {
                 uint256 offset = (uint256(1) << 255) + i * 32;
-                _checkPair(b.acct, _patched(data, s + 96, offset), true, ValidationOutcome(true, 1, missing));
+                _checkPair(b.acct, _patched(data, s + 96, offset), true, ValidationOutcome(true, 1, 0));
                 _checkPair(b.acct, _patched(data, s + 256, offset), true, ValidationOutcome(true, 1, 0));
             }
         }

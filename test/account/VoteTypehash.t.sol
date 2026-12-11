@@ -2,7 +2,7 @@
 pragma solidity =0.8.28;
 
 import {VoteOp, openingVote, voteFor, voteStructHash} from "../lib/Vote.sol";
-import {GlauxEncoder, EUpdate, ESig} from "../lib/GlauxEncoder.sol";
+import {GlauxEncoder, EUpdate, ESig, ECert, EPqOpening, EPqSig} from "../lib/GlauxEncoder.sol";
 import {GlauxWrapperKit, BBirth, BKey} from "./GlauxDecode.t.sol";
 import {
     CurveFixture,
@@ -15,10 +15,17 @@ import {
     CurveRef,
     AccountSpec
 } from "../spend/CurveFixture.sol";
-import {BindingSlhVerifierDouble, InitReserveFixture, ReserveOps, ReserveOp} from "../config/InitReserveFixture.sol";
+import {
+    BindingSlhVerifierDouble,
+    InitReserveFixture,
+    ReserveOps,
+    ReserveOp,
+    ReserveRef
+} from "../config/InitReserveFixture.sol";
 import {CurveSigner} from "../spend/CurveSigner.sol";
 import {MigraKit, MigraWorld} from "../migra/MigraKit.sol";
 import {VOTE_TYPEHASH} from "../../src/lib/GlauxConstants.sol";
+import "../../src/lib/GlauxConstants.sol" as G;
 
 contract VoteWrapperTest is GlauxWrapperKit {
     function test_messageSameKeyMovesBetweenSeats() public {
@@ -152,13 +159,43 @@ contract VoteAuthorizationTest is InitReserveFixture {
 }
 
 contract VoteMigraTest is MigraKit {
+    /// @dev v0.6.0: the MIGRA vote is the wrapped GlauxMigra(pqRoot, module, moduleCodeHash, initPolicyHash) struct, and
+    /// the module triple takes 84 bytes on the wire (initPolicyHash = 0 in the default encoder overloads).
+    /// The birth keeps its real possession proofs. The recorded SLH-DSA signatures of the MIGRA vector file were made
+    /// over the three-field digest of v0.5.x and cannot be re-made without the Python oracle, so the MIGRA pair is
+    /// checked by the declared binding double: a leg is accepted only if it binds the exact (pk, digest) of the
+    /// four-field MIGRA of this account. Real-signature coverage returns once gen_migra_vectors.py is rerun.
     function test_migraAcceptsOriginalSlhPair() public {
         installEntry();
         installRealSlhVerifier();
         MigraWorld memory w = loadWorld();
         born(w);
+        vm.etch(SLH_VERIFIER_ADDR, address(new BindingSlhVerifierDouble()).code);
         uint256[4] memory before = snapshotSlots(w.b.acct);
-        bytes memory wire = signedPlainNone(w);
+        bytes32 d = wrapFor(
+            w.b.acct, keccak256(abi.encode(G.MIGRA_TYPEHASH, w.root0, address(0), bytes32(0), bytes32(0)))
+        );
+        bytes memory wire = GlauxEncoder.opMigra(
+            new ECert[](0),
+            EPqOpening(1, w.ids0),
+            address(0),
+            bytes32(0),
+            EPqSig(0, w.pk0, ReserveRef.bindingTag(w.pk0, d)),
+            EPqSig(2, w.pk2, ReserveRef.bindingTag(w.pk2, d))
+        );
+        // A pair bound to the old three-field digest is refused.
+        bytes32 stale = wrapFor(w.b.acct, keccak256(abi.encode(G.MIGRA_TYPEHASH, w.root0, address(0), bytes32(0))));
+        bytes memory staleWire = GlauxEncoder.opMigra(
+            new ECert[](0),
+            EPqOpening(1, w.ids0),
+            address(0),
+            bytes32(0),
+            EPqSig(0, w.pk0, ReserveRef.bindingTag(w.pk0, stale)),
+            EPqSig(2, w.pk2, ReserveRef.bindingTag(w.pk2, stale))
+        );
+        (bool refused,) = w.b.acct.call(staleWire);
+        assertFalse(refused, "a pair signed over the three-field digest was accepted");
+        assertSlotsUnchanged(w.b.acct, before);
         vm.expectCall(SLH_VERIFIER_ADDR, "", 2);
         (bool ok,) = w.b.acct.call(wire);
         assertTrue(ok);

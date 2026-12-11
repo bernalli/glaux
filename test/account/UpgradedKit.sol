@@ -15,7 +15,8 @@ struct PortCall {
     bytes data;
 }
 
-/// @dev What a rejected frame must leave untouched: the account slots, both PQ scheme slots, the publication slot, the scratch slot
+/// @dev What a rejected frame must leave untouched: the account slots, both PQ scheme slots, the publication slot,
+/// the init policy slot (the eight core slots of the module frame snapshot together with `slots`), the scratch slot
 /// that the test modules write, the account balance, and on the EntryPoint its balance, the account's deposit and
 /// the account's nonce for key 0.
 struct Photo {
@@ -23,6 +24,7 @@ struct Photo {
     uint256 pqScheme;
     bytes32 pqSchemeHash;
     uint256 published;
+    uint256 initPolicy;
     uint256 side;
     uint256 balance;
     uint256 entryPointBalance;
@@ -146,6 +148,8 @@ abstract contract UpgradedKit is BirthKit {
 
     uint256 internal constant PQ_SCHEME_SLOT = uint256(keccak256("glaux.account.pqScheme")) - 1;
     uint256 internal constant PQ_SCHEME_HASH_SLOT = uint256(keccak256("glaux.account.pqSchemeHash")) - 1;
+    /// @dev v0.6.0: the eighth core slot read by every module frame snapshot (after PUBLISHED_SLOT).
+    uint256 internal constant UPG_INIT_POLICY_SLOT = uint256(keccak256("glaux.account.initPolicy")) - 1;
 
     /// @dev M of spec §5.10: LOCK (57), ROTATED (58), UPGRADED (59), ANCHORED (60) and the reserved bits (61-63).
     uint256 internal constant GUARD_MASK = 0xfe00000000000000;
@@ -324,9 +328,13 @@ abstract contract UpgradedKit is BirthKit {
             PortCall(ENTRYPOINT, abi.encodeCall(IGlauxAccount.validateUserOp, (anyUserOp(acct), nextWord(), missing)));
     }
 
+    /// @dev v0.6.0: callData that starts with SEL_EXEC4337 is native. With MODE_PQ on and UPGRADED off it is refused
+    /// with 1 before any module lookup, and on an anchored unlocked account with both flags off it enters the native
+    /// decoder. Every operation of the forwarding tests therefore starts with a non-native selector, which the
+    /// account forwards whenever it forwards at all (spec §5.10, §7.2).
     function anyUserOp(address acct) internal returns (PackedUserOperation memory op) {
         op.sender = acct;
-        op.callData = abi.encodePacked(SEL_EXEC4337, randBytes(40));
+        op.callData = abi.encodePacked(UNKNOWN_SEL, randBytes(40));
         op.accountGasLimits = bytes32((uint256(2_000_000) << 128) | 2_000_000);
         op.signature = randBytes(120);
     }
@@ -343,6 +351,7 @@ abstract contract UpgradedKit is BirthKit {
         p.pqScheme = pqSchemeOf(acct);
         p.pqSchemeHash = pqSchemeHashOf(acct);
         p.published = publishedOf(acct);
+        p.initPolicy = uint256(vm.load(acct, bytes32(UPG_INIT_POLICY_SLOT)));
         p.side = uint256(vm.load(acct, bytes32(SIDE_SLOT)));
         p.balance = acct.balance;
         p.entryPointBalance = ENTRYPOINT.balance;
@@ -359,6 +368,11 @@ abstract contract UpgradedKit is BirthKit {
         assertEq(pqSchemeOf(acct), p.pqScheme, string.concat(tag, ": PQ_SCHEME_SLOT changed"));
         assertEq(pqSchemeHashOf(acct), p.pqSchemeHash, string.concat(tag, ": PQ_SCHEME_HASH_SLOT changed"));
         assertEq(publishedOf(acct), p.published, string.concat(tag, ": PUBLISHED_SLOT changed"));
+        assertEq(
+            uint256(vm.load(acct, bytes32(UPG_INIT_POLICY_SLOT))),
+            p.initPolicy,
+            string.concat(tag, ": INIT_POLICY_SLOT changed")
+        );
         assertEq(uint256(vm.load(acct, bytes32(SIDE_SLOT))), p.side, string.concat(tag, ": scratch slot changed"));
         assertEq(acct.balance, p.balance, string.concat(tag, ": account balance changed"));
         assertEq(ENTRYPOINT.balance, p.entryPointBalance, string.concat(tag, ": EntryPoint balance changed"));
@@ -391,19 +405,26 @@ abstract contract UpgradedKit is BirthKit {
         assertEq(delegateCallsTo(a, COLD_ADDR), cold, string.concat(tag, ": implementation to cold"));
     }
 
-    /// @dev Pin both STATICCALL edges and the exact calldata passed through the immutable relay.
-    function expectSignatureRelay(Vm.AccountAccess[] memory a, address acct, bytes memory payload) internal pure {
+    /// @dev Pin both STATICCALL edges and the exact calldata passed through the immutable relay (v0.6.0). The account
+    /// asks the relay with `relaySignature(bytes,address)` (selector 0x1c499be6) over its own calldata and the sender
+    /// of the call, and the relay re-enters the account with that calldata followed by the 20 bytes of the sender.
+    function expectSignatureRelay(Vm.AccountAccess[] memory a, address acct, bytes memory payload, address sender)
+        internal
+        pure
+    {
         uint256 relayDepth;
         uint256 relayCalls;
         uint256 callbacks;
         for (uint256 i; i < a.length; ++i) {
             if (a[i].kind != VmSafe.AccountAccessKind.StaticCall) continue;
             if (a[i].account == CHECKS_ADDR) {
-                assertEq(a[i].data, abi.encodeWithSignature("relaySignature(bytes)", payload), "relay calldata");
+                assertEq(
+                    a[i].data, abi.encodeWithSelector(bytes4(0x1c499be6), payload, sender), "relay calldata"
+                );
                 relayDepth = a[i].depth;
                 ++relayCalls;
             } else if (a[i].account == acct && relayDepth != 0 && a[i].depth == relayDepth + 1) {
-                assertEq(a[i].data, payload, "relay callback calldata");
+                assertEq(a[i].data, abi.encodePacked(payload, sender), "relay callback calldata");
                 ++callbacks;
             }
         }
@@ -579,7 +600,8 @@ abstract contract UpgradedKit is BirthKit {
     /// @dev A forbidden opcode in the relayed frame faults with empty returndata for either outer call type.
     function expectStaticSignatureFault(address acct, address module, bool useStatic, string memory tag) internal {
         Photo memory before = photo(acct);
-        bytes memory data = portCall(acct, PORT_1271).data;
+        PortCall memory pc = portCall(acct, PORT_1271);
+        bytes memory data = pc.data;
         vm.recordLogs();
         startDiff();
         (bool ok, bytes memory ret) = useStatic ? acct.staticcall{gas: HALT_GAS}(data) : acct.call{gas: HALT_GAS}(data);
@@ -587,7 +609,8 @@ abstract contract UpgradedKit is BirthKit {
         assertFalse(ok, tag);
         assertEq(ret, bytes(""), tag);
         expectCoreDelegations(a, 2, 0, tag);
-        expectSignatureRelay(a, acct, data);
+        // The call is made by this contract (the port call is not impersonated).
+        expectSignatureRelay(a, acct, data, address(this));
         assertEq(delegateCallsTo(a, module), 1, tag);
         assertEq(vm.getRecordedLogs().length, 0, tag);
         assertPhoto(acct, before, tag);

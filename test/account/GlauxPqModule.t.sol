@@ -59,8 +59,10 @@ contract GlauxPqModuleTest is CurveFixture {
         vm.store(account, bytes32(G.STATE_SLOT), bytes32(_state(account) | G.MODE_PQ));
         vm.store(account, bytes32(G.PQ_ROOT_SLOT), root);
         vm.store(account, bytes32(G.MODULE_SLOT), bytes32(uint256(7) << 160));
-        bytes32 digest =
-            GlauxRef.wrap(account, keccak256(abi.encode(G.PQMODULE_TYPEHASH, root, uint32(8), MODULE, moduleHash)));
+        // v0.6.0: the signed struct carries the module triple; the default init policy hash is zero.
+        bytes32 digest = GlauxRef.wrap(
+            account, keccak256(abi.encode(G.PQMODULE_TYPEHASH, root, uint32(8), MODULE, moduleHash, bytes32(0)))
+        );
         _expectProof(a, digest);
         _expectProof(b, digest);
         callData = GlauxEncoder.opPqModule(opening, MODULE, moduleHash, a, b);
@@ -89,25 +91,29 @@ contract GlauxPqModuleTest is CurveFixture {
         (, bytes32[] memory writes) = vm.accesses(account);
         assertTrue(ok);
         assertEq(result.length, 0);
-        assertEq(writes.length, 2);
+        // v0.6.0: the module pair and the init policy hash are written together, in this order.
+        assertEq(writes.length, 3);
         assertEq(writes[0], bytes32(G.MODULE_SLOT));
         assertEq(writes[1], bytes32(G.MODULE_HASH_SLOT));
+        assertEq(writes[2], bytes32(G.INIT_POLICY_SLOT));
         assertEq(vm.load(account, writes[0]), bytes32((uint256(8) << 160) | uint160(MODULE)));
         assertEq(vm.load(account, writes[1]), moduleHash);
+        assertEq(vm.load(account, writes[2]), bytes32(0));
         Vm.Log[] memory logs = vm.getRecordedLogs();
         assertEq(logs.length, 1);
         assertEq(logs[0].emitter, account);
-        assertEq(logs[0].topics[0], keccak256("ModuleChanged(uint32,address,bytes32)"));
-        assertEq(logs[0].data, abi.encode(uint32(8), MODULE, moduleHash));
+        assertEq(logs[0].topics[0], keccak256("ModuleChanged(uint32,address,bytes32,bytes32)"));
+        assertEq(logs[0].data, abi.encode(uint32(8), MODULE, moduleHash, bytes32(0)));
     }
 
     function test_eachChangedResponseWordFailsBeforeWriting() public {
         bytes memory request = callData;
-        // The reply runtime copies the three constant words following its code.
-        for (uint256 i; i < 3; ++i) {
-            uint256[3] memory reply = [uint256(8), uint256(uint160(MODULE)), uint256(moduleHash)];
+        // The reply runtime copies the four constant words following its code: nextEpoch, module, codeHash and
+        // initPolicyHash (128 bytes, PUSH1 0x80 for the size).
+        for (uint256 i; i < 4; ++i) {
+            uint256[4] memory reply = [uint256(8), uint256(uint160(MODULE)), uint256(moduleHash), uint256(0)];
             reply[i] ^= 1;
-            vm.etch(CHECKS, bytes.concat(hex"6060600a5f3960605ff3", abi.encode(reply)));
+            vm.etch(CHECKS, bytes.concat(hex"6080600a5f3960805ff3", abi.encode(reply)));
             vm.record();
             (bool ok, bytes memory result) = account.call(request);
             (bytes32[] memory reads, bytes32[] memory writes) = vm.accesses(account);
@@ -210,16 +216,16 @@ contract GlauxPqModuleTest is CurveFixture {
     }
 
     /// @notice With an admissible module installed, an unknown selector is refused with NoModule, with or without
-    /// value, unless ANCHORED is set, LOCK is clear, and at least one of MODE_PQ and UPGRADED is set.
-    /// The rejected calls read only the state word and roll back the value transfer.
+    /// value, unless ANCHORED is set and LOCK is clear (v0.6.0: MODE_PQ and UPGRADED no longer matter, so an
+    /// anchored account whose module is installed forwards before MIGRA too). The rejected calls read only the state
+    /// word and roll back the value transfer.
     function test_stateGuardPrecedesModuleSlotsForUnknownSelector() public {
         _installModule();
         uint256 installed = _state(account);
         assertEq(installed & (G.ANCHORED | G.LOCK | G.MODE_PQ | G.UPGRADED), G.ANCHORED | G.MODE_PQ);
         uint256 upgraded = (installed & ~G.MODE_PQ) | G.UPGRADED;
-        uint256[7] memory states = [
+        uint256[6] memory states = [
             installed | G.LOCK,
-            installed & ~G.MODE_PQ,
             installed & ~G.ANCHORED,
             upgraded | G.LOCK,
             (installed | G.UPGRADED) & ~G.ANCHORED,
@@ -236,7 +242,8 @@ contract GlauxPqModuleTest is CurveFixture {
         }
 
         uint256 balanceBefore = account.balance;
-        uint256[3] memory admitted = [installed, upgraded, installed | G.UPGRADED];
+        // The last row is the pre-MIGRA opt-in: ANCHORED alone, LOCK, MODE_PQ and UPGRADED clear.
+        uint256[4] memory admitted = [installed, upgraded, installed | G.UPGRADED, installed & ~G.MODE_PQ];
         for (uint256 s; s < admitted.length; ++s) {
             vm.store(account, bytes32(G.STATE_SLOT), bytes32(admitted[s]));
             (bool ok, bytes memory result) = account.call{value: 1}(hex"7d0123");
@@ -335,7 +342,9 @@ contract GlauxPqModuleTest is CurveFixture {
         vm.store(account, bytes32(G.MODULE_SLOT), bytes32(uint256(type(uint32).max) << 160));
         (bool ok, bytes memory reason) = account.call(callData);
         assertFalse(ok);
-        assertEq(reason, abi.encodePacked(G.Overflow.selector));
+        // v0.6.0: checkPqModule refuses an exhausted epoch with BadState, after the exact framing, the root and the
+        // module triple and before any signature check (no verifier mock is consulted for this call).
+        assertEq(reason, abi.encodePacked(G.BadState.selector));
     }
 
     function test_forwardReturnGuardEnforcesMaskAndMonotonicModePq() public {
@@ -385,9 +394,9 @@ contract GlauxPqModuleTest is CurveFixture {
     function test_dirtyHighBitsInReplyFailBeforeWriting() public {
         uint256[2] memory masks = [uint256(1) << 32, uint256(1) << 160];
         for (uint256 i; i < 2; ++i) {
-            uint256[3] memory reply = [uint256(8), uint256(uint160(MODULE)), uint256(moduleHash)];
+            uint256[4] memory reply = [uint256(8), uint256(uint160(MODULE)), uint256(moduleHash), uint256(0)];
             reply[i] |= masks[i];
-            vm.etch(CHECKS, bytes.concat(hex"6060600a5f3960605ff3", abi.encode(reply)));
+            vm.etch(CHECKS, bytes.concat(hex"6080600a5f3960805ff3", abi.encode(reply)));
             vm.record();
             (bool ok, bytes memory result) = account.call(callData);
             (bytes32[] memory reads, bytes32[] memory writes) = vm.accesses(account);
@@ -407,8 +416,9 @@ contract GlauxPqModuleTest is CurveFixture {
         vm.store(account, bytes32(G.MODULE_HASH_SLOT), moduleHash);
         (EPqOpening memory opening, EPqSig memory a, EPqSig memory b) = _opening();
         bytes32 root = GlauxRef.pqRoot(opening.pqEpoch, opening.keyIds);
-        bytes32 digest =
-            GlauxRef.wrap(account, keccak256(abi.encode(G.PQMODULE_TYPEHASH, root, uint32(8), address(0), bytes32(0))));
+        bytes32 digest = GlauxRef.wrap(
+            account, keccak256(abi.encode(G.PQMODULE_TYPEHASH, root, uint32(8), address(0), bytes32(0), bytes32(0)))
+        );
         _expectProof(a, digest);
         _expectProof(b, digest);
         bytes memory req = GlauxEncoder.opPqModule(opening, address(0), bytes32(0), a, b);

@@ -191,7 +191,7 @@ contract UpgradedLockReturnTest is UpgradedKit {
             Photo memory before = photo(locked);
             PortCall memory pc = portCall(locked, PORT_1271);
             Vm.AccountAccess[] memory a = expectPropagated(locked, readerModule, pc, 0, false, OUT, "locked signature");
-            expectSignatureRelay(a, locked, pc.data);
+            expectSignatureRelay(a, locked, pc.data, pc.from);
             assertPhoto(locked, before, "locked signature");
             _lockedPortsRefused(locked);
             return;
@@ -291,7 +291,7 @@ contract UpgradedLockReturnTest is UpgradedKit {
             assertEq(ret, p.out, "the callback under LOCK lost its outcome");
             assertEq(delegateCallsTo(a, module), 1, "the module did not run exactly once");
             expectCoreDelegations(a, 2, 0, "callback under LOCK");
-            expectSignatureRelay(a, acct, pc.data);
+            expectSignatureRelay(a, acct, pc.data, pc.from);
             assertPhoto(acct, before, "callback under LOCK");
         }
     }
@@ -325,7 +325,8 @@ contract UpgradedLockReturnTest is UpgradedKit {
         bytes memory expected = intercepted ? abi.encode(false, bytes("")) : bytes("");
         assertEq(delegateCallsTo(a, module), 2, "module frames: outer and re-entry");
         expectCoreDelegations(a, 3, 0, "ordinary signature re-entry");
-        expectSignatureRelay(a, acct, inner1271);
+        // The re-entry is a CALL that the module makes from the account's own frame: the sender is the account.
+        expectSignatureRelay(a, acct, inner1271, acct);
         assertEq(ok, intercepted, "outcome of outer call");
         assertEq(ret, expected, "re-entry did not propagate the empty static fault");
         if (intercepted) {

@@ -152,9 +152,15 @@ contract ModuleEip7702GuardTest is UpgradedKit {
                 }
                 PortCall memory pc = portCall(acct, port);
                 Vm.AccountAccess[] memory a = expectPropagated(acct, module, pc, 0, false, OUT, tag);
-                assertEq(_codeCopies(a, module), 1, string.concat(tag, ": prefix reads of the module code"));
+                // v0.6.0: ERC-1271 checks admissibility in the outer frame (before it asks the relay) and again in the
+                // relayed frame that delegates: two reads of the module code. Every other port reads it once.
+                assertEq(
+                    _codeCopies(a, module),
+                    port == PORT_1271 ? 2 : 1,
+                    string.concat(tag, ": prefix reads of the module code")
+                );
                 assertEq(delegateCalls(a), port == PORT_1271 ? 3 : 2, string.concat(tag, ": delegations"));
-                if (port == PORT_1271) expectSignatureRelay(a, acct, pc.data);
+                if (port == PORT_1271) expectSignatureRelay(a, acct, pc.data, pc.from);
             }
         }
     }
@@ -185,7 +191,11 @@ contract ModuleEip7702GuardTest is UpgradedKit {
                 continue;
             }
             Vm.AccountAccess[] memory a = expectPropagated(holder, module, portCall(holder, port), 0, false, OUT, tag);
-            assertEq(_codeCopies(a, module), 1, string.concat(tag, ": prefix reads of the module code"));
+            assertEq(
+                _codeCopies(a, module),
+                port == PORT_1271 ? 2 : 1,
+                string.concat(tag, ": prefix reads of the module code")
+            );
         }
     }
 
@@ -207,7 +217,7 @@ contract ModuleEip7702GuardTest is UpgradedKit {
             string memory tag = _tag(st, "unknown selector with value");
             Photo memory before = photo(acct);
             Observed memory o = _observe(acct, portCall(acct, PORT_UNKNOWN), value);
-            _assertRejected(acct, target, o, false, errNoModule(), false, tag);
+            _assertRejected(acct, target, o, false, errNoModule(), tag);
             assertPhoto(acct, before, tag);
         }
     }
@@ -239,8 +249,8 @@ contract ModuleEip7702GuardTest is UpgradedKit {
         }
     }
 
-    /// @notice Both call types reach the static relay with LOCK clear or set and return the negative word
-    /// after the prefix check.
+    /// @notice Both call types, with LOCK clear or set, return the negative word after the prefix check. v0.6.0: the
+    /// designator is refused before the static relay is asked, so there is no STATICCALL to the checks contract.
     function test_designator_isValidSignature_negativeWord_staticcallAndCall_lockClearAndSet() public {
         for (uint8 st; st < ST_COUNT; st++) {
             _signatureRejected(st, false);
@@ -364,7 +374,11 @@ contract ModuleEip7702GuardTest is UpgradedKit {
                 }
                 Photo memory before = photo(acct);
                 Vm.AccountAccess[] memory a = expectPropagated(acct, module, portCall(acct, port), 0, false, "", tag);
-                assertEq(_codeCopies(a, module), 1, string.concat(tag, ": prefix reads of the module code"));
+                assertEq(
+                    _codeCopies(a, module),
+                    port == PORT_1271 ? 2 : 1,
+                    string.concat(tag, ": prefix reads of the module code")
+                );
                 assertPhoto(acct, before, tag);
             }
         }
@@ -513,20 +527,22 @@ contract ModuleEip7702GuardTest is UpgradedKit {
     }
 
     /// @dev The account answered by itself after the prefix read: the outcome and the bytes are its own, the two
-    /// module slots were read once each and the module code was copied once.
+    /// module slots were read once each and the module code was copied once. v0.6.0: the answer comes from one frame
+    /// of the core on every port, ERC-1271 included, and the checks contract is never called: the designator is
+    /// refused before the static relay is asked.
     function _assertRejected(
         address acct,
         address target,
         Observed memory o,
         bool succeeds,
         bytes memory out,
-        bool viaRelay,
         string memory tag
     ) private {
         if (o.ok != succeeds || keccak256(o.ret) != keccak256(out)) _logObserved(tag, o.ok, o.ret);
         assertEq(o.ok, succeeds, string.concat(tag, ": outcome"));
         assertEq(o.ret, out, string.concat(tag, ": returndata"));
-        assertEq(delegateCalls(o.accesses), viaRelay ? 2 : 1, string.concat(tag, ": implementation frames"));
+        assertEq(delegateCalls(o.accesses), 1, string.concat(tag, ": implementation frames"));
+        assertEq(_staticCallsToChecks(o.accesses), 0, string.concat(tag, ": STATICCALL to checks"));
         assertEq(delegateCallsTo(o.accesses, target), 0, string.concat(tag, ": DELEGATECALL to the module"));
         assertEq(delegateCallsTo(o.accesses, delegateImpl), 0, string.concat(tag, ": DELEGATECALL to the delegate"));
         assertEq(_codeCopies(o.accesses, target), 1, string.concat(tag, ": prefix reads of the module code"));
@@ -558,9 +574,7 @@ contract ModuleEip7702GuardTest is UpgradedKit {
     ) private {
         Photo memory before = photo(acct);
         Observed memory o = _observe(acct, pc, 0);
-        bool viaRelay = bytes4(pc.data) == IGlauxAccount.isValidSignature.selector;
-        if (viaRelay) expectSignatureRelay(o.accesses, acct, pc.data);
-        _assertRejected(acct, target, o, succeeds, out, viaRelay, tag);
+        _assertRejected(acct, target, o, succeeds, out, tag);
         assertPhoto(acct, before, tag);
     }
 
@@ -570,9 +584,15 @@ contract ModuleEip7702GuardTest is UpgradedKit {
     {
         Photo memory before = photo(acct);
         Observed memory o = _observeStatic(acct, data);
-        expectSignatureRelay(o.accesses, acct, data);
-        _assertRejected(acct, target, o, true, out, true, tag);
+        _assertRejected(acct, target, o, true, out, tag);
         assertPhoto(acct, before, tag);
+    }
+
+    /// @dev STATICCALLs to the checks contract in the window.
+    function _staticCallsToChecks(Vm.AccountAccess[] memory a) private pure returns (uint256 n) {
+        for (uint256 i = 0; i < a.length; i++) {
+            if (a[i].kind == VmSafe.AccountAccessKind.StaticCall && a[i].account == CHECKS_ADDR) n++;
+        }
     }
 
     function _signatureRejected(uint8 st, bool locked) private {
@@ -730,7 +750,11 @@ contract ModuleEip7702GuardMigraTest is MigraKit {
         MigraWorld memory w = loadWorld();
         bytes32 codeHash = module.codehash;
         uint256[4] memory before = snapshotSlots(guardAccount);
-        vm.mockCall(CHECKS_ADDR, GlauxChecks.checkMigra.selector, plainReply(w, module, codeHash));
+        // v0.6.0: the reply has 26 words (832 bytes); word 25 repeats the initPolicyHash of the triple (zero here).
+        // MigraKit.plainReply still builds the 25 words of the older layout, so the last word is appended here.
+        vm.mockCall(
+            CHECKS_ADDR, GlauxChecks.checkMigra.selector, bytes.concat(plainReply(w, module, codeHash), bytes32(0))
+        );
         (bool ok, bytes memory ret) = guardAccount.call(plainMigra(w, module, codeHash, blankSig(), blankSig()));
         assertTrue(ok, "setup: the MIGRA was refused");
         assertEq(ret.length, 0, "setup: MIGRA returns nothing");
@@ -740,7 +764,9 @@ contract ModuleEip7702GuardMigraTest is MigraKit {
     function _guardValidateData() private view returns (bytes memory) {
         PackedUserOperation memory op;
         op.sender = guardAccount;
-        op.callData = abi.encodePacked(SEL_EXEC4337, bytes32(uint256(4)));
+        // v0.6.0: with MODE_PQ set, SEL_EXEC4337 callData is closed before any module read. Other callData is
+        // forwarded, so the designator is actually checked.
+        op.callData = abi.encodePacked(GUARD_UNKNOWN_SEL, bytes32(uint256(4)));
         op.signature = hex"00";
         return abi.encodeCall(IGlauxAccount.validateUserOp, (op, bytes32(uint256(5)), GUARD_PREFUND));
     }
@@ -774,27 +800,21 @@ contract ModuleEip7702GuardMigraTest is MigraKit {
     /// its own, both module slots were read, and the designator was copied once.
     function _guardAssertClosed(
         Observed memory o,
-        bytes memory data,
+        bytes memory,
         bool succeeds,
         bytes memory out,
         string memory tag
     ) private view {
         assertEq(o.ok, succeeds, string.concat(tag, ": outcome"));
         assertEq(o.ret, out, string.concat(tag, ": returndata"));
-        bool viaRelay = bytes4(data) == IGlauxAccount.isValidSignature.selector;
-        assertEq(_guardDelegations(o.accesses), viaRelay ? 2 : 1, string.concat(tag, ": implementation frames"));
-        if (viaRelay) {
-            assertEq(
-                countCalls(o.accesses, guardAccount, CHECKS_ADDR, VmSafe.AccountAccessKind.StaticCall),
-                1,
-                "account to CHECKS"
-            );
-            assertEq(
-                countCalls(o.accesses, CHECKS_ADDR, guardAccount, VmSafe.AccountAccessKind.StaticCall),
-                1,
-                "CHECKS to account"
-            );
-        }
+        // v0.6.0: the designator is refused before the static relay is asked: one frame of the core on every port
+        // (ERC-1271 included) and no call to the checks contract.
+        assertEq(_guardDelegations(o.accesses), 1, string.concat(tag, ": implementation frames"));
+        assertEq(
+            countCalls(o.accesses, guardAccount, CHECKS_ADDR, VmSafe.AccountAccessKind.StaticCall),
+            0,
+            string.concat(tag, ": STATICCALL to CHECKS")
+        );
         assertEq(_guardDelegationsTo(o.accesses, guardTarget), 0, string.concat(tag, ": DELEGATECALL to the module"));
         assertEq(_guardDelegationsTo(o.accesses, guardDelegate), 0, string.concat(tag, ": DELEGATECALL to delegate"));
         assertEq(_guardCodeCopies(o.accesses, guardTarget), 1, string.concat(tag, ": prefix reads of the module code"));

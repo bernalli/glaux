@@ -112,14 +112,16 @@ contract CoreSlotModule {
 }
 
 /// @notice The transitions of the core slots that the return from a module frame admits on an account in PQ mode
-/// with UPGRADED clear (spec §5.10). S1: only the nonce of the state word changes. S2: the nonce advances by at most
-/// STEP_BOUND modulo 2^40. M1: bits 192-255 of the module word stay zero. M2: the epoch advances by at most
-/// STEP_BOUND modulo 2^32. M3: an unchanged epoch keeps the module word and its code hash. M4: a changed epoch stores
-/// a well-formed pair. R1: the PQ root stays nonzero.
+/// with UPGRADED clear (v0.6.0). S1: only the nonce of the state word changes (bits 0-39). S2: the nonce advances by
+/// at most STEP_BOUND, without wrapping: the guard compares the whole state word, so a step through 2^40 is a
+/// refused fault. M1-M4: the module record is fixed across a module frame: MODULE_SLOT and MODULE_HASH_SLOT, and
+/// with them the epoch, keep their values, so any epoch step, new pair or removal is refused and only a rewrite of
+/// the same values passes. R1: the PQ root is fixed too, so replacing it is refused (an UPGRADED core may replace
+/// it with a nonzero root). The published word, the init policy and the scheme record are fixed as well.
 /// @dev Each rule is driven to its bound on a migrated account, through the unknown port unless stated. An admitted
 /// frame returns the module's bytes verbatim after one DELEGATECALL and leaves the written slots as planned. A
 /// refused frame reverts with exactly BadState() after the module ran and wrote the slot under test, and the
-/// pre-state of the frame is intact.
+/// pre-state of the frame is intact. The test names keep their older M/R labels.
 contract ModuleFrameTransitionsTest is UpgradedKit {
     /// @dev The largest nonce or epoch step of one module frame (spec §5.10).
     uint256 private constant STEP_BOUND = 255;
@@ -169,12 +171,16 @@ contract ModuleFrameTransitionsTest is UpgradedKit {
         }
     }
 
-    /// @notice S2 is taken modulo 2^40: from 2^40 - 3 a step through zero is admitted up to STEP_BOUND.
+    /// @notice S2 does not wrap on a base account: from 2^40 - 3 a step that stays below 2^40 is admitted, and a step
+    /// through zero is refused, since the guard measures the advance on the whole state word (an UPGRADED core in
+    /// PQ mode measures it modulo 2^40 instead).
     function test_S2_nonceStep_wrapsModulo2pow40() public {
         uint256 start = NONCE_SPAN - 3;
-        _admitNonceStep(start, 3);
-        _admitNonceStep(start, 5);
-        _admitNonceStep(start, STEP_BOUND);
+        _admitNonceStep(start, 0);
+        _admitNonceStep(start, 2);
+        _refuseNonceStep(start, 3);
+        _refuseNonceStep(start, 5);
+        _refuseNonceStep(start, STEP_BOUND);
         _refuseNonceStep(start, STEP_BOUND + 1);
         _refuseNonceStep(start, NONCE_SPAN - 1);
     }
@@ -201,11 +207,13 @@ contract ModuleFrameTransitionsTest is UpgradedKit {
 
     // ---------------------------------------------------------------------------------------- M2: epoch step
 
-    /// @notice M2: epoch steps 1 to STEP_BOUND are admitted with the pair kept; a rewrite of the same word too.
+    /// @notice M2: the module word is fixed across a module frame. A rewrite of the same word (step 0) is admitted;
+    /// every epoch step from 1 up to STEP_BOUND is refused.
     function test_M2_epochStep_upToBound_admitted() public {
-        uint256[6] memory steps = [uint256(0), 1, 2, 64, STEP_BOUND - 1, STEP_BOUND];
+        _admitEpochStep(2, 0);
+        uint256[5] memory steps = [uint256(1), 2, 64, STEP_BOUND - 1, STEP_BOUND];
         for (uint256 i; i < steps.length; ++i) {
-            _admitEpochStep(2, steps[i]);
+            _refuseEpochStep(2, steps[i]);
         }
     }
 
@@ -217,12 +225,14 @@ contract ModuleFrameTransitionsTest is UpgradedKit {
         }
     }
 
-    /// @notice M2 is taken modulo 2^32: from 2^32 - 3 a step through zero is admitted up to STEP_BOUND.
+    /// @notice M2 at the top of the epoch range: from 2^32 - 3 only the rewrite of the same word is admitted. A step
+    /// through zero changes the word like any other step and is refused.
     function test_M2_epochStep_wrapsModulo2pow32() public {
         uint32 start = type(uint32).max - 2;
-        _admitEpochStep(start, 3);
-        _admitEpochStep(start, 6);
-        _admitEpochStep(start, STEP_BOUND);
+        _admitEpochStep(start, 0);
+        _refuseEpochStep(start, 3);
+        _refuseEpochStep(start, 6);
+        _refuseEpochStep(start, STEP_BOUND);
         _refuseEpochStep(start, STEP_BOUND + 1);
         _refuseEpochStep(start, EPOCH_SPAN - 1);
     }
@@ -266,7 +276,8 @@ contract ModuleFrameTransitionsTest is UpgradedKit {
 
     // ------------------------------------------------------------------------------------- M4: changed epoch
 
-    /// @notice M4: with the epoch advanced, a new admissible pair, the removal (0, 0) and a kept pair are admitted.
+    /// @notice M4: with the epoch advanced, even a well-formed change is refused: a new admissible pair, the removal
+    /// (0, 0) and a kept pair with a new epoch. The module record is fixed across a module frame.
     function test_M4_changedEpoch_wellFormedPair_admitted() public {
         address other = _otherModule();
         uint256[2] memory steps = [uint256(1), STEP_BOUND];
@@ -274,20 +285,13 @@ contract ModuleFrameTransitionsTest is UpgradedKit {
             string memory tag = string.concat("epoch step ", vm.toString(steps[i]));
 
             (address acct, address module) = _pairChange(steps[i], true, other, true, other.codehash);
-            _admitted(acct, module, string.concat(tag, ", other pair"));
-            assertEq(moduleWordOf(acct), uint256(uint160(other)) | ((2 + steps[i]) << 160), "other word");
-            assertEq(moduleHashOf(acct), other.codehash, "other hash");
+            _refused(acct, module, MODULE_SLOT, string.concat(tag, ", other pair"));
 
             (acct, module) = _pairChange(steps[i], true, address(0), true, 0);
-            _admitted(acct, module, string.concat(tag, ", removal"));
-            assertEq(moduleWordOf(acct), (2 + steps[i]) << 160, "removed word");
-            assertEq(moduleHashOf(acct), bytes32(0), "removed hash");
+            _refused(acct, module, MODULE_SLOT, string.concat(tag, ", removal"));
 
             (acct, module) = _pairChange(steps[i], false, address(0), false, 0);
-            bytes32 kept = moduleHashOf(acct);
-            _admitted(acct, module, string.concat(tag, ", pair kept"));
-            assertEq(moduleWordOf(acct), uint256(uint160(module)) | ((2 + steps[i]) << 160), "kept word");
-            assertEq(moduleHashOf(acct), kept, "kept hash");
+            _refused(acct, module, MODULE_SLOT, string.concat(tag, ", pair kept with a new epoch"));
         }
     }
 
@@ -316,9 +320,10 @@ contract ModuleFrameTransitionsTest is UpgradedKit {
         }
     }
 
-    /// @notice M4 checks the shape of the pair only. A well-formed pair whose hash is not the code hash of its
-    /// address is stored, and the next entry finds the module inadmissible and fails closed: NoModule() on the
-    /// unknown port, 1 from validateUserOp, the negative word from isValidSignature.
+    /// @notice A module cannot store a mismatched pair any more (the record is fixed across its frame), so M4's shape
+    /// case is now a refusal. A well-formed pair whose hash is not the code hash of its address can only come from
+    /// outside a module frame (here: written by the test); the next entry finds the module inadmissible and fails
+    /// closed: NoModule() on the unknown port, 1 from validateUserOp, the negative word from isValidSignature.
     function test_M4_shapeOnly_mismatchedPair_failsClosedOnNextEntry() public {
         address codeless = address(uint160(uint256(keccak256("glaux.test.coreSlot.codeless"))));
         assertEq(codeless.code.length, 0, "codeless target has code");
@@ -326,7 +331,10 @@ contract ModuleFrameTransitionsTest is UpgradedKit {
         for (uint256 i; i < targets.length; ++i) {
             (address acct, address module) = _pairChange(1, true, targets[i], true, FOREIGN_HASH);
             string memory tag = string.concat("mismatched pair ", vm.toString(targets[i]));
-            _admitted(acct, module, tag);
+            _refused(acct, module, MODULE_SLOT, string.concat(tag, ": stored by a module frame"));
+
+            vm.store(acct, bytes32(MODULE_SLOT), bytes32(uint256(uint160(targets[i])) | (uint256(3) << 160)));
+            vm.store(acct, bytes32(MODULE_HASH_SLOT), FOREIGN_HASH);
             assertEq(moduleWordOf(acct), uint256(uint160(targets[i])) | (uint256(3) << 160), "stored word");
             assertEq(moduleHashOf(acct), FOREIGN_HASH, "stored hash");
 
@@ -361,46 +369,61 @@ contract ModuleFrameTransitionsTest is UpgradedKit {
         _refused(acct, module, PQ_ROOT_SLOT, "root cleared with nonce step");
     }
 
-    /// @notice R1 control: a frame that replaces the root with another nonzero root is admitted.
+    /// @notice R1: on a base account the root is fixed across a module frame, so replacing it with another nonzero
+    /// root is refused too.
     function test_R1_rootReplaced_admitted() public {
         address acct = _frameAccount();
         CoreSlotPlan memory p;
         p.writeRoot = true;
         p.newRoot = NEW_ROOT;
         address module = _install(acct, p, 2);
-        _admitted(acct, module, "root replaced");
-        assertEq(pqRootOf(acct), NEW_ROOT, "root");
+        _refused(acct, module, PQ_ROOT_SLOT, "root replaced on a base account");
+    }
+
+    /// @notice R1 control on both upgraded modes: the upgraded core may replace the root with a nonzero root.
+    function test_R1_rootReplaced_upgradedCore_admitted() public {
+        CoreSlotPlan memory p;
+        p.writeRoot = true;
+        p.newRoot = NEW_ROOT;
+        for (uint256 mode; mode < 2; ++mode) {
+            address acct = upgradedAccount(mode == 1);
+            address module = _install(acct, p, 2);
+            _admitted(acct, module, "root replaced on an upgraded account");
+            assertEq(pqRootOf(acct), NEW_ROOT, "root");
+        }
     }
 
     // ------------------------------------------------------------------------------------------ all together
 
-    /// @notice Every rule at its bound in one frame: nonce and epoch advanced by STEP_BOUND, a new admissible pair
-    /// and a new root. The frame is admitted and each slot holds the planned value.
+    /// @notice Every rule at its bound in one frame: the only change a base frame may make is the nonce step, so
+    /// the frame advances the nonce by STEP_BOUND and rewrites the module record with its own values. The frame is
+    /// admitted and each slot holds the planned value.
     function test_allRulesAtBound_admitted() public {
-        address other = _otherModule();
         address acct = _frameAccount();
-        address module = _install(acct, _atBound(other), 2);
+        CoreSlotPlan memory p = _atBound();
+        address module = _install(acct, p, 2);
         uint256 state = stateOf(acct);
+        uint256[4] memory before = snapshotSlots(acct);
         _admitted(acct, module, "every rule at its bound");
         assertEq(stateOf(acct), _nonceAdvanced(state, STEP_BOUND), "state word");
-        assertEq(moduleWordOf(acct), uint256(uint160(other)) | ((2 + STEP_BOUND) << 160), "module word");
-        assertEq(moduleHashOf(acct), other.codehash, "module hash");
-        assertEq(pqRootOf(acct), NEW_ROOT, "root");
+        assertEq(moduleWordOf(acct), before[2], "module word");
+        assertEq(uint256(moduleHashOf(acct)), before[3], "module hash");
+        assertEq(uint256(pqRootOf(acct)), before[1], "root");
     }
 
-    /// @notice The rules are combined: one fault next to the admitted changes of the other slots refuses the frame.
+    /// @notice The rules are combined: one fault next to the admitted nonce step refuses the frame.
     function test_allRulesAtBound_oneFault_refused() public {
         address other = _otherModule();
         for (uint256 fault; fault < 6; ++fault) {
             address acct = _frameAccount();
-            CoreSlotPlan memory p = _atBound(other);
+            CoreSlotPlan memory p = _atBound();
             uint256 slot = MODULE_SLOT;
             if (fault == 0) (p.nonceStep, slot) = (STEP_BOUND + 1, STATE_SLOT);
             if (fault == 1) (p.stateXor, slot) = (uint256(1) << 40, STATE_SLOT);
-            if (fault == 2) p.epochStep = STEP_BOUND + 1;
+            if (fault == 2) (p.replaceAddress, p.newAddress) = (true, other);
             if (fault == 3) p.highBits = uint256(1) << 192;
-            if (fault == 4) p.newHash = EMPTY_CODEHASH;
-            if (fault == 5) (p.newRoot, slot) = (bytes32(0), PQ_ROOT_SLOT);
+            if (fault == 4) (p.sameHash, p.newHash, slot) = (false, EMPTY_CODEHASH, MODULE_HASH_SLOT);
+            if (fault == 5) (p.writeRoot, p.newRoot, slot) = (true, NEW_ROOT, PQ_ROOT_SLOT);
             address module = _install(acct, p, 2);
             _refused(acct, module, slot, string.concat("fault ", vm.toString(fault)));
         }
@@ -446,7 +469,7 @@ contract ModuleFrameTransitionsTest is UpgradedKit {
 
     /// @notice Each guarded slot is read-only throughout delegated validation with either initial LOCK value.
     function test_isValidSignature_staticFaultOnWritesToEveryGuardedSlot() public {
-        uint256[7] memory slots = _guardedSlots();
+        uint256[8] memory slots = _guardedSlots();
         for (uint256 i; i < slots.length; ++i) {
             CoreSlotPlan memory p;
             p.extraSlot = slots[i];
@@ -462,7 +485,8 @@ contract ModuleFrameTransitionsTest is UpgradedKit {
         }
     }
 
-    /// @notice The locked return guard reads all seven words on each side of the module frame.
+    /// @notice The locked return guard reads all eight words (the init policy included) on each side of the module
+    /// frame.
     function test_isValidSignature_underLock_snapshotsEveryGuardedSlot() public {
         CoreSlotPlan memory p;
         address module = address(new CoreSlotModule(p));
@@ -475,7 +499,7 @@ contract ModuleFrameTransitionsTest is UpgradedKit {
             Vm.AccountAccess[] memory a =
                 expectPropagated(acct, module, pc, 0, false, abi.encode(CORE_SLOT_OUT), "locked signature");
             expectCoreDelegations(a, 2, 0, "locked signature");
-            expectSignatureRelay(a, acct, pc.data);
+            expectSignatureRelay(a, acct, pc.data, pc.from);
             _expectLockedSlotReads(a, acct, module);
             assertEq(countWrites(a, acct, true), 0);
             assertPhoto(acct, before, "locked signature");
@@ -493,14 +517,17 @@ contract ModuleFrameTransitionsTest is UpgradedKit {
         assertLt(inner, enteredModule, "inner implementation must enter the module");
         assertLt(enteredModule, a.length, "module frame missing");
 
-        uint256[7] memory slots = _guardedSlots();
+        // v0.6.0: the routing record (MODULE_SLOT, MODULE_HASH_SLOT) is read for admissibility before the snapshot
+        // reads it again, so those two (and the state word of the dispatch) are read at least once before the module
+        // frame. The return guard reads each word exactly once.
+        uint256[8] memory slots = _guardedSlots();
         for (uint256 i; i < slots.length; ++i) {
-            assertEq(_slotReads(a, acct, slots[i], inner, enteredModule), 1, "read in locked snapshot");
+            assertGe(_slotReads(a, acct, slots[i], inner, enteredModule), 1, "read in locked snapshot");
             assertEq(_slotReads(a, acct, slots[i], enteredModule, a.length), 1, "read in locked return guard");
         }
     }
 
-    function _guardedSlots() private pure returns (uint256[7] memory) {
+    function _guardedSlots() private pure returns (uint256[8] memory) {
         return
             [
                 STATE_SLOT,
@@ -509,7 +536,8 @@ contract ModuleFrameTransitionsTest is UpgradedKit {
                 MODULE_HASH_SLOT,
                 PUBLISHED_SLOT,
                 PQ_SCHEME_SLOT,
-                PQ_SCHEME_HASH_SLOT
+                PQ_SCHEME_HASH_SLOT,
+                UPG_INIT_POLICY_SLOT
             ];
     }
 
@@ -652,17 +680,14 @@ contract ModuleFrameTransitionsTest is UpgradedKit {
         assertTrue(other.codehash != bytes32(0) && other.codehash != EMPTY_CODEHASH, "other module code");
     }
 
-    function _atBound(address other) private view returns (CoreSlotPlan memory p) {
+    /// @dev The nonce at its bound, with the module word and hash rewritten as they are. The root is not written;
+    /// a caller turns it on with `writeRoot`.
+    function _atBound() private pure returns (CoreSlotPlan memory p) {
         p.writeState = true;
         p.nonceStep = STEP_BOUND;
         p.writeModule = true;
-        p.epochStep = STEP_BOUND;
-        p.replaceAddress = true;
-        p.newAddress = other;
         p.writeHash = true;
-        p.newHash = other.codehash;
-        p.writeRoot = true;
-        p.newRoot = NEW_ROOT;
+        p.sameHash = true;
     }
 
     function _pairChange(uint256 epochStep, bool replace, address newAddress, bool writeHash, bytes32 newHash)
