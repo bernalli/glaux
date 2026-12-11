@@ -349,7 +349,8 @@ contract GlauxCoreRoutingTest is CoreTestBase {
         );
 
         // Synthetic ANCHORED | LOCK | UPGRADED: external call reverts before module-slot reads;
-        // direct self-call forwards under the locked 8-slot return guard.
+        // direct self-call forwards under the upgraded return guard.
+        setWord(acct, G.PQ_ROOT_SLOT, 1);
         setWord(acct, G.STATE_SLOT, G.ANCHORED | G.LOCK | G.UPGRADED);
         vm.record();
         failed(acct, getCaller, G.NoModule.selector);
@@ -372,7 +373,15 @@ contract GlauxCoreRoutingTest is CoreTestBase {
         vm.prank(acct);
         failed(
             acct,
-            abi.encodeCall(CoreModuleFixture.writeWord, (G.STATE_SLOT, bytes32(G.ANCHORED | G.LOCK | G.UPGRADED | 1))),
+            abi.encodeCall(CoreModuleFixture.writeWord, (G.STATE_SLOT, bytes32(G.ANCHORED | G.UPGRADED))),
+            G.BadState.selector
+        );
+        vm.prank(acct);
+        failed(acct, abi.encodeCall(CoreModuleFixture.writeWord, (G.PQ_ROOT_SLOT, bytes32(0))), G.BadState.selector);
+        vm.prank(acct);
+        failed(
+            acct,
+            abi.encodeCall(CoreModuleFixture.writeWord, (G.PUBLISHED_SLOT, bytes32(uint256(1)))),
             G.BadState.selector
         );
     }

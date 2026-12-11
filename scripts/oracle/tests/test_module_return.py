@@ -494,7 +494,7 @@ def test_locked_classical_self_call_admits_any_unknown_selector():
     assert result.frames[-1].kind == "DELEGATECALL"
 
 
-def test_locked_upgraded_unknown_forwards_only_self_and_guards_all_eight_slots(monkeypatch) -> None:
+def test_locked_upgraded_unknown_forwards_only_self_under_upgraded_guard(monkeypatch) -> None:
     pre = _world(w.ANCHORED | w.LOCK | w.UPGRADED)
     data = b"unknown"
     _assert_closed(w.run(pre, data), pre, "unknown", w.ORIGIN)
@@ -504,11 +504,16 @@ def test_locked_upgraded_unknown_forwards_only_self_and_guards_all_eight_slots(m
     assert (result.frames[-1].kind, result.frames[-1].code_address) == ("DELEGATECALL", w.MODULE)
 
     storage = pre.accounts[_ACCOUNT].storage
-    for slot in (
-        w.STATE_SLOT, w.MODULE_SLOT, w.MODULE_HASH_SLOT, w.SCHEME_SLOT,
-        w.SCHEME_HASH_SLOT, w.ROOT_SLOT, w.PUBLISHED_SLOT, w.INIT_POLICY_SLOT,
-    ):
-        _module(monkeypatch, ((slot, storage[slot] ^ 1),))
+    faults = (
+        (w.STATE_SLOT, storage[w.STATE_SLOT] ^ w.LOCK),
+        (w.ROOT_SLOT, 0),
+        (w.MODULE_SLOT, storage[w.MODULE_SLOT] ^ 1),
+        (w.MODULE_HASH_SLOT, storage[w.MODULE_HASH_SLOT] ^ 1),
+        (w.PUBLISHED_SLOT, storage[w.PUBLISHED_SLOT] ^ 1),
+        (w.INIT_POLICY_SLOT, storage[w.INIT_POLICY_SLOT] ^ 1),
+    )
+    for slot, value in faults:
+        _module(monkeypatch, ((slot, value),))
         result = w.run(pre, data, sender=_ACCOUNT)
         assert (result.frames[-1].status, result.frames[-1].output) == ("success", _OUTPUT)
         w.assert_revert(result, pre, "BadState", _ACCOUNT)

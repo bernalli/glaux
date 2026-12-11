@@ -262,8 +262,6 @@ class ModuleFrame:
 
 def module_frame_fault(before: ModuleFrame, after: ModuleFrame, *, scheme: bool = False) -> bool:
     """Compare all guarded words after returning from module code."""
-    if before.st & consts.LOCK:
-        return before != after
     if (before.word, before.code_hash, before.published, before.init_policy) != (
         after.word,
         after.code_hash,
@@ -273,10 +271,11 @@ def module_frame_fault(before: ModuleFrame, after: ModuleFrame, *, scheme: bool 
         return True
     delta = before.st ^ after.st
     if not before.st & consts.UPGRADED:
-        return (
-            (before.scheme, before.scheme_hash, before.root) != (after.scheme, after.scheme_hash, after.root)
-            or bool(delta >> consts.NONCE_BITS) or not 0 <= after.st - before.st <= STEP_MAX
-        )
+        if (before.scheme, before.scheme_hash, before.root) != (after.scheme, after.scheme_hash, after.root):
+            return True
+        if before.st & consts.LOCK:
+            return delta != 0
+        return bool(delta >> consts.NONCE_BITS) or not 0 <= after.st - before.st <= STEP_MAX
     if delta & (_MODULE_RETURN_MASK | (before.st & consts.MODE_PQ)) or after.root == 0:
         return True
     if before.st & consts.MODE_PQ:
