@@ -156,7 +156,8 @@ contract GlauxCold is GlauxChecksBridge {
         bytes4 selector = bytes4(keccak256("initHash()"));
         assembly ("memory-safe") {
             mstore(0, selector)
-            ok := and(staticcall(gas(), address(), 0, 4, 0, 32), eq(returndatasize(), 32))
+            ok := staticcall(gas(), address(), 0, 4, 0, 32)
+            ok := and(ok, eq(returndatasize(), 32))
             hash := mload(0)
         }
         if (!ok) revert G.BadState();
