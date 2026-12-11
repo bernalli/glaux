@@ -47,6 +47,14 @@ contract CoreModuleFixture {
     }
 }
 
+/// @dev Single-transaction EntryPoint driver so transient validation tickets survive under Osaka isolate = true.
+contract EntryPointDriver {
+    function run(PackedUserOperation calldata op, bytes32 opHash) external returns (uint256 validation) {
+        validation = GlauxAccount(payable(op.sender)).validateUserOp(op, opHash, 0);
+        if (validation != 1) IUserOpExecution(op.sender).executeUserOp(op, opHash);
+    }
+}
+
 /// @dev Replacement core that keeps the original PQ adapter responsible for wrapped user operations.
 contract PreservedAdapterCore {
     function glauxCoreUpgradeLayout() external pure returns (bytes32) {
@@ -720,15 +728,13 @@ contract GlauxCoreConfigTest is CoreTestBase {
         bytes memory verify = abi.encodeCall(IFalconVerifier.verify, (digest, new bytes(1024), signature));
         vm.mockCall(MOD, verify, abi.encode(true));
         vm.expectCall(MOD, verify, nonce == 3 ? 0 : 1);
-        vm.prank(G.ENTRYPOINT);
-        uint256 result = GlauxAccount(payable(acct)).validateUserOp(op, opHash, 0);
+        vm.etch(G.ENTRYPOINT, type(EntryPointDriver).runtimeCode);
+        uint256 result = EntryPointDriver(G.ENTRYPOINT).run(op, opHash);
         if (nonce == 3) {
             assertEq(result, 1);
             return;
         }
         assertEq(result, uint256(type(uint48).max) << 160);
-        vm.prank(G.ENTRYPOINT);
-        IUserOpExecution(acct).executeUserOp(op, opHash);
     }
 
     function pqSelfCall(uint64 nonce, bytes memory data) private {
