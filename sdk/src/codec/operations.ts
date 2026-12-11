@@ -604,7 +604,9 @@ export function encodeUpdateBlock(block: Encodable<UpdateBlock>): Uint8Array {
 
 /** Decode one update block, exactly. */
 export function decodeUpdateBlock(data: BytesLike): UpdateBlock {
-  return decodeExact(data, "block", (reader) => readUpdateBlock(reader));
+  const block = decodeExact(data, "block", (reader) => readUpdateBlock(reader));
+  if (block.op === OP_SET_MODULE) assertModuleTriple(block);
+  return block;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -694,6 +696,7 @@ export function decodeConfigCalldata(data: BytesLike): Config {
   const reader = operationReader(data, SEL_CONFIG, "config");
   const block = readUpdateBlock(reader, "config.block");
   reader.assertEof("config");
+  if (block.op === OP_SET_MODULE) assertModuleTriple(block);
   return { block };
 }
 
@@ -944,10 +947,11 @@ function writeTriple(writer: ByteWriter, change: Encodable<ModuleFields>, name: 
 }
 
 function readTriple(reader: ByteReader, name: string): ModuleFields {
-  const triple = { module: reader.address(`${name}.module`), moduleCodeHash: reader.hex32(`${name}.moduleCodeHash`),
-    initPolicyHash: reader.hex32(`${name}.initPolicyHash`) };
-  assertModuleTriple(triple);
-  return triple;
+  return {
+    module: reader.address(`${name}.module`),
+    moduleCodeHash: reader.hex32(`${name}.moduleCodeHash`),
+    initPolicyHash: reader.hex32(`${name}.initPolicyHash`),
+  };
 }
 
 function writeModuleChange(writer: ByteWriter, change: Encodable<ModuleChange>, name: string): void {
@@ -1032,9 +1036,9 @@ function readMigraHead(data: BytesLike) {
 export function decodeLegacyMigra(data: BytesLike): Migra {
   const { reader, certificates, opening } = readMigraHead(data);
   const fields = { module: reader.address(), moduleCodeHash: reader.hex32(), initPolicyHash: ZERO_WORD };
-  assertModuleTriple(fields);
   const pair = readPqPair(reader, "migra.pair");
   reader.assertEof("migra");
+  assertModuleTriple(fields);
   return { certificates, opening, ...fields, pair };
 }
 
@@ -1043,6 +1047,7 @@ export function decodeMigraCalldata(data: BytesLike): Migra {
   const { reader, certificates, opening } = readMigraHead(data);
   const change = readModuleChange(reader, "migra");
   reader.assertEof("migra");
+  assertModuleTriple(change);
   return { certificates, opening, ...change };
 }
 
@@ -1086,6 +1091,7 @@ export function decodePqSetModuleCalldata(data: BytesLike): PqSetModule {
   const opening = readPqOpening(reader, "pqSetModule.opening");
   const change = readModuleChange(reader, "pqSetModule");
   reader.assertEof("pqSetModule");
+  assertModuleTriple(change);
   return { opening, ...change };
 }
 
