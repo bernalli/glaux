@@ -4,7 +4,7 @@ pragma solidity =0.8.28;
 import {PackedUserOperation} from "./interfaces/PackedUserOperation.sol";
 import {GlauxChecks} from "./GlauxChecks.sol";
 import {CHECKS_HASH} from "./GlauxCold.sol";
-import {Configured, Discover, Executed} from "./lib/GlauxConstants.sol";
+import {Configured, Discover, Executed, Upgraded} from "./lib/GlauxConstants.sol";
 import "./lib/GlauxConstants.sol" as G;
 import {GlauxCommit} from "./lib/GlauxCommit.sol";
 import {GlauxChecksBridge} from "./lib/GlauxChecksBridge.sol";
@@ -14,14 +14,10 @@ import {GlauxVerify} from "./lib/GlauxVerify.sol";
 import {GlauxState} from "./lib/GlauxState.sol";
 
 // Runtime hash of GlauxCold with the testnet-candidate NICK addresses (canonical: false). Recompute at the canonical ceremony.
-bytes32 constant COLD_HASH = 0x091784fbcb8b821c9caef395cc47eee0a963516eee4cba6379a9ed6b4aaa1f00;
+bytes32 constant COLD_HASH = 0x96c4b490da6f987cdfbeaa267ade35dae7406b75ab0343e342ffd09bf256ff3f;
 
 /// @notice Account implementation for deterministic clones.
 contract GlauxAccount is GlauxChecksBridge {
-    /// @dev Key of the last configuration state published on this clone: pqEpoch in bits 0-31, updateNonce in
-    /// bits 32-47, bit 48 set; zero until the first publication. Module frames under LOCK snapshot its value.
-    uint256 private constant PUBLISHED_SLOT = uint256(keccak256("glaux.account.published")) - 1;
-
     // Two cold accesses (including delegation), value transfer, account creation and local instructions.
     // Each supported fork must qualify this upper bound against the deployed bytecode.
     uint256 private constant CALL_OVERHEAD = 39_456;
@@ -34,7 +30,7 @@ contract GlauxAccount is GlauxChecksBridge {
     // A calldata cursor never reaches this bit.
     uint256 private constant STOP_ON_MODE_CHANGE = 1 << 255;
 
-    // Largest nonce or module-epoch step that one module frame may make on an account in PQ mode (spec §5.10).
+    // Largest permitted nonce step in a base frame, or scheme epoch step under an upgraded core.
     uint256 private constant STEP_MAX = 255;
 
     uint256 private constant PQ_CALLS_AT = 4 + 5 + G.PQ_OPENING_LEN + G.PQ_PAIR_LEN;
@@ -66,8 +62,12 @@ contract GlauxAccount is GlauxChecksBridge {
         if (sel == G.SEL_UPGRADE) {
             uint8 tag = GlauxCodec.u8(4, msg.data.length);
             if (tag > 1) revert G.BadEncoding();
+            if (tag == 0) {
+                _finishUpgrade();
+                return;
+            }
             _callCold();
-            if (tag == 0 || msg.value != 0) return;
+            if (msg.value != 0) return;
             uint256 schemeState = GlauxState.loadState();
             uint256 required = G.ANCHORED | G.MODE_PQ | G.UPGRADED;
             if (schemeState & (required | G.LOCK) == required) _forwardIfAdmissible(schemeState, true);
@@ -87,16 +87,36 @@ contract GlauxAccount is GlauxChecksBridge {
             else if (sel == G.SEL_UPDATE_SPEND) _updateAndSpend();
             else if (sel == G.SEL_PQ_SPEND) _pqSpend(st);
             else if (sel == G.SEL_INIT) _initialize(st);
-            else if (sel == G.SEL_PUBLISH) _publishConfig(st);
             else if (sel == G.SEL_EXEC4337) _execute4337(st);
             else _callCold();
             return;
         }
 
-        if (st & (G.ANCHORED | G.LOCK) == G.ANCHORED && st & (G.MODE_PQ | G.UPGRADED) != 0) {
+        bool selfAdmin = msg.sender == address(this) && st & G.UPGRADED == 0;
+        if (msg.data.length != 0 && st & G.ANCHORED != 0 && (st & G.LOCK == 0 || selfAdmin)) {
             _forwardIfAdmissible(st, false);
         }
         revert G.NoModule();
+    }
+
+    function _finishUpgrade() private {
+        (bytes32 dst, bytes32 codeHash, bytes32 epoch) = _callCold();
+        address target = address(uint160(uint256(dst)));
+        bool ok;
+        bytes4 probe = G.SEL_LAYOUT;
+        bytes32 layout;
+        assembly ("memory-safe") {
+            mstore(0, probe)
+            ok := staticcall(30000, target, 0, 4, 0, 32)
+            ok := and(ok, eq(returndatasize(), 32))
+            layout := mload(0)
+        }
+        if (!ok || layout != G.CORE_LAYOUT) revert G.NoModule();
+        uint256 st = GlauxState.loadState();
+        if (st & (G.MODE_PQ | G.UPGRADED) == G.MODE_PQ) GlauxState.preservePqScheme();
+        GlauxState.storeModule(target, uint32(uint256(epoch)), codeHash);
+        GlauxState.storeState(st | G.UPGRADED);
+        emit Upgraded(uint32(uint256(epoch)), target, codeHash);
     }
 
     struct ModuleFrame {
@@ -107,33 +127,29 @@ contract GlauxAccount is GlauxChecksBridge {
         bytes32 schemeHash;
         bytes32 root;
         bytes32 published;
+        bytes32 initPolicy;
+    }
+
+    function _snapshot(uint256 st) private view returns (ModuleFrame memory f) {
+        f.st = st;
+        f.word = GlauxState.loadModuleWord();
+        f.hash = GlauxState.loadWord(G.MODULE_HASH_SLOT);
+        f.scheme = uint256(GlauxState.loadWord(G.PQ_SCHEME_SLOT));
+        f.schemeHash = GlauxState.loadWord(G.PQ_SCHEME_HASH_SLOT);
+        f.root = GlauxState.loadPqRoot();
+        f.published = GlauxState.loadWord(G.PUBLISHED_SLOT);
+        f.initPolicy = GlauxState.loadWord(G.INIT_POLICY_SLOT);
     }
 
     /// @dev Read the routing record first. Only admitted frames need an integrity snapshot.
     function _forwardIfAdmissible(uint256 st, bool scheme) private {
-        ModuleFrame memory f;
-        f.st = st;
         uint256 word = uint256(GlauxState.loadWord(scheme ? G.PQ_SCHEME_SLOT : G.MODULE_SLOT));
         bytes32 hash = GlauxState.loadWord(scheme ? G.PQ_SCHEME_HASH_SLOT : G.MODULE_HASH_SLOT);
         address target = address(uint160(word));
         if (!GlauxState.admissible(target, hash)) return;
 
-        if (scheme) {
-            f.scheme = word;
-            f.schemeHash = hash;
-            f.word = GlauxState.loadModuleWord();
-            f.hash = GlauxState.loadWord(G.MODULE_HASH_SLOT);
-        } else {
-            f.word = word;
-            f.hash = hash;
-            if (st & (G.LOCK | G.UPGRADED) != 0) {
-                f.scheme = uint256(GlauxState.loadWord(G.PQ_SCHEME_SLOT));
-                f.schemeHash = GlauxState.loadWord(G.PQ_SCHEME_HASH_SLOT);
-            }
-        }
-        if (scheme || st & G.LOCK != 0) f.root = GlauxState.loadPqRoot();
-        if (st & G.LOCK != 0) f.published = GlauxState.loadWord(PUBLISHED_SLOT);
-
+        if (msg.sig == this.isValidSignature.selector && msg.sender != CHECKS) _relaySignature();
+        ModuleFrame memory f = _snapshot(st);
         uint256 start = scheme ? 5 : 0;
         bool ok;
         assembly ("memory-safe") {
@@ -152,33 +168,28 @@ contract GlauxAccount is GlauxChecksBridge {
     }
 
     function _moduleFrameFault(ModuleFrame memory f, bool scheme) private view returns (bool) {
-        uint256 st = GlauxState.loadState();
-        uint256 word = GlauxState.loadModuleWord();
-        bytes32 hash = GlauxState.loadWord(G.MODULE_HASH_SLOT);
-        bytes32 root = GlauxState.loadPqRoot();
-        if (f.st & G.LOCK != 0) {
-            return st != f.st || root != f.root || word != f.word || hash != f.hash
-                || GlauxState.loadWord(PUBLISHED_SLOT) != f.published
-                || GlauxState.loadWord(G.PQ_SCHEME_SLOT) != bytes32(f.scheme)
-                || GlauxState.loadWord(G.PQ_SCHEME_HASH_SLOT) != f.schemeHash;
+        ModuleFrame memory z = _snapshot(GlauxState.loadState());
+        if (z.word != f.word || z.hash != f.hash || z.published != f.published || z.initPolicy != f.initPolicy) {
+            return true;
         }
-
-        uint256 delta = st ^ f.st;
-        if (delta & (0xfe00000000000000 | (f.st & G.MODE_PQ)) != 0 || root == 0) return true;
-        if (f.st & G.MODE_PQ != 0) {
+        bool fixedScheme = z.scheme == f.scheme && z.schemeHash == f.schemeHash;
+        uint256 delta = z.st ^ f.st;
+        if (f.st & G.LOCK != 0 || f.st & G.UPGRADED == 0) {
+            if (!fixedScheme || z.root != f.root) return true;
+            if (f.st & G.LOCK != 0) return delta != 0;
             unchecked {
-                if (delta >> 40 != 0 || uint40(st - f.st) > STEP_MAX) return true;
+                return delta >> 40 != 0 || z.st - f.st > STEP_MAX;
             }
         }
-        if (f.st & G.UPGRADED == 0) return _recordFault(f.word, f.hash, word, hash);
-        if (word != f.word || hash != f.hash) return true;
-        uint256 q = uint256(GlauxState.loadWord(G.PQ_SCHEME_SLOT));
-        bytes32 h = GlauxState.loadWord(G.PQ_SCHEME_HASH_SLOT);
-        if (scheme) return q != f.scheme || h != f.schemeHash || root != f.root;
-        return _recordFault(f.scheme, f.schemeHash, q, h);
+        if (delta & (0xfe00000000000000 | (f.st & G.MODE_PQ)) != 0 || z.root == 0) return true;
+        unchecked {
+            if (f.st & G.MODE_PQ != 0 && (delta >> 40 != 0 || uint40(z.st - f.st) > STEP_MAX)) return true;
+        }
+        if (scheme) return !fixedScheme || z.root != f.root;
+        return _recordFault(f.scheme, f.schemeHash, z.scheme, z.schemeHash);
     }
 
-    /// @dev M1-M4 apply to the base module record or to the scheme record owned by an upgraded core.
+    /// @dev An upgraded core may advance its scheme record within one bounded step.
     function _recordFault(uint256 beforeWord, bytes32 beforeHash, uint256 word, bytes32 hash)
         private
         pure
@@ -377,7 +388,11 @@ contract GlauxAccount is GlauxChecksBridge {
     function _initialize(uint256 st) private {
         if (st != 0) revert G.BadState();
         uint256 limit = msg.data.length;
-        GlauxCodec.BirthSegment memory birth = GlauxCodec.birthSegment(4, limit);
+        if (GlauxCodec.u8(4, limit) == 0) {
+            _callCold();
+            return;
+        }
+        GlauxCodec.BirthSegment memory birth = GlauxCodec.classicBirthSegment(4, limit);
         if (birth.end != limit) revert G.BadEncoding();
 
         GlauxCodec.HashOpening memory opening = birth.opening;
@@ -421,7 +436,7 @@ contract GlauxAccount is GlauxChecksBridge {
         if (birth.pqMask != 0) _callCold();
         GlauxState.storePqRoot(opening.pqRoot);
         GlauxState.storeState(GlauxCommit.withCommitment(G.ANCHORED, opening.c));
-        _emitConfigured(opening);
+        emit Configured(uint8(opening.n), opening.slotHashes, opening.pqEpoch, opening.keyIds, opening.salt);
         // One discovery log per active slot, in ascending slot order. Only a birth emits them here.
         for (uint256 i; i < opening.n; ++i) {
             emit Discover(opening.slotHashes[i]);
@@ -444,32 +459,6 @@ contract GlauxAccount is GlauxChecksBridge {
             P256_SOFT
         );
         if (!valid) revert G.BadAuth();
-    }
-
-    function _publishConfig(uint256 st) private {
-        GlauxState.requireAnchored(st);
-        GlauxState.requireClear(st, G.LOCK);
-        GlauxCodec.HashOpening memory opening = GlauxCodec.hashOpening(4, msg.data.length);
-        if (opening.end != msg.data.length) revert G.BadEncoding();
-        GlauxCommit.checkCommitment(st, opening.c, INIT_HASH);
-        GlauxCommit.requireHashRoot(opening.pqRoot, GlauxState.loadPqRoot());
-
-        // Bit 48 distinguishes the published birth state (0, 0) from an untouched slot.
-        uint256 key = (uint256(1) << 48) | (GlauxState.updateNonceOf(st) << 32) | opening.pqEpoch;
-        uint256 slot = PUBLISHED_SLOT;
-        uint256 lastPublished;
-        assembly ("memory-safe") {
-            lastPublished := sload(slot)
-        }
-        if (lastPublished == key) revert G.Duplicate();
-        assembly ("memory-safe") {
-            sstore(slot, key)
-        }
-        _emitConfigured(opening);
-    }
-
-    function _emitConfigured(GlauxCodec.HashOpening memory opening) private {
-        emit Configured(uint8(opening.n), opening.slotHashes, opening.pqEpoch, opening.keyIds, opening.salt);
     }
 
     /// @dev The port is open only on an anchored account with LOCK, MODE_PQ and UPGRADED clear, and only for the
@@ -497,11 +486,17 @@ contract GlauxAccount is GlauxChecksBridge {
     {
         uint256 st = GlauxState.loadState();
         if (msg.sender != G.ENTRYPOINT) return 1;
+        bool nativeExec = op.callData.length >= 4 && bytes4(op.callData[:4]) == G.SEL_EXEC4337;
         if (st & (G.LOCK | G.MODE_PQ | G.UPGRADED) != 0) {
+            if (st & G.UPGRADED == 0 && nativeExec) return 1;
             if (st & (G.LOCK | G.ANCHORED) == G.ANCHORED) _forwardIfAdmissible(st, false);
             return 1;
         }
 
+        if (st & G.ANCHORED != 0 && !nativeExec) {
+            _forwardIfAdmissible(st, false);
+            return 1;
+        }
         bytes calldata signature = op.signature;
         bool ok;
         {
@@ -514,6 +509,7 @@ contract GlauxAccount is GlauxChecksBridge {
             if (birthLength != signature.length - prefixEnd) return 1;
 
             if (birthLength != 0 && st == 0) {
+                if (signature[prefixEnd] == 0) return 1;
                 bytes memory input = abi.encodePacked(G.SEL_INIT, signature[prefixEnd:]);
                 assembly ("memory-safe") {
                     ok := call(gas(), address(), 0, add(input, 32), mload(input), 0, 0)
@@ -541,21 +537,18 @@ contract GlauxAccount is GlauxChecksBridge {
     /// @dev Only the pinned static relay may enter the module delegatecall on this ABI port.
     function isValidSignature(bytes32 hash, bytes calldata signature) external returns (bytes4) {
         uint256 st = GlauxState.loadState();
-        if (st & (G.MODE_PQ | G.UPGRADED) != 0) {
-            if (st & G.ANCHORED != 0) {
-                if (msg.sender != CHECKS) _relaySignature();
-                _forwardIfAdmissible(st, false);
-            }
-            return bytes4(0xffffffff);
+        if (msg.sender != CHECKS && st & (G.MODE_PQ | G.UPGRADED) == 0) {
+            (bool ok, uint256 result,,) =
+                _selfStatic(abi.encodeWithSelector(G.SEL_DECODE_VALIDATION, uint8(2), bytes(""), signature, hash));
+            if (ok && result == 1) return this.isValidSignature.selector;
         }
-        (bool ok, uint256 result,,) =
-            _selfStatic(abi.encodeWithSelector(G.SEL_DECODE_VALIDATION, uint8(2), bytes(""), signature, hash));
-        return ok && result == 1 ? this.isValidSignature.selector : bytes4(0xffffffff);
+        if (st & G.ANCHORED != 0) _forwardIfAdmissible(st, false);
+        return bytes4(0xffffffff);
     }
 
     function _relaySignature() private view {
         address relay = CHECKS;
-        bytes memory request = abi.encodeCall(GlauxChecks.relaySignature, (msg.data));
+        bytes memory request = abi.encodeCall(GlauxChecks.relaySignature, (msg.data, msg.sender));
         assembly ("memory-safe") {
             let buf := mload(0x40)
             let ok := staticcall(gas(), relay, add(request, 32), mload(request), 0, 0)

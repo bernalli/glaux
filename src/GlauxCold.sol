@@ -2,7 +2,7 @@
 pragma solidity =0.8.28;
 
 import {GlauxChecks} from "./GlauxChecks.sol";
-import {Discover, KeyChanged, Migrated, ModuleChanged, PqChanged, Upgraded} from "./lib/GlauxConstants.sol";
+import {Configured, Discover, KeyChanged, Migrated, ModuleChanged, PqChanged} from "./lib/GlauxConstants.sol";
 import "./lib/GlauxConstants.sol" as G;
 import {GlauxChecksBridge} from "./lib/GlauxChecksBridge.sol";
 import {GlauxCodec} from "./lib/GlauxCodec.sol";
@@ -12,7 +12,7 @@ import {GlauxState} from "./lib/GlauxState.sol";
 import {GlauxVerify} from "./lib/GlauxVerify.sol";
 
 // Runtime hash of GlauxChecks with the testnet-candidate NICK verifier addresses (canonical: false).
-bytes32 constant CHECKS_HASH = 0x67fcb4dcdadac063835a74bc844ccae382dcc45c937a212eb34b4e02d6f2cce2;
+bytes32 constant CHECKS_HASH = 0x07bd106f96a6ae91dc2f514610e46c613da5f7ea45714e4bbe3842a78ce27093;
 
 /// @notice Cold account operations executed in the calling account's storage context (spec §5.1).
 contract GlauxCold is GlauxChecksBridge {
@@ -59,17 +59,20 @@ contract GlauxCold is GlauxChecksBridge {
         Stage memory s;
         if (sel == G.SEL_UPGRADE) {
             uint8 tag = GlauxCodec.u8(4, msg.data.length);
-            if (tag == 0) _upgrade();
+            if (tag == 0) s = _upgrade();
             else if (tag == 1) _classifyScheme();
             else revert G.BadEncoding();
         } else if (sel == G.SEL_UPDATE_SPEND) {
             s = _updateBlocks();
         } else if (sel == G.SEL_CONFIG) {
             _config();
+        } else if (sel == G.SEL_PUBLISH) {
+            _publishConfig();
         } else if (sel == G.SEL_PQ_CERT) {
             _pqCert();
         } else if (sel == G.SEL_INIT) {
-            _birthProofs();
+            if (GlauxCodec.u8(4, msg.data.length) == 0) _initPqBirth();
+            else _birthProofs();
         } else if (sel == G.SEL_MIGRA) {
             _migra();
         } else if (sel == G.SEL_PQ_MODULE) {
@@ -88,7 +91,7 @@ contract GlauxCold is GlauxChecksBridge {
         if (verdict != 1) revert G.BadState();
     }
 
-    function _upgrade() private {
+    function _upgrade() private view returns (Stage memory s) {
         uint256 st = GlauxState.loadState();
         GlauxState.requireAnchored(st);
         GlauxState.requireClear(st, G.LOCK);
@@ -114,10 +117,9 @@ contract GlauxCold is GlauxChecksBridge {
         GlauxCodec.UpgradeHead memory h = GlauxCodec.upgradeHead(5, msg.data.length);
         if (replyTarget != uint160(h.target) || replyHash != h.codeHash) revert G.BadState();
         _requireCoreTarget(h.target, h.codeHash);
-        if (st & (G.MODE_PQ | G.UPGRADED) == G.MODE_PQ) GlauxState.preservePqScheme();
-        GlauxState.storeModule(h.target, h.epoch, h.codeHash);
-        GlauxState.storeState(st | G.UPGRADED);
-        emit Upgraded(h.epoch, h.target, h.codeHash);
+        s.st = uint160(h.target);
+        s.root = h.codeHash;
+        s.p = h.epoch;
     }
 
     function _requireCoreTarget(address target, bytes32 expected) private view {
@@ -146,8 +148,6 @@ contract GlauxCold is GlauxChecksBridge {
                 revert G.NoModule();
             }
         }
-        (bool ok, bytes32 layout) = _staticWord(target, G.SEL_LAYOUT, 30_000);
-        if (!ok || layout != G.CORE_LAYOUT) revert G.NoModule();
     }
 
     /// @dev The creation hash is an immutable of the account implementation: read it through the account.
@@ -173,6 +173,53 @@ contract GlauxCold is GlauxChecksBridge {
         uint256 verdict;
         assembly ("memory-safe") { verdict := mload(data) }
         if (verdict != 1) revert G.BadState();
+    }
+
+    function _publishConfig() private {
+        uint256 st = GlauxState.loadState();
+        GlauxState.requireAnchored(st);
+        GlauxState.requireClear(st, G.LOCK);
+        GlauxCodec.HashOpening memory opening = GlauxCodec.hashOpening(4, msg.data.length);
+        if (opening.end != msg.data.length) revert G.BadEncoding();
+        GlauxCommit.checkCommitment(st, opening.c, bytes32(0));
+        GlauxCommit.requireHashRoot(opening.pqRoot, GlauxState.loadPqRoot());
+
+        // Bit 48 distinguishes the published birth state (0, 0) from an untouched slot.
+        uint256 key = (uint256(1) << 48) | (GlauxState.updateNonceOf(st) << 32) | opening.pqEpoch;
+        uint256 slot = G.PUBLISHED_SLOT;
+        uint256 lastPublished;
+        assembly ("memory-safe") {
+            lastPublished := sload(slot)
+        }
+        if (lastPublished == key) revert G.Duplicate();
+        assembly ("memory-safe") {
+            sstore(slot, key)
+        }
+        emit Configured(uint8(opening.n), opening.slotHashes, opening.pqEpoch, opening.keyIds, opening.salt);
+    }
+
+    function _initPqBirth() private {
+        GlauxCodec.BirthSegment memory b = GlauxCodec.pqBirthSegment(4, msg.data.length);
+        if (b.end != msg.data.length) revert G.BadEncoding();
+        GlauxCodec.HashOpening memory h = b.opening;
+        GlauxCodec.ModulePolicy memory m = b.policy;
+        if (
+            h.salt != 0 || h.pqEpoch != 1 || b.pqMask == 0 || (b.pqMask & (b.pqMask - 1)) == 0
+                || !GlauxState.validModuleTriple(m.module, m.codeHash, m.initPolicyHash)
+        ) revert G.BadConfig();
+        for (uint256 i; i < 4; ++i) {
+            if (h.keyIds[i] == 0) continue;
+            for (uint256 j = i + 1; j < 4; ++j) {
+                if (h.keyIds[i] == h.keyIds[j]) revert G.BadConfig();
+            }
+        }
+        if (GlauxCommit.create2Address(h.c, _initHash()) != address(this)) revert G.BadConfig();
+        _birthProofs();
+        GlauxState.storePqRoot(h.pqRoot);
+        GlauxState.storeState(G.ANCHORED | G.MODE_PQ);
+        GlauxState.storeModulePolicy(m.module, m.module == address(0) ? 0 : 1, m.codeHash, m.initPolicyHash);
+        emit Configured(0, h.slotHashes, h.pqEpoch, h.keyIds, h.salt);
+        emit Migrated(m.module, m.codeHash, m.initPolicyHash);
     }
 
     function _requireUpdateState(uint256 st) private pure {
@@ -227,10 +274,10 @@ contract GlauxCold is GlauxChecksBridge {
     /// storage or a log is taken on trust from the reply of another contract.
     function _applyUpdate(Stage memory s, bytes32 creationHash) private {
         _requireUpdateState(s.st);
-        bytes32[7] memory reply = _checkChange(s, creationHash);
-
         CurvePair memory pair = _openPair(s.st, s.p, creationHash);
         GlauxCodec.UpdateFields memory f = GlauxCodec.updateFields(pair.sig1.end, msg.data.length);
+        if (f.op == G.OP_SET_MODULE && msg.sig != G.SEL_CONFIG) revert G.BadEncoding();
+        bytes32[7] memory reply = _checkChange(s, creationHash);
         _requireIndexDomain(f.op, f.index, pair.opening.header.n);
         if (uint256(reply[1]) != f.op || uint256(reply[2]) != f.index || reply[4] != f.newSalt) revert G.BadState();
         if (f.op == G.OP_INIT_RESERVE) {
@@ -261,13 +308,13 @@ contract GlauxCold is GlauxChecksBridge {
             inDomain = n == 3 && index == 3;
         } else if (op == G.OP_REMOVE) {
             inDomain = n == 4 && index == 3;
-        } else if (op == G.OP_INIT_RESERVE) {
+        } else if (op == G.OP_INIT_RESERVE || op == G.OP_SET_MODULE) {
             inDomain = index == 0;
         }
         if (!inDomain) revert G.BadState();
     }
 
-    /// @dev REPLACE, ADD and REMOVE: recompute the update nonce, the subject, the commitment and the block end.
+    /// @dev Recompute the signed update and its exact extent before writing the module or emitting logs.
     function _curveChange(
         Stage memory s,
         GlauxCodec.CurveOpening memory o,
@@ -278,9 +325,16 @@ contract GlauxCold is GlauxChecksBridge {
         uint8 n = uint8(o.header.n);
         uint256 end = f.end;
         bytes32 subject;
+        GlauxCodec.ModulePolicy memory m;
         if (f.op == G.OP_REMOVE) {
             n = 3;
             o.slotHashes[3] = 0;
+        } else if (f.op == G.OP_SET_MODULE) {
+            m = GlauxCodec.modulePolicy(end, limit);
+            end += 84;
+            if (end != limit) revert G.BadEncoding();
+            if (!GlauxState.validModuleTriple(m.module, m.codeHash, m.initPolicyHash)) revert G.BadState();
+            subject = keccak256(abi.encodePacked(m.module, m.codeHash, m.initPolicyHash));
         } else {
             if (f.op == G.OP_ADD) n = 4;
             GlauxCodec.Key memory key = GlauxCodec.curveKey(end, limit);
@@ -292,9 +346,16 @@ contract GlauxCold is GlauxChecksBridge {
         uint16 updateNonce = uint16(GlauxState.updateNonceOf(st));
         bytes32 c = GlauxCommit.commitC(n, o.slotHashes, GlauxCommit.commitX(s.root, f.newSalt));
         if (uint256(reply[0]) != updateNonce || reply[3] != subject || reply[5] != c || uint256(reply[6]) != end - s.p) revert G.BadState();
+        if (f.op == G.OP_SET_MODULE) {
+            (, uint32 old) = GlauxState.unpackModule(GlauxState.loadModuleWord());
+            // Each classical installation also consumes a 16-bit update nonce.
+            unchecked {
+                _setModule(m, old + 1);
+            }
+        }
         emit KeyChanged(updateNonce, f.op, f.index, subject, f.newSalt);
         // REPLACE and ADD bring a new slot hash into the configuration. REMOVE has a zero subject and no log.
-        if (f.op != G.OP_REMOVE) emit Discover(subject);
+        if (f.op == G.OP_ADD || f.op == G.OP_REPLACE) emit Discover(subject);
         s.st = GlauxCommit.withCommitment(st, c);
         s.p = end;
     }
@@ -450,7 +511,7 @@ contract GlauxCold is GlauxChecksBridge {
         GlauxState.requireAnchored(st);
         GlauxState.requireClear(st, G.LOCK | G.MODE_PQ | G.UPGRADED);
         bytes32 root = GlauxState.loadPqRoot();
-        uint256 data = _callChecks(GlauxChecks.checkMigra.selector, 0, root, 0, msg.data[4:], 800);
+        uint256 data = _callChecks(GlauxChecks.checkMigra.selector, 0, root, 0, msg.data[4:], 832);
         bytes32[25] memory reply;
         assembly ("memory-safe") { reply := data }
         uint256 limit = msg.data.length;
@@ -465,44 +526,50 @@ contract GlauxCold is GlauxChecksBridge {
         for (uint256 i; i < count; ++i) {
             p = _readCertificate(local, i, p, i + 1 == count, false);
         }
-        // The tail: a PqOpening, the module pair and the pair of signatures, up to the end of the calldata.
+        // The fixed-size opening is followed by the module triple and two signatures.
         p += G.PQ_OPENING_LEN;
-        address module = GlauxCodec.b20(p, limit);
-        bytes32 moduleCodeHash = GlauxCodec.b32(p + 20, limit);
+        GlauxCodec.ModulePolicy memory m = GlauxCodec.modulePolicy(p, limit);
+        bytes32 policyReply;
+        assembly ("memory-safe") { policyReply := mload(add(data, 800)) }
         if (
-            p + 52 + G.PQ_PAIR_LEN != limit || reply[1] != local.root || uint256(reply[2]) != uint160(module)
-                || reply[3] != moduleCodeHash || !GlauxState.validModulePair(module, moduleCodeHash)
+            p + 84 + G.PQ_PAIR_LEN != limit || reply[1] != local.root || uint256(reply[2]) != uint160(m.module)
+                || reply[3] != m.codeHash || policyReply != m.initPolicyHash
+                || !GlauxState.validModuleTriple(m.module, m.codeHash, m.initPolicyHash)
         ) revert G.BadState();
         _emitChanges(reply, local, count);
 
         GlauxState.storeState(st | G.MODE_PQ);
         if (local.root != root) GlauxState.storePqRoot(local.root);
-        GlauxState.storeModule(module, module == address(0) ? 0 : 1, moduleCodeHash);
-        emit Migrated(module, moduleCodeHash);
+        (, uint32 old) = GlauxState.unpackModule(GlauxState.loadModuleWord());
+        uint32 next = old == 0 && m.module == address(0) ? 0 : GlauxState.bumpEpoch(old);
+        GlauxState.storeModulePolicy(m.module, next, m.codeHash, m.initPolicyHash);
+        emit Migrated(m.module, m.codeHash, m.initPolicyHash);
     }
 
-    /// @dev Bind the module and epoch to the account's own inputs before either module slot is written (spec §5.6).
+    function _setModule(GlauxCodec.ModulePolicy memory m, uint32 nextEpoch) private {
+        GlauxState.storeModulePolicy(m.module, nextEpoch, m.codeHash, m.initPolicyHash);
+        emit ModuleChanged(nextEpoch, m.module, m.codeHash, m.initPolicyHash);
+    }
+
     function _pqSetModule() private {
         uint256 required = G.ANCHORED | G.MODE_PQ;
         if (GlauxState.loadState() & (required | G.LOCK | G.UPGRADED) != required) revert G.BadState();
         uint256 schema = GlauxState.loadModuleWord();
         uint256 data =
-            _callChecks(GlauxChecks.checkPqModule.selector, schema, GlauxState.loadPqRoot(), 0, msg.data[4:], 96);
-        bytes32[3] memory reply;
+            _callChecks(GlauxChecks.checkPqModule.selector, schema, GlauxState.loadPqRoot(), 0, msg.data[4:], 128);
+        bytes32[4] memory reply;
         assembly ("memory-safe") { reply := data }
         (, uint32 epoch) = GlauxState.unpackModule(schema);
         if (epoch == type(uint32).max) revert G.BadState();
         uint32 nextEpoch = epoch + 1;
         uint256 p = 4 + G.PQ_OPENING_LEN;
-        if (msg.data.length != p + 52 + G.PQ_PAIR_LEN) revert G.BadState();
-        address module = GlauxCodec.b20(p, msg.data.length);
-        bytes32 codeHash = GlauxCodec.b32(p + 20, msg.data.length);
+        if (msg.data.length != p + 84 + G.PQ_PAIR_LEN) revert G.BadState();
+        GlauxCodec.ModulePolicy memory m = GlauxCodec.modulePolicy(p, msg.data.length);
         if (
-            uint256(reply[0]) != nextEpoch || uint256(reply[1]) != uint160(module) || reply[2] != codeHash
-                || !GlauxState.validModulePair(module, codeHash)
+            uint256(reply[0]) != nextEpoch || uint256(reply[1]) != uint160(m.module) || reply[2] != m.codeHash
+                || reply[3] != m.initPolicyHash || !GlauxState.validModuleTriple(m.module, m.codeHash, m.initPolicyHash)
         ) revert G.BadState();
-        GlauxState.storeModule(module, nextEpoch, codeHash);
-        emit ModuleChanged(nextEpoch, module, codeHash);
+        _setModule(m, nextEpoch);
     }
 
     /// @dev Compare the four records of a reply with the local ones, the unused records included: those are zero.

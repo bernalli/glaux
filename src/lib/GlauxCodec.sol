@@ -11,6 +11,7 @@ import {
     OP_ADD,
     OP_REMOVE,
     OP_INIT_RESERVE,
+    OP_SET_MODULE,
     AD_LEN_MIN,
     AD_LEN_MAX,
     CF_LEN_MAX,
@@ -93,7 +94,14 @@ library GlauxCodec {
         uint256 end;
     }
 
+    struct ModulePolicy {
+        address module;
+        bytes32 codeHash;
+        bytes32 initPolicyHash;
+    }
+
     struct UpdateTail {
+        ModulePolicy policy;
         Key newKey;
         CurveSig newSig;
         bytes32[4] newKeyIds;
@@ -179,6 +187,7 @@ library GlauxCodec {
     }
 
     struct BirthSegment {
+        ModulePolicy policy;
         HashOpening opening;
         BirthCurveProofs curveProofs;
         uint8 pqMask;
@@ -390,7 +399,7 @@ library GlauxCodec {
     /// @dev Reads the fixed fields after the two signatures. The index rule is deliberately separate.
     function updateFields(uint256 p, uint256 limit) internal pure returns (UpdateFields memory f) {
         f.op = u8(p, limit);
-        if (f.op < OP_REPLACE || f.op > OP_INIT_RESERVE) revert BadEncoding();
+        if (f.op < OP_REPLACE || f.op > OP_SET_MODULE) revert BadEncoding();
         ++p;
         f.index = u8(p, limit);
         ++p;
@@ -419,7 +428,7 @@ library GlauxCodec {
             if (n == 3 && index == 3) return;
         } else if (op == OP_REMOVE) {
             if (n == 4 && index == 3) return;
-        } else if (op == OP_INIT_RESERVE) {
+        } else if (op == OP_INIT_RESERVE || op == OP_SET_MODULE) {
             if (index == 0) return;
         }
         revert BadEncoding();
@@ -444,6 +453,9 @@ library GlauxCodec {
             ReserveTail memory r = reserveTail(p, limit);
             t.newKeyIds = r.head.newKeyIds;
             p = r.end;
+        } else if (op == OP_SET_MODULE) {
+            t.policy = modulePolicy(p, limit);
+            p += 84;
         } else if (op != OP_REMOVE) {
             revert BadEncoding();
         }
@@ -453,7 +465,9 @@ library GlauxCodec {
     /// @dev Element grammar only: the n-dependent index rule is not applied here.
     function updateBlock(uint256 p, uint256 limit) internal pure returns (UpdateBlock memory b) {
         b.head = updateHead(p, limit);
-        if (b.head.fields.op == OP_INIT_RESERVE && b.head.fields.index != 0) revert BadEncoding();
+        if ((b.head.fields.op == OP_INIT_RESERVE || b.head.fields.op == OP_SET_MODULE) && b.head.fields.index != 0) {
+            revert BadEncoding();
+        }
         b.tail = updateTail(b.head.fields.op, b.head.end, limit);
         b.end = b.tail.end;
     }
@@ -511,16 +525,10 @@ library GlauxCodec {
         s.sig = Slice(p, SLH_SIG_LEN);
     }
 
-    /// @dev The fields after the PqOpening in the tail of SEL_MIGRA (spec §5.6): module(20), moduleCodeHash(32),
-    /// PqPair. The exact end and the module pair rule stay with the caller.
-    function moduleTail(uint256 p, uint256 limit)
-        internal
-        pure
-        returns (address module, bytes32 codeHash, PqPair memory pair)
-    {
-        module = b20(p, limit);
-        codeHash = b32(p + 20, limit);
-        pair = pqPair(p + 52, limit);
+    function modulePolicy(uint256 p, uint256 limit) internal pure returns (ModulePolicy memory m) {
+        m.module = b20(p, limit);
+        m.codeHash = b32(p + 20, limit);
+        m.initPolicyHash = b32(p + 52, limit);
     }
 
     /// @dev Pair ordering and key identity are authentication rules, not element grammar.
@@ -632,6 +640,28 @@ library GlauxCodec {
     }
 
     function birthSegment(uint256 p, uint256 limit) internal pure returns (BirthSegment memory b) {
+        if (u8(p, limit) == 0) return pqBirthSegment(p, limit);
+        return classicBirthSegment(p, limit);
+    }
+
+    function pqBirthSegment(uint256 p, uint256 limit) internal pure returns (BirthSegment memory b) {
+        PqOpening memory o = pqOpening(p + 1, limit);
+        HashOpening memory h = b.opening;
+        h.pqEpoch = o.pqEpoch;
+        h.keyIds = o.keyIds;
+        h.pqRoot = o.pqRoot;
+        h.salt = b32(p + 133, limit);
+        h.x = GlauxCommit.commitX(h.pqRoot, h.salt);
+        b.policy = modulePolicy(p + 165, limit);
+        h.c = GlauxCommit.commitPqBirth(h.x, b.policy.module, b.policy.codeHash, b.policy.initPolicyHash);
+        h.end = p + 249;
+        b.curveProofs.end = h.end;
+        b.pqMask = nonzeroMask(o.keyIds);
+        b.pqProofs = pqProofList(h.end, limit, b.pqMask);
+        b.end = b.pqProofs.end;
+    }
+
+    function classicBirthSegment(uint256 p, uint256 limit) internal pure returns (BirthSegment memory b) {
         b.opening = hashOpening(p, limit);
         b.curveProofs = birthCurveProofs(b.opening.end, limit, b.opening.n);
         b.pqMask = nonzeroMask(b.opening.keyIds);
@@ -669,7 +699,7 @@ library GlauxCodec {
         checkedEnd(prefixEnd, 0, limit);
         hasBirth = prefixEnd != limit;
         if (hasBirth) {
-            birth = birthSegment(prefixEnd, limit);
+            birth = classicBirthSegment(prefixEnd, limit);
             if (birth.end != limit) revert BadEncoding();
         }
     }

@@ -42,16 +42,24 @@ library GlauxCommit {
         return keccak256(abi.encodePacked(TAG_C, n, hashes[0], hashes[1], hashes[2], hashes[3], x));
     }
 
+    function commitPqBirth(bytes32 x, address module, bytes32 codeHash, bytes32 initPolicyHash)
+        internal
+        pure
+        returns (bytes32)
+    {
+        return keccak256(abi.encodePacked(TAG_C, uint8(0), module, codeHash, initPolicyHash, x));
+    }
+
     function create2Address(bytes32 c, bytes32 creationHash) internal pure returns (address) {
         return address(uint160(uint256(keccak256(abi.encodePacked(bytes1(0xff), NICK, c, creationHash)))));
     }
 
-    /// @dev Checks the stored high 192-bit commitment; `ROTATED` is always set on anchored accounts (spec §5.4).
+    /// @dev Checks the stored high 192-bit commitment of a classical configuration (spec §5.4).
     function checkCommitment(uint256 st, bytes32 c, bytes32) internal pure {
         if (st & ROTATED == 0 || (uint256(c) ^ st) >> 64 != 0) revert BadConfig();
     }
 
-    /// @dev Spec §6.2. Checks the stored high 192-bit commitment; `ROTATED` is always set on anchored accounts.
+    /// @dev Spec §6.2. Checks the stored high 192-bit commitment of a classical configuration.
     function checkCommitmentFor(address, uint256 st, bytes32 c, bytes32) internal pure {
         if (st & ROTATED == 0 || (uint256(c) ^ st) >> 64 != 0) revert BadConfig();
     }

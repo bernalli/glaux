@@ -75,8 +75,12 @@ library GlauxDigest {
         return wrap(keccak256(abi.encode(PQCERT_TYPEHASH, oldPqRoot, newPqRoot)));
     }
 
-    function migraDigest(bytes32 pqRoot, address module, bytes32 moduleCodeHash) internal view returns (bytes32) {
-        return wrap(keccak256(abi.encode(MIGRA_TYPEHASH, pqRoot, module, moduleCodeHash)));
+    function migraDigest(bytes32 pqRoot, address module, bytes32 moduleCodeHash, bytes32 initPolicyHash)
+        internal
+        view
+        returns (bytes32)
+    {
+        return wrap(keccak256(abi.encode(MIGRA_TYPEHASH, pqRoot, module, moduleCodeHash, initPolicyHash)));
     }
 
     /// @dev The caller supplies the root already checked against the stored or staged anchor.
@@ -107,12 +111,14 @@ library GlauxDigest {
         return wrapFor(account, keccak256(abi.encode(UPGRADE_TYPEHASH, target, codeHash, n, expiry, root, bytes32(0))));
     }
 
-    function pqModuleDigest(bytes32 pqRoot, uint32 moduleEpoch, address module, bytes32 moduleCodeHash)
-        internal
-        view
-        returns (bytes32)
-    {
-        return pqModuleDigestFor(address(this), pqRoot, moduleEpoch, module, moduleCodeHash);
+    function pqModuleDigest(
+        bytes32 pqRoot,
+        uint32 moduleEpoch,
+        address module,
+        bytes32 moduleCodeHash,
+        bytes32 initPolicyHash
+    ) internal view returns (bytes32) {
+        return pqModuleDigestFor(address(this), pqRoot, moduleEpoch, module, moduleCodeHash, initPolicyHash);
     }
 
     function pqModuleDigestFor(
@@ -120,9 +126,13 @@ library GlauxDigest {
         bytes32 pqRoot,
         uint32 moduleEpoch,
         address module,
-        bytes32 moduleCodeHash
+        bytes32 moduleCodeHash,
+        bytes32 initPolicyHash
     ) internal pure returns (bytes32) {
-        return wrapFor(account, keccak256(abi.encode(PQMODULE_TYPEHASH, pqRoot, moduleEpoch, module, moduleCodeHash)));
+        return wrapFor(
+            account,
+            keccak256(abi.encode(PQMODULE_TYPEHASH, pqRoot, moduleEpoch, module, moduleCodeHash, initPolicyHash))
+        );
     }
 
     function domainSeparator() internal view returns (bytes32) {

@@ -7,6 +7,8 @@ uint256 constant MODULE_SLOT = uint256(keccak256("glaux.account.module")) - 1;
 uint256 constant MODULE_HASH_SLOT = uint256(keccak256("glaux.account.moduleHash")) - 1;
 uint256 constant PQ_SCHEME_SLOT = uint256(keccak256("glaux.account.pqScheme")) - 1;
 uint256 constant PQ_SCHEME_HASH_SLOT = uint256(keccak256("glaux.account.pqSchemeHash")) - 1;
+uint256 constant PUBLISHED_SLOT = uint256(keccak256("glaux.account.published")) - 1;
+uint256 constant INIT_POLICY_SLOT = uint256(keccak256("glaux.account.initPolicy")) - 1;
 uint256 constant NONCE_MAX = 2 ** 40 - 1;
 uint256 constant UPDATE_NONCE_MAX = 2 ** 16 - 1;
 uint256 constant EPOCH_MAX = 2 ** 32 - 1;
@@ -29,6 +31,7 @@ uint8 constant OP_REPLACE = 1;
 uint8 constant OP_ADD = 2;
 uint8 constant OP_REMOVE = 3;
 uint8 constant OP_INIT_RESERVE = 4;
+uint8 constant OP_SET_MODULE = 5;
 
 bytes4 constant SEL_SPEND = bytes4(keccak256("glaux.spend"));
 bytes4 constant SEL_UPDATE_SPEND = bytes4(keccak256("glaux.updateAndSpend"));
@@ -65,13 +68,18 @@ bytes32 constant CONFIG_TYPEHASH =
 bytes32 constant PQCERT_TYPEHASH = keccak256("GlauxPqCert(bytes32 oldPqRoot,bytes32 newPqRoot)");
 bytes32 constant PQCERTKEY_TYPEHASH =
     keccak256("GlauxPqCertKey(bytes32 oldPqRoot,bytes32 newPqRoot,uint8 index,bytes32 subject)");
-bytes32 constant MIGRA_TYPEHASH = keccak256("GlauxMigra(bytes32 pqRoot,address module,bytes32 moduleCodeHash)");
+bytes32 constant MIGRA_TYPEHASH =
+    keccak256("GlauxMigra(bytes32 pqRoot,address module,bytes32 moduleCodeHash,bytes32 initPolicyHash)");
 bytes32 constant PQSPEND_TYPEHASH =
     keccak256("GlauxPqSpend(bytes32 pqRoot,uint256 chainId,uint64 nonce,uint40 validUntil,bytes32 callsHash)");
-bytes32 constant PQMODULE_TYPEHASH =
-    keccak256("GlauxPqModule(bytes32 pqRoot,uint32 moduleEpoch,address module,bytes32 moduleCodeHash)");
+bytes32 constant PQMODULE_TYPEHASH = keccak256(
+    "GlauxPqModule(bytes32 pqRoot,uint32 moduleEpoch,address module,bytes32 moduleCodeHash,bytes32 initPolicyHash)"
+);
 bytes32 constant CONFIG_VOTE_TYPEHASH = keccak256(
     "GlauxConfigVote(uint16 updateNonce,uint8 op,uint8 index,bytes32 subject,bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)"
+);
+bytes32 constant MODULE_CONFIG_VOTE_TYPEHASH = keccak256(
+    "GlauxModuleConfigVote(uint16 updateNonce,address module,bytes32 moduleCodeHash,bytes32 initPolicyHash,bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)"
 );
 bytes32 constant RESERVE_CONFIG_VOTE_TYPEHASH = keccak256(
     "GlauxReserveConfigVote(uint16 updateNonce,bytes32 oldPqRoot,uint32 newPqEpoch,bytes32[4] newKeyIds,bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)"
@@ -119,9 +127,9 @@ error NoModule();
 event Executed(bytes32 indexed digest) anonymous;
 event KeyChanged(uint16 updateNonce, uint8 op, uint8 index, bytes32 subject, bytes32 newSalt);
 event PqChanged(uint32 pqEpoch, bytes32[4] keyIds);
-event Migrated(address module, bytes32 moduleCodeHash);
+event Migrated(address module, bytes32 moduleCodeHash, bytes32 initPolicyHash);
 event Upgraded(uint32 n, address destination, bytes32 codeHash);
-event ModuleChanged(uint32 moduleEpoch, address module, bytes32 moduleCodeHash);
+event ModuleChanged(uint32 moduleEpoch, address module, bytes32 moduleCodeHash, bytes32 initPolicyHash);
 event Configured(uint8 n, bytes32[4] slotHashes, uint32 pqEpoch, bytes32[4] keyIds, bytes32 salt);
 // Discovery index: one log per curve slot hash entering the configuration, at birth and on REPLACE or ADD.
 event Discover(bytes32 indexed slotHash);
