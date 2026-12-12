@@ -102,12 +102,12 @@ abstract contract EconomicPortsKit is GlauxWrapperKit {
     bytes32 internal constant VOTE_TYPEHASH =
         keccak256("GlauxVote(bytes32 operationDigest,uint8 voterIndex,bytes32 voterSlotHash)");
     bytes32 internal constant P_MIGRA_TYPEHASH =
-        keccak256("GlauxMigra(bytes32 pqRoot,address module,bytes32 moduleCodeHash)");
+        keccak256("GlauxMigra(bytes32 pqRoot,address module,bytes32 moduleCodeHash,bytes32 initPolicyHash)");
 
     /// @dev Spec §7.10.
     bytes32 internal constant P_KEY_CHANGED_TOPIC = keccak256("KeyChanged(uint16,uint8,uint8,bytes32,bytes32)");
     bytes32 internal constant P_PQ_CHANGED_TOPIC = keccak256("PqChanged(uint32,bytes32[4])");
-    bytes32 internal constant P_MIGRATED_TOPIC = keccak256("Migrated(address,bytes32)");
+    bytes32 internal constant P_MIGRATED_TOPIC = keccak256("Migrated(address,bytes32,bytes32)");
 
     /// @dev EntryPoint v0.7 events.
     bytes32 internal constant P_USEROP_EVENT =
@@ -502,7 +502,9 @@ abstract contract EconomicPortsKit is GlauxWrapperKit {
         pure
         returns (bytes memory)
     {
-        bytes32 d = wrapFor(b.acct, keccak256(abi.encode(P_MIGRA_TYPEHASH, rootOf(b.h), address(0), bytes32(0))));
+        bytes32 d = wrapFor(
+            b.acct, keccak256(abi.encode(P_MIGRA_TYPEHASH, rootOf(b.h), address(0), bytes32(0), bytes32(0)))
+        );
         EPqSig memory a = EPqSig(ia, pks[ia], ReserveRef.bindingTag(pks[ia], d));
         EPqSig memory bb = EPqSig(ib, pks[ib], ReserveRef.bindingTag(pks[ib], d));
         return GlauxEncoder.opMigra(new ECert[](0), EPqOpening(b.h.pqEpoch, b.h.keyIds), address(0), bytes32(0), a, bb);

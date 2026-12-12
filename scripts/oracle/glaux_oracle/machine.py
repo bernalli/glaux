@@ -29,7 +29,7 @@ the plan in the frame of the account. The wrappers `validateUserOp` and
 self-calls are frames of their own (account to account, depth + 1), so their rows run
 in `validate_call` and `erc1271_call` with the call engine.
 
-Profile.SPEC models v0.5.0. The immutable upgrade port delegates activation and scheme classification to
+Profile.SPEC models v0.6.0. The immutable upgrade port delegates activation and scheme classification to
 the cold runtime. After activation the module record identifies the replacement core and the scheme record
 preserves the PQ scheme. Delegated ERC-1271 goes through the checks contract's static relay.
 
@@ -69,12 +69,14 @@ from .encoding import (
     WrapperSignature,
     _read_birth_segment,
     _read_calls,
+    _read_classical_birth,
     _read_curve_opening,
     _read_curve_sig,
     _read_entry_prefix,
     _read_execute4337,
     _read_hash_opening,
     _read_kind,
+    _read_module_triple,
     _read_pq_opening,
     _read_pq_pair,
     _read_pq_proof,
@@ -102,7 +104,7 @@ from .errors import (
     OracleModelError,
     error_from_returndata,
 )
-from .external import SLH_VERIFY_PURE, SLH_VERIFY_TYPES, abi_args, address_word, word
+from .external import SLH_VERIFY_PURE, SLH_VERIFY_TYPES, abi_args, address_word, as_address, word
 from .signatures import verify
 from .slh import pq_pair_verify
 from .state import nonce, pack_module, unpack_module, update_nonce
@@ -246,7 +248,7 @@ def _record_fault(before_word: int, expected_hash: int, after_word: int, after_h
 
 @dataclass(frozen=True)
 class ModuleFrame:
-    """The seven core words checked across delegation."""
+    """The eight core words checked across delegation."""
 
     st: int
     word: int
@@ -255,22 +257,30 @@ class ModuleFrame:
     scheme_hash: int = 0
     root: int = 0
     published: int = 0
+    init_policy: int = 0
 
 
 def module_frame_fault(before: ModuleFrame, after: ModuleFrame, *, scheme: bool = False) -> bool:
-    """GlauxAccount._moduleFrameFault for v0.5.0."""
-    if before.st & consts.LOCK:
-        return before != after
+    """Compare all guarded words after returning from module code."""
+    if (before.word, before.code_hash, before.published, before.init_policy) != (
+        after.word,
+        after.code_hash,
+        after.published,
+        after.init_policy,
+    ):
+        return True
     delta = before.st ^ after.st
+    if not before.st & consts.UPGRADED:
+        if (before.scheme, before.scheme_hash, before.root) != (after.scheme, after.scheme_hash, after.root):
+            return True
+        if before.st & consts.LOCK:
+            return delta != 0
+        return bool(delta >> consts.NONCE_BITS) or not 0 <= after.st - before.st <= STEP_MAX
     if delta & (_MODULE_RETURN_MASK | (before.st & consts.MODE_PQ)) or after.root == 0:
         return True
     if before.st & consts.MODE_PQ:
         if delta >> consts.NONCE_BITS or (after.st - before.st) & _NONCE_MASK > STEP_MAX:
             return True
-    if not before.st & consts.UPGRADED:
-        return bool(_record_fault(before.word, before.code_hash, after.word, after.code_hash))
-    if (before.word, before.code_hash) != (after.word, after.code_hash):
-        return True
     if scheme:
         return (before.scheme, before.scheme_hash, before.root) != (after.scheme, after.scheme_hash, after.root)
     return bool(_record_fault(before.scheme, before.scheme_hash, after.scheme, after.scheme_hash))
@@ -512,6 +522,36 @@ def valid_module_pair(module: bytes, module_code_hash: bytes) -> bool:
     return module_code_hash not in (consts.ZERO_WORD, consts.EMPTY_CODE_HASH)
 
 
+def valid_module_triple(module: bytes, code_hash: bytes, policy: bytes) -> bool:
+    return valid_module_pair(module, code_hash) and (module != consts.ZERO_ADDRESS or policy == consts.ZERO_WORD)
+
+
+def _module_writes(
+    module: bytes, code_hash: bytes, policy: bytes, epoch: int, *, v04: bool = False
+) -> tuple[Store, ...]:
+    record = (
+        Store(consts.MODULE_SLOT, pack_module(module, epoch)),
+        Store(consts.MODULE_HASH_SLOT, int.from_bytes(code_hash, "big")),
+    )
+    if v04:
+        return record
+    return (*record, Store(consts.INIT_POLICY_SLOT, int.from_bytes(policy, "big")))
+
+
+def _module_changed(module: bytes, code_hash: bytes, policy: bytes, epoch: int, *, v04: bool = False) -> Emit:
+    if v04:
+        data = abi_encode(["uint32", "address", "bytes32"], [epoch, module, code_hash])
+        return Emit((consts.V04_TOPIC_MODULE_CHANGED,), data)
+    data = abi_encode(["uint32", "address", "bytes32", "bytes32"], [epoch, module, code_hash, policy])
+    return Emit((consts.TOPIC_MODULE_CHANGED,), data)
+
+
+def _migrated(module: bytes, code_hash: bytes, policy: bytes, *, v04: bool = False) -> Emit:
+    if v04:
+        return Emit((consts.V04_TOPIC_MIGRATED,), abi_encode(["address", "bytes32"], [module, code_hash]))
+    return Emit((consts.TOPIC_MIGRATED,), abi_encode(["address", "bytes32", "bytes32"], [module, code_hash, policy]))
+
+
 def _executed(d: bytes) -> Emit:
     """`Executed(bytes32 indexed digest) anonymous`: LOG1 with the digest as its only topic."""
     return Emit((d,), b"")
@@ -591,6 +631,10 @@ def _birth_semantics(world: WorldState, account: bytes, segment: BirthSegment) -
     nonzero = _nonzero(opening.key_ids)
     if opening.salt != consts.ZERO_WORD or opening.pq_epoch != (1 if nonzero else 0):
         raise fail(ErrorCode.BAD_CONFIG, "INIT 3: salt and epoch")
+    if opening.n == 0 and (len(nonzero) < 2 or not valid_module_triple(
+        segment.initial_module, segment.initial_module_code_hash, segment.init_policy_hash
+    )):
+        raise fail(ErrorCode.BAD_CONFIG, "native birth reserve or module")
     if len(set(nonzero)) != len(nonzero):
         raise fail(ErrorCode.BAD_CONFIG, "INIT 3: duplicate key ids")
     if create2_address(opening.c, _init_hash(world, account)) != account:
@@ -619,16 +663,26 @@ def _birth_semantics(world: WorldState, account: bytes, segment: BirthSegment) -
 
 
 def check_init(
-    world: WorldState, ctx: WorldContext, account: bytes, calldata: bytes, value: int, sender: bytes
+    world: WorldState, ctx: WorldContext, account: bytes, calldata: bytes, value: int, sender: bytes,
+    *, profile: Profile = Profile.SPEC,
 ) -> Plan:
     """INIT (`SEL_INIT ‖ BirthSegment`): `Configured`, then one `Discover` per active slot in ascending order."""
     if _sload(world, account, consts.STATE_SLOT) != 0:
         raise fail(ErrorCode.BAD_STATE, "INIT 1: already initialised")
     reader = _reader(calldata)
-    segment = _read_birth_segment(reader)
+    segment = _read_birth_segment(reader, v04=profile is Profile.V04)
     _require_end(reader)
     _birth_semantics(world, account, segment)
     opening = segment.opening
+    if opening.n == 0:
+        module, code_hash, policy = segment.initial_module, segment.initial_module_code_hash, segment.init_policy_hash
+        return Plan((
+            Store(consts.PQ_ROOT_SLOT, int.from_bytes(opening.pq_root, "big")),
+            Store(consts.STATE_SLOT, consts.ANCHORED | consts.MODE_PQ),
+            *_module_writes(module, code_hash, policy, int(module != consts.ZERO_ADDRESS)),
+            _configured(opening),
+            _migrated(module, code_hash, policy),
+        ))
     return Plan(
         (
             Store(consts.PQ_ROOT_SLOT, int.from_bytes(opening.pq_root, "big")),
@@ -729,10 +783,12 @@ def _reserve_proofs(
 class _Update:
     st: int
     root: bytes
-    events: tuple[Emit, ...]
+    effects: tuple[Effect, ...]
 
 
-def _apply_update(world: WorldState, account: bytes, reader: _Reader, st: int, current_root: bytes) -> _Update:
+def _apply_update(
+    world: WorldState, account: bytes, reader: _Reader, st: int, current_root: bytes, *, allow_module: bool
+) -> _Update:
     """CONFIG steps 3-12b on the staged state and root (`applyUpdate`, spec §7.4)."""
     opening = _read_curve_opening(reader)
     if not _commitment_holds(world, account, st, opening.c):
@@ -740,6 +796,8 @@ def _apply_update(world: WorldState, account: bytes, reader: _Reader, st: int, c
     sig0 = _read_curve_sig(reader, opening.kind0)
     sig1 = _read_curve_sig(reader, opening.kind1)
     op = reader.uint(1, "op")
+    if op == consts.OP_SET_MODULE and not allow_module:
+        raise fail(ErrorCode.BAD_ENCODING, "SET_MODULE requires standalone CONFIG")
     if op not in consts.OPS:
         raise fail(ErrorCode.BAD_ENCODING, "CONFIG 4: op")
     index = reader.uint(1, "index")
@@ -765,7 +823,14 @@ def _apply_update(world: WorldState, account: bytes, reader: _Reader, st: int, c
     new_root = root_field
     new_kind, new_key, possession = 0, b"", None
     reserve: _Reserve | None = None
-    if op == consts.OP_INIT_RESERVE:
+    module_record = None
+    if op == consts.OP_SET_MODULE:
+        module_record = _read_module_triple(reader)
+        _require_end(reader)
+        if not valid_module_triple(*module_record):
+            raise fail(ErrorCode.BAD_CONFIG, "CONFIG: invalid module record")
+        subject = keccak(b"".join(module_record))
+    elif op == consts.OP_INIT_RESERVE:
         reserve = _reserve_step(reader, root_field)
         new_root = reserve.root
         subject = new_root
@@ -799,6 +864,8 @@ def _apply_update(world: WorldState, account: bytes, reader: _Reader, st: int, c
         ballot = digest.reserve_config_ballot(
             account, next_update, root_field, reserve.epoch, reserve.key_ids, reserve.root, new_salt
         )
+    elif module_record is not None:
+        ballot = digest.module_config_ballot(account, next_update, *module_record, new_salt)
     else:
         ballot = digest.config_ballot(account, next_update, op, index, subject, new_salt)
     d = ballot.d
@@ -816,7 +883,11 @@ def _apply_update(world: WorldState, account: bytes, reader: _Reader, st: int, c
     key_changed = abi_encode(
         ["uint16", "uint8", "uint8", "bytes32", "bytes32"], [next_update, op, index, subject, new_salt]
     )
-    events: tuple[Emit, ...] = () if reserve is None else (_pq_changed(reserve.epoch, reserve.key_ids),)
+    events: tuple[Effect, ...] = () if reserve is None else (_pq_changed(reserve.epoch, reserve.key_ids),)
+    if module_record is not None:
+        _, old_epoch = unpack_module(_sload(world, account, consts.MODULE_SLOT))
+        next_epoch = (old_epoch + 1) & consts.MAX_MODULE_EPOCH
+        events = (*_module_writes(*module_record, next_epoch), _module_changed(*module_record, next_epoch))
     events += (Emit((consts.TOPIC_KEY_CHANGED,), key_changed),)
     if op in (consts.OP_REPLACE, consts.OP_ADD):
         # The new slot hash follows KeyChanged at once. REMOVE (zero subject) and INIT_RESERVE emit none.
@@ -825,19 +896,20 @@ def _apply_update(world: WorldState, account: bytes, reader: _Reader, st: int, c
 
 
 def check_config(
-    world: WorldState, ctx: WorldContext, account: bytes, calldata: bytes, value: int, sender: bytes
+    world: WorldState, ctx: WorldContext, account: bytes, calldata: bytes, value: int, sender: bytes,
+    *, profile: Profile = Profile.SPEC,
 ) -> Plan:
     """CONFIG (`SEL_CONFIG`, body UpdateBlock from offset 4)."""
     st = _sload(world, account, consts.STATE_SLOT)
     _config_guard(st)
     current_root = _root(world, account)
     reader = _reader(calldata)
-    update = _apply_update(world, account, reader, st, current_root)
+    update = _apply_update(world, account, reader, st, current_root, allow_module=profile is Profile.SPEC)
     _require_end(reader)
     writes: tuple[Effect, ...] = (Store(consts.STATE_SLOT, update.st),)
     if update.root != current_root:
         writes += (Store(consts.PQ_ROOT_SLOT, int.from_bytes(update.root, "big")),)
-    return Plan((*writes, *update.events))
+    return Plan((*writes, *update.effects))
 
 
 def check_update_spend(
@@ -854,9 +926,9 @@ def check_update_spend(
     root = saved_root
     events: tuple[Effect, ...] = ()
     for _ in range(k):
-        update = _apply_update(world, account, reader, st, root)
+        update = _apply_update(world, account, reader, st, root, allow_module=False)
         st, root = update.st, update.root
-        events += update.events
+        events += update.effects
     calls, d = _spend_steps(world, ctx, account, reader, st)
     writes: tuple[Effect, ...] = ()
     if root != saved_root:
@@ -944,7 +1016,7 @@ def _decode_user_op(
     prefix = _read_wrapper_prefix(reader)
     body = _user_op_call_data(call_data)
     if reader.pos != len(signature):
-        segment = _read_birth_segment(reader)
+        segment = _read_classical_birth(reader)
         _require_end(reader)
         if create2_address(segment.opening.c, _init_hash(world, account)) != account:
             raise fail(ErrorCode.BAD_CONFIG, "DECODE 4d: the birth suffix is not this address")
@@ -1029,7 +1101,13 @@ def check_validate(
     blocked = _PQ_GUARD_FLAGS if profile is Profile.V04 else consts.LOCK
     if sender != consts.ENTRYPOINT or st & blocked:
         early = VALIDATION_FAILED
-    elif st & (consts.MODE_PQ | consts.UPGRADED):
+    elif profile is Profile.SPEC and st & consts.MODE_PQ and not st & consts.UPGRADED and (
+        call_data[:4] == consts.SEL_EXEC4337
+    ):
+        early = VALIDATION_FAILED
+    elif st & (consts.MODE_PQ | consts.UPGRADED) or (
+        profile is Profile.SPEC and st & consts.ANCHORED and call_data[:4] != consts.SEL_EXEC4337
+    ):
         early = VALIDATION_FAILED
         if st & consts.ANCHORED:
             forward = _admissible_delegate(world, account)
@@ -1052,6 +1130,8 @@ def validate_call(ex: Execution, ctx: CallContext) -> bytes:
         return word(VALIDATION_FAILED)
     birth_ok = True
     if birth_length != 0 and plan.st == 0:
+        if signature[prefix_end] == 0:
+            return word(VALIDATION_FAILED)
         birth = ex.call("CALL", account, account, 0, consts.SEL_INIT + signature[prefix_end:])
         birth_ok = birth.success
     validation_data = VALIDATION_FAILED
@@ -1071,21 +1151,20 @@ def check_1271(
     *, profile: Profile = Profile.SPEC,
 ) -> MessagePlan:
     """EIP-1271 selects the native decoder or the delegated validation path."""
-    hash_value, signature = abi_args(calldata, ("bytes32", "bytes"))
     st = _sload(world, account, consts.STATE_SLOT)
+    from_checks = profile is Profile.SPEC and sender == world.components.get("checks")
+    if from_checks:
+        forward = _admissible_delegate(world, account) if st & consts.ANCHORED else None
+        return MessagePlan(b"", b"", closed=True, forward=forward)
+    hash_value, signature = abi_args(calldata, ("bytes32", "bytes"))
     if profile is Profile.V04:
         if not st & consts.MODE_PQ:
             return MessagePlan(hash_value, signature)
         admitted = st & (consts.ANCHORED | consts.UPGRADED) == consts.ANCHORED
         forward = _admissible_delegate(world, account) if admitted else None
         return MessagePlan(hash_value, signature, closed=True, forward=forward)
-    if not st & (consts.MODE_PQ | consts.UPGRADED):
-        return MessagePlan(hash_value, signature)
-    if not st & consts.ANCHORED:
-        return MessagePlan(hash_value, signature, closed=True)
-    if sender != _component(world, "checks"):
-        return MessagePlan(hash_value, signature, closed=True, relay=True)
-    return MessagePlan(hash_value, signature, closed=True, forward=_admissible_delegate(world, account))
+    return MessagePlan(hash_value, signature, closed=bool(st & (consts.MODE_PQ | consts.UPGRADED)),
+                       relay=bool(st & consts.ANCHORED))
 
 
 def erc1271_call(ex: Execution, ctx: CallContext) -> bytes:
@@ -1094,19 +1173,19 @@ def erc1271_call(ex: Execution, ctx: CallContext) -> bytes:
     The core path never reverts; a forwarded call returns or reverts with the raw result of the module.
     """
     plan = check_1271(ex.state, ex.ctx, ctx.address, ctx.data, ctx.value, ctx.sender, profile=ex.profile)
-    if plan.relay:
-        request = consts.RELAY_SIGNATURE_SELECTOR + abi_encode(["bytes"], [ctx.data])
+    if plan.forward is not None:
+        return execute_plan(ex, ctx, Plan((plan.forward,)), profile=ex.profile)
+    if not plan.closed:
+        data = decode_input(MODE_MESSAGE, b"", plan.signature, plan.hash_value)
+        verdict = ex.call("STATICCALL", ctx.address, ctx.address, 0, data)
+        if verdict.success and _decoded_words(verdict.output)[0] == 1:
+            return abi_encode(["bytes4"], [ERC1271_MAGIC])
+    if plan.relay and _admissible_delegate(ex.state, ctx.address) is not None:
+        request = consts.RELAY_SIGNATURE_SELECTOR + abi_encode(["bytes", "address"], [ctx.data, ctx.sender])
         outcome = ex.call("STATICCALL", ctx.address, _component(ex.state, "checks"), 0, request)
         _bubble(outcome.success, outcome.output)
         return outcome.output
-    if plan.forward is not None:
-        return execute_plan(ex, ctx, Plan((plan.forward,)), profile=ex.profile)
-    if plan.closed:
-        return abi_encode(["bytes4"], [ERC1271_FAIL])
-    data = decode_input(MODE_MESSAGE, b"", plan.signature, plan.hash_value)
-    outcome = ex.call("STATICCALL", ctx.address, ctx.address, 0, data)
-    magic = outcome.success and _decoded_words(outcome.output)[0] == 1
-    return abi_encode(["bytes4"], [ERC1271_MAGIC if magic else ERC1271_FAIL])
+    return abi_encode(["bytes4"], [ERC1271_FAIL])
 
 
 #: The ABI entries whose rows need the call engine (they call the account itself).
@@ -1171,9 +1250,12 @@ def check_unknown(
     profile = _require_profile(profile)
     st = _sload(world, account, consts.STATE_SLOT)
     ready = st & (consts.ANCHORED | consts.LOCK) == consts.ANCHORED
-    active = bool(st & (consts.MODE_PQ | consts.UPGRADED)) if profile is Profile.SPEC else (
-        st & (consts.MODE_PQ | consts.UPGRADED) == consts.MODE_PQ
-    )
+    if profile is Profile.SPEC:
+        self_admin = sender == account
+        ready = bool(st & consts.ANCHORED) and (ready or self_admin)
+        active = bool(calldata)
+    else:
+        active = st & (consts.MODE_PQ | consts.UPGRADED) == consts.MODE_PQ
     if not ready or not active:
         raise fail(ErrorCode.NO_MODULE)
     return Plan((_module_delegate(world, account),))
@@ -1297,9 +1379,11 @@ def check_pq_cert(
 
 
 def check_migra(
-    world: WorldState, ctx: WorldContext, account: bytes, calldata: bytes, value: int, sender: bytes
+    world: WorldState, ctx: WorldContext, account: bytes, calldata: bytes, value: int, sender: bytes,
+    *, profile: Profile = Profile.SPEC,
 ) -> Plan:
     """MIGRA (`SEL_MIGRA`)."""
+    v04 = profile is Profile.V04
     st = _sload(world, account, consts.STATE_SLOT)
     if not st & consts.ANCHORED or st & _GUARD_FLAGS:
         raise fail(ErrorCode.BAD_STATE, "MIGRA 1")
@@ -1316,24 +1400,24 @@ def check_migra(
     opening = _read_pq_opening(reader)
     if opening.pq_root != root or root == consts.ZERO_WORD:
         raise fail(ErrorCode.BAD_CONFIG, "MIGRA 4: root")
-    module = reader.take(consts.ADDRESS_LENGTH, "module")
-    module_code_hash = reader.take(consts.WORD_LENGTH, "moduleCodeHash")
+    module, module_code_hash, policy = _read_module_triple(reader, v04=v04)
     pair = _read_pq_pair(reader)
     _require_end(reader)
-    if not valid_module_pair(module, module_code_hash):
+    if not valid_module_triple(module, module_code_hash, policy):
         raise fail(ErrorCode.BAD_CONFIG, "MIGRA 6: module pair")
-    if not _pq_pair(world, digest.migra_digest(account, root, module, module_code_hash), opening.key_ids, pair):
+    d = digest.migra_digest(account, root, module, module_code_hash, policy, v04=v04)
+    if not _pq_pair(world, d, opening.key_ids, pair):
         raise fail(ErrorCode.BAD_AUTH, "MIGRA 7: PQ pair")
-    installed = module != consts.ZERO_ADDRESS
+    # Before classical module installation, migration always started a new record at epoch zero or one.
+    old_epoch = 0 if v04 else unpack_module(_sload(world, account, consts.MODULE_SLOT))[1]
+    if old_epoch == consts.MAX_MODULE_EPOCH:
+        raise fail(ErrorCode.OVERFLOW, "MIGRA: module epoch")
+    epoch = old_epoch + int(bool(old_epoch) or module != consts.ZERO_ADDRESS)
     writes: tuple[Effect, ...] = (Store(consts.STATE_SLOT, st | consts.MODE_PQ),)
     if k:
         writes += (Store(consts.PQ_ROOT_SLOT, int.from_bytes(root, "big")),)
-    writes += (
-        Store(consts.MODULE_SLOT, pack_module(module, 1) if installed else 0),
-        Store(consts.MODULE_HASH_SLOT, int.from_bytes(module_code_hash, "big") if installed else 0),
-    )
-    migrated = Emit((consts.TOPIC_MIGRATED,), abi_encode(["address", "bytes32"], [module, module_code_hash]))
-    return Plan((*events, *writes, migrated))
+    return Plan((*events, *writes, *_module_writes(module, module_code_hash, policy, epoch, v04=v04),
+                 _migrated(module, module_code_hash, policy, v04=v04)))
 
 
 def _pq_guard(st: int, row: str) -> None:
@@ -1371,32 +1455,28 @@ def check_pq_spend(
 
 
 def check_pq_module(
-    world: WorldState, ctx: WorldContext, account: bytes, calldata: bytes, value: int, sender: bytes
+    world: WorldState, ctx: WorldContext, account: bytes, calldata: bytes, value: int, sender: bytes,
+    *, profile: Profile = Profile.SPEC,
 ) -> Plan:
-    """PQMOD (`SEL_PQ_MODULE`): writes only MODULE_SLOT and MODULE_HASH_SLOT (R-PQMOD-1)."""
+    """Authorize the next module epoch and replace its code and bootstrap policy hashes."""
+    v04 = profile is Profile.V04
     st = _sload(world, account, consts.STATE_SLOT)
     _pq_guard(st, "PQMOD")
     reader = _reader(calldata)
-    body = _read_pq_set_module(reader)
+    body = _read_pq_set_module(reader, v04=v04)
     _require_end(reader)
     root = _pq_root_matches(world, account, body.opening, "PQMOD", 3)
-    if not valid_module_pair(body.module, body.module_code_hash):
+    record = (body.module, body.module_code_hash, body.init_policy_hash)
+    if not valid_module_triple(*record):
         raise fail(ErrorCode.BAD_CONFIG, "PQMOD 4: module pair")
     _module, epoch = unpack_module(_sload(world, account, consts.MODULE_SLOT))
     if epoch >= consts.MAX_MODULE_EPOCH:
-        raise fail(ErrorCode.OVERFLOW, "PQMOD 5: module epoch")
+        raise fail(ErrorCode.OVERFLOW if v04 else ErrorCode.BAD_STATE, "PQMOD 5: module epoch")
     next_epoch = epoch + 1
-    d = digest.pqmodule_digest(account, root, next_epoch, body.module, body.module_code_hash)
+    d = digest.pqmodule_digest(account, root, next_epoch, *record, v04=v04)
     if not _pq_pair(world, d, body.opening.key_ids, body.pair):
         raise fail(ErrorCode.BAD_AUTH, "PQMOD 6: PQ pair")
-    changed = abi_encode(["uint32", "address", "bytes32"], [next_epoch, body.module, body.module_code_hash])
-    return Plan(
-        (
-            Store(consts.MODULE_SLOT, pack_module(body.module, next_epoch)),
-            Store(consts.MODULE_HASH_SLOT, int.from_bytes(body.module_code_hash, "big")),
-            Emit((consts.TOPIC_MODULE_CHANGED,), changed),
-        )
-    )
+    return Plan((*_module_writes(*record, next_epoch, v04=v04), _module_changed(*record, next_epoch, v04=v04)))
 
 
 # ---------------------------------------------------------------------------
@@ -1464,10 +1544,10 @@ def checks_call(ex: Execution, ctx: CallContext) -> bytes:
     if head in _CHECKS_UNMODELLED:
         raise OracleModelError(f"direct call to GlauxChecks 0x{head.hex()} is outside the model")
     if head == consts.RELAY_SIGNATURE_SELECTOR:
-        (payload,) = abi_args(ctx.data, ("bytes",))
+        payload, original_sender = abi_args(ctx.data, ("bytes", "address"))
         if not payload.startswith(consts.ABI_IS_VALID_SIGNATURE):
             raise fail(ErrorCode.BAD_ENCODING)
-        outcome = ex.call("STATICCALL", ctx.address, ctx.sender, 0, payload)
+        outcome = ex.call("STATICCALL", ctx.address, ctx.sender, 0, payload + as_address(original_sender))
         _bubble(outcome.success, outcome.output)
         return outcome.output
     try:
@@ -1549,11 +1629,14 @@ def _activate_core(ex: Execution, ctx: CallContext) -> None:
     if reply != address_word(target) + code_hash:
         raise fail(ErrorCode.BAD_STATE, "UPGRADE: checks reply mismatch")
     _require_core_target(ex, ctx, target, code_hash)
-    if st & (consts.MODE_PQ | consts.UPGRADED) == consts.MODE_PQ:
-        saved_word = ex.sload(account, consts.MODULE_SLOT)
-        saved_hash = ex.sload(account, consts.MODULE_HASH_SLOT)
-        ex.sstore(ctx, consts.PQ_SCHEME_SLOT, saved_word)
-        ex.sstore(ctx, consts.PQ_SCHEME_HASH_SLOT, saved_hash)
+    if not st & consts.UPGRADED:
+        if st & consts.MODE_PQ:
+            saved_word = ex.sload(account, consts.MODULE_SLOT)
+            saved_hash = ex.sload(account, consts.MODULE_HASH_SLOT)
+            ex.sstore(ctx, consts.PQ_SCHEME_SLOT, saved_word)
+            ex.sstore(ctx, consts.PQ_SCHEME_HASH_SLOT, saved_hash)
+        else:
+            ex.sstore(ctx, consts.INIT_POLICY_SLOT, 0)
     ex.sstore(ctx, consts.MODULE_SLOT, pack_module(target, n))
     ex.sstore(ctx, consts.MODULE_HASH_SLOT, int.from_bytes(code_hash, "big"))
     ex.sstore(ctx, consts.STATE_SLOT, st | consts.UPGRADED)
@@ -1604,11 +1687,12 @@ def _upgraded_compact(world: WorldState, account: bytes, st: int, selector: byte
 
 
 def check_entry(
-    world: WorldState, ctx: WorldContext, account: bytes, calldata: bytes, value: int, sender: bytes
+    world: WorldState, ctx: WorldContext, account: bytes, calldata: bytes, value: int, sender: bytes,
+    *, profile: Profile = Profile.SPEC,
 ) -> EntryPlan:
     """ENTRY steps 1-2: `c ‖ birthLen ‖ BirthSegment(birthLen) ‖ accountCallData`; H.c == c before signatures."""
     reader = _Reader(calldata, 0)
-    prefix = _read_entry_prefix(reader)
+    prefix = _read_entry_prefix(reader, v04=profile is Profile.V04)
     if prefix.birth is not None and prefix.birth.opening.c != prefix.c:
         raise fail(ErrorCode.BAD_CONFIG, "ENTRY 2: birth commitment")
     segment = calldata[consts.ENTRY_HEAD_LEN : prefix.account_data_offset]
@@ -1622,7 +1706,7 @@ def _bubble(outcome_success: bool, output: bytes) -> None:
 
 def entry_call(ex: Execution, ctx: CallContext) -> bytes:
     """GlauxEntry frame (ENTRY steps 3-7, DS-35, R-ENTRY-1): every revert bubbles unchanged."""
-    plan = check_entry(ex.state, ex.ctx, ctx.address, ctx.data, ctx.value, ctx.sender)
+    plan = check_entry(ex.state, ex.ctx, ctx.address, ctx.data, ctx.value, ctx.sender, profile=ex.profile)
     impl = ex.state.components["impl"]
     account = create2_address(plan.c, consts.init_hash(impl))
     if ex.code_size(account) == 0:
@@ -1701,7 +1785,10 @@ def plan_call(
             if st & consts.UPGRADED:
                 return _upgraded_compact(world, account, st, head, sender)
         name = consts.SELECTOR_NAMES[head]
-        if head in (consts.SEL_EXEC4337, consts.SEL_PUBLISH):
+        if head in (
+            consts.SEL_INIT, consts.SEL_CONFIG, consts.SEL_MIGRA, consts.SEL_PQ_MODULE,
+            consts.SEL_EXEC4337, consts.SEL_PUBLISH,
+        ):
             return COMPACT_CHECKS[name](world, ctx, account, calldata, value, sender, profile=profile)
         return COMPACT_CHECKS[name](world, ctx, account, calldata, value, sender)
     return check_unknown(world, ctx, account, calldata, value, sender, profile=profile)
@@ -1732,17 +1819,13 @@ def _run_calls(ex: Execution, ctx: CallContext, effect: RunCalls, profile: Profi
         _bubble(outcome.success, outcome.output)
 
 
-def _module_snapshot(ex: Execution, address: bytes, st: int, *, scheme: bool, after: bool) -> ModuleFrame:
-    locked = bool(st & consts.LOCK)
-    word_at = ex.sload(address, consts.MODULE_SLOT)
-    code_hash = ex.sload(address, consts.MODULE_HASH_SLOT)
-    read_scheme = scheme or bool(st & (consts.LOCK | consts.UPGRADED))
-    q = ex.sload(address, consts.PQ_SCHEME_SLOT) if read_scheme else 0
-    h = ex.sload(address, consts.PQ_SCHEME_HASH_SLOT) if read_scheme else 0
-    root = ex.sload(address, consts.PQ_ROOT_SLOT) if scheme or locked or after else 0
-    published = ex.sload(address, consts.PUBLISHED_SLOT) if locked else 0
-    state = ex.sload(address, consts.STATE_SLOT) if after else st
-    return ModuleFrame(state, word_at, code_hash, q, h, root, published)
+def _module_snapshot(ex: Execution, address: bytes) -> ModuleFrame:
+    return ModuleFrame(
+        ex.sload(address, consts.STATE_SLOT), ex.sload(address, consts.MODULE_SLOT),
+        ex.sload(address, consts.MODULE_HASH_SLOT), ex.sload(address, consts.PQ_SCHEME_SLOT),
+        ex.sload(address, consts.PQ_SCHEME_HASH_SLOT), ex.sload(address, consts.PQ_ROOT_SLOT),
+        ex.sload(address, consts.PUBLISHED_SLOT), ex.sload(address, consts.INIT_POLICY_SLOT),
+    )
 
 
 def _delegate(ex: Execution, ctx: CallContext, effect: Delegate, profile: Profile) -> bytes:
@@ -1751,9 +1834,9 @@ def _delegate(ex: Execution, ctx: CallContext, effect: Delegate, profile: Profil
     st = ex.sload(address, consts.STATE_SLOT)
     data = ctx.data[consts.UPGRADE_BODY_AT:] if effect.scheme else ctx.data
     if profile is Profile.SPEC:
-        before = _module_snapshot(ex, address, st, scheme=effect.scheme, after=False)
+        before = _module_snapshot(ex, address)
         outcome = ex.call("DELEGATECALL", ctx.sender, address, ctx.value, data, code_address=effect.module)
-        after = _module_snapshot(ex, address, st, scheme=effect.scheme, after=True)
+        after = _module_snapshot(ex, address)
         if module_frame_fault(before, after, scheme=effect.scheme):
             raise fail(ErrorCode.BAD_STATE, "module frame: core slot rules")
     else:

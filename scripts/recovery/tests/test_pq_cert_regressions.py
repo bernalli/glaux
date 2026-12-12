@@ -186,7 +186,8 @@ def test_pq_cert_and_migra_codecs_round_trip_and_reject_malformed_calldata() -> 
         codec.encode_migra_calldata(dataclasses.replace(migra, module=b"\x01"))
 
 
-def test_certificates_are_extracted_from_direct_entry_multicall3_and_migra_calls() -> None:
+@pytest.mark.parametrize("legacy", [False, True])
+def test_certificates_are_extracted_from_direct_entry_multicall3_and_migra_calls(legacy: bool) -> None:
     account, birth_seg, change, _, _ = _signed_certified_history()
     dep = _deployment()
     calldata = _certified_pq_cert_calldata()
@@ -221,6 +222,8 @@ def test_certificates_are_extracted_from_direct_entry_multicall3_and_migra_calls
         module_code_hash=bytes([0x88]) * crypto.WORD_LEN,
         pair=cert.pair,
     )
+    if legacy:
+        migra = dataclasses.replace(migra, init_policy_hash=None)
     migra_tx = dataclasses.replace(direct, input_data=codec.encode_migra_calldata(migra))
     (migra_call,) = chain.extract_tx_pq_calls(migra_tx, account, dep)
     assert (migra_call.selector, migra_call.certificates, migra_call.migra) == (crypto.SEL_MIGRA, (pq_form,), migra)

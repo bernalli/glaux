@@ -376,9 +376,13 @@ contract GlauxConstantsTest is HarnessTest {
         (v[4], s[4]) =
         (CONFIG_TYPEHASH, "GlauxConfig(uint16 updateNonce,uint8 op,uint8 index,bytes32 subject,bytes32 newSalt)");
         (v[5], s[5]) = (PQCERT_TYPEHASH, "GlauxPqCert(bytes32 oldPqRoot,bytes32 newPqRoot)");
-        (v[6], s[6]) = (MIGRA_TYPEHASH, "GlauxMigra(bytes32 pqRoot,address module,bytes32 moduleCodeHash)");
+        (v[6], s[6]) =
+        (MIGRA_TYPEHASH, "GlauxMigra(bytes32 pqRoot,address module,bytes32 moduleCodeHash,bytes32 initPolicyHash)");
         (v[7], s[7]) =
-        (PQMODULE_TYPEHASH, "GlauxPqModule(bytes32 pqRoot,uint32 moduleEpoch,address module,bytes32 moduleCodeHash)");
+        (
+            PQMODULE_TYPEHASH,
+            "GlauxPqModule(bytes32 pqRoot,uint32 moduleEpoch,address module,bytes32 moduleCodeHash,bytes32 initPolicyHash)"
+        );
         (v[8], s[8]) =
         (
             CONFIG_VOTE_TYPEHASH,
@@ -443,8 +447,8 @@ contract GlauxConstantsTest is HarnessTest {
         assertEq(MESSAGE_TYPEHASH, 0x04541812a10320e839448a50ceafc965a1c919eb52b50d753ad2d41c08fc9877);
         assertEq(CONFIG_TYPEHASH, 0x6aec1f705c0677f7c30e6d4e8540c1c730390ca7bbe84ed35c983406da2e15b6);
         assertEq(PQCERT_TYPEHASH, 0x90d9ca7e5dd9feabba86ca92ec45e3c3aa54d87eda8d5d144d34cffe8ec2325d);
-        assertEq(MIGRA_TYPEHASH, 0xd49158a393d79d17a2db487eb54fcd389ae2cb6ec5af7c64a72bde068cc3458a);
-        assertEq(PQMODULE_TYPEHASH, 0xdf8a64349e1702f364cf72dc6082e1dc50a515bdd9cec3fb770035584a8200bc);
+        assertEq(MIGRA_TYPEHASH, 0x501836021b7a646d2a5da66a9a590353f858c44da248193a125ad87e023e9c12);
+        assertEq(PQMODULE_TYPEHASH, 0x578c496621503c0ff8e6ea46d3ac890ccac5644f1af7169ed58308d1ca7c89e8);
         assertEq(PQRESERVEKEY_TYPEHASH, 0xeb0bf4e8c5f17accc57f9204dcbed327c24f1fe156aa079a01b1c238041f6f06);
         // The readable structs a kind 4 seat signs.
         assertEq(CONFIG_VOTE_TYPEHASH, 0x308c1621ac6540424bbe0556029e17580e7a5f79d7b14db51c7a46135b7b1124);
@@ -566,29 +570,27 @@ contract GlauxConstantsTest is HarnessTest {
     }
 
     function test_D2_event_Migrated() public {
-        // Python: keccak(b"Migrated(address,bytes32)")
-        bytes32 topic0 = 0x4b783664c1bcc23d06e2e5633252a3fce6e0d115df1940913aecf8082b893de1;
-        assertEq(topic0, keccak256("Migrated(address,bytes32)"));
+        // Python: keccak(b"Migrated(address,bytes32,bytes32)")
+        bytes32 topic0 = keccak256("Migrated(address,bytes32,bytes32)");
         address m = address(0x3333333333333333333333333333333333333333);
         vm.recordLogs();
-        h.emitMigrated(m, keccak256("code"));
+        h.emitMigrated(m, keccak256("code"), keccak256("policy"));
         Vm.Log memory l = _singleLog();
         assertEq(l.topics.length, 1);
         assertEq(l.topics[0], topic0);
-        assertEq(l.data, abi.encode(m, keccak256("code")));
+        assertEq(l.data, abi.encode(m, keccak256("code"), keccak256("policy")));
     }
 
     function test_D2_event_ModuleChanged() public {
-        // Python: keccak(b"ModuleChanged(uint32,address,bytes32)")
-        bytes32 topic0 = 0xd1f672934e3311b8229c00b3f79733c048ad858cb0a4d30478ea92f87d779368;
-        assertEq(topic0, keccak256("ModuleChanged(uint32,address,bytes32)"));
+        // Python: keccak(b"ModuleChanged(uint32,address,bytes32,bytes32)")
+        bytes32 topic0 = keccak256("ModuleChanged(uint32,address,bytes32,bytes32)");
         address m = address(0x3333333333333333333333333333333333333333);
         vm.recordLogs();
-        h.emitModuleChanged(7, m, keccak256("code"));
+        h.emitModuleChanged(7, m, keccak256("code"), keccak256("policy"));
         Vm.Log memory l = _singleLog();
         assertEq(l.topics.length, 1);
         assertEq(l.topics[0], topic0);
-        assertEq(l.data, abi.encode(uint32(7), m, keccak256("code")));
+        assertEq(l.data, abi.encode(uint32(7), m, keccak256("code"), keccak256("policy")));
     }
 
     function test_D2_event_Configured() public {

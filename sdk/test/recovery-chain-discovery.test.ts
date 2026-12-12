@@ -788,7 +788,7 @@ describe("Recovery events and Multicall3 extraction", () => {
             certificates: [pqCertificate],
             opening: { pqEpoch: 2, keyIds: pqCertificate.newKeyIds },
             module: ZERO_ADDRESS,
-            moduleCodeHash: ZERO_WORD,
+            moduleCodeHash: ZERO_WORD, initPolicyHash: ZERO_WORD,
             pair: pqCertificate.pair,
           }),
         ),
@@ -1265,7 +1265,7 @@ describe("Recovery chain reconstruction and authenticated discovery", () => {
       certificates: [f.pqCertificate],
       opening: { pqEpoch: 2, keyIds: f.keyIds2 },
       module: ZERO_ADDRESS,
-      moduleCodeHash: ZERO_WORD,
+      moduleCodeHash: ZERO_WORD, initPolicyHash: ZERO_WORD,
       pair: f.pqCertificate.pair,
     });
     const pqCertTx = txs.get(txPq2);
@@ -1316,7 +1316,7 @@ describe("Recovery chain reconstruction and authenticated discovery", () => {
       descriptor: view.descriptor,
     });
     assert.equal(mergedView.descriptor?.snapshots[0]?.pq_epoch, 2);
-    assert.equal(view.descriptor.protocol_version, DEFAULT_PROTOCOL_VERSION);
+    assert.equal(view.descriptor.protocol_version, "0.6.0");
     const legacy = { ...view.descriptor, protocol_version: "0.3.0" };
     assert.equal(parseRecoveryDescriptor(serializeRecoveryDescriptor(legacy)).protocol_version, "0.3.0");
     const historicalOptions = { provider, account, deployment, trustedManifest: TRUSTED_MANIFEST, toBlock: 11n };

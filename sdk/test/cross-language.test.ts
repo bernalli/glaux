@@ -46,6 +46,7 @@ import {
   upgradeDigestFor,
 } from "../src/index.js";
 
+
 const HERE: string = import.meta.dirname ?? path.join(process.cwd(), "test");
 const REPO_ROOT = path.resolve(HERE, "..", "..");
 const VECTOR_ROOT = path.join(REPO_ROOT, "test", "vectors", "codec");
@@ -75,8 +76,17 @@ function runPythonParity(payload: Record<string, unknown>): Record<string, any> 
     "for k, item in req.get('ops', {}).items():",
     "    raw = bytes.fromhex(item['hex'][2:])",
     "    mode_pq = bool(item.get('modePq', False))",
+    "    legacy_module = k in ('migra', 'pqMod') and 'init_policy_hash' not in oe.Migra.__dataclass_fields__",
+    "    if legacy_module:",
+    "        # Validate the shared fields with the v0.5 oracle and check the new policy independently.",
+    "        split = len(raw) - 2 * 7889",
+    "        policy = raw[split - 32:split]",
+    "        assert policy == bytes.fromhex(item['policy'][2:])",
+    "        raw = raw[:split - 32] + raw[split:]",
     "    op = oe.parse_operation(raw, mode_pq=mode_pq)",
     "    reenc = oe.encode_operation(op)",
+    "    if legacy_module:",
+    "        reenc = reenc[:-2 * 7889] + policy + reenc[-2 * 7889:]",
     "    out[k] = '0x' + reenc.hex()",
     "if 'upgrade' in req:",
     "    upgrade = req['upgrade']",

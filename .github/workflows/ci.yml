@@ -258,6 +258,17 @@ jobs:
         if: ${{ matrix.shard == 0 }}
         run: .venv/bin/python scripts/tools/tree_scan.py
 
+      - name: Scan the tracked release tree with Gitleaks
+        if: ${{ matrix.shard == 0 }}
+        run: |
+          tracked_dir=$(mktemp -d "$RUNNER_TEMP/gitleaks-tree.XXXXXX")
+          trap 'rm -rf -- "$tracked_dir"' EXIT
+          git archive HEAD | tar -xf - -C "$tracked_dir"
+          (
+            cd "$tracked_dir"
+            gitleaks dir . --config .gitleaks.toml --redact=100 --no-banner --exit-code 1
+          )
+
       - name: Run Python tests (shard ${{ matrix.shard }}/4)
         run: |
           test "$(gitleaks version)" = '8.30.1'
@@ -319,13 +330,13 @@ jobs:
       - name: Type-check the SDK and its tests
         run: npm run typecheck
 
-      - name: Type-check the multi-testnet example
+      - name: Type-check the multi-testnet examples
         run: |
-          # Same compiler settings as sdk/tsconfig.json, plus the Node.js types the example uses.
+          # Same compiler settings as sdk/tsconfig.json, plus the Node.js types the examples use.
           node_modules/.bin/tsc --noEmit --target es2022 --lib es2022 --module nodenext --moduleResolution nodenext \
             --strict --noUncheckedIndexedAccess --exactOptionalPropertyTypes --noImplicitOverride \
             --verbatimModuleSyntax --isolatedModules --forceConsistentCasingInFileNames --skipLibCheck \
-            --types node examples/multi-testnet-demo.ts
+            --types node examples/multi-testnet-demo.ts examples/multichain-pq-7579-demo.ts
 
       - name: Build the ESM, CommonJS, and declaration outputs
         run: npm run build
@@ -335,8 +346,10 @@ jobs:
           GLAUX_PYTHON: ${{ github.workspace }}/.venv/bin/python
         run: npm test
 
-      - name: Run the multi-testnet example offline
-        run: node --import tsx examples/multi-testnet-demo.ts
+      - name: Run the multi-testnet examples offline
+        run: |
+          node --import tsx examples/multi-testnet-demo.ts
+          node --import tsx examples/multichain-pq-7579-demo.ts --offline
 
       - name: Verify packed npm tarball in an external consumer directory
         run: |
@@ -392,8 +405,8 @@ jobs:
             checksumAddress, loadDeploymentManifest, TESTNET_CANDIDATE_K1_MANIFEST, deploymentInitHash,
           } from "@glaux-eth/sdk";
           const manifest = loadDeploymentManifest(TESTNET_CANDIDATE_K1_MANIFEST, { allowNonCanonical: true });
-          assert.equal(checksumAddress(manifest.addresses.Entry), "0xf383e8D0C2ECEF63454F75f27b69086c3fC8DE0B");
-          assert.equal(deploymentInitHash(manifest), "0xe7aa4c93f7865c4eabfa5d1c7c58b2daea3024f58bb060142f3e83c6b274bd7a");
+          assert.equal(checksumAddress(manifest.addresses.Entry), "0x1338667649bBfb818ee6d9F938CF34C3f722b79f");
+          assert.equal(deploymentInitHash(manifest), "0xbd6395082d01ccc117201e039861fec195ca8abc740682d61df84285839a6ce6");
           NODE
 
           node -e '
@@ -402,8 +415,8 @@ jobs:
               checksumAddress, loadDeploymentManifest, TESTNET_CANDIDATE_K1_MANIFEST, deploymentInitHash,
             } = require("@glaux-eth/sdk");
             const manifest = loadDeploymentManifest(TESTNET_CANDIDATE_K1_MANIFEST, { allowNonCanonical: true });
-            assert.equal(checksumAddress(manifest.addresses.Entry), "0xf383e8D0C2ECEF63454F75f27b69086c3fC8DE0B");
-            assert.equal(deploymentInitHash(manifest), "0xe7aa4c93f7865c4eabfa5d1c7c58b2daea3024f58bb060142f3e83c6b274bd7a");
+            assert.equal(checksumAddress(manifest.addresses.Entry), "0x1338667649bBfb818ee6d9F938CF34C3f722b79f");
+            assert.equal(deploymentInitHash(manifest), "0xbd6395082d01ccc117201e039861fec195ca8abc740682d61df84285839a6ce6");
           '
 
   checks:

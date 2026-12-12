@@ -50,8 +50,11 @@ TYPE_STRINGS = {
         "GlauxPqReserveKey(bytes32 configDigest,bytes32 oldPqRoot,bytes32 newPqRoot,uint8 index,bytes32 keyId)"
     ),
     "PQCERT": "GlauxPqCert(bytes32 oldPqRoot,bytes32 newPqRoot)",
-    "MIGRA": "GlauxMigra(bytes32 pqRoot,address module,bytes32 moduleCodeHash)",
+    "MIGRA": "GlauxMigra(bytes32 pqRoot,address module,bytes32 moduleCodeHash,bytes32 initPolicyHash)",
 }
+for _family, _text in TYPE_STRINGS.items():
+    if K(_text.encode()) != getattr(consts, f"{_family}_TYPEHASH"):
+        raise RuntimeError(f"{_family} type string disagrees with glaux_oracle.consts")
 LIMITATIONS = [
     "Cryptographic domain and binding qualification remains unverified.",
     "No gas measurements or ERC-4337 admission evidence; births with PQ proofs are outside the canonical mempool.",
@@ -864,7 +867,7 @@ def birth_negatives(ossl: OpenSSL, base: dict[str, Any], other: dict[str, Any]) 
             "family-birth": domain("BIRTH", account, c, j, key_id),
             "family-pqcertkey": domain("PQCERTKEY", account, root, root, j, key_id),
             "family-pqreservekey": domain("PQRESERVEKEY", account, expected, root, root, j, key_id),
-            "family-migra": domain("MIGRA", account, root, word(0), c),
+            "family-migra": domain("MIGRA", account, root, word(0), c, ZERO),
         }
         variants: list[tuple[str, bytes, bytes, dict[str, Any]]] = []
         for label, message in messages.items():

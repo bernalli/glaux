@@ -265,6 +265,14 @@ describe("vector manifest", () => {
 // Constants.
 // ---------------------------------------------------------------------------------------------------------------
 
+
+// v0.6 extends two module signing domains and introduces a readable kind-4 module vote.
+const MODULE_TYPES = {
+  MIGRA_TYPEHASH: "GlauxMigra(bytes32 pqRoot,address module,bytes32 moduleCodeHash,bytes32 initPolicyHash)",
+  PQMODULE_TYPEHASH: "GlauxPqModule(bytes32 pqRoot,uint32 moduleEpoch,address module,bytes32 moduleCodeHash,bytes32 initPolicyHash)",
+  MODULE_CONFIG_VOTE_TYPEHASH: "GlauxModuleConfigVote(uint16 updateNonce,address module,bytes32 moduleCodeHash,bytes32 initPolicyHash,bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)",
+};
+
 describe("constants", () => {
   const source = readFileSync(SOLIDITY_CONSTANTS_FILE, "utf8");
   const pattern = /constant\s+(\w+)\s*=\s*(uint256\(|bytes4\()?keccak256\(\s*"([^"]*)"\s*\)/g;
@@ -280,6 +288,15 @@ describe("constants", () => {
       slots.set(name, hex(uintWord(BigInt(preimage) - 1n)));
     } else {
       hashes.set(name, preimage);
+    }
+  }
+  if (!hashes.has("MODULE_CONFIG_VOTE_TYPEHASH")) {
+    // When this checkout supplies v0.5 Solidity, verify its two retired hashes before extending the reference.
+    for (const [name, type] of Object.entries(MODULE_TYPES)) {
+      if (name !== "MODULE_CONFIG_VOTE_TYPEHASH") {
+        assert.equal(hashes.get(name), keccakText(type.replace(",bytes32 initPolicyHash", "")), name);
+      }
+      hashes.set(name, keccakText(type));
     }
   }
   const exported = sdk as unknown as Record<string, unknown>;
@@ -331,9 +348,9 @@ describe("constants", () => {
     assert.equal(BigInt(sdk.IID_PQ_RESERVE), BigInt(sdk.ABI_PQ_ROOT) ^ BigInt(sdk.ABI_IS_PQ_MODE));
   });
 
-  it("has the twenty operational typehashes and the three domain hashes of the Solidity source", () => {
-    assert.equal(Object.keys(TYPEHASHES).length, 20);
-    assert.equal(new Set(Object.values(TYPEHASHES)).size, 20);
+  it("has the twenty-one operational typehashes and the three domain hashes of the Solidity source", () => {
+    assert.equal(Object.keys(TYPEHASHES).length, 21);
+    assert.equal(new Set(Object.values(TYPEHASHES)).size, 21);
     for (const [name, value] of Object.entries(TYPEHASHES)) {
       assert.equal(value, hashes.get(name), name);
       assert.equal(exported[name], value, name);
@@ -342,7 +359,7 @@ describe("constants", () => {
     for (const name of domain) {
       assert.equal(exported[name], hashes.get(name), name);
     }
-    assert.equal(hashes.size, 20 + domain.length + 1); // CORE_LAYOUT is also a hash of an ASCII preimage.
+    assert.equal(hashes.size, 21 + domain.length + 1); // CORE_LAYOUT is also a hash of an ASCII preimage.
     assert.equal(sdk.DOMAIN_TYPEHASH, keccakText("EIP712Domain(string name,string version,address verifyingContract)"));
     assert.equal(sdk.DOMAIN_NAME_HASH, keccakText("Glaux"));
     assert.equal(sdk.DOMAIN_VERSION_HASH, keccakText("1"));
@@ -350,16 +367,43 @@ describe("constants", () => {
     assert.ok(!("AUTHORIZE_TYPEHASH" in exported));
   });
 
-  it("has the seven storage slots", () => {
-    assert.equal(Object.keys(STORAGE_SLOTS).length, 7);
-    assert.equal(new Set(Object.values(STORAGE_SLOTS)).size, 7);
-    assert.equal(slots.size, 6);
+  it("has the eight storage slots", () => {
+    assert.equal(Object.keys(STORAGE_SLOTS).length, 8);
+    assert.equal(new Set(Object.values(STORAGE_SLOTS)).size, 8);
+    const expectedSlotNames = [
+      "STATE_SLOT",
+      "PQ_ROOT_SLOT",
+      "MODULE_SLOT",
+      "MODULE_HASH_SLOT",
+      "PQ_SCHEME_SLOT",
+      "PQ_SCHEME_HASH_SLOT",
+      "PUBLISHED_SLOT",
+      "INIT_POLICY_SLOT",
+    ];
+    assert.deepEqual([...slots.keys()].sort(), [...expectedSlotNames].sort());
+    assert.equal(slots.size, 8);
+    assert.equal(STORAGE_SLOTS.INIT_POLICY_SLOT, hex(uintWord(BigInt(keccakText("glaux.account.initPolicy")) - 1n)));
     for (const [name, value] of slots) {
       assert.equal((STORAGE_SLOTS as Record<string, string>)[name], value, name);
       assert.equal(exported[name], value, name);
     }
     assert.equal(PUBLISHED_SLOT, "0x950e3542763b5b6397dce247df4262e41d629b8ac6f68d02015a578f47699b6f");
     assert.equal(STORAGE_SLOTS.PUBLISHED_SLOT, PUBLISHED_SLOT);
+  });
+
+  it("names and versions the lockfile root like the package", () => {
+    const read = (file: string): Record<string, unknown> =>
+      JSON.parse(readFileSync(path.join(HERE, "..", file), "utf8")) as Record<string, unknown>;
+    const pkg = read("package.json");
+    const lock = read("package-lock.json");
+    const root = (lock["packages"] as Record<string, Record<string, unknown>>)[""];
+    assert.ok(root, "the lockfile has a root package");
+    assert.equal(typeof pkg["name"], "string");
+    assert.equal(typeof pkg["version"], "string");
+    assert.equal(lock["name"], pkg["name"]);
+    assert.equal(lock["version"], pkg["version"]);
+    assert.equal(root["name"], pkg["name"]);
+    assert.equal(root["version"], pkg["version"]);
   });
 
   it("has the two fixed addresses of the Solidity source", () => {
@@ -472,7 +516,7 @@ describe("deployment manifest", () => {
   const file = (): Record<string, any> => JSON.parse(text) as Record<string, any>;
   const optIn = { allowNonCanonical: true } as const;
   const roles = ["F", "V", "C", "R", "I", "Entry"] as const;
-  const pinnedInitHash = "0xe7aa4c93f7865c4eabfa5d1c7c58b2daea3024f58bb060142f3e83c6b274bd7a";
+  const pinnedInitHash = "0xbd6395082d01ccc117201e039861fec195ca8abc740682d61df84285839a6ce6";
   /** Flip the case of the first hex letter of an EIP-55 address: the checksum no longer holds. */
   const breakChecksum = (address: string): string => {
     const index = address.slice(2).search(/[a-fA-F]/) + 2;
@@ -486,7 +530,11 @@ describe("deployment manifest", () => {
     assert.equal(deploymentInitHash(loadDeploymentManifest(legacy, optIn)), "0xe69d9c52a1a0b2399091e19a04441cd563c78e1dba278dd28cebdb5b5e428952");
     assert.deepEqual(Object.values(legacy.chains).map((chain) => chain.chain_id), [421614, 84532, 11155111]);
     assert.throws(() => loadDeploymentManifest({ ...legacy, canonical: true }), /known non-canonical/);
-    assert.equal(sdk.TESTNET_CANDIDATE_MANIFESTS["0.5.0"], TESTNET_CANDIDATE_K1_MANIFEST);
+    const previous = sdk.TESTNET_CANDIDATE_MANIFESTS["0.5.0"];
+    assert.equal(deploymentInitHash(loadDeploymentManifest(previous, optIn)), "0xe7aa4c93f7865c4eabfa5d1c7c58b2daea3024f58bb060142f3e83c6b274bd7a");
+    assert.deepEqual(previous.chains, {});
+    assert.throws(() => loadDeploymentManifest({ ...previous, canonical: true }), /known non-canonical/);
+    assert.equal(sdk.TESTNET_CANDIDATE_MANIFESTS["0.6.0"], TESTNET_CANDIDATE_K1_MANIFEST);
   });
 
   it("checks candidate creation templates against the frozen compiler lock", () => {
@@ -562,8 +610,8 @@ describe("deployment manifest", () => {
       assert.equal(node.initcode_keccak, source.nick_dag.nodes[index].initcode_keccak, role);
       assert.equal(node.runtime_codehash, source.nick_dag.nodes[index].runtime_codehash, role);
     });
-    assert.equal(manifest.addresses.I, "0x00f477c6169b84121a27a1e79c17ba127f370576");
-    assert.equal(manifest.addresses.Entry, "0xf383e8d0c2ecef63454f75f27b69086c3fc8de0b");
+    assert.equal(manifest.addresses.I, "0x91cc8b13a3860f6b35ddb2e6860825e833b0dc06");
+    assert.equal(manifest.addresses.Entry, "0x1338667649bbfb818ee6d9f938cf34c3f722b79f");
     assert.deepEqual(manifest.nick_dag.nodes[5]?.args, [manifest.addresses.I]);
     // The file states no salt scheme, and the constant repeats none.
     assert.equal(source.nick_dag.salt_scheme, undefined);
@@ -857,8 +905,12 @@ describe("account digests", () => {
     }
     for (const vector of MIGRA) {
       const p = vector.pre;
-      assert.equal(migraStructHash(p.pqRoot, p.module, p.moduleCodeHash), vector.expected.structHash, vector.id);
-      assert.equal(migraDigest(p.account, p.pqRoot, p.module, p.moduleCodeHash), vector.expected.value, vector.id);
+      const fields = [p.pqRoot, p.module, p.moduleCodeHash, p.initPolicyHash ?? ZERO_WORD] as const;
+      const hash = keccak(raw(keccakText(MODULE_TYPES.MIGRA_TYPEHASH)),
+        raw(fields[0]), addressWord(fields[1]), raw(fields[2]), raw(fields[3]));
+      assert.equal(migraStructHash(...fields), hash, vector.id);
+      assert.equal(migraDigest(p.account, ...fields), referenceWrap(p.account, hash), vector.id);
+      if (p.initPolicyHash !== undefined) assert.equal(hash, vector.expected.structHash, vector.id);
     }
     for (const vector of PQSPEND) {
       const p = vector.pre;
@@ -868,9 +920,12 @@ describe("account digests", () => {
     }
     for (const vector of PQMODULE) {
       const p = vector.pre;
-      const fields = [p.pqRoot, Number(p.moduleEpoch), p.module, p.moduleCodeHash] as const;
-      assert.equal(pqmoduleStructHash(...fields), vector.expected.structHash, vector.id);
-      assert.equal(pqmoduleDigest(p.account, ...fields), vector.expected.value, vector.id);
+      const fields = [p.pqRoot, Number(p.moduleEpoch), p.module, p.moduleCodeHash, p.initPolicyHash ?? ZERO_WORD] as const;
+      const hash = keccak(raw(keccakText(MODULE_TYPES.PQMODULE_TYPEHASH)),
+        raw(fields[0]), uintWord(fields[1]), addressWord(fields[2]), raw(fields[3]), raw(fields[4]));
+      assert.equal(pqmoduleStructHash(...fields), hash, vector.id);
+      assert.equal(pqmoduleDigest(p.account, ...fields), referenceWrap(p.account, hash), vector.id);
+      if (p.initPolicyHash !== undefined) assert.equal(hash, vector.expected.structHash, vector.id);
     }
   });
 
@@ -979,7 +1034,7 @@ describe("votes and proofs of possession", () => {
       const p = vector.pre;
       const { voterIndex, voterSlotHash } = seatOf(vector, position);
       const fields = [Number(p.updateNonce), Number(p.op), Number(p.index), p.subject, p.newSalt] as const;
-      if (Number(p.op) === 4) {
+      if (Number(p.op) === 4 || Number(p.op) === 5) {
         assert.throws(() => configBallot(p.account, ...fields), SignerError, vector.id);
         return;
       }
@@ -1050,6 +1105,7 @@ describe("EIP-712 typed data of kind 4", () => {
     GlauxBirth: TYPEHASHES.BIRTH_TYPEHASH,
     GlauxConfig: TYPEHASHES.CONFIG_TYPEHASH,
     GlauxConfigVote: TYPEHASHES.CONFIG_VOTE_TYPEHASH,
+    GlauxModuleConfigVote: TYPEHASHES.MODULE_CONFIG_VOTE_TYPEHASH,
     GlauxReserveConfigVote: TYPEHASHES.RESERVE_CONFIG_VOTE_TYPEHASH,
     GlauxSpendVote: TYPEHASHES.SPEND_VOTE_TYPEHASH,
     GlauxUserOpVote: TYPEHASHES.USEROP_VOTE_TYPEHASH,
@@ -1139,7 +1195,7 @@ describe("EIP-712 typed data of kind 4", () => {
         assert.throws(() => eip712StructHash({ primaryType: "GlauxConfig", message }), SignerError);
       }
       const vote = { ...message, ...seat };
-      if (op !== 4) {
+      if (op !== 4 && op !== 5) {
         checkPayload(p.account, { primaryType: "GlauxConfigVote", message: vote }, vector.id);
         assert.equal(
           eip712StructHash({ primaryType: "GlauxConfigVote", message: vote }),
@@ -1160,6 +1216,10 @@ describe("EIP-712 typed data of kind 4", () => {
         assert.throws(() => buildEip712TypedData(p.account, request), SignerError, vector.id);
         assert.throws(() => eip712StructHash(request), SignerError, vector.id);
       }
+      checkPayload(p.account, { primaryType: "GlauxModuleConfigVote", message: {
+        updateNonce: Number(p.updateNonce), module: p.account, moduleCodeHash: p.subject,
+        initPolicyHash: vector.expected.value, newSalt: p.newSalt, ...seat,
+      } }, vector.id);
       const reserve = {
         updateNonce: Number(p.updateNonce),
         oldPqRoot: position % 2 === 0 ? ZERO_WORD : p.subject,
@@ -1204,10 +1264,10 @@ describe("EIP-712 typed data of kind 4", () => {
     });
   });
 
-  it("covers the seven readable structs and no other", () => {
+  it("covers the eight readable structs and no other", () => {
     assert.deepEqual([...covered].sort(), Object.keys(typehashOf).sort());
     assert.deepEqual(Object.keys(sdk.EIP712_TYPES).sort(), Object.keys(typehashOf).sort());
-    assert.equal(covered.size, 7);
+    assert.equal(covered.size, 8);
   });
 
   it("refuses the retired GlauxAuthorize envelope and unknown structs", () => {
@@ -1326,7 +1386,7 @@ describe("refusals", () => {
     assert.throws(() => slotHash(3, wordA), CodecError);
     assert.throws(() => slotHash(1, account), CodecError);
     assert.throws(() => slotHash(5, account), CommitmentError);
-    assert.throws(() => migraStructHash(wordA, wordA, wordB), CodecError);
+    assert.throws(() => migraStructHash(wordA, wordA, wordB, ZERO_WORD), CodecError);
     assert.throws(() => cloneInitCode(wordA), CodecError);
   });
 
@@ -1341,7 +1401,7 @@ describe("refusals", () => {
     assert.throws(() => configStructHash(0, 256, 0, wordA, wordB), CodecError);
     assert.throws(() => birthStructHash(wordA, 256, wordB), CodecError);
     assert.throws(() => voteDigest(account, wordA, 256, wordB), CodecError);
-    assert.throws(() => pqmoduleStructHash(wordA, 1n << 32n, account, wordB), CodecError);
+    assert.throws(() => pqmoduleStructHash(wordA, 1n << 32n, account, wordB, ZERO_WORD), CodecError);
     assert.throws(() => callHash({ to: account, value: 0, minCallGas: 1n << 32n, data: "0x" }), CodecError);
     for (const badWidth of [0, -1, 1.5, NaN, Infinity]) {
       assert.throws(() => toUint(0, badWidth, "x"), CodecError);

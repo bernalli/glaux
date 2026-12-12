@@ -79,6 +79,7 @@ import {
   decodeUserOpSignature,
   encodeIsValidSignatureCalldata,
   encodePackedUserOpForRpc,
+  encodeUserOpForBundlerRpc,
   estimateSignedCallGas,
   guardBeforeSign,
   hashOpeningCommitment,
@@ -465,6 +466,88 @@ describe("ERC-4337 operations and AA10 recovery", () => {
     const rpc = encodePackedUserOpForRpc(op);
     assert.equal(rpc.nonce, "0x2a");
     assert.equal(rpc.preVerificationGas, "0xc350");
+  });
+
+  it("encodes the unpacked v0.7 bundler form with optional factory and paymaster fields", () => {
+    const base: PackedUserOperation = {
+      sender: RECIPIENT_ADDR,
+      nonce: 42n,
+      initCode: "0x",
+      callData: "0xabcdef",
+      accountGasLimits: packAccountGasLimits(250_000n, 120_000n),
+      preVerificationGas: 50_000n,
+      gasFees: packGasFees(1_000_000_000n, 10_000_000_000n),
+      paymasterAndData: "0x",
+      signature: "0x1234",
+    };
+
+    // A deployed account without a paymaster carries none of the optional keys.
+    const deployed = encodeUserOpForBundlerRpc(base);
+    assert.deepEqual(deployed, {
+      sender: RECIPIENT_ADDR,
+      nonce: "0x2a",
+      callData: "0xabcdef",
+      callGasLimit: "0x1d4c0",
+      verificationGasLimit: "0x3d090",
+      preVerificationGas: "0xc350",
+      maxFeePerGas: "0x2540be400",
+      maxPriorityFeePerGas: "0x3b9aca00",
+      signature: "0x1234",
+    });
+    for (const key of ["factory", "factoryData", "paymaster", "paymasterVerificationGasLimit", "paymasterPostOpGasLimit", "paymasterData"]) {
+      assert.equal(Object.hasOwn(deployed, key), false, key);
+    }
+
+    // `factory(20) || factoryData`, with and without factory data.
+    const factoryOp = encodeUserOpForBundlerRpc({ ...base, initCode: `${ENTRY_ADDR}c0ffee` });
+    assert.equal(factoryOp.factory, ENTRY_ADDR);
+    assert.equal(factoryOp.factoryData, "0xc0ffee");
+    assert.equal(Object.hasOwn(factoryOp, "paymaster"), false);
+    const bareFactory = encodeUserOpForBundlerRpc({ ...base, initCode: ENTRY_ADDR });
+    assert.equal(bareFactory.factory, ENTRY_ADDR);
+    assert.equal(bareFactory.factoryData, "0x");
+
+    // `paymaster(20) || verificationGasLimit(16) || postOpGasLimit(16) || paymasterData`.
+    const pmHead = `${VALIDATOR_ADDR}${"00".repeat(15)}0a${"00".repeat(15)}0b` as Hex;
+    const exact = encodeUserOpForBundlerRpc({ ...base, paymasterAndData: pmHead });
+    assert.equal(exact.paymaster, VALIDATOR_ADDR);
+    assert.equal(exact.paymasterVerificationGasLimit, "0xa");
+    assert.equal(exact.paymasterPostOpGasLimit, "0xb");
+    assert.equal(exact.paymasterData, "0x");
+    assert.equal(Object.hasOwn(exact, "factory"), false);
+    const withData = encodeUserOpForBundlerRpc({ ...base, initCode: `${ENTRY_ADDR}01`, paymasterAndData: `${pmHead}deadbeef` });
+    assert.equal(withData.paymasterData, "0xdeadbeef");
+    assert.equal(withData.factoryData, "0x01");
+
+    // The packed encoder is unchanged.
+    assert.equal(encodePackedUserOpForRpc(base).accountGasLimits, base.accountGasLimits);
+
+    assert.throws(() => encodeUserOpForBundlerRpc({ ...base, initCode: `0x${"11".repeat(19)}` }), CodecError);
+    assert.throws(() => encodeUserOpForBundlerRpc({ ...base, paymasterAndData: `0x${"11".repeat(51)}` }), CodecError);
+  });
+
+  it("refuses a user operation of an empty batch with no positive gas limit", () => {
+    const params = {
+      sender: RECIPIENT_ADDR,
+      nonce: 0n,
+      expectedConfig: ZERO_WORD,
+      expectedUpdateNonce: 0n,
+      calls: [] as Call[],
+      verificationGasLimit: 400_000n,
+      preVerificationGas: 50_000n,
+      maxPriorityFeePerGas: 1n,
+      maxFeePerGas: 2n,
+    };
+    assert.throws(() => buildUserOperation(params), CommitmentError);
+    assert.throws(() => buildUserOperation({ ...params, callGasLimit: 0n }), CommitmentError);
+    assert.throws(() => buildUserOperation({ ...params, callGasBuffer: 0n, baseAccountOverhead: 0n }), CommitmentError);
+
+    assert.equal(buildUserOperation({ ...params, callGasLimit: 1n }).userOp.accountGasLimits, packAccountGasLimits(400_000n, 1n));
+    assert.equal(buildUserOperation({ ...params, baseAccountOverhead: 21_000n }).callGasFloor, 21_000n);
+    assert.equal(
+      unpackAccountGasLimits(buildUserOperation({ ...params, callGasBuffer: 7n }).userOp.accountGasLimits).callGasLimit,
+      7n,
+    );
   });
 
   it("builds initCode only for m=0 births with empty accountCallData and refuses m>=1", async () => {
@@ -921,12 +1004,16 @@ describe("ERC-6492 and ERC-1271", () => {
     assert.equal(noEntry.valid, false);
     assert.equal(noEntry.reason, "ENTRY_REQUIRED");
 
-    // Expired signature at block timestamp
+    // The contract accepts validUntil >= block.timestamp: the last valid second is validUntil itself.
+    const localOptions = { initHash: IMPL_INIT_HASH, entry: ENTRY_ADDR };
+    chainTs = VALID_UNTIL - 1n;
+    const beforeExpiry = await verifyErc6492Offchain(counterfactualProvider, fixture.account, msgHash, sig6492, localOptions);
+    assert.equal(beforeExpiry.valid, true);
     chainTs = VALID_UNTIL;
-    const expired = await verifyErc6492Offchain(counterfactualProvider, fixture.account, msgHash, sig6492, {
-      initHash: IMPL_INIT_HASH,
-      entry: ENTRY_ADDR,
-    });
+    const atExpiry = await verifyErc6492Offchain(counterfactualProvider, fixture.account, msgHash, sig6492, localOptions);
+    assert.equal(atExpiry.valid, true);
+    chainTs = VALID_UNTIL + 1n;
+    const expired = await verifyErc6492Offchain(counterfactualProvider, fixture.account, msgHash, sig6492, localOptions);
     assert.equal(expired.valid, false);
     assert.equal(expired.reason, "EXPIRED");
 
@@ -1217,6 +1304,83 @@ describe("ERC-6492 and ERC-1271", () => {
     const reverted = await verifyErc1271Onchain(provider(new Error("revert")), fixture.account, msgHash, "0x1234");
     assert.equal(reverted.valid, false);
     assert.equal(reverted.reason, "CALL_FAILED");
+  });
+
+  it("options.from sets eth_call.from for sender-aware accounts in ERC-1271 and ERC-6492 verification", async () => {
+    const fixture = await makeFixture();
+    const msgHash = bytesToHex(keccak_256(new Uint8Array([3, 1, 4, 1, 5])));
+    const signed = await signErc1271Message({
+      account: fixture.account,
+      chainId: CHAIN_ID,
+      hash: msgHash,
+      validUntil: VALID_UNTIL,
+      opening: openingFor(fixture, 0, 1),
+      signer0: fixture.signers[0],
+      signer1: fixture.signers[1],
+    });
+    const allowed: Address = "0x5555555555555555555555555555555555555555";
+    const denied: Address = "0x6666666666666666666666666666666666666666";
+    const stateWord = anchoredStateWord(fixture.commitment);
+    const sawFrom: (string | undefined)[] = [];
+
+    // The account answers the magic word only to `allowed`, as `msg.sender` of an `isValidSignatureWithSender` check.
+    const senderAware: Eip1193Provider = {
+      async request({ method, params }) {
+        if (method === "eth_getBlockByNumber") return { number: "0x42" };
+        if (method === "eth_getCode") return CLONE_CODE;
+        if (method === "eth_call") {
+          const [tx] = params as readonly [{ to: Address; data: Hex; from?: string }];
+          if (tx.data === ABI_STATE) return stateWord;
+          sawFrom.push(tx.from);
+          return tx.from === allowed ? `${ERC1271_MAGIC}${"00".repeat(28)}` : `${ERC1271_INVALID}${"00".repeat(28)}`;
+        }
+        throw new Error(`unexpected ${method}`);
+      },
+    };
+
+    const accepted = await verifyErc1271Onchain(senderAware, fixture.account, msgHash, signed.signature, { from: allowed });
+    assert.equal(accepted.valid, true);
+    const refused = await verifyErc1271Onchain(senderAware, fixture.account, msgHash, signed.signature, { from: denied });
+    assert.equal(refused.valid, false);
+    assert.equal(refused.reason, "NOT_MAGIC");
+    const anonymous = await verifyErc1271Onchain(senderAware, fixture.account, msgHash, signed.signature);
+    assert.equal(anonymous.valid, false);
+    assert.deepEqual(sawFrom, [allowed, denied, undefined]);
+
+    const deployedAccepted = await verifyErc6492Offchain(senderAware, fixture.account, msgHash, signed.signature, { from: allowed });
+    assert.equal(deployedAccepted.valid, true);
+    assert.equal(deployedAccepted.method, "erc1271");
+    const deployedRefused = await verifyErc6492Offchain(senderAware, fixture.account, msgHash, signed.signature, { from: denied });
+    assert.equal(deployedRefused.valid, false);
+    assert.equal(deployedRefused.method, "erc1271");
+    assert.equal(sawFrom.slice(3).join(","), [allowed, denied].join(","));
+
+    // The validator path forwards `from` too.
+    const sig6492 = buildGlauxErc6492Signature(ENTRY_ADDR, fixture.birth, signed.signature);
+    let validatorFrom: string | undefined;
+    const validatorProvider: Eip1193Provider = {
+      async request({ method, params }) {
+        if (method === "eth_getBlockByNumber") return { number: "0x42" };
+        if (method === "eth_getCode") return "0x";
+        if (method === "eth_call") {
+          const [tx] = params as readonly [{ from?: string }];
+          validatorFrom = tx.from;
+          return abiWordBool(true);
+        }
+        throw new Error(`unexpected ${method}`);
+      },
+    };
+    const viaValidator = await verifyErc6492Offchain(validatorProvider, fixture.account, msgHash, sig6492, {
+      validatorAddress: VALIDATOR_ADDR,
+      from: allowed,
+    });
+    assert.equal(viaValidator.valid, true);
+    assert.equal(validatorFrom, allowed);
+
+    for (const malformed of ["0x1234", "0x", ZERO_WORD] as const) {
+      await assert.rejects(() => verifyErc1271Onchain(senderAware, fixture.account, msgHash, signed.signature, { from: malformed }), CodecError);
+      await assert.rejects(() => verifyErc6492Offchain(senderAware, fixture.account, msgHash, signed.signature, { from: malformed }), CodecError);
+    }
   });
 });
 

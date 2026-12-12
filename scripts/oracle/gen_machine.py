@@ -115,8 +115,8 @@ def at(number: int) -> bytes:
 
 
 IMPL, ENTRY = at(0xA001), at(0xA002)
-COLD = bytes.fromhex("f787c1aa21a75352b7f72dba97bdbd3811db4a80")
-CHECKS = bytes.fromhex("7eeb55a568a267465a1744b24c2b7c78c388be7c")
+COLD = bytes.fromhex("3b7a0ba150d21f5081ad382e325d26a9536882da")
+CHECKS = bytes.fromhex("d09dfd9daef8a1c6b89b54c759351913917d3a2d")
 CORE = at(0xC006)
 P256_SOFT = bytes.fromhex("a8aa7d6525ab427d1a4a51ce2a4b2ad7d97d6ef3")
 SLH_VERIFIER = bytes.fromhex("8e54ce06a80620061bf0c54251f5f888b800caf9")
@@ -417,7 +417,7 @@ def account_entry(st: int, root: bytes, module: int = 0, module_hash: int = 0) -
         consts.PUBLISHED_SLOT: 0,
     }
     if _GENERATION_PROFILE.get(None) is machine.Profile.SPEC:
-        storage.update({consts.PQ_SCHEME_SLOT: 0, consts.PQ_SCHEME_HASH_SLOT: 0})
+        storage.update({consts.PQ_SCHEME_SLOT: 0, consts.PQ_SCHEME_HASH_SLOT: 0, consts.INIT_POLICY_SLOT: 0})
     return world.AccountEntry(
         "glaux_account", ACCOUNT_BALANCE, 1, len(runtime), keccak(runtime), storage, {"impl": IMPL}
     )
@@ -904,8 +904,10 @@ def rotated_ids() -> tuple[tuple[bytes, ...], tuple[int, ...]]:
 
 def migra(w: Wallet, account: bytes, certs: Sequence[PqCertificate], final: Wallet, module: bytes, mch: bytes) -> bytes:
     """Calldata of `SEL_MIGRA` signed by the final reserve."""
-    d = digest.migra_digest(account, final.root, module, mch)
-    return encoding.encode_operation(encoding.Migra(tuple(certs), final.pq_opening(), module, mch, final.pair(d)))
+    v04 = current_profile() is machine.Profile.V04
+    d = digest.migra_digest(account, final.root, module, mch, v04=v04)
+    op = encoding.Migra(tuple(certs), final.pq_opening(), module, mch, final.pair(d))
+    return encoding.encode_operation(op, v04=v04)
 
 
 def pq_spend(w: Wallet, account: bytes, st: int, calls: Sequence[Call] = (), vu: int = DEADLINE) -> bytes:
@@ -917,8 +919,10 @@ def pq_spend(w: Wallet, account: bytes, st: int, calls: Sequence[Call] = (), vu:
 
 def pq_module(w: Wallet, account: bytes, epoch: int, module: bytes, mch: bytes) -> bytes:
     """Calldata of `SEL_PQ_MODULE` for the module epoch `epoch` (the next one)."""
-    d = digest.pqmodule_digest(account, w.root, epoch, module, mch)
-    return encoding.encode_operation(encoding.PqSetModule(w.pq_opening(), module, mch, w.pair(d)))
+    v04 = current_profile() is machine.Profile.V04
+    d = digest.pqmodule_digest(account, w.root, epoch, module, mch, v04=v04)
+    op = encoding.PqSetModule(w.pq_opening(), module, mch, w.pair(d))
+    return encoding.encode_operation(op, v04=v04)
 
 
 MODULE_HASH = keccak(b"module")
@@ -1671,7 +1675,7 @@ def row_unknown() -> list[Group]:
     writer.accounts[account].storage[7] = 0
     echo = group("a-unknown/pos2-delegate-echo", pre, b"\x99\x88\x77\x66\x55", "success", to=account)
     echo.value_of(5, "success", "n1-value")
-    echo.storage(account, STATE, consts.ANCHORED, "NoModule", "n3-mode-off")
+    echo.storage(account, STATE, consts.ANCHORED, by_profile(spec="success", v04="NoModule"), "n3-mode-off")
     upgraded = by_profile(spec="success", v04="NoModule")
     echo.storage(account, STATE, st | consts.UPGRADED, upgraded, "n3-upgraded")
     echo.storage(account, STATE, consts.ANCHORED | consts.UPGRADED, upgraded, "n3-upgraded-mode-off")
@@ -1957,7 +1961,8 @@ def row_pq_module() -> list[Group]:
         "BadConfig",
     )
     g.storage(
-        account, MODULE_WORD, pack_module(consts.ZERO_ADDRESS, consts.MAX_MODULE_EPOCH), "Overflow", "n5-overflow"
+        account, MODULE_WORD, pack_module(consts.ZERO_ADDRESS, consts.MAX_MODULE_EPOCH),
+        by_profile(spec="BadState", v04="Overflow"), "n5-overflow"
     )
     g.calldata("n6-signature", flip(data, -1), "BadAuth")
     # S-21: the last module epoch increment (MAX - 1 -> MAX) succeeds; one more is Overflow.
@@ -1969,7 +1974,8 @@ def row_pq_module() -> list[Group]:
         to=account,
     )
     last.storage(
-        account, MODULE_WORD, pack_module(consts.ZERO_ADDRESS, consts.MAX_MODULE_EPOCH), "Overflow", "n5-overflow"
+        account, MODULE_WORD, pack_module(consts.ZERO_ADDRESS, consts.MAX_MODULE_EPOCH),
+        by_profile(spec="BadState", v04="Overflow"), "n5-overflow"
     )
     return [g, last]
 
@@ -2177,9 +2183,11 @@ def row_migra_roots() -> list[Group]:
     cases = [g.items[0] for g in groups]
     order = [slot for slot, _ in _slots_written(cases[0])]
     expected_order = [consts.STATE_SLOT, consts.PQ_ROOT_SLOT, consts.MODULE_SLOT, consts.MODULE_HASH_SLOT]
+    if current_profile() is machine.Profile.SPEC:
+        expected_order.append(consts.INIT_POLICY_SLOT)
     root_after = dict(_slots_written(cases[0]))[consts.PQ_ROOT_SLOT]
     if order != expected_order or root_after == int.from_bytes(w.root, "big") or renewed.key_ids != w.key_ids:
-        raise RuntimeError("a-migra/pos-certificate-same-keys: writes are not STATE, new ROOT, MODULE, HASH")
+        raise RuntimeError("a-migra/pos-certificate-same-keys: unexpected migration writes or unchanged root")
     if consts.PQ_ROOT_SLOT in [slot for slot, _ in _slots_written(cases[1])]:
         raise RuntimeError("a-migra/pos-k0-no-root-write: PQ_ROOT_SLOT written")
     roots = [value for slot, value in _slots_written(cases[2]) if slot == consts.PQ_ROOT_SLOT]
@@ -2852,7 +2860,7 @@ def parse_profile(argv: Sequence[str] | None = None) -> machine.Profile:
         "--profile",
         choices=tuple(PROFILE_CHOICES),
         required=True,
-        help="account semantics of the generation: the v0.5.0 or v0.4.0 runtime",
+        help="account semantics of the generation: the current or v0.4.0 runtime",
     )
     return PROFILE_CHOICES[parser.parse_args(None if argv is None else list(argv)).profile]
 
@@ -2861,7 +2869,7 @@ if __name__ == "__main__":
     # Run with python -m scripts.oracle.gen_machine --profile <spec|v04> to refresh the public signature fixture.
     chosen_profile = parse_profile()
     previous_rows = saved_signatures() if SIGNATURE_FIXTURE.exists() else {}
-    fixture_rows: dict[str, dict[str, str]] = {}
+    fixture_rows: dict[str, dict[str, str]] = {pk: rows.copy() for pk, rows in previous_rows.items()}
     signing_times: list[float] = []
 
     def collect_signature(index: int, d: bytes) -> bytes:

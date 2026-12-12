@@ -281,7 +281,8 @@ contract GlauxPqSpendTest is CurveFixture {
             }
             pc += op - 0x5f;
         }
-        assertEq(sites, 3, "all checks address loads trapped");
+        // v0.6.0: GlauxAccount has four PUSH32 sites of the CHECKS immutable.
+        assertEq(sites, 4, "all checks address loads trapped");
         return code;
     }
 

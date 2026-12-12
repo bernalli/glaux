@@ -189,8 +189,8 @@ describe("constants, cloneRuntime, and byte utilities", () => {
     assert.equal(EVENT_TOPICS.TOPIC_CONFIGURED, keccakHex("Configured(uint8,bytes32[4],uint32,bytes32[4],bytes32)"));
     assert.equal(EVENT_TOPICS.TOPIC_KEY_CHANGED, keccakHex("KeyChanged(uint16,uint8,uint8,bytes32,bytes32)"));
     assert.equal(EVENT_TOPICS.TOPIC_PQ_CHANGED, keccakHex("PqChanged(uint32,bytes32[4])"));
-    assert.equal(EVENT_TOPICS.TOPIC_MIGRATED, keccakHex("Migrated(address,bytes32)"));
-    assert.equal(EVENT_TOPICS.TOPIC_MODULE_CHANGED, keccakHex("ModuleChanged(uint32,address,bytes32)"));
+    assert.equal(EVENT_TOPICS.TOPIC_MIGRATED, keccakHex("Migrated(address,bytes32,bytes32)"));
+    assert.equal(EVENT_TOPICS.TOPIC_MODULE_CHANGED, keccakHex("ModuleChanged(uint32,address,bytes32,bytes32)"));
     assert.equal(EVENT_TOPICS.EVENT_UPGRADED, keccakHex("Upgraded(uint32,address,bytes32)"));
     assert.equal(EVENT_UPGRADED, EVENT_TOPICS.EVENT_UPGRADED);
     for (const [slot, preimage] of [

@@ -18,7 +18,7 @@ import {CoreFrames} from "../lib/CoreFrames.sol";
 contract CoreFramesBirthTest is ReplayEngine {
     /// @dev DELEGATECALL to COLD with the whole calldata, result dropped (CALLDATASIZE, PUSH0, PUSH0, CALLDATACOPY,
     /// PUSH0, PUSH0, CALLDATASIZE, PUSH0, PUSH20 COLD, GAS, DELEGATECALL, POP). COLD is CoreFrames.COLD.
-    bytes internal constant JUMP = hex"365f5f375f5f365f73f787c1aa21a75352b7f72dba97bdbd3811db4a805af450";
+    bytes internal constant JUMP = hex"365f5f375f5f365f733b7a0ba150d21f5081ad382e325d26a9536882da5af450";
     bytes internal constant STOP = hex"00";
     bytes internal constant REVERT = hex"5f5ffd";
 

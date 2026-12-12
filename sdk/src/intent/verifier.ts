@@ -12,9 +12,9 @@ import {
   assertPqPairOrder, decodeUpgradeCalldata, decodeUpdateAndSpendCalldata, decodeUserOpSignature, pqOpeningRoot,
 } from "../codec/index.js";
 import { checkUpgradeEpoch } from "../journal.js";
-import { keyId, pqRoot } from "../commitment.js";
+import { keyId, moduleConfigSubject, pqRoot } from "../commitment.js";
 import {
-  ABI_SELECTORS, COMPACT_SELECTORS, OP_ADD, OP_INIT_RESERVE, OP_REMOVE, OP_REPLACE, SEL_CONFIG, SEL_EXEC4337, SEL_MIGRA,
+  ABI_SELECTORS, COMPACT_SELECTORS, OP_SET_MODULE, OP_ADD, OP_INIT_RESERVE, OP_REMOVE, OP_REPLACE, SEL_CONFIG, SEL_EXEC4337, SEL_MIGRA,
   SEL_PQ_CERT, SEL_PQ_MODULE, SEL_PQ_SPEND, SEL_SPEND, SEL_UPDATE_SPEND, SEL_UPGRADE, EMPTY_CODE_HASH, ZERO_ADDRESS, ZERO_WORD,
 } from "../constants.js";
 import {
@@ -227,12 +227,13 @@ function readCertificates(calldata: Hex, modePq: boolean | undefined): PqCert {
 }
 
 function updateSubject(block: UpdateBlock): Hex32 {
+  if (block.op === OP_SET_MODULE) return moduleConfigSubject(block);
   if (block.op === OP_REMOVE) return ZERO_WORD;
   if (block.op === OP_INIT_RESERVE) return pqRoot(block.oldPqOpening.pqEpoch + 1, block.newKeyIds);
   return curveKeySlotHash(block.newKey);
 }
 
-const updateNames = { [OP_REMOVE]: "REMOVE", [OP_REPLACE]: "REPLACE", [OP_ADD]: "ADD", [OP_INIT_RESERVE]: "INIT_RESERVE" };
+const updateNames = { [OP_SET_MODULE]: "SET_MODULE", [OP_REMOVE]: "REMOVE", [OP_REPLACE]: "REPLACE", [OP_ADD]: "ADD", [OP_INIT_RESERVE]: "INIT_RESERVE" };
 
 function inspect(input: ClearSigningIntentInput): VerifiedClearSigningIntent {
   const calldata = toHex(input.calldata, "calldata");
@@ -291,6 +292,7 @@ function inspect(input: ClearSigningIntentInput): VerifiedClearSigningIntent {
       const subject = updateSubject(block);
       const name = `Configuration change ${i + 1}`;
       lines.push(`${name} ${updateNames[block.op]} slot=${block.index} subject=${subject} newSalt=${block.newSalt}`);
+      if (block.op === OP_SET_MODULE) lines.push(`Module ${block.module}, code hash ${block.moduleCodeHash}, initial policy ${block.initPolicyHash}`);
       if (block.op === OP_INIT_RESERVE) lines.push(`Old PQ root ${block.pqRoot}, new keys ${block.newKeyIds.join(" ")}`);
       if (current !== undefined) {
         const next = toUint(current + BigInt(i + 1), 16, "signed updateNonce");
@@ -362,8 +364,8 @@ function inspect(input: ClearSigningIntentInput): VerifiedClearSigningIntent {
       risks.add("PQ_MIGRATION");
       const certified = certificates(op.certificates);
       const root = checkedOpeningRoot(op.opening, certified);
-      lines.push(`PQ root ${root}, module ${op.module}, code hash ${op.moduleCodeHash}`);
-      if (account !== undefined) record("Migration", migraDigest(account, root, op.module, op.moduleCodeHash), true);
+      lines.push(`PQ root ${root}, module ${op.module}, code hash ${op.moduleCodeHash}, initial policy ${op.initPolicyHash}`);
+      if (account !== undefined) record("Migration", migraDigest(account, root, op.module, op.moduleCodeHash, op.initPolicyHash), true);
       break;
     }
     case SEL_UPGRADE: {
@@ -410,12 +412,12 @@ function inspect(input: ClearSigningIntentInput): VerifiedClearSigningIntent {
       const op = decodePqSetModuleCalldata(calldata);
       risks.add("PQ_MODULE_CHANGE");
       const root = checkedOpeningRoot(op.opening);
-      lines.push(`PQ root ${root}, module ${op.module}, code hash ${op.moduleCodeHash}`);
+      lines.push(`PQ root ${root}, module ${op.module}, code hash ${op.moduleCodeHash}, initial policy ${op.initPolicyHash}`);
       if (input.moduleEpoch === undefined) missing.add("moduleEpoch");
       else {
         const next = toUint(toUint(input.moduleEpoch, 32, "moduleEpoch") + 1n, 32, "signed moduleEpoch");
         lines.push(`Signed module epoch ${next}`);
-        if (account !== undefined) record("Module change", pqmoduleDigest(account, root, next, op.module, op.moduleCodeHash), true);
+        if (account !== undefined) record("Module change", pqmoduleDigest(account, root, next, op.module, op.moduleCodeHash, op.initPolicyHash), true);
       }
       break;
     }

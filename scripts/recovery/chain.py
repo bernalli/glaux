@@ -224,6 +224,8 @@ class ChainAccountView:
     curve_view_authenticated: bool = True
     # Findings that do not fail the read and that a caller must show to the user.
     warnings: tuple[str, ...] = ()
+    module_config: crypto.ModuleConfig | None = None
+    module_epoch: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -322,6 +324,8 @@ class RpcClient(Protocol):
     def get_block(self, block_number: int) -> tuple[int, bytes]: ...
 
     def get_code(self, address: bytes, *, block_number: int | None = None) -> bytes: ...
+
+    def storage_word(self, address: bytes, slot: int, block_number: int) -> bytes: ...
 
     def eth_call(self, to: bytes, data: bytes, *, block_number: int | None = None) -> bytes: ...
 
@@ -458,6 +462,15 @@ class Web3RpcClient:
         if number != block_number:
             raise ChainError(f"eth_getBlockByNumber returned block {number} for requested block {block_number}")
         return number, _to_bytes(block["hash"], "block.hash", crypto.WORD_LEN)
+
+    def storage_word(self, address: bytes, slot: int, block_number: int) -> bytes:
+        try:
+            raw = self._with_retry(
+                lambda: self._w3.eth.get_storage_at(to_checksum_address(address), slot, block_number)
+            )
+        except (Web3Exception, OSError, ValueError, TypeError) as exc:
+            raise _translate_rpc_error(exc, "eth_getStorageAt") from exc
+        return _to_bytes(raw, "storage", 32)
 
     def get_code(self, address: bytes, *, block_number: int | None = None) -> bytes:
         crypto.require_bytes("address", address, crypto.ADDRESS_LEN)
@@ -656,9 +669,11 @@ def decode_configured_log(log: RpcLog) -> ConfiguredEvent:
     except DecodingError as exc:
         raise MalformedLogError(f"malformed Configured log data: {exc}") from exc
     n = int(n_raw)
-    if n not in (3, 4):
-        raise MalformedLogError(f"Configured log n={n} outside {{3, 4}}")
+    if n not in (0, 3, 4):
+        raise MalformedLogError(f"Configured log n={n} outside {{0, 3, 4}}")
     slots_all = tuple(bytes(item) for item in raw_slots)
+    if n == 0 and any(word != crypto.ZERO_WORD for word in slots_all):
+        raise MalformedLogError("PQ-only Configured log carries a classical slot")
     if n == 3 and slots_all[3] != crypto.ZERO_WORD:
         raise MalformedLogError("Configured log with n=3 carries non-zero fourth slotHash")
     return ConfiguredEvent(
@@ -671,6 +686,105 @@ def decode_configured_log(log: RpcLog) -> ConfiguredEvent:
         tx_hash=log.tx_hash,
         log_index=log.log_index,
     )
+
+
+def _module_event(log: RpcLog) -> tuple[int | None, crypto.ModuleConfig]:
+    if len(log.topics) != 1 or log.topics[0] not in (crypto.TOPIC_MIGRATED, crypto.TOPIC_MODULE_CHANGED):
+        raise MalformedLogError("invalid module event topics")
+    migrated = log.topics[0] == crypto.TOPIC_MIGRATED
+    types = ["address", "bytes32", "bytes32"]
+    if not migrated:
+        types.insert(0, "uint32")
+    if len(log.data) != 32 * len(types):
+        raise MalformedLogError("module event has incorrect data length")
+    try:
+        fields = eth_abi.decode(types, log.data)
+        module, code, policy = fields[-3:]
+        config = crypto.ModuleConfig(bytes.fromhex(module[2:]), code, policy)
+    except (DecodingError, ValueError) as exc:
+        raise MalformedLogError(f"invalid module event: {exc}") from exc
+    return (None if migrated else fields[0]), config
+
+
+def replay_module_logs(logs: Sequence[RpcLog]) -> tuple[int, crypto.ModuleConfig]:
+    """Recover the module epoch and triple from the account's ordered base-core events."""
+    epoch = 0
+    config = crypto.ModuleConfig()
+    migrated = False
+    for log in sorted(logs, key=lambda item: (item.block_number, item.log_index)):
+        announced, config = _module_event(log)
+        if announced is None:
+            if migrated:
+                raise StateMismatchError("module history contains multiple migrations")
+            migrated = True
+            if epoch == 0 and config.module == crypto.ZERO_ADDRESS:
+                continue
+        epoch += 1
+        if epoch > crypto.MAX_PQ_EPOCH or (announced is not None and announced != epoch):
+            raise StateMismatchError("module log epoch is not contiguous")
+    return epoch, config
+
+
+def _stored_module(rpc: RpcClient, account: bytes, block: int) -> tuple[int, crypto.ModuleConfig]:
+    def word(name: str) -> bytes:
+        slot = int.from_bytes(crypto.keccak(text="glaux.account." + name), "big") - 1
+        return rpc.storage_word(account, slot, block)
+
+    packed = word("module")
+    if len(packed) != 32 or any(packed[:8]):
+        raise StateMismatchError("invalid packed module slot")
+    try:
+        config = crypto.ModuleConfig(packed[12:], word("moduleHash"), word("initPolicy"))
+    except ValueError as exc:
+        raise StateMismatchError(f"invalid stored module: {exc}") from exc
+    return int.from_bytes(packed[8:12], "big"), config
+
+
+def _recover_module(
+    rpc: RpcClient, account: bytes, live: OnChainState, derived: descriptor.DerivedAccountState,
+    birth: codec.BirthSegment, birth_event: ConfiguredEvent, key_logs: Sequence[RpcLog],
+    from_block: int, to_block: int, chunk_size: int,
+) -> tuple[int | None, crypto.ModuleConfig | None]:
+    if live.upgraded:
+        return None, None
+    expected = derived.module_epoch, derived.module_config
+    if live.base_curve_mode and derived.module_epoch == 0:
+        if expected != _stored_module(rpc, account, to_block):
+            raise StateMismatchError("module storage disagrees with signed configuration history")
+        return expected
+    logs = []
+    for topic in (crypto.TOPIC_MIGRATED, crypto.TOPIC_MODULE_CHANGED):
+        if topic == crypto.TOPIC_MIGRATED and not live.mode_pq:
+            continue
+        matching, _ = _query_logs_chunked(
+            rpc, address=account, topics=(topic,), from_block=from_block, to_block=to_block, chunk_size=chunk_size,
+        )
+        logs.extend(matching)
+    if live.mode_pq and not logs and birth.opening.n and not derived.module_epoch:
+        # Historical deployments emitted different topic signatures. Read the record at the pinned block.
+        return _stored_module(rpc, account, to_block)
+    indexed = {(log.tx_hash, log.log_index): log for log in logs}
+    if birth.opening.n == 0:
+        event = indexed.get((birth_event.tx_hash, birth_event.log_index + 1))
+        if event is None or _module_event(event) != (None, birth.module_config):
+            raise StateMismatchError("native birth module event disagrees with its signed segment")
+    for log in key_logs:
+        key = decode_key_changed_log(log)
+        if key.op == crypto.OP_SET_MODULE:
+            event = indexed.get((log.tx_hash, log.log_index - 1))
+            if event is None or event.topics != (crypto.TOPIC_MODULE_CHANGED,):
+                raise StateMismatchError("SET_MODULE lacks its ModuleChanged event")
+            if crypto.keccak(_module_event(event)[1].packed) != key.subject:
+                raise StateMismatchError("SET_MODULE event disagrees with its signed subject")
+    if live.mode_pq != any(log.topics == (crypto.TOPIC_MIGRATED,) for log in logs):
+        raise StateMismatchError("module history disagrees with MODE_PQ")
+    replayed = replay_module_logs(logs)
+    if live.base_curve_mode and replayed != expected:
+        raise StateMismatchError("module events disagree with signed history")
+    # Delegate-called code can emit the same topics. Bind the recovered result to this exact block.
+    if replayed != _stored_module(rpc, account, to_block):
+        raise StateMismatchError("module events disagree with pinned storage")
+    return replayed
 
 
 def decode_key_changed_log(log: RpcLog) -> KeyChangedEvent:
@@ -777,6 +891,8 @@ class _UserOp:
 def _expected_subject(block: codec.UpdateBlock) -> bytes:
     if block.op in (crypto.OP_REPLACE, crypto.OP_ADD):
         return crypto.slot_hash(block.new_kind, block.new_key)
+    if block.op == crypto.OP_SET_MODULE:
+        return crypto.keccak(block.module_config.packed)
     if block.op == crypto.OP_REMOVE:
         return crypto.ZERO_WORD
     if block.old_pq_opening is None:
@@ -820,7 +936,7 @@ def _parse_account_calldata(
             cert_payload = codec.parse_pq_cert_calldata(data)
             return None, (), 0, (PqCallArtifact(selector=sel, certificates=cert_payload.certificates),)
         if sel == crypto.SEL_MIGRA:
-            migra = codec.parse_migra_calldata(data)
+            migra = codec.parse_migra_calldata(data, legacy=None)
             return None, (), 0, (PqCallArtifact(selector=sel, certificates=migra.certificates, migra=migra),)
     except (codec.CodecError, ValueError, TypeError) as exc:
         raise MalformedCalldataError(f"failed parsing account calldata: {exc}") from exc
@@ -1247,6 +1363,8 @@ def _verify_live_against_derived(
         raise StateMismatchError(
             f"live updateNonce={live.update_nonce} disagrees with derived updateNonce={derived.update_nonce}"
         )
+    if derived.n == 0 and not live.upgraded and (not live.mode_pq or live.rotated or any(live.commitment_high_192)):
+        raise StateMismatchError("live state disagrees with PQ-only birth flags or commitment")
     live_pq_epoch = derived.pq_epoch
     if live.pq_root != derived.pq_root:
         try:
@@ -1290,7 +1408,7 @@ def _configured_matches_birth(evt: ConfiguredEvent, opening: codec.HashOpening) 
 
 def _announces_birth(evt: ConfiguredEvent, account: bytes, deployment: descriptor.DeploymentRef) -> bool:
     """Tell whether `evt` names the birth configuration of `account`: zero salt and the commitment of its address."""
-    if evt.salt != crypto.ZERO_WORD:
+    if evt.n == 0 or evt.salt != crypto.ZERO_WORD:
         return False
     commitment = crypto.config_commitment(
         evt.n, evt.slot_hashes, crypto.x_hash(crypto.pq_root(evt.pq_epoch, evt.key_ids), evt.salt)
@@ -1473,7 +1591,7 @@ def _match_publications(
                 break
             update_nonce = key_nonce
         state = history_by_nonce.get(update_nonce, {}).get(evt.pq_epoch) if position > birth_position else None
-        if state is not None and (state.n, state.slot_hashes, state.pq_epoch, state.key_ids, state.salt) == (
+        if evt.n and state is not None and (state.n, state.slot_hashes, state.pq_epoch, state.key_ids, state.salt) == (
             evt.n,
             evt.slot_hashes,
             evt.pq_epoch,
@@ -1903,6 +2021,9 @@ def _reconstruct_chain_state_unchecked(
     live_pq_epoch = _verify_live_against_derived(
         rpc, account, live, derived, deployment, from_block=from_block, to_block=target_to, chunk_size=chunk_size
     )
+    epoch, config = _recover_module(
+        rpc, account, live, derived, birth_seg, birth_event, key_logs, from_block, target_to, chunk_size,
+    )
     published_configs, indirect_publications, unauthenticated_logs = _match_publications(
         publication_candidates, history_by_nonce, key_logs, birth_event, mode_pq=live.mode_pq
     )
@@ -1915,6 +2036,8 @@ def _reconstruct_chain_state_unchecked(
         deployed=True,
         state=live,
         birth=birth_record,
+        module_config=config,
+        module_epoch=epoch,
         updates=updates,
         pending_updates=(),
         needs_birth=False,
@@ -2207,9 +2330,23 @@ def _reconstruct_with_descriptor_unchecked(
             anchor_snap, block_number=target_to, block_hash=target_hash, live=live, pq_epoch=live_pq_epoch
         )
 
+    epoch, config = derived.module_epoch, derived.module_config
+    if live.upgraded:
+        epoch, config = None, None
+    elif live.mode_pq:
+        epoch, config = _stored_module(rpc, desc.account, target_to)
+        if derived.n == 0 and (
+            epoch < derived.module_epoch or (epoch == derived.module_epoch and config != derived.module_config)
+        ):
+            raise StateMismatchError("module storage disagrees with the signed PQ-only birth")
+    elif (epoch, config) != _stored_module(rpc, desc.account, target_to):
+        raise StateMismatchError("module storage disagrees with signed configuration history")
+
     return ChainAccountView(
         chain_id=chain_id,
         account=desc.account,
+        module_epoch=epoch,
+        module_config=config,
         block_number=target_to,
         block_hash=target_hash,
         deployed=True,
@@ -2362,6 +2499,8 @@ def discover_accounts_by_topic0(
         if active_seats is None:
             continue
 
+        if evt.n == 0:
+            continue
         pq_r = crypto.pq_root(evt.pq_epoch, evt.key_ids)
         c = crypto.config_commitment(evt.n, evt.slot_hashes, crypto.x_hash(pq_r, evt.salt))
         is_birth = (

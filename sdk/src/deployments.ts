@@ -592,7 +592,8 @@ export function deploymentInitHash(manifest: DeploymentManifest): Hex32 {
 // ---------------------------------------------------------------------------------------------------------------
 
 /** Clone creation hashes of the testnet candidate families. */
-export const CANDIDATE_INIT_HASH: Hex32 = "0xe7aa4c93f7865c4eabfa5d1c7c58b2daea3024f58bb060142f3e83c6b274bd7a";
+export const CANDIDATE_INIT_HASH: Hex32 = "0xbd6395082d01ccc117201e039861fec195ca8abc740682d61df84285839a6ce6";
+export const V050_CANDIDATE_INIT_HASH: Hex32 = "0xe7aa4c93f7865c4eabfa5d1c7c58b2daea3024f58bb060142f3e83c6b274bd7a";
 export const V040_CANDIDATE_INIT_HASH: Hex32 = "0xe69d9c52a1a0b2399091e19a04441cd563c78e1dba278dd28cebdb5b5e428952";
 
 const salts = {
@@ -617,6 +618,31 @@ const candidateNodes: CandidateNodes = {
     initcode_keccak: "0x5dd33a37df505e72331e54c5802107c09b5c865840d23e89fcf3ec75cd8b228c",
     runtime_codehash: "0xe12f569992d5fe0c2c122e12f661ee1af45c14df882f3c4f37258f42b4207039",
   },
+  C: {
+    address: "0xd09dfd9daef8a1c6b89b54c759351913917d3a2d",
+    initcode_keccak: "0x91ddf32f3f464e1e196d61c6e762f90722e65748327877f9a6942d52db1b45a9",
+    runtime_codehash: "0xb08ebf8c79fb1ce79dd4013face5b96bc148674ab6a6b3a09df7d916bb5ec351",
+  },
+  R: {
+    address: "0x3b7a0ba150d21f5081ad382e325d26a9536882da",
+    initcode_keccak: "0xff4dae1eb45685c3ad91a17cf7adda15cb766d0597c14ac742d468620e1dfdc8",
+    runtime_codehash: "0x52d43c7c23cb019b86bef9188ba50fcb8cdc098f630e9a5214e6647b273a4cba",
+  },
+  I: {
+    address: "0x91cc8b13a3860f6b35ddb2e6860825e833b0dc06",
+    initcode_keccak: "0x9df921c0e38113402e3b4ddab15ba3aa39de892fe13f8c603e5d8e3bc82e9467",
+    runtime_codehash: "0x7364195c6178a99525a138d906bbf7b0b4d26da643dd40de376b0a082d5193ad",
+  },
+  Entry: {
+    address: "0x1338667649bbfb818ee6d9f938cf34c3f722b79f",
+    initcode_keccak: "0x2e32595a298149dddcf64cae6cee197283bad96a17be83d4ce3394c46a0537e0",
+    runtime_codehash: "0x21be2ac762724605878b58a633263d6a82656e4e6b310c70b08dd41fc37233a7",
+  },
+};
+
+const v050Nodes: CandidateNodes = {
+  F: candidateNodes.F,
+  V: candidateNodes.V,
   C: {
     address: "0x7eeb55a568a267465a1744b24c2b7c78c388be7c",
     initcode_keccak: "0x05471baaface1c21df4cc603adc33376974d0bdc927e8142b6c8bac5e49fb521",
@@ -686,21 +712,59 @@ function candidateManifest(nodes: CandidateNodes, chains: NonCanonicalDeployment
   });
 }
 
-const TEST_CANDIDATE_IDENTIFIERS = new Set([candidateNodes, legacyNodes].flatMap((nodes) => [
-  nodes.I.address, nodes.Entry.address, nodes.C.runtime_codehash, nodes.R.runtime_codehash, nodes.I.runtime_codehash,
-]));
+/** Clone creation hash of the superseded v0.6.0 pre-remediation candidate (`a31ce15`). */
+export const V060_DRAFT_CANDIDATE_INIT_HASH: Hex32 = "0x1d5c6df05a9a8e4d1cc106e752f92a7f1b0a1289804033a861ee312b9c440da3";
+/** Clone creation hash of the pre-v0.4.0 Sepolia candidate (2026-12-08). */
+export const PRE_V040_CANDIDATE_INIT_HASH: Hex32 = "0x8447dabf3bee9808548b9786b3c393767b54c849979d11fe8a23300f36d0efe9";
+
+/**
+ * Clone creation hashes of every test deployment ever published. A manifest that declares `canonical: true` and
+ * carries one of them is always refused. A superseded candidate stays on this list when a newer one replaces
+ * `CANDIDATE_INIT_HASH`.
+ */
+export const KNOWN_TEST_INIT_HASHES: ReadonlySet<Hex32> = new Set<Hex32>([
+  CANDIDATE_INIT_HASH,
+  V060_DRAFT_CANDIDATE_INIT_HASH,
+  V050_CANDIDATE_INIT_HASH,
+  V040_CANDIDATE_INIT_HASH,
+  PRE_V040_CANDIDATE_INIT_HASH,
+]);
+
+/**
+ * Identifiers of superseded candidates that are not (or no longer) described by a full node table: the v0.6.0
+ * pre-remediation draft (`I`, `Entry`, runtime hash of `I`) and the pre-v0.4.0 Sepolia candidate (`I`, `Entry`).
+ */
+const SUPERSEDED_IDENTIFIERS: readonly string[] = [
+  "0x30c249e6bff8bde41599f3510227ce45d6182345",
+  "0x57cb5161a4b22cb8cecb3766b185e12aa990370f",
+  "0xb6eadb92bcecc61d66f7b5eaa05a9b1d6b9f89cfcabefc7088625caf1afe6738",
+  "0x1a999ba7d65eb904f8ff6769dbab16c02bcb27b7",
+  "0x8075ec877039ba54ae3931c98c6f2014e0e18ede",
+];
+
+/**
+ * Addresses and runtime code hashes of every known test deployment: `I`, `Entry`, and the runtime hashes of `C`, `R`
+ * and `I`. `loadDeploymentManifest` refuses a canonical manifest that carries any of them.
+ */
+export const TEST_CANDIDATE_IDENTIFIERS: ReadonlySet<string> = new Set<string>([
+  ...[candidateNodes, v050Nodes, legacyNodes].flatMap((nodes) => [
+    nodes.I.address, nodes.Entry.address, nodes.C.runtime_codehash, nodes.R.runtime_codehash, nodes.I.runtime_codehash,
+  ]),
+  ...SUPERSEDED_IDENTIFIERS,
+]);
 
 /**
  * The test deployment candidate recorded in `deploy/glaux-k1-testnet-candidate.json`.
  *
- * The v0.5.0 candidate is unbroadcast, so `chains` is empty. Its addresses serve testing only, and
+ * The v0.6.0 candidate is unbroadcast, so `chains` is empty. Its addresses serve testing only, and
  * `canonical` is `false` in both the value and its type. The JSON file also contains the creation calldata.
  */
 export const TESTNET_CANDIDATE_K1_MANIFEST: NonCanonicalDeploymentManifest = candidateManifest(candidateNodes, {});
 
 /** Candidate manifests by protocol version for recovery of earlier deployments. */
 export const TESTNET_CANDIDATE_MANIFESTS = Object.freeze({
-  "0.5.0": TESTNET_CANDIDATE_K1_MANIFEST,
+  "0.6.0": TESTNET_CANDIDATE_K1_MANIFEST,
+  "0.5.0": candidateManifest(v050Nodes, {}),
   "0.4.0": candidateManifest(legacyNodes, {
     "arbitrum-sepolia": { chain_id: 421614, date: "2026-12-10", init_hash: V040_CANDIDATE_INIT_HASH, nick: NICK },
     "base-sepolia": { chain_id: 84532, date: "2026-12-10", init_hash: V040_CANDIDATE_INIT_HASH, nick: NICK },

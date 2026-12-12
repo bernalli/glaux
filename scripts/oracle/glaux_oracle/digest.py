@@ -328,6 +328,8 @@ def config_vote_struct_hash(
 
 def config_ballot(account: bytes, update_nonce: int, op: int, index: int, subject: bytes, new_salt: bytes) -> Ballot:
     """A REPLACE, ADD or REMOVE put to the curve quorum; INIT_RESERVE has its own ballot."""
+    if op == consts.OP_SET_MODULE:
+        raise ValueError("SET_MODULE is voted with module_config_ballot")
     if op == consts.OP_INIT_RESERVE:
         raise ValueError("INIT_RESERVE is voted with reserve_config_ballot")
     return Ballot(
@@ -335,6 +337,19 @@ def config_ballot(account: bytes, update_nonce: int, op: int, index: int, subjec
         consts.CONFIG_VOTE_TYPEHASH,
         _config_words(update_nonce, op, index, subject, new_salt),
     )
+
+
+def module_config_ballot(
+    account: bytes, update_nonce: int, module: bytes, code_hash: bytes, init_policy_hash: bytes, new_salt: bytes
+) -> Ballot:
+    """The ordinary configuration digest and the readable kind-4 module vote."""
+    fields = (
+        _uint_word("update_nonce", update_nonce, 16) + _address_word("module", module)
+        + _word("code_hash", code_hash) + _word("init_policy_hash", init_policy_hash) + _word("new_salt", new_salt)
+    )
+    subject = keccak(module + code_hash + init_policy_hash)
+    d = config_digest(account, update_nonce, consts.OP_SET_MODULE, 0, subject, new_salt)
+    return Ballot(d, consts.MODULE_CONFIG_VOTE_TYPEHASH, fields)
 
 
 def key_ids_hash(key_ids: Sequence[bytes]) -> bytes:
@@ -409,19 +424,34 @@ def pqcert_digest(account: bytes, old_root: bytes, new_root: bytes) -> bytes:
     return wrap(account, pqcert_struct_hash(old_root, new_root))
 
 
-def migra_struct_hash(pq_root: bytes, module: bytes, module_code_hash: bytes) -> bytes:
+def _module_policy_word(policy: bytes, v04: bool) -> bytes:
+    if v04:
+        if policy != consts.ZERO_WORD:
+            raise ValueError("the historical module record cannot bind a policy")
+        return b""
+    return _word("init_policy_hash", policy)
+
+
+def migra_struct_hash(
+    pq_root: bytes, module: bytes, module_code_hash: bytes,
+    init_policy_hash: bytes = consts.ZERO_WORD, *, v04: bool = False,
+) -> bytes:
     """Struct hash of MIGRA: `(MIGRA_TYPEHASH, pqRoot, module, moduleCodeHash)`."""
     return keccak(
-        consts.MIGRA_TYPEHASH
+        (consts.V04_MIGRA_TYPEHASH if v04 else consts.MIGRA_TYPEHASH)
         + _word("pq_root", pq_root)
         + _address_word("module", module)
         + _word("module_code_hash", module_code_hash)
+        + _module_policy_word(init_policy_hash, v04)
     )
 
 
-def migra_digest(account: bytes, pq_root: bytes, module: bytes, module_code_hash: bytes) -> bytes:
+def migra_digest(
+    account: bytes, pq_root: bytes, module: bytes, module_code_hash: bytes,
+    init_policy_hash: bytes = consts.ZERO_WORD, *, v04: bool = False,
+) -> bytes:
     """Digest signed by two PQ keys for MIGRA."""
-    return wrap(account, migra_struct_hash(pq_root, module, module_code_hash))
+    return wrap(account, migra_struct_hash(pq_root, module, module_code_hash, init_policy_hash, v04=v04))
 
 
 def pqspend_struct_hash(pq_root: bytes, chain_id: int, nonce: int, valid_until: int, calls_hash_value: bytes) -> bytes:
@@ -461,20 +491,28 @@ def upgrade_digest(
     )
 
 
-def pqmodule_struct_hash(pq_root: bytes, module_epoch: int, module: bytes, module_code_hash: bytes) -> bytes:
+def pqmodule_struct_hash(
+    pq_root: bytes, module_epoch: int, module: bytes, module_code_hash: bytes,
+    init_policy_hash: bytes = consts.ZERO_WORD, *, v04: bool = False,
+) -> bytes:
     """Struct hash of a module change: `(PQMODULE_TYPEHASH, pqRoot, uint32 moduleEpoch, module, moduleCodeHash)`."""
     return keccak(
-        consts.PQMODULE_TYPEHASH
+        (consts.V04_PQMODULE_TYPEHASH if v04 else consts.PQMODULE_TYPEHASH)
         + _word("pq_root", pq_root)
         + _uint_word("module_epoch", module_epoch, 32)
         + _address_word("module", module)
         + _word("module_code_hash", module_code_hash)
+        + _module_policy_word(init_policy_hash, v04)
     )
 
 
-def pqmodule_digest(account: bytes, pq_root: bytes, module_epoch: int, module: bytes, module_code_hash: bytes) -> bytes:
+def pqmodule_digest(
+    account: bytes, pq_root: bytes, module_epoch: int, module: bytes, module_code_hash: bytes,
+    init_policy_hash: bytes = consts.ZERO_WORD, *, v04: bool = False,
+) -> bytes:
     """Digest signed by two PQ keys for a module change."""
-    return wrap(account, pqmodule_struct_hash(pq_root, module_epoch, module, module_code_hash))
+    struct = pqmodule_struct_hash(pq_root, module_epoch, module, module_code_hash, init_policy_hash, v04=v04)
+    return wrap(account, struct)
 
 
 # ---------------------------------------------------------------------------

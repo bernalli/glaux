@@ -14,6 +14,7 @@ from scripts.oracle.tests import birth_support as b
 from scripts.oracle.tests.world_support import (
     ANCHORED,
     EP,
+    INIT_POLICY_SLOT,
     LOCK,
     MAX_NONCE,
     MAX_UPDATE,
@@ -586,7 +587,7 @@ def test_S26_migration_signed_before_curve_update_needs_no_reconstruction(
     curve = run(pre, sel("config") + change, to=cfg.address)
     _assert_config(curve, pre, cfg.address, changed)
     migrated = run(curve.world, saved, to=cfg.address)
-    slots = (STATE_SLOT, MODULE_SLOT, MODULE_HASH_SLOT) + ((ROOT_SLOT,) if count else ())
+    slots = (STATE_SLOT, MODULE_SLOT, MODULE_HASH_SLOT, INIT_POLICY_SLOT) + ((ROOT_SLOT,) if count else ())
     _pq_exact(
         migrated,
         curve.world,
@@ -604,7 +605,10 @@ def test_S26_migration_signed_before_curve_update_needs_no_reconstruction(
         for i in range(1, count + 1)
     ]
     expected_logs.append(
-        (cfg.address, (keccak(text="Migrated(address,bytes32)"),), encode(["address", "bytes32"], [ZERO_ADDRESS, ZERO]))
+        (
+            cfg.address, (keccak(text="Migrated(address,bytes32,bytes32)"),),
+            encode(["address", "bytes32", "bytes32"], [ZERO_ADDRESS, ZERO, ZERO]),
+        )
     )
     assert [(log.address, log.topics, log.data) for log in migrated.events] == expected_logs
 
@@ -665,7 +669,7 @@ def test_S26_reconstruct_current_reserve_from_events_and_view_after_migration(
     blocks, final = _cert_chain(changed, pq_signer, cfg.address, count)
     migrated = run(pre, pq_migra(final, pq_signer, account=cfg.address, certificates=blocks), to=cfg.address)
     frozen_state = pre.accounts[cfg.address].storage[STATE_SLOT] | MODE_PQ
-    slots = (STATE_SLOT, MODULE_SLOT, MODULE_HASH_SLOT) + ((ROOT_SLOT,) if count else ())
+    slots = (STATE_SLOT, MODULE_SLOT, MODULE_HASH_SLOT, INIT_POLICY_SLOT) + ((ROOT_SLOT,) if count else ())
     _pq_exact(migrated, pre, cfg.address, frozen_state, final.pq_root, slots)
     history = [initial, *migrated.events]
 
@@ -797,7 +801,7 @@ def test_S23_duplicate_birth_fingerprints_keep_threshold_on_distinct_positions(p
         cfg.address,
         pre.accounts[cfg.address].storage[STATE_SLOT] | MODE_PQ,
         cfg.pq_root,
-        (STATE_SLOT, MODULE_SLOT, MODULE_HASH_SLOT),
+        (STATE_SLOT, MODULE_SLOT, MODULE_HASH_SLOT, INIT_POLICY_SLOT),
     )
     reserve, _ = update(cfg, op=4, index=0, new_key_ids=base.key_ids)
     assert_revert(run(pre, sel("config") + reserve, to=cfg.address), pre, "BadConfig")
@@ -885,11 +889,12 @@ def test_S23_weak_birth_reserve_has_no_pq_authority(pq_signer: PqSigner, shape: 
     pre = make_world(cfg, state=pq_state(cfg))
     struct = keccak(
         encode(
-            ["bytes32", "bytes32", "address", "bytes32"],
+            ["bytes32", "bytes32", "address", "bytes32", "bytes32"],
             [
-                keccak(text="GlauxMigra(bytes32 pqRoot,address module,bytes32 moduleCodeHash)"),
+                keccak(text="GlauxMigra(bytes32 pqRoot,address module,bytes32 moduleCodeHash,bytes32 initPolicyHash)"),
                 cfg.pq_root,
                 ZERO_ADDRESS,
+                ZERO,
                 ZERO,
             ],
         )
@@ -897,7 +902,7 @@ def test_S23_weak_birth_reserve_has_no_pq_authority(pq_signer: PqSigner, shape: 
     d = keccak(b"\x19\x00" + cfg.address + struct)
     raw, pair = checked_pair(d, keys)
     assert slh.pq_pair_verify(d, cfg.key_ids, pair) is False
-    data = sel("migra") + b"\x00" + pq_opening(cfg) + ZERO_ADDRESS + ZERO + raw
+    data = sel("migra") + b"\x00" + pq_opening(cfg) + ZERO_ADDRESS + ZERO + ZERO + raw
     assert_revert(run(pre, data, to=cfg.address), pre, "BadAuth")
 
 

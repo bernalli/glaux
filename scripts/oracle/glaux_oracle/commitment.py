@@ -80,6 +80,15 @@ def commitment(n: int, slot_hashes: Sequence[bytes], x: bytes) -> bytes:
     return keccak(bytes([consts.TAG_COMMIT, n]) + b"".join(hashes) + x)
 
 
+def pq_birth_commitment(x: bytes, module: bytes, code_hash: bytes, init_policy_hash: bytes) -> bytes:
+    """Commit a native birth to its reserve, module, code and bootstrap policy."""
+    require_bytes("x", x, consts.WORD_LENGTH)
+    require_bytes("module", module, consts.ADDRESS_LENGTH)
+    require_bytes("code_hash", code_hash, consts.WORD_LENGTH)
+    require_bytes("init_policy_hash", init_policy_hash, consts.WORD_LENGTH)
+    return keccak(bytes([consts.TAG_COMMIT, 0]) + module + code_hash + init_policy_hash + x)
+
+
 def create2_address(salt: bytes, init_hash_value: bytes, deployer: bytes = consts.NICK) -> bytes:
     """`keccak256(0xff ‖ deployer ‖ salt ‖ initHash)[12:]`; the deployer is Nick unless given."""
     require_bytes("salt", salt, consts.WORD_LENGTH)

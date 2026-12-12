@@ -601,7 +601,7 @@ def test_cli_validate_inspect_export_discover_plan_and_sign_update(
     assert exported_summary["update_nonce"] == 1
     assert desc_out.exists()
     # Without --protocol-version the descriptor carries the current protocol version.
-    assert descriptor.load_descriptor_json(desc_out.read_text(encoding="utf-8")).protocol_version == "0.5.0"
+    assert descriptor.load_descriptor_json(desc_out.read_text(encoding="utf-8")).protocol_version == "0.6.0"
 
     # 2) validate-descriptor
     rc = cli.main(["validate-descriptor", "--descriptor", str(desc_out)], rpc_factory=rpc_factory)
@@ -783,7 +783,7 @@ def test_export_descriptor_after_certificate_snapshots_the_live_pq_epoch() -> No
 
     exported = signers.export_descriptor_from_view(view, deployment=dep)
     # The default protocol version is the current one; an explicit version is kept as given.
-    assert exported.protocol_version == "0.5.0"
+    assert exported.protocol_version == "0.6.0"
     explicit = signers.export_descriptor_from_view(view, deployment=dep, protocol_version="0.3.0")
     assert descriptor.load_descriptor_json(descriptor.dump_descriptor_json(explicit)).protocol_version == "0.3.0"
     (snap,) = exported.snapshots

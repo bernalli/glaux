@@ -1,6 +1,6 @@
 {
   "name": "@glaux-eth/sdk",
-  "version": "0.1.0-alpha.0",
+  "version": "0.6.0",
   "description": "TypeScript SDK for Glaux accounts: constants, commitments, signing digests, compact calldata codec, and deployment manifests.",
   "license": "MIT",
   "homepage": "https://github.com/glaux-eth/glaux/tree/main/sdk#readme",
@@ -42,9 +42,12 @@
     "access": "public",
     "tag": "alpha"
   },
+  "bin": {
+    "glaux-sdk": "./dist/esm/cli/main.js"
+  },
   "scripts": {
     "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json --noEmit",
-    "build": "node --input-type=module -e \"import fs from 'node:fs'; fs.rmSync('dist', {recursive:true, force:true});\" && tsc -p tsconfig.build.json && tsc -p tsconfig.cjs.json && node --input-type=module -e \"import fs from 'node:fs'; fs.mkdirSync('dist/cjs', {recursive:true}); fs.writeFileSync('dist/cjs/package.json', JSON.stringify({type:'commonjs'}) + '\\n');\"",
+    "build": "node --input-type=module -e \"import fs from 'node:fs'; fs.rmSync('dist', {recursive:true, force:true});\" && tsc -p tsconfig.build.json && tsc -p tsconfig.cjs.json && node --input-type=module -e \"import fs from 'node:fs'; fs.chmodSync('dist/esm/cli/main.js', 0o755); fs.mkdirSync('dist/cjs', {recursive:true}); fs.writeFileSync('dist/cjs/package.json', JSON.stringify({type:'commonjs'}) + '\\n');\"",
     "test": "node --import tsx --test test/*.test.ts",
     "prepack": "npm run build"
   },

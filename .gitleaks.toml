@@ -16,9 +16,11 @@ targetRules = ["generic-api-key"]
 regexTarget = "secret"
 regexes = [
   '^G\.KIND_SECP256K1_RAW$',
+  '^G\.KIND_SECP256K1_EIP712$',
   '^KIND_SECP256K1_RAW$',
   '^KIND_SECP256K1_EIP712$',
   '^erc4337_empty_recipient$',
   '^defaults\.key[12]$',
   '^OTHER_P256_KEY$',
+  '^0x22ae6da6b482f9b1b19b0b897c3fd43884180a1c5ee361e1107a1bc635649dda$',
 ]

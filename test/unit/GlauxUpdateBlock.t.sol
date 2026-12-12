@@ -7,7 +7,9 @@ import {HTAG_UPDATE_BLOCK, HTAG_UPDATE_HEAD} from "../harness/HarnessTags.sol";
 
 /// @notice Plan D.3 for the UpdateBlock element (spec 5.6 r.1097) and the separate index rule of the dispatch rules
 /// CONFIG step 7 (update index).
-/// @dev Element grammar: op in 1..4; INIT_RESERVE index == 0; newKind in 1..4 with its key and possession
+/// @dev v0.6.0: op 5 (SET_MODULE) is valid: index == 0 and the tail `module(20) || moduleCodeHash(32) ||
+/// initPolicyHash(32)` (84 B). The semantic triple rule is not element grammar.
+/// Element grammar: op in 1..5; INIT_RESERVE and SET_MODULE index == 0; newKind in 1..4 with its key and possession
 /// signature for REPLACE/ADD; for INIT_RESERVE the tail `PqOpeningOld || newKeyIds || ReserveProofs` (r.1097,
 /// r.1119-1120; the encoder's default INIT_RESERVE block preserves its keys, so its proof list is empty; the tails with
 /// proofs are in GlauxReserve.t.sol). The n-dependent index rules are NOT element grammar: they are `checkIndexRule`.
@@ -17,6 +19,7 @@ contract GlauxUpdateBlockTest is HarnessTest {
     uint8 internal constant ADD = 2;
     uint8 internal constant REMOVE = 3;
     uint8 internal constant INIT_RESERVE = 4;
+    uint8 internal constant SET_MODULE = 5;
 
     function _parse(bytes memory input) internal returns (UpdateBlockOut memory) {
         return abi.decode(rawOk(rawCall(HTAG_UPDATE_BLOCK, input)), (UpdateBlockOut));
@@ -47,6 +50,9 @@ contract GlauxUpdateBlockTest is HarnessTest {
         for (uint256 j = 0; j < 4; j++) {
             assertEq(o.newKeyIds[j], u.op == INIT_RESERVE ? u.newKeyIds[j] : bytes32(0), "newKeyIds");
         }
+        assertEq(o.module, u.op == SET_MODULE ? u.module : address(0), "module");
+        assertEq(o.moduleCodeHash, u.op == SET_MODULE ? u.moduleCodeHash : bytes32(0), "moduleCodeHash");
+        assertEq(o.initPolicyHash, u.op == SET_MODULE ? u.initPolicyHash : bytes32(0), "initPolicyHash");
         assertEq(o.end, start + GlauxEncoder.updateBlock(u).length, "end");
     }
 
@@ -77,6 +83,9 @@ contract GlauxUpdateBlockTest is HarnessTest {
             }
             EUpdate memory ir = _block(r, INIT_RESERVE, n, 0);
             _check(_parse(GlauxEncoder.updateBlock(ir)), ir, 0);
+            EUpdate memory sm = _block(r, SET_MODULE, n, 0);
+            _check(_parse(GlauxEncoder.updateBlock(sm)), sm, 0);
+            assertEq(GlauxEncoder.updateTail(sm).length, 84, "op 5 tail is 84 bytes");
         }
         for (uint8 kind = 1; kind <= 4; kind++) {
             EUpdate memory a = _block(r, ADD, 3, kind);
@@ -89,7 +98,7 @@ contract GlauxUpdateBlockTest is HarnessTest {
     function test_F10_updateBlock_seededProperty() public {
         Rng memory r = Rng(keccak256("seed.ub.property"));
         for (uint256 i = 0; i < 32; i++) {
-            uint8 op = uint8(1 + GlauxGen.next(r) % 4);
+            uint8 op = uint8(1 + GlauxGen.next(r) % 5);
             uint8 n = op == ADD ? 3 : (op == REMOVE ? 4 : uint8(3 + GlauxGen.next(r) % 2));
             EUpdate memory u = _block(r, op, n, uint8(1 + GlauxGen.next(r) % 4));
             _check(_parse(GlauxEncoder.updateBlock(u)), u, 0);
@@ -111,14 +120,15 @@ contract GlauxUpdateBlockTest is HarnessTest {
 
     function test_F01_updateBlock_truncationEveryByte_BadEncoding() public {
         Rng memory r = Rng(keccak256("seed.ub.trunc"));
-        EUpdate[5] memory blocks = [
+        EUpdate[6] memory blocks = [
             _block(r, REPLACE, 3, 2), // newSig of kind 2 at the end
             _block(r, ADD, 3, 3),
             _block(r, REMOVE, 4, 0),
             _block(r, INIT_RESERVE, 3, 0),
-            _block(r, REPLACE, 4, 4)
+            _block(r, REPLACE, 4, 4),
+            _block(r, SET_MODULE, 4, 0) // 84-byte module triple at the end
         ];
-        for (uint256 i = 0; i < 5; i++) {
+        for (uint256 i = 0; i < 6; i++) {
             expectPrefixesRevert(
                 rawCall(HTAG_UPDATE_BLOCK, GlauxEncoder.updateBlock(blocks[i])), RAW_BASE, errBadEncoding()
             );
@@ -134,7 +144,8 @@ contract GlauxUpdateBlockTest is HarnessTest {
         bytes memory encRm = GlauxEncoder.updateBlock(rm);
         bytes memory encRp = GlauxEncoder.updateBlock(rp);
         for (uint256 op = 0; op < 256; op++) {
-            if (op >= 1 && op <= 4) continue;
+            // v0.6.0: op 5 (SET_MODULE) is valid. Only op 0 and op >= 6 are out of range.
+            if (op >= 1 && op <= 5) continue;
             expectErr(
                 rawCall(HTAG_UPDATE_BLOCK, GlauxEncoder.withByte(encRm, _opOffset(rm), uint8(op))), errBadEncoding()
             );
@@ -154,6 +165,33 @@ contract GlauxUpdateBlockTest is HarnessTest {
                 expectErr(rawCall(HTAG_UPDATE_BLOCK, GlauxEncoder.withByte(enc, p, uint8(index))), errBadEncoding());
             }
         }
+    }
+
+    /// @dev Op 5 (SET_MODULE) has the same index rule as INIT_RESERVE: index == 0, in the element grammar.
+    function test_F10_updateBlock_setModuleIndexNonZero_BadEncoding() public {
+        Rng memory r = Rng(keccak256("seed.ub.setmoduleindex"));
+        for (uint8 n = 3; n <= 4; n++) {
+            EUpdate memory u = _block(r, SET_MODULE, n, 0);
+            bytes memory enc = GlauxEncoder.updateBlock(u);
+            uint256 p = _opOffset(u) + 1;
+            for (uint256 index = 1; index < 256; index++) {
+                expectErr(rawCall(HTAG_UPDATE_BLOCK, GlauxEncoder.withByte(enc, p, uint8(index))), errBadEncoding());
+            }
+        }
+    }
+
+    /// @dev The module triple is not validated by the element grammar: the zero module with a non-zero initPolicyHash,
+    /// a module without code hash and the hash of empty code are BadConfig of the account, not a codec rule.
+    function test_F10_updateBlock_setModuleTripleNotCodec() public {
+        Rng memory r = Rng(keccak256("seed.ub.setmoduletriple"));
+        EUpdate memory u = _block(r, SET_MODULE, 3, 0);
+        u.module = address(0);
+        u.moduleCodeHash = bytes32(0);
+        u.initPolicyHash = keccak256("policy without module");
+        _check(_parse(GlauxEncoder.updateBlock(u)), u, 0);
+        u.module = address(0x1234);
+        u.moduleCodeHash = keccak256("");
+        _check(_parse(GlauxEncoder.updateBlock(u)), u, 0);
     }
 
     /// @dev REPLACE index < n, ADD n == 3 and index == 3, REMOVE n == 4 and index == 3 are not element grammar.
@@ -248,12 +286,12 @@ contract GlauxUpdateBlockTest is HarnessTest {
         if (op == REPLACE) return index < n;
         if (op == ADD) return n == 3 && index == 3;
         if (op == REMOVE) return n == 4 && index == 3;
-        if (op == INIT_RESERVE) return index == 0;
+        if (op == INIT_RESERVE || op == SET_MODULE) return index == 0;
         return false;
     }
 
     function test_F10_checkIndexRule_exhaustive() public {
-        for (uint256 op = 1; op <= 4; op++) {
+        for (uint256 op = 1; op <= 5; op++) {
             for (uint256 n = 3; n <= 4; n++) {
                 for (uint256 index = 0; index < 256; index++) {
                     bytes memory data = abi.encodeCall(h.checkIndexRule, (uint8(op), uint8(index), n));
@@ -274,6 +312,10 @@ contract GlauxUpdateBlockTest is HarnessTest {
         h.checkIndexRule(REPLACE, 3, 4);
         h.checkIndexRule(INIT_RESERVE, 0, 3);
         h.checkIndexRule(INIT_RESERVE, 0, 4);
+        h.checkIndexRule(SET_MODULE, 0, 3);
+        h.checkIndexRule(SET_MODULE, 0, 4);
+        expectErr(abi.encodeCall(h.checkIndexRule, (SET_MODULE, 1, 3)), errBadEncoding()); // SET_MODULE with index != 0
+        expectErr(abi.encodeCall(h.checkIndexRule, (SET_MODULE, 3, 4)), errBadEncoding());
         expectErr(abi.encodeCall(h.checkIndexRule, (ADD, 3, 4)), errBadEncoding()); // ADD with n = 4
         expectErr(abi.encodeCall(h.checkIndexRule, (REMOVE, 3, 3)), errBadEncoding()); // REMOVE with n = 3
         expectErr(abi.encodeCall(h.checkIndexRule, (ADD, 2, 3)), errBadEncoding()); // ADD with index != 3
@@ -284,7 +326,8 @@ contract GlauxUpdateBlockTest is HarnessTest {
     }
 
     function test_F10_checkIndexRule_opOutOfRange_BadEncoding() public {
-        uint8[4] memory ops = [uint8(0), 5, 128, 255];
+        // v0.6.0: op 5 (SET_MODULE) is valid, so the first out-of-range op above 0 is 6.
+        uint8[4] memory ops = [uint8(0), 6, 128, 255];
         for (uint256 i = 0; i < 4; i++) {
             for (uint256 n = 3; n <= 4; n++) {
                 for (uint256 index = 0; index < 5; index++) {
@@ -294,7 +337,7 @@ contract GlauxUpdateBlockTest is HarnessTest {
         }
     }
 
-    /// @dev updateHead alone, as an account that checks the commitment before the tail uses it: op outside [1, 4].
+    /// @dev updateHead alone, as an account that checks the commitment before the tail uses it: op outside [1, 5].
     function test_F10_updateHead_opOutOfRange_BadEncoding() public {
         Rng memory r = Rng(keccak256("seed.uh.op"));
         EUpdate memory u = _block(r, REPLACE, 3, 1);
@@ -304,7 +347,7 @@ contract GlauxUpdateBlockTest is HarnessTest {
         assertEq(o.value, REPLACE, "op");
         assertEq(o.end, head.length, "end");
         for (uint256 op = 0; op < 256; op++) {
-            if (op >= 1 && op <= 4) continue;
+            if (op >= 1 && op <= 5) continue;
             expectErr(rawCall(HTAG_UPDATE_HEAD, GlauxEncoder.withByte(head, at, uint8(op))), errBadEncoding());
         }
     }

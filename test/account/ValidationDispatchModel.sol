@@ -2,6 +2,7 @@
 pragma solidity =0.8.28;
 
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
+import {GlauxEncoder} from "../lib/GlauxEncoder.sol";
 
 struct ValidationOutcome {
     bool returned;
@@ -50,6 +51,11 @@ contract ValidationDispatchModel {
         view
         returns (uint256 word, uint256 prefund)
     {
+        // v0.6.0: callData is read first. On an anchored account without a module (the only anchored fixture of the
+        // corpus), an operation whose callData does not start with SEL_EXEC4337 never enters the native decoder: the
+        // account answers 1 with no prefund, and the signature is never read. An unborn account has no such rung.
+        bytes calldata cd = op.callData;
+        if (ANCHORED && !(cd.length >= 4 && bytes4(cd[:4]) == GlauxEncoder.EXEC4337)) return (1, 0);
         bytes calldata sig = op.signature;
         uint256 prefix = _prefixEnd(sig);
         if (prefix == 0) return (1, 0);

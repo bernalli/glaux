@@ -28,6 +28,7 @@ from .errors import OracleModelError
 from .world import (
     ACCOUNT_SLOTS,
     V050_ACCOUNT_SLOTS,
+    V060_ACCOUNT_SLOTS,
     AccountEntry,
     CallContext,
     Execution,
@@ -503,10 +504,11 @@ def caller_call(ex: Execution, ctx: CallContext) -> bytes:
 # ---------------------------------------------------------------------------
 
 
-def created_clone(impl: bytes, *, v050: bool = False) -> tuple[AccountEntry, bytes]:
+def created_clone(impl: bytes, *, v050: bool = False, v060: bool = False) -> tuple[AccountEntry, bytes]:
     """The entry of a freshly created clone (balance set by the engine) and its runtime."""
     runtime = consts.clone_runtime(impl)
-    storage = dict.fromkeys(V050_ACCOUNT_SLOTS if v050 else ACCOUNT_SLOTS, 0)
+    slots = V050_ACCOUNT_SLOTS if v050 else ACCOUNT_SLOTS
+    storage = dict.fromkeys(V060_ACCOUNT_SLOTS if v060 else slots, 0)
     return AccountEntry("glaux_account", 0, 1, len(runtime), keccak(runtime), storage, {"impl": impl}), runtime
 
 
@@ -522,7 +524,7 @@ def nick_call(ex: Execution, ctx: CallContext) -> bytes:
     if init_code != consts.clone_init_code(impl):
         raise OracleModelError("Nick's factory with another init code")
     target = create2_address(salt, consts.init_hash(impl))
-    created, runtime = created_clone(impl, v050=ex.profile is Profile.SPEC)
+    created, runtime = created_clone(impl, v060=ex.profile is Profile.SPEC)
     if not ex.create2(ctx, target, init_code, ctx.value, created, runtime):
         raise Revert(b"")
     return target

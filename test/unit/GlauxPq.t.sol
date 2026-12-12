@@ -86,9 +86,11 @@ contract GlauxPqTest is HarnessTest {
     bytes32 internal constant PQSPEND_TH =
         keccak256("GlauxPqSpend(bytes32 pqRoot,uint256 chainId,uint64 nonce,uint40 validUntil,bytes32 callsHash)");
     bytes32 internal constant PQCERT_TH = keccak256("GlauxPqCert(bytes32 oldPqRoot,bytes32 newPqRoot)");
-    bytes32 internal constant MIGRA_TH = keccak256("GlauxMigra(bytes32 pqRoot,address module,bytes32 moduleCodeHash)");
-    bytes32 internal constant PQMODULE_TH =
-        keccak256("GlauxPqModule(bytes32 pqRoot,uint32 moduleEpoch,address module,bytes32 moduleCodeHash)");
+    bytes32 internal constant MIGRA_TH =
+        keccak256("GlauxMigra(bytes32 pqRoot,address module,bytes32 moduleCodeHash,bytes32 initPolicyHash)");
+    bytes32 internal constant PQMODULE_TH = keccak256(
+        "GlauxPqModule(bytes32 pqRoot,uint32 moduleEpoch,address module,bytes32 moduleCodeHash,bytes32 initPolicyHash)"
+    );
     // Python: keccak(callHash0 || callHash1) for the two calls of GlauxDigestTest._katCalls.
     bytes32 internal constant KAT_CALLS_HASH = 0xb5b6842884fb42c19500d89d55205624eb83a077bbdd5ea3f8c43edc6d3bdb0e;
 
@@ -415,9 +417,10 @@ contract GlauxPqTest is HarnessTest {
         bytes32 r2 = keccak256("root2");
         address m = 0x3333333333333333333333333333333333333333;
         bytes32 mch = keccak256("moduleCode");
-        assertTrue(h.migraDigest(r1, m, mch) != h.migraDigest(r2, m, mch));
+        bytes32 iph = keccak256("initPolicy");
+        assertTrue(h.migraDigest(r1, m, mch, iph) != h.migraDigest(r2, m, mch, iph));
         assertTrue(hp.pqSpendDigest(r1, 1, VU, KAT_CALLS_HASH) != hp.pqSpendDigest(r2, 1, VU, KAT_CALLS_HASH));
-        assertTrue(h.pqModuleDigest(r1, 2, m, mch) != h.pqModuleDigest(r2, 2, m, mch));
+        assertTrue(h.pqModuleDigest(r1, 2, m, mch, iph) != h.pqModuleDigest(r2, 2, m, mch, iph));
         // The certificate binds both the old and the new root.
         assertTrue(h.pqCertDigest(r1, r2) != h.pqCertDigest(r2, r2));
         assertTrue(h.pqCertDigest(r1, r2) != h.pqCertDigest(r1, r1));
@@ -430,9 +433,9 @@ contract GlauxPqTest is HarnessTest {
             address m = address(uint160(uint256(w)));
             bytes32[4] memory ds = [
                 h.pqCertDigest(w, w),
-                h.migraDigest(w, m, w),
+                h.migraDigest(w, m, w, w),
                 hp.pqSpendDigest(w, uint64(uint256(w)), uint40(uint256(w)), w),
-                h.pqModuleDigest(w, uint32(uint256(w)), m, w)
+                h.pqModuleDigest(w, uint32(uint256(w)), m, w, w)
             ];
             for (uint256 i = 0; i < 4; i++) {
                 for (uint256 j = i + 1; j < 4; j++) {
@@ -468,9 +471,9 @@ contract GlauxPqTest is HarnessTest {
             "GlauxMessage(uint256 chainId,bytes32 hash,uint40 validUntil)",
             "GlauxConfig(uint16 updateNonce,uint8 op,uint8 index,bytes32 subject,bytes32 newSalt)",
             "GlauxPqCert(bytes32 oldPqRoot,bytes32 newPqRoot)",
-            "GlauxMigra(bytes32 pqRoot,address module,bytes32 moduleCodeHash)",
+            "GlauxMigra(bytes32 pqRoot,address module,bytes32 moduleCodeHash,bytes32 initPolicyHash)",
             "GlauxPqSpend(bytes32 pqRoot,uint256 chainId,uint64 nonce,uint40 validUntil,bytes32 callsHash)",
-            "GlauxPqModule(bytes32 pqRoot,uint32 moduleEpoch,address module,bytes32 moduleCodeHash)",
+            "GlauxPqModule(bytes32 pqRoot,uint32 moduleEpoch,address module,bytes32 moduleCodeHash,bytes32 initPolicyHash)",
             "GlauxConfigVote(uint16 updateNonce,uint8 op,uint8 index,bytes32 subject,bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)",
             "GlauxReserveConfigVote(uint16 updateNonce,bytes32 oldPqRoot,uint32 newPqEpoch,bytes32[4] newKeyIds,bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)",
             "GlauxSpendVote(uint256 chainId,uint64 nonce,uint40 validUntil,bytes32 callsHash,uint8 voterIndex,bytes32 voterSlotHash)",
@@ -1009,7 +1012,7 @@ contract GlauxPqTest is HarnessTest {
 
         // First index: module; MIGRA certificate; MIGRA final pair;
         // PQ_CERT HashOpening(n=3); PQ_CERT PqOpening.
-        uint256[5] memory offsets = [uint256(188), 265, 16227, 394, 265];
+        uint256[5] memory offsets = [uint256(220), 265, 16259, 394, 265];
         bytes4[2] memory tags = [HTAG_OP, HTAG_OP_MODE_PQ];
 
         for (uint256 path = 0; path < ops.length; path++) {

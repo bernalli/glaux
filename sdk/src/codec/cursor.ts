@@ -124,6 +124,11 @@ export class ByteReader {
     return bytesToUint(this.take(checkUintWidth(byteLength, name), name));
   }
 
+  peekUint8(name = "uint8"): number {
+    if (this.remaining === 0) throw new CodecError(`${name}: truncated at offset ${this.position}`);
+    return this.data[this.position]!;
+  }
+
   uint8(name = "uint8"): number {
     return this.take(1, name)[0] as number;
   }

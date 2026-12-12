@@ -837,24 +837,26 @@ abstract contract ParityContext is Test {
     }
 
     function _migraCall(string memory v) internal returns (address account, bytes32 sh, bytes memory call) {
-        R.requireKeys(v, ".pre", "account,pqRoot,module,moduleCodeHash");
+        R.requireKeys(v, ".pre", "account,pqRoot,module,moduleCodeHash,initPolicyHash");
         account = _placeHarness(R.readAddress(v, ".pre.account"));
         bytes32 root = R.readBytes32(v, ".pre.pqRoot");
         address m = R.readAddress(v, ".pre.module");
         bytes32 mh = R.readBytes32(v, ".pre.moduleCodeHash");
-        sh = keccak256(abi.encode(MIGRA_TYPEHASH, root, m, mh));
-        call = abi.encodeCall(ILibHarness.migraDigest, (root, m, mh));
+        bytes32 ph_ = R.readBytes32(v, ".pre.initPolicyHash");
+        sh = keccak256(abi.encode(MIGRA_TYPEHASH, root, m, mh, ph_));
+        call = abi.encodeCall(ILibHarness.migraDigest, (root, m, mh, ph_));
     }
 
     function _pqModuleCall(string memory v) internal returns (address account, bytes32 sh, bytes memory call) {
-        R.requireKeys(v, ".pre", "account,pqRoot,moduleEpoch,module,moduleCodeHash");
+        R.requireKeys(v, ".pre", "account,pqRoot,moduleEpoch,module,moduleCodeHash,initPolicyHash");
         account = _placeHarness(R.readAddress(v, ".pre.account"));
         bytes32 root = R.readBytes32(v, ".pre.pqRoot");
         uint32 e = uint32(R.readUint(v, ".pre.moduleEpoch", 32));
         address m = R.readAddress(v, ".pre.module");
         bytes32 mh = R.readBytes32(v, ".pre.moduleCodeHash");
-        sh = keccak256(abi.encode(PQMODULE_TYPEHASH, root, e, m, mh));
-        call = abi.encodeCall(ILibHarness.pqModuleDigest, (root, e, m, mh));
+        bytes32 ph_ = R.readBytes32(v, ".pre.initPolicyHash");
+        sh = keccak256(abi.encode(PQMODULE_TYPEHASH, root, e, m, mh, ph_));
+        call = abi.encodeCall(ILibHarness.pqModuleDigest, (root, e, m, mh, ph_));
     }
 
     function _pqSpendCall(string memory v, Outcome memory o)
@@ -999,13 +1001,31 @@ abstract contract ParityContext is Test {
         s = string.concat(s, ',"newKind":', _ju(x.newKind), ',"newKey":', _jb(x.newKey), ',"possessionSig":');
         bool withKey = x.op == 1 || x.op == 2;
         bool zeroIds = x.newKeyIds[0] == 0 && x.newKeyIds[1] == 0 && x.newKeyIds[2] == 0 && x.newKeyIds[3] == 0;
-        if (x.op < 1 || x.op > 4) anomaly = "updateBlock op outside 1-4 accepted";
+        if (x.op < 1 || x.op > 5) anomaly = "updateBlock op outside 1-5 accepted";
         if (!withKey && (x.newKind != 0 || x.newKey.length != 0 || !_zeroSig(x.newSig))) {
             anomaly = "updateBlock key tail filled for an op without one";
         }
         if (x.op != 4 && !zeroIds) anomaly = "updateBlock newKeyIds filled for an op without them";
+        if (x.op != 5 && (x.module != address(0) || x.moduleCodeHash != bytes32(0) || x.initPolicyHash != bytes32(0))) {
+            anomaly = "updateBlock policy tail filled for an op without one";
+        }
         string memory ids = x.op == 4 ? _jArr(x.newKeyIds, 4) : "[]";
         s = string.concat(s, withKey ? _jSig(x.newSig) : "null", ',"newKeyIds":', ids);
+        if (x.op == 5) {
+            return (
+                string.concat(
+                    s,
+                    ',"oldPqOpening":null,"reserveProofs":[],"module":',
+                    _ja(x.module),
+                    ',"moduleCodeHash":',
+                    _j32(x.moduleCodeHash),
+                    ',"initPolicyHash":',
+                    _j32(x.initPolicyHash),
+                    "}"
+                ),
+                anomaly
+            );
+        }
         if (x.op != 4) return (string.concat(s, ',"oldPqOpening":null,"reserveProofs":[]}'), anomaly);
         // The raw input after the 8-byte header of the updateBlock call, re-framed for reserveTail.
         bytes memory input = _from(call, 8);
@@ -1057,7 +1077,11 @@ abstract contract ParityContext is Test {
 
     function _jBirthSegment(BirthSegmentOut memory x) internal view returns (string memory s) {
         s = string.concat('{"opening":', _jHashOpening(x.opening), ',"curveProofs":', _jCurveProofs(x.curveProofs));
-        s = string.concat(s, ',"pqMask":', _ju(x.pqMask), ',"pqProofs":', _jPqSigs(x.pqProofs), "}");
+        s = string.concat(s, ',"pqMask":', _ju(x.pqMask), ',"pqProofs":', _jPqSigs(x.pqProofs));
+        if (x.opening.n != 0) return string.concat(s, "}");
+        s = string.concat(s, ',"initialModule":', _ja(x.initialModule));
+        s = string.concat(s, ',"initialModuleCodeHash":', _j32(x.initialModuleCodeHash));
+        s = string.concat(s, ',"initPolicyHash":', _j32(x.initPolicyHash), "}");
     }
 
     function _jPqSig(PqSigOut memory x) internal pure returns (string memory) {
@@ -1228,10 +1252,13 @@ abstract contract ParityContext is Test {
 
     function _cUpdate(Cmp memory c, string memory p) internal {
         V3.checkUpdateBlock(c.e, _ep(p));
+        uint256 op = R.readUint(c.e, _ep(".value.op"), 8);
         _ck(
             c,
             p,
-            "opening,sig0,sig1,op,index,pqRoot,oldSalt,newSalt,newKind,newKey,possessionSig,newKeyIds,oldPqOpening,reserveProofs"
+            op == 5
+                ? "opening,sig0,sig1,op,index,pqRoot,oldSalt,newSalt,newKind,newKey,possessionSig,newKeyIds,oldPqOpening,reserveProofs,module,moduleCodeHash,initPolicyHash"
+                : "opening,sig0,sig1,op,index,pqRoot,oldSalt,newSalt,newKind,newKey,possessionSig,newKeyIds,oldPqOpening,reserveProofs"
         );
         _cOpening(c, ".value.opening");
         _cSig(c, ".value.sig0");
@@ -1245,9 +1272,14 @@ abstract contract ParityContext is Test {
         _cB(c, ".value.newKey");
         if (!_cNull(c, ".value.possessionSig")) _cSig(c, ".value.possessionSig");
         // Stated length: 4 entries for INIT_RESERVE, none otherwise.
-        _cArr(c, ".value.newKeyIds", R.readUint(c.e, _ep(".value.op"), 8) == 4 ? 4 : 0);
+        _cArr(c, ".value.newKeyIds", op == 4 ? 4 : 0);
         if (!_cNull(c, ".value.oldPqOpening")) _cPqOpeningObj(c, ".value.oldPqOpening");
         _cPqSigs(c, ".value.reserveProofs");
+        if (op == 5) {
+            _cK(c, ".value.module", 20);
+            _cK(c, ".value.moduleCodeHash", 32);
+            _cK(c, ".value.initPolicyHash", 32);
+        }
     }
 
     function _cHashOpening(Cmp memory c, string memory p) internal {
@@ -1300,11 +1332,23 @@ abstract contract ParityContext is Test {
     }
 
     function _cBirthSegment(Cmp memory c, string memory p) internal {
-        _ck(c, p, "opening,curveProofs,pqMask,pqProofs");
+        uint256 n = R.readUint(c.e, _ep(string.concat(p, ".opening.n")), 8);
+        _ck(
+            c,
+            p,
+            n == 0
+                ? "opening,curveProofs,pqMask,pqProofs,initialModule,initialModuleCodeHash,initPolicyHash"
+                : "opening,curveProofs,pqMask,pqProofs"
+        );
         _cHashOpening(c, string.concat(p, ".opening"));
         _cCurveProofs(c, string.concat(p, ".curveProofs"));
         _cU(c, string.concat(p, ".pqMask"), 8);
         _cPqSigs(c, string.concat(p, ".pqProofs"));
+        if (n == 0) {
+            _cK(c, string.concat(p, ".initialModule"), 20);
+            _cK(c, string.concat(p, ".initialModuleCodeHash"), 32);
+            _cK(c, string.concat(p, ".initPolicyHash"), 32);
+        }
     }
 
     function _cCertificate(Cmp memory c, string memory p) internal {

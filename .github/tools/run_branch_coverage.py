@@ -56,7 +56,8 @@ NO_MATCH_TEST = (
     "|test_V17_V19_step7_(wrongDomainOnSecondProof|wrongDomainSignatures)_badAuth"
     "|test_V19_step7_curveFamilyDigests_badAuth"
     "|test_step7_signatureBitFlip_everyRegion_badAuth"
-    "|test_T9_secondNetwork_bornFromPublicDataOfTheFirst_m[34])\\("
+    "|test_T9_secondNetwork_bornFromPublicDataOfTheFirst_m[34]"
+    "|testRuntimeIdentity)\\("
 )
 
 COPY_DIRS = ("src", "test", "lib", "script")

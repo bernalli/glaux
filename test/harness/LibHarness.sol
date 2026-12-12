@@ -191,6 +191,9 @@ contract LibHarness is ILibHarness, ILibHarnessPq {
         o.newKey = GlauxCodec.bytesAt(b.tail.newKey.data, limit);
         if (o.newKind != 0) o.newSig = _sigOut(b.tail.newSig, base, limit);
         o.newKeyIds = b.tail.newKeyIds;
+        o.module = b.tail.policy.module;
+        o.moduleCodeHash = b.tail.policy.codeHash;
+        o.initPolicyHash = b.tail.policy.initPolicyHash;
         o.end = b.end - base;
     }
 
@@ -260,7 +263,8 @@ contract LibHarness is ILibHarness, ILibHarnessPq {
         GlauxCodec.b20(p, limit);
         p += 20;
         GlauxCodec.b32(p, limit);
-        GlauxCodec.PqPair memory pair = GlauxCodec.pqPair(p + 32, limit);
+        GlauxCodec.b32(p + 32, limit);
+        GlauxCodec.PqPair memory pair = GlauxCodec.pqPair(p + 64, limit);
         return pair.end;
     }
 
@@ -462,8 +466,12 @@ contract LibHarness is ILibHarness, ILibHarnessPq {
         return GlauxDigest.pqCertDigest(oldPqRoot, newPqRoot);
     }
 
-    function migraDigest(bytes32 pqRoot, address module, bytes32 moduleCodeHash) external view returns (bytes32) {
-        return GlauxDigest.migraDigest(pqRoot, module, moduleCodeHash);
+    function migraDigest(bytes32 pqRoot, address module, bytes32 moduleCodeHash, bytes32 initPolicyHash)
+        external
+        view
+        returns (bytes32)
+    {
+        return GlauxDigest.migraDigest(pqRoot, module, moduleCodeHash, initPolicyHash);
     }
 
     function pqSpendDigest(bytes32 pqRoot, uint64 nonce, uint40 validUntil, bytes32 callsHash)
@@ -474,12 +482,14 @@ contract LibHarness is ILibHarness, ILibHarnessPq {
         return GlauxDigest.pqSpendDigest(pqRoot, nonce, validUntil, callsHash);
     }
 
-    function pqModuleDigest(bytes32 pqRoot, uint32 moduleEpoch, address module, bytes32 moduleCodeHash)
-        external
-        view
-        returns (bytes32)
-    {
-        return GlauxDigest.pqModuleDigest(pqRoot, moduleEpoch, module, moduleCodeHash);
+    function pqModuleDigest(
+        bytes32 pqRoot,
+        uint32 moduleEpoch,
+        address module,
+        bytes32 moduleCodeHash,
+        bytes32 initPolicyHash
+    ) external view returns (bytes32) {
+        return GlauxDigest.pqModuleDigest(pqRoot, moduleEpoch, module, moduleCodeHash, initPolicyHash);
     }
 
     function domainSeparator() external view returns (bytes32) {
@@ -554,12 +564,14 @@ contract LibHarness is ILibHarness, ILibHarnessPq {
         emit PqChanged(pqEpoch, keyIds);
     }
 
-    function emitMigrated(address module, bytes32 moduleCodeHash) external {
-        emit Migrated(module, moduleCodeHash);
+    function emitMigrated(address module, bytes32 moduleCodeHash, bytes32 initPolicyHash) external {
+        emit Migrated(module, moduleCodeHash, initPolicyHash);
     }
 
-    function emitModuleChanged(uint32 moduleEpoch, address module, bytes32 moduleCodeHash) external {
-        emit ModuleChanged(moduleEpoch, module, moduleCodeHash);
+    function emitModuleChanged(uint32 moduleEpoch, address module, bytes32 moduleCodeHash, bytes32 initPolicyHash)
+        external
+    {
+        emit ModuleChanged(moduleEpoch, module, moduleCodeHash, initPolicyHash);
     }
 
     function emitConfigured(

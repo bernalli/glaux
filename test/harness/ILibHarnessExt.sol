@@ -41,6 +41,9 @@ struct BirthSegmentOut {
     BirthCurveProofOut[] curveProofs;
     uint8 pqMask;
     PqSigOut[] pqProofs;
+    address initialModule; // n = 0 (PQ birth) only; zero otherwise
+    bytes32 initialModuleCodeHash; // n = 0 (PQ birth) only; zero otherwise
+    bytes32 initPolicyHash; // n = 0 (PQ birth) only; zero otherwise
     uint256 end;
 }
 

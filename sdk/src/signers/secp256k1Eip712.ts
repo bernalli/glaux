@@ -3,7 +3,7 @@
 /**
  * Kind 4, `SECP256K1_EIP712`: a secp256k1 key that signs readable EIP-712 typed data.
  *
- * The key signs `eip712TypedDigest(account, structHash)` for one of the seven readable structs of the account, in
+ * The key signs `eip712TypedDigest(account, structHash)` for one of the eight readable structs of the account, in
  * the domain `{ name: "Glaux", version: "1", verifyingContract: account }`, and the signature is in the compact
  * form of kind 3. A kind 4 key never signs a raw digest: every signer here refuses `signDigest`, and signs a vote
  * or a proof only through the readable request whose struct hash is the one being signed.
@@ -165,7 +165,7 @@ export class Secp256k1Eip712Signer implements CurveSigner {
   }
 
   /**
-   * Sign one of the seven readable structs in the domain of `account`.
+   * Sign one of the eight readable structs in the domain of `account`.
    *
    * It refuses what `buildEip712TypedData` refuses, the retired `GlauxAuthorize` envelope first of all.
    */
@@ -226,7 +226,7 @@ export class Eip1193TypedDataSigner implements CurveSigner {
   }
 
   /**
-   * Ask the wallet to sign one of the seven readable structs in the domain of `account`.
+   * Ask the wallet to sign one of the eight readable structs in the domain of `account`.
    *
    * It refuses what `buildEip712TypedData` refuses, before the wallet is asked.
    */

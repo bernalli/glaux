@@ -5,7 +5,7 @@ import {Vm} from "forge-std/Vm.sol";
 import {VectorReader as R} from "../lib/VectorReader.sol";
 import {GlauxEncoder} from "../lib/GlauxEncoder.sol";
 import {TrailKit} from "../base/TrailKit.sol";
-import {PQ_SCHEME_SLOT, PQ_SCHEME_HASH_SLOT} from "../../src/lib/GlauxConstants.sol";
+import {PQ_SCHEME_SLOT, PQ_SCHEME_HASH_SLOT, INIT_POLICY_SLOT} from "../../src/lib/GlauxConstants.sol";
 
 /// @notice SEC-05 parity with the machine vectors: the GlauxEntry rows n2-segment-trailing and
 /// n2-segment-trailing-commitment on an ANCHORED account, and the PQ birth row n2-segment-trailing on an absent
@@ -15,7 +15,7 @@ import {PQ_SCHEME_SLOT, PQ_SCHEME_HASH_SLOT} from "../../src/lib/GlauxConstants.
 /// birthLen before creation checks).
 /// The replayed rows are selected in the machine file listed in the MANIFEST. The file SHA-256 and each row id are
 /// checked. The pre-world is rebuilt at the base addresses using the clone of c = calldata[0:32], its balance and its
-/// seven storage slots (spec §5.4).
+/// eight storage slots (spec §5.4; v0.6.0 adds INIT_POLICY_SLOT).
 contract GlauxEntrySec05VectorsTest is TrailKit {
     string private constant VECTORS = "test/vectors/";
     string private constant MANIFEST = "test/vectors/MANIFEST.json";
@@ -205,7 +205,7 @@ contract GlauxEntrySec05VectorsTest is TrailKit {
         string[] memory slots = vm.parseJsonKeys(x.v, sp);
         for (uint256 j = 0; j < slots.length; j++) {
             bytes32 slot = vm.parseBytes32(slots[j]);
-            assertTrue(_isAccountSlot(slot), "vector storage slot outside the seven account slots");
+            assertTrue(_isAccountSlot(slot), "vector storage slot outside the eight account slots");
             vm.store(x.acct, slot, bytes32(R.readUint(x.v, R.child(sp, slots[j]), 256)));
         }
     }
@@ -255,7 +255,7 @@ contract GlauxEntrySec05VectorsTest is TrailKit {
         string[] memory slots = vm.parseJsonKeys(x.v, sp);
         for (uint256 j = 0; j < slots.length; j++) {
             bytes32 slot = vm.parseBytes32(slots[j]);
-            assertTrue(_isAccountSlot(slot), "post storage slot outside the seven account slots");
+            assertTrue(_isAccountSlot(slot), "post storage slot outside the eight account slots");
             uint256 got = uint256(vm.load(x.acct, slot));
             assertEq(got, R.readUint(x.v, R.child(sp, slots[j]), 256), "post: storage slot");
         }
@@ -279,7 +279,7 @@ contract GlauxEntrySec05VectorsTest is TrailKit {
     function _isAccountSlot(bytes32 slot) private pure returns (bool) {
         uint256 s = uint256(slot);
         return s == STATE_SLOT || s == PQ_ROOT_SLOT || s == MODULE_SLOT || s == MODULE_HASH_SLOT || s == PUBLISHED_SLOT
-            || s == PQ_SCHEME_SLOT || s == PQ_SCHEME_HASH_SLOT;
+            || s == PQ_SCHEME_SLOT || s == PQ_SCHEME_HASH_SLOT || s == INIT_POLICY_SLOT;
     }
 
     function _eq(string memory a, string memory b) private pure returns (bool) {

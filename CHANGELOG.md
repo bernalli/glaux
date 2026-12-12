@@ -6,6 +6,41 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-11
+
+**Unaudited reference release.** The deterministic testnet candidate is for the local test bench only. The lock and manifest are marked `canonical: false`, and the raw candidate manifest omits `chains` (which `@glaux-eth/sdk` normalizes to an empty chain map `chains: {}`). The `v0.6.0` candidate is unbroadcast. The 2026-12-10 broadcasts on Arbitrum Sepolia, Base Sepolia, and Ethereum Sepolia deployed `v0.4.0`. Do not use the candidate to hold real funds.
+
+### Added
+
+- **Opt-in ERC-7579 modularity (OFF by default) with 8-slot core frame guard and `O(1)` kill-switch.**
+  - Classical accounts can now opt into an external code-hash-pinned module before `MIGRA` via `OP_SET_MODULE = 5` (authorized by two distinct classical keys). The post-quantum quorum can authorize a module through `MIGRA`, `SEL_PQ_MODULE`, or the native `n = 0` birth commitment. With ERC-7579 OFF (default), accounts execute zero third-party `DELEGATECALL`s and contain zero roles, delays, or single-key authority.
+  - Added the optional external singleton `Glaux7579Adapter` for ERC-7579 validators, executors, and hooks for spending limits, timelocks, or role-based execution. Compatibility with specific third-party ERC-7579 modules is not yet verified.
+  - Every delegated module frame is checked on return by the **8-slot core frame guard** (`_moduleFrameFault`). Any change to the eight core-guarded storage slots (state word, post-quantum root, module and scheme records, published-configuration key, and initialization policy) outside the transitions allowed by [Specification §5.10](docs/spec/spec-part-02.md#510-dispatch-and-standard-interfaces) reverts the whole call.
+  - The holder retains an **`O(1)` kill-switch**. A quorum-signed epoch rotation or module revocation cuts off module authority on each network where it is delivered. Lagging networks keep the old module until delivery. A fresh `initPolicyHash` for the new activation orphans adapter state pre-written for a future epoch. On a copy whose core has been replaced (`UPGRADED`), the replacement core preserves `INIT_POLICY_SLOT`, so only the epoch rotation applies there.
+- **Native `100% PQ-only` birth (`n = 0`) and `CompactModule v2`.**
+  - Accounts can now initialize directly in `MODE_PQ` from block 0 with `n = 0` classical slots and `2 <= m <= 4` `SLH-DSA-SHA2-128s` reserve fingerprints, eliminating all classical elliptic-curve paths (`ecrecover` and `P-256`) from creation with the option to commit an initial daily post-quantum module triple in the `CREATE2` address.
+  - Added support for `CompactModule v2`, an external Falcon-512 daily post-quantum singleton supporting ERC-4337 v0.7 `validateUserOp` and optional paymasters, usable from block 0 on `n = 0` accounts or installed through `MIGRA` or `SEL_PQ_MODULE` alongside built-in two-key `SLH-DSA` fallback spending (`pqSpend`).
+- **Zero-dependency offline counterfactual address and birth-proof verifier (`scripts/tools/verify_address.py`).**
+  - Verifies the deterministic `CREATE2` clone address and every classical and `SLH-DSA` birth proof offline (`python3 -I -S scripts/tools/verify_address.py --proofs all`) with zero third-party packages or network calls.
+
+### Changed
+
+- **Public documentation overhaul.** Updated [`README.md`](README.md), [docs/overview.md](docs/overview.md), [docs/comparison.md](docs/comparison.md), and [docs/client-guidance.md](docs/client-guidance.md) for `v0.6.0`, covering opt-in ERC-7579 (`Glaux7579Adapter`, 8-slot `_moduleFrameFault` guard, `O(1)` `INIT_POLICY_SLOT`-bound kill-switch), coexistence of hybrid birth + `MIGRA` and native `n = 0` `100% PQ-only` birth with optional `CompactModule v2`, single-device everyday UX without a mandatory second daily hardware device (`A+B` everyday vs disjoint `C+D` exit), principled rejection of EIP-7702 as a root authority, offline counterfactual verification (`verify_address.py --proofs all`), and updated comparisons against Safe, ZeroDev Kernel, Coinbase Smart Wallet, Biconomy Nexus, and EIP-7702.
+- **Frozen bytecode, candidate deployment, and verification.** [`codehash.lock`](codehash.lock) locks the compiled `src/` artifacts (`14` contracts, identical under Prague and Osaka). The [computed deployment manifest](deploy/glaux-k1-testnet-candidate.json) records the six-node NICK CREATE2 DAG with salts `keccak256("glaux/deploy/v1/" || role)` (`Glaux7579Adapter` 20,567 B runtime / 20,785 B initcode and `FalconSessionValidator` 10,699 B runtime / 11,006 B initcode are optional modules outside the six-node core DAG). Initcode sizes below exclude constructor arguments.
+
+| Role | Contract | Runtime | Initcode | Candidate address |
+|---|---|---:|---:|---|
+| `F` | `P256Verifier` | 3,470 B | 3,497 B | `0xA8Aa7d6525aB427D1A4a51cE2a4b2ad7D97d6EF3` |
+| `V` | `GlauxSlhVerifier` | 2,058 B | 2,086 B | `0x8E54Ce06A80620061bf0c54251F5F888b800CAf9` |
+| `C` | `GlauxChecks` | 21,687 B | 21,994 B | `0xD09dfd9DAEF8A1c6b89b54c759351913917D3a2d` |
+| `R` | `GlauxCold` | 20,794 B | 21,128 B | `0x3b7A0Ba150d21F5081Ad382E325D26a9536882da` |
+| `I` | `GlauxAccount` | 22,956 B | 23,552 B | `0x91cc8B13A3860F6b35DDb2E6860825E833b0dC06` |
+| `Entry` | `GlauxEntry` | 6,250 B | 6,595 B | `0x1338667649bBfb818ee6d9F938CF34C3f722b79f` |
+
+The candidate constructors bind the following runtime hashes: `CHECKS_HASH = 0xb08ebf8c79fb1ce79dd4013face5b96bc148674ab6a6b3a09df7d916bb5ec351`, `COLD_HASH = 0x52d43c7c23cb019b86bef9188ba50fcb8cdc098f630e9a5214e6647b273a4cba`, `P256_SOFT_HASH = 0x861fcab33b8882c3e9d109fdeaf29d2c8b62a06079561b1c0b106c1ce04575f4`, `SLH_VERIFIER_HASH = 0xe12f569992d5fe0c2c122e12f661ee1af45c14df882f3c4f37258f42b4207039`. `GlauxEntry` verifies the clone creation hash `GlauxAccount.initHash() = 0xbd6395082d01ccc117201e039861fec195ca8abc740682d61df84285839a6ce6`. See [candidate evidence](docs/evidence.md#v060-pre-canonical-candidate).
+- **Module wire and relay changes.** Module configuration commits `initPolicyHash`. Native PQ birth, `MIGRA`, and `pqSetModule` encode the module triple. The static ERC-1271 relay preserves the original sender for sender-aware validators. The cold runtime handles `publishConfig`.
+- **Verification.** The release coverage run passed 3,582 of 3,582 tests and recorded 485/485 (100%) LCOV branches across 13 executable `src/` files (including `Glaux7579Adapter` and `FalconSessionValidator`). The committed parity manifest lists 76 vector files, with 15,057 vectors in 64 parity files exercised under Prague and Osaka, plus 12 machine files. The SDK release check recorded 532/532 tests across 53 suites, plus an offline packed tarball consumer check and a live two-chain Osaka Anvil demonstration.
+
 ## [0.5.0] - 2026-12-11
 
 **Unaudited reference release.** The deterministic testnet candidate is for the local test bench only. The lock and manifest are marked `canonical: false`, and the SDK loads the manifest with `chains: {}`. The v0.5.0 candidate is unbroadcast. The 2026-12-10 broadcasts on Arbitrum Sepolia, Base Sepolia, and Ethereum Sepolia deployed `v0.4.0`. Do not use the candidate to hold real funds.
@@ -188,7 +223,8 @@ First pre-release of the glaux reference implementation. **Unaudited; runs in th
 - Specific device compatibility, runtime ERC-4337 bundler acceptance of P-256 validation, and end-to-end ERC-6492 checks are not yet verified.
 - Formal post-quantum proofs and quorum-independence proof obligations for correlated or third-party keys remain declared work in [docs/milestones.md](docs/milestones.md).
 
-[Unreleased]: https://github.com/glaux-eth/glaux/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/glaux-eth/glaux/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/glaux-eth/glaux/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/glaux-eth/glaux/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/glaux-eth/glaux/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/glaux-eth/glaux/compare/v0.2.0...v0.3.0

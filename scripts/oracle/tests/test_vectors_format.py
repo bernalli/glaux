@@ -612,6 +612,34 @@ def test_vectors_generator_two_runs_byte_identical(tmp_path: Path) -> None:
     assert corpus_files(first) == corpus_files(second)
 
 
+@pytest.mark.parametrize(
+    "op,generator", [("codec.updateBlock", "gen_update_block"), ("codec.birthSegment", "gen_birth_segment")]
+)
+def test_native_module_records_round_trip_in_vector_schema(op, generator):
+    from scripts.oracle import gen_vectors
+
+    groups = getattr(gen_vectors, generator)()
+    rows = [group[0] for group in groups]
+    if op == "codec.birthSegment":
+        rows = [row for row in rows if "/n0/" in row["id"]]
+        assert {len(bytes.fromhex(row["calldata"][2:])) for row in rows} == {16027, 23916, 31805}
+        assert all("initialModule" in row["expected"]["value"] for row in rows)
+    else:
+        rows = [row for row in rows if "/op5/" in row["id"]]
+        assert rows and all("initPolicyHash" in row["expected"]["value"] for row in rows)
+    for row in rows:
+        doc = {"format": "glaux.vectors/1", "op": op, "seed": "0x1", "vectors": [row]}
+        vectors.load_document(json.dumps(doc))
+        templates = key_order_templates(op)
+        assert_schema_key_order(row, templates)
+        reordered = copy.deepcopy(row)
+        value = reordered["expected"]["value"]
+        hash_field = "initialModuleCodeHash" if op == "codec.birthSegment" else "moduleCodeHash"
+        value[hash_field] = value.pop(hash_field)
+        with pytest.raises(AssertionError):
+            assert_schema_key_order(reordered, templates)
+
+
 def test_vectors_generator_check_clean_then_one_byte_copy_mismatch(tmp_path: Path) -> None:
     """Check returns zero on committed vectors, one for a modified isolated copy."""
     result = run_generator("--check")
@@ -741,16 +769,16 @@ def pure_documents() -> dict[str, dict[str, Any]]:
         (
             "migra",
             "MIGRA",
-            ["bytes32", "address", "bytes32"],
-            [ZERO, ACCOUNT, ZERO],
-            {"pqRoot": word, "module": addr, "moduleCodeHash": word},
+            ["bytes32", "address", "bytes32", "bytes32"],
+            [ZERO, ACCOUNT, ZERO, ZERO],
+            {"pqRoot": word, "module": addr, "moduleCodeHash": word, "initPolicyHash": word},
         ),
         (
             "pqModule",
             "PQMODULE",
-            ["bytes32", "uint32", "address", "bytes32"],
-            [ZERO, 1, ACCOUNT, ZERO],
-            {"pqRoot": word, "moduleEpoch": "0x1", "module": addr, "moduleCodeHash": word},
+            ["bytes32", "uint32", "address", "bytes32", "bytes32"],
+            [ZERO, 1, ACCOUNT, ZERO, ZERO],
+            {"pqRoot": word, "moduleEpoch": "0x1", "module": addr, "moduleCodeHash": word, "initPolicyHash": word},
         ),
         (
             "pqSpend",
@@ -914,6 +942,11 @@ def assert_schema_key_order(value: Any, templates: list[Any]) -> None:
     if isinstance(value, dict):
         reached = [template for template in templates if isinstance(template, dict)]
         assert reached, "no representative reaches this object"
+        # Both union variants append the module triple after their common fields.
+        if "curveProofs" in reached[0] and value.get("opening", {}).get("n") == "0x0":
+            reached = [t | dict(initialModule="", initialModuleCodeHash="", initPolicyHash="") for t in reached]
+        elif "reserveProofs" in reached[0] and value.get("op") == "0x5":
+            reached = [t | dict(module="", moduleCodeHash="", initPolicyHash="") for t in reached]
         for template in reached:
             assert list(value) == list(template)
         for key in value:

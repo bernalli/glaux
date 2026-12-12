@@ -19,12 +19,6 @@ contract GlauxCoreGatesTest is CurveFixture {
     /// @dev A second address for a curve backend: empty until a test places code there.
     address internal constant OTHER_SOFT = address(0xA013);
 
-    /// @dev One immutable site of a runtime, as the compiler reports it. Field order follows the JSON keys.
-    struct Ref {
-        uint256 length;
-        uint256 start;
-    }
-
     // ------------------------------------------------------------------------------------------------ SLH driver
 
     /// @notice Neither the account nor the cold runtime holds the selector of the SLH verifier entry.
@@ -74,14 +68,16 @@ contract GlauxCoreGatesTest is CurveFixture {
 
     // ----------------------------------------------------------------------------------- immutable address loads
 
-    /// @notice The account loads COLD once. It loads CHECKS for the bridge, the ERC-1271 sender gate and the
-    /// relay call. The cold runtime loads CHECKS for its bridge and its upgrade target exclusion.
+    /// @notice The account loads COLD once. In v0.6.0 it loads CHECKS at four sites: the bridge (`_callChecks`), the
+    /// ERC-1271 sender gate in `_forwardIfAdmissible` (`msg.sender != CHECKS`), the same gate in `isValidSignature`,
+    /// and the relay call (`_relaySignature`). The cold runtime loads CHECKS for its bridge and its upgrade target
+    /// exclusion.
     function test_GATE_coldAndChecks_immutableReadingSites() public view {
         bytes32[] memory account = _immutableWords(ACCOUNT_ARTIFACT, IMPL);
         assertEq(_count(account, _word(COLD)), 1, "account: sites that read the cold address");
         assertEq(_occurrences20(IMPL.code, COLD), 1, "account: raw occurrences of the cold address");
-        assertEq(_count(account, _word(CHECKS)), 3, "account: sites that read the checks address");
-        assertEq(_occurrences20(IMPL.code, CHECKS), 3, "account: raw occurrences of the checks address");
+        assertEq(_count(account, _word(CHECKS)), 4, "account: sites that read the checks address");
+        assertEq(_occurrences20(IMPL.code, CHECKS), 4, "account: raw occurrences of the checks address");
 
         bytes32[] memory cold = _immutableWords(COLD_ARTIFACT, COLD);
         assertEq(_count(cold, _word(CHECKS)), 2, "cold runtime: sites that read the checks address");
@@ -305,14 +301,14 @@ contract GlauxCoreGatesTest is CurveFixture {
         bool[] memory site = new bool[](code.length);
         words = new bytes32[](0);
         for (uint256 i; i < ids.length; ++i) {
-            Ref[] memory refs = abi.decode(vm.parseJson(json, string.concat(root, "['", ids[i], "']")), (Ref[]));
-            bytes32[] memory grown = new bytes32[](words.length + refs.length);
+            string memory arrPath = string.concat(root, "['", ids[i], "']");
+            uint256 count = _refCount(json, arrPath);
+            bytes32[] memory grown = new bytes32[](words.length + count);
             for (uint256 j; j < words.length; ++j) {
                 grown[j] = words[j];
             }
-            for (uint256 j; j < refs.length; ++j) {
-                assertEq(refs[j].length, 32, "immutable site is not one word");
-                uint256 start = refs[j].start;
+            for (uint256 j; j < count; ++j) {
+                uint256 start = _refStart(json, arrPath, j);
                 assertGt(start, 0, "immutable site at offset zero");
                 assertLe(start + 32, code.length, "immutable site past the end of the code");
                 assertEq(uint8(code[start - 1]), 0x7f, "immutable site not preceded by PUSH32");
@@ -321,11 +317,7 @@ contract GlauxCoreGatesTest is CurveFixture {
                     site[start + k] = true;
                 }
                 assertEq(_wordAt(template, start), bytes32(0), "the artifact placeholder of a site is not zero");
-                bytes32 word;
-                assembly ("memory-safe") {
-                    word := mload(add(add(code, 32), start))
-                }
-                grown[words.length + j] = word;
+                grown[words.length + j] = _wordAt(code, start);
             }
             words = grown;
         }
@@ -335,6 +327,18 @@ contract GlauxCoreGatesTest is CurveFixture {
         }
         assertEq(differences, 0, "deployed code differs from the artifact outside the immutable sites");
         assertGt(words.length, 0, "no immutable site found");
+    }
+
+    function _refCount(string memory json, string memory arrPath) private view returns (uint256 count) {
+        while (vm.keyExistsJson(json, string.concat(arrPath, "[", vm.toString(count), "]"))) {
+            ++count;
+        }
+    }
+
+    function _refStart(string memory json, string memory arrPath, uint256 index) private pure returns (uint256) {
+        string memory item = string.concat(arrPath, "[", vm.toString(index), "]");
+        assertEq(vm.parseJsonUint(json, string.concat(item, ".length")), 32, "immutable site is not one word");
+        return vm.parseJsonUint(json, string.concat(item, ".start"));
     }
 
     function _wordAt(bytes memory code, uint256 start) private pure returns (bytes32 word) {

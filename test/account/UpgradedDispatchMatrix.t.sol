@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity =0.8.28;
 
-import {Vm} from "forge-std/Vm.sol";
+import {Vm, VmSafe} from "forge-std/Vm.sol";
 import {StateWordPlan} from "../base/fixtures/StateWordModule.sol";
 import {UpgradedKit, UpgradedGuardModel, PortCall, Photo} from "./UpgradedKit.sol";
 
@@ -102,9 +102,12 @@ contract UpgradedDispatchMatrixTest is UpgradedKit {
         Vm.AccountAccess[] memory a = stopDiff();
         assertEq(c.acct.balance, balance + (ok ? value : 0), "balance after call");
         uint256 toCore = delegateCallsTo(a, IMPL_ADDR);
-        bool relayed = c.port == PORT_1271 && value == 0 && c.word & ANCHORED != 0;
+        // v0.6.0: admissibility is decided before the relay is asked. A refused module (none, no code, wrong hash)
+        // answers the negative word from one frame of the core, with no round-trip through the checks contract.
+        bool relayed = c.port == PORT_1271 && route == Route.Forward;
         assertEq(toCore, relayed ? 2 : 1, "clone target");
-        if (relayed) expectSignatureRelay(a, c.acct, pc.data);
+        if (relayed) expectSignatureRelay(a, c.acct, pc.data, pc.from);
+        else assertEq(staticCallsTo(a, CHECKS_ADDR), 0, "relay asked without an admitted module");
         assertEq(delegateCallsTo(a, c.good), route == Route.Forward ? 1 : 0, "module target");
         assertEq(delegateCalls(a), toCore + (route == Route.Forward ? 1 : 0), "unexpected delegation");
         _reads(c, route, a);
@@ -134,6 +137,13 @@ contract UpgradedDispatchMatrixTest is UpgradedKit {
         uint256 scheme;
         uint256 schemeHash;
         uint256 published;
+        uint256 initPolicy;
+    }
+
+    function staticCallsTo(Vm.AccountAccess[] memory a, address target) private pure returns (uint256 n) {
+        for (uint256 i = 0; i < a.length; ++i) {
+            if (a[i].kind == VmSafe.AccountAccessKind.StaticCall && a[i].account == target) ++n;
+        }
     }
 
     function _reads(Cell memory c, Route route, Vm.AccountAccess[] memory a) private pure {
@@ -156,21 +166,25 @@ contract UpgradedDispatchMatrixTest is UpgradedKit {
                 if (s.slot == bytes32(PQ_SCHEME_SLOT)) ++reads.scheme;
                 if (s.slot == bytes32(PQ_SCHEME_HASH_SLOT)) ++reads.schemeHash;
                 if (s.slot == bytes32(PUBLISHED_SLOT)) ++reads.published;
+                if (s.slot == bytes32(UPG_INIT_POLICY_SLOT)) ++reads.initPolicy;
             }
         }
         if (route == Route.Forward) {
-            bool locked = c.word & LOCK != 0;
+            // v0.6.0: the snapshot of the eight core slots is taken before and after every admitted delegation,
+            // locked or not, so the publication and the init policy are read exactly twice.
             assertGe(reads.target, 2, "missing core target comparison");
             assertGe(reads.hash, 2, "missing core hash comparison");
             assertGe(reads.scheme, 2, "missing scheme comparison");
             assertGe(reads.schemeHash, 2, "missing scheme hash comparison");
-            assertGe(reads.root, locked ? 2 : 1, "missing root check");
-            if (locked) assertGe(reads.published, 2, "missing locked publication snapshot");
-            else assertEq(reads.published, 0, "unlocked frame read publication");
+            assertGe(reads.root, 2, "missing root check");
+            assertEq(reads.published, 2, "publication snapshot: before and after the delegation");
+            assertEq(reads.initPolicy, 2, "init policy snapshot: before and after the delegation");
             return;
         }
         assertEq(
-            reads.root + reads.scheme + reads.schemeHash + reads.published, 0, "rejected frame read integrity slots"
+            reads.root + reads.scheme + reads.schemeHash + reads.published + reads.initPolicy,
+            0,
+            "rejected frame read integrity slots"
         );
         if (route == Route.RejectValue) {
             assertEq(reads.state + reads.target + reads.hash, 0, "value reached the ERC-1271 body");

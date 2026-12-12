@@ -43,21 +43,21 @@ def wire_fields(value):
     return value
 
 
-def parity(wire, mode=False, expected=ANY, *, label=""):
+def parity(wire, mode=False, expected=ANY, *, label="", v04=False):
     try:
-        actual = spec.decode(wire, mode_pq=mode)
+        actual = spec.decode(wire, mode_pq=mode, v04=v04)
     except spec.BadEncoding:
         actual = BAD
 
     if wire[:4] not in SELECTORS:
         # The public dispatcher raises ValueError before entering an operation grammar.
         with pytest.raises(ValueError):
-            parse_operation(wire, mode_pq=mode)
+            parse_operation(wire, mode_pq=mode, v04=v04)
         assert actual == BAD, label
         other = BAD
     else:
         try:
-            other = wire_fields(parse_operation(wire, mode_pq=mode))
+            other = wire_fields(parse_operation(wire, mode_pq=mode, v04=v04))
         except GlauxError as exc:
             other = exc.code.value
     outcome = actual if isinstance(actual, str) else "success"
@@ -89,7 +89,7 @@ def leg(i):
 
 A, B = leg(0), leg(1)
 PAIR = A + B
-MODULE_FIELDS = ADDR + HASH
+MODULE_FIELDS = ADDR + HASH + ZERO
 TAIL = opening() + MODULE_FIELDS + PAIR
 CALL = ADDR + b"\x02\x12\x34" + bytes.fromhex("01020304000003") + b"abc"
 
@@ -215,7 +215,7 @@ def test_opening_epoch_and_module_fields():
     for selector in (spec.MIGRA, spec.MODULE):
         prefix = selector + (b"\x00" if selector == spec.MIGRA else b"") + opening()
         for module, code_hash in itertools.product((ADDR, bytes(20)), (HASH, ZERO)):
-            parity(prefix + module + code_hash + PAIR, expected="success")
+            parity(prefix + module + code_hash + ZERO + PAIR, expected="success")
         for width in (0, 1, 31):
             parity(prefix + ADDR + HASH[:width] + PAIR, expected=BAD)
         parity(prefix + ADDR + A + bytes([255]) + B[1:], expected=BAD)
@@ -373,7 +373,7 @@ def history(vector, counts):
             if wire[:4] in SELECTORS:
                 counts[wire[:4]] += 1
                 expected = "success" if step["expected"]["outcome"] == "success" else ANY
-                parity(wire, mode, expected, label=vector["id"])
+                parity(wire, mode, expected, label=vector["id"], v04=True)
             else:
                 assert wire[:4] in CONTEXT_SELECTORS, vector["id"]
                 counts[CONTEXT_SELECTORS[wire[:4]]] += 1
@@ -399,7 +399,7 @@ def check_file(document, counts):
             i = case["offset"]
             changed = wire[:i] + bytes([wire[i] ^ case["xor"]]) + wire[i + 1 :]
             expected = "success" if case["expected"]["outcome"] == "success" and changed[:4] in SELECTORS else ANY
-            parity(changed, mode, expected, label=(document["id"], index))
+            parity(changed, mode, expected, label=(document["id"], index), v04=True)
             counts["mutations"] += 1
     elif "cases" in document:
         for index, case in enumerate(document["cases"]):

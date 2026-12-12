@@ -154,6 +154,11 @@ export interface VerifyErc1271Options {
   readonly initHash?: BytesLike;
   /** It defaults to `latest`. */
   readonly blockTag?: string;
+  /**
+   * The address that is set as `from` of the `eth_call`. An account that answers `isValidSignatureWithSender`
+   * differently per caller sees this address as `msg.sender`. Without it the call carries no `from`.
+   */
+  readonly from?: BytesLike;
 }
 
 /** What an account answered about a message signature. */
@@ -176,7 +181,7 @@ export interface Erc1271Verification {
   readonly reason?: string;
 }
 
-const VERIFY_OPTIONS = ["blockTag", "impl", "initHash"] as const;
+const VERIFY_OPTIONS = ["blockTag", "from", "impl", "initHash"] as const;
 
 /**
  * Ask an account whether a message signature is valid, by `eth_call`.
@@ -189,7 +194,8 @@ const VERIFY_OPTIONS = ["blockTag", "impl", "initHash"] as const;
  * The three flags come from `state()`. They are `false` when the account has no code or does not answer `state()`
  * with one word. Under `modePq` the answer is the module's: the curve keys of the account sign nothing there.
  *
- * `options` must be an object when given: `null`, an array and an unknown option are refused with `CodecError`.
+ * `options` must be an object when given: `null`, an array and an unknown option are refused with `CodecError`,
+ * and so is an `options.from` that is not a 20-byte address.
  */
 export async function verifyErc1271Onchain(
   provider: Eip1193Provider,
@@ -202,6 +208,7 @@ export async function verifyErc1271Onchain(
   const settings = optionalRecord(options, "options", VERIFY_OPTIONS);
   const tag = requireBlockTag(settings["blockTag"]);
   const target = toHex(account, "account", ADDRESS_LENGTH);
+  const sender = settings["from"] === undefined ? undefined : toHex(settings["from"], "options.from", ADDRESS_LENGTH);
   const expected = resolveInitHash(settings.initHash, settings.impl, "options");
   const data = encodeIsValidSignatureCalldata(hash, signature);
 
@@ -219,7 +226,11 @@ export async function verifyErc1271Onchain(
     state = decodeStateWord(stateAnswer.data);
   }
 
-  const answer = await tryEthCall(rpc, { to: target, value: "0x0", data }, blockTag);
+  const answer = await tryEthCall(
+    rpc,
+    { to: target, value: "0x0", data, ...(sender === undefined ? {} : { from: sender }) },
+    blockTag,
+  );
   if (!answer.ok) {
     return verification(false, true, state, undefined, "CALL_FAILED");
   }

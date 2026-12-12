@@ -54,6 +54,8 @@ import {
   UPDATE_NONCE_MAX,
   UPDATE_NONCE_SHIFT,
   UPGRADED,
+  EMPTY_CODE_HASH,
+  ZERO_ADDRESS,
   ZERO_WORD,
 } from "./constants.js";
 import { CommitmentError } from "./errors.js";
@@ -158,6 +160,65 @@ export function commitC(n: number, slotHashes: readonly BytesLike[], x: BytesLik
   }
   const hashes = wordList(slotHashes, "slotHashes", n);
   return hashHex(Uint8Array.of(TAG_C, n), ...hashes, toBytes(x, "x", WORD_LENGTH));
+}
+
+export interface ModuleTriple {
+  readonly module: BytesLike;
+  readonly moduleCodeHash: BytesLike;
+  readonly initPolicyHash: BytesLike;
+}
+
+export function assertModuleTriple({ module, moduleCodeHash, initPolicyHash }: ModuleTriple): void {
+  const address = bytesToHex(toBytes(module, "module", ADDRESS_LENGTH));
+  const code = bytesToHex(toBytes(moduleCodeHash, "moduleCodeHash", WORD_LENGTH));
+  const policy = bytesToHex(toBytes(initPolicyHash, "initPolicyHash", WORD_LENGTH));
+  const invalid = address === ZERO_ADDRESS
+    ? code !== ZERO_WORD || policy !== ZERO_WORD
+    : code === ZERO_WORD || code === EMPTY_CODE_HASH;
+  if (invalid) {
+    throw new CommitmentError("invalid module, runtime code hash or initial policy hash");
+  }
+}
+
+export function moduleConfigSubject(triple: ModuleTriple): Hex32 {
+  assertModuleTriple(triple);
+  return hashHex(
+    toBytes(triple.module, "module"), toBytes(triple.moduleCodeHash, "moduleCodeHash"),
+    toBytes(triple.initPolicyHash, "initPolicyHash"),
+  );
+}
+
+export interface PqBirthConfig {
+  readonly keyIds: readonly BytesLike[];
+  readonly initialModule: BytesLike;
+  readonly initialModuleCodeHash: BytesLike;
+  readonly initPolicyHash: BytesLike;
+}
+
+export function assertPqBirthKeyIds(keyIds: readonly BytesLike[]): void {
+  const ids = wordList(keyIds, "keyIds", PQ_SLOTS).map(bytes => bytesToHex(bytes));
+  const populated = ids.filter(id => id !== ZERO_WORD);
+  if (populated.length < 2 || new Set(populated).size !== populated.length) {
+    throw new CommitmentError("PQ birth requires at least two distinct nonzero fingerprints and no duplicates");
+  }
+}
+
+/** Commitment of an epoch-one, zero-salt PQ account. The tagged preimage is 118 bytes. */
+export function computePqBirthCommitment(config: PqBirthConfig): Hex32 {
+  assertPqBirthKeyIds(config.keyIds);
+  assertModuleTriple({
+    module: config.initialModule, moduleCodeHash: config.initialModuleCodeHash, initPolicyHash: config.initPolicyHash,
+  });
+  const x = commitX(pqRoot(1, config.keyIds), ZERO_WORD);
+  return hashHex(
+    Uint8Array.of(TAG_C, 0), toBytes(config.initialModule, "initialModule"),
+    toBytes(config.initialModuleCodeHash, "initialModuleCodeHash"), toBytes(config.initPolicyHash, "initPolicyHash"),
+    toBytes(x, "x"),
+  );
+}
+
+export function predictPqBirthAddress(config: PqBirthConfig, initCodeHash: BytesLike): Address {
+  return create2Address(computePqBirthCommitment(config), initCodeHash, NICK);
 }
 
 /** Runtime code of a clone of `impl` (52 bytes): it returns at once on empty calldata and delegates otherwise. */

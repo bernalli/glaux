@@ -91,7 +91,7 @@ FIXED_KINDS: dict[bytes, str] = {
     consts.SENDER_CREATOR: "sender_creator",
     consts.NICK: "nick",
 }
-#: The legacy storage fixture and the additional v0.5.0 scheme record.
+#: Legacy fixtures use five words. Current accounts also declare the scheme pair and initial policy.
 ACCOUNT_SLOTS: tuple[int, ...] = (
     consts.STATE_SLOT,
     consts.PQ_ROOT_SLOT,
@@ -100,6 +100,7 @@ ACCOUNT_SLOTS: tuple[int, ...] = (
     consts.PUBLISHED_SLOT,
 )
 V050_ACCOUNT_SLOTS = (*ACCOUNT_SLOTS, consts.PQ_SCHEME_SLOT, consts.PQ_SCHEME_HASH_SLOT)
+V060_ACCOUNT_SLOTS = (*V050_ACCOUNT_SLOTS, consts.INIT_POLICY_SLOT)
 
 #: Frame kinds and statuses.
 FRAME_KINDS: tuple[str, ...] = ("CALL", "STATICCALL", "DELEGATECALL", "CREATE2")

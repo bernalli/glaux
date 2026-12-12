@@ -889,6 +889,21 @@ class DocsConsistencyGateTests(unittest.TestCase):
             self.assertEqual([(f.code, f.path) for f in findings], [("BROKEN_CODE_PATH", "sdk/README.md")])
             self.assertIn("src/missing.ts", findings[0].message)
 
+    def test_rejects_stale_erc7579_negation_and_alpha_sdk_version(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_clean_fixture(root)
+            wp = root / "docs/whitepaper.md"
+            wp.write_text(
+                wp.read_text(encoding="utf-8") + "\nglaux does not implement EIP-7702 or ERC-7579.\n",
+                encoding="utf-8",
+            )
+            sdk_doc = root / "docs/sdk.md"
+            sdk_doc.write_text("# SDK\n\nVersion `0.1.0-alpha.0`.\n", encoding="utf-8")
+            findings = {(f.code, f.path) for f in gate.check_repo(root)}
+            self.assertIn(("STALE_CLAIM", "docs/whitepaper.md"), findings)
+            self.assertIn(("STALE_CLAIM", "docs/sdk.md"), findings)
+
     def test_live_repository_passes_docs_consistency_gate(self) -> None:
         findings = gate.check_repo(REPO_ROOT)
         self.assertEqual(findings, [], "\n".join(f.format() for f in findings))

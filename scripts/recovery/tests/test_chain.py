@@ -149,6 +149,7 @@ class FakeRpcClient:
         self._head_hash = head_hash
         self.codes: dict[bytes, bytes] = {}
         self.calls: dict[tuple[bytes, bytes], bytes] = {}
+        self.storage: dict[tuple[bytes, int, int], bytes] = {}
         self.logs: list[chain.RpcLog] = []
         self.txs: dict[bytes, chain.RpcTx] = {}
         self.get_logs_error: Exception | None = None
@@ -176,6 +177,9 @@ class FakeRpcClient:
     def get_code(self, address: bytes, *, block_number: int | None = None) -> bytes:
         self.recorded_code_blocks.append(block_number)
         return self.codes.get(address, b"")
+
+    def storage_word(self, address: bytes, slot: int, block_number: int) -> bytes:
+        return self.storage.get((address, slot, block_number), bytes(32))
 
     def eth_call(self, to: bytes, data: bytes, *, block_number: int | None = None) -> bytes:
         self.recorded_call_blocks.append(block_number)
@@ -610,6 +614,23 @@ def test_reconstruct_chain_state_undeployed_untouched_network() -> None:
     assert view.updates == ()
     assert view.pending_updates == ()
     assert view.reconstructed_from_descriptor is False
+
+
+@pytest.mark.parametrize("with_descriptor", [False, True])
+def test_module_off_replay_must_agree_with_pinned_storage(with_descriptor: bool) -> None:
+    fx = _build_three_step_account()
+    rpc, _ = _seeded_three_step_rpc(fx)
+    account = fx["account"]
+    block, _ = rpc.latest_block()
+    packed = (1 << 160) | int.from_bytes(b"M" * 20, "big")
+    for name, value in (("module", packed.to_bytes(32, "big")), ("moduleHash", b"H" * 32)):
+        slot = int.from_bytes(crypto.keccak(text="glaux.account." + name), "big") - 1
+        rpc.storage[account, slot, block] = value
+    with pytest.raises(chain.StateMismatchError, match="module storage"):
+        if with_descriptor:
+            chain.reconstruct_with_descriptor(rpc, _three_step_descriptor(fx))
+        else:
+            chain.reconstruct_chain_state(rpc, account, fx["deployment"])
 
 
 def test_reconstruct_chain_state_with_entry_birth_publish_config_and_multi_tx_updates() -> None:

@@ -265,7 +265,7 @@ abstract contract UpgradedPqKit is UpgradedKit {
     function migraCalldata(address acct, uint256 k, address module, bytes32 codeHash) internal returns (bytes memory) {
         ECert[] memory certs = chainCerts(acct, k);
         (EPqSig memory a, EPqSig memory b) = chainPair(k, migraDigest(acct, chainRoot(k), module, codeHash));
-        return GlauxEncoder.opMigra(certs, chainVector(k), module, codeHash, a, b);
+        return GlauxEncoder.opMigraLegacy52(certs, chainVector(k), module, codeHash, a, b);
     }
 
     /// @notice SEL_PQ_MODULE for `acct` on chain vector `k`: the pair (`module`, `codeHash`) installed with
@@ -276,7 +276,7 @@ abstract contract UpgradedPqKit is UpgradedKit {
     {
         bytes32 d = pqModuleDigest(acct, chainRoot(k), nextEpoch, module, codeHash);
         (EPqSig memory a, EPqSig memory b) = chainPair(k, d);
-        return GlauxEncoder.opPqModule(chainVector(k), module, codeHash, a, b);
+        return GlauxEncoder.opPqModuleLegacy52(chainVector(k), module, codeHash, a, b);
     }
 
     /// @notice The payload for the reference PQ scheme module: its selector, validUntil, the PqOpening of the
@@ -747,7 +747,7 @@ abstract contract UpgradedPqKit is UpgradedKit {
         bytes32 d = migraDigest(acct, chainRoot(0), address(0), bytes32(0));
         EPqSig memory a = _pqSig(first, first, d);
         EPqSig memory b = _pqSig(second, second, d);
-        return GlauxEncoder.opMigra(new ECert[](0), chainVector(0), address(0), bytes32(0), a, b);
+        return GlauxEncoder.opMigraLegacy52(new ECert[](0), chainVector(0), address(0), bytes32(0), a, b);
     }
 
     /// @dev Outcome, returndata and account stores from one probe call.

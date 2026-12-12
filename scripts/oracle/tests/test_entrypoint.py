@@ -687,7 +687,7 @@ def test_S16_migration_in_first_userop_rejects_prevalidated_second(pq_signer: ws
         cfg.address,
         b.anchored_state(cfg, ws.MODE_PQ),
         cfg.pq_root,
-        (ws.STATE_SLOT, ws.MODULE_SLOT, ws.MODULE_HASH_SLOT),
+        (ws.STATE_SLOT, ws.MODULE_SLOT, ws.MODULE_HASH_SLOT, ws.INIT_POLICY_SLOT),
     )
     _assert_user_events(result, [first, second], [True, False])
     assert result.user_ops[0].results[1].revert_reason == ws.error("BadState")
@@ -703,13 +703,16 @@ def test_S16_migration_in_first_userop_rejects_prevalidated_second(pq_signer: ws
     expected.accounts[ws.TOKEN].fixture["allowances"][cfg.address][ws.ROUTER] = 11
     expected.accounts[ws.EP].fixture["nonces"][cfg.address][0] = 2
     assert result.world == expected
-    migrated_topic = keccak(text="Migrated(address,bytes32)")
+    migrated_topic = keccak(text="Migrated(address,bytes32,bytes32)")
     approval_topic = keccak(text="Approval(address,address,uint256)")
     actual_logs = [(log.address, log.topics, log.data, log.unmodelled_words) for log in result.events]
     assert actual_logs == [
         (ws.EP, (BEFORE_EVENT,), b"", ()),
         (ws.TOKEN, (approval_topic, bytes(12) + cfg.address, bytes(12) + ws.ROUTER), ws.word(11), ()),
-        (cfg.address, (migrated_topic,), encode(["address", "bytes32"], [ws.ZERO_ADDRESS, ws.ZERO]), ()),
+        (
+            cfg.address, (migrated_topic,),
+            encode(["address", "bytes32", "bytes32"], [ws.ZERO_ADDRESS, ws.ZERO, ws.ZERO]), (),
+        ),
         (
             ws.EP,
             (USER_EVENT, _kat_hash(first), bytes(12) + cfg.address, ws.ZERO),
@@ -789,7 +792,7 @@ def test_S16_migration_installing_module_rejects_prevalidated_second(pq_signer: 
         cfg.address,
         b.anchored_state(cfg, ws.MODE_PQ),
         cfg.pq_root,
-        (ws.STATE_SLOT, ws.MODULE_SLOT, ws.MODULE_HASH_SLOT),
+        (ws.STATE_SLOT, ws.MODULE_SLOT, ws.MODULE_HASH_SLOT, ws.INIT_POLICY_SLOT),
     )
     _assert_user_events(result, [first, second], [True, False])
     second_result = result.user_ops[0].results[1]
@@ -808,10 +811,10 @@ def test_S16_migration_installing_module_rejects_prevalidated_second(pq_signer: 
     )
     expected.accounts[ws.EP].fixture["nonces"][cfg.address][0] = 2
     assert result.world == expected
-    migrated_topic = keccak(text="Migrated(address,bytes32)")
+    migrated_topic = keccak(text="Migrated(address,bytes32,bytes32)")
     migrated = [log for log in result.events if log.address == cfg.address]
     assert [(log.topics, log.data) for log in migrated] == [
-        ((migrated_topic,), encode(["address", "bytes32"], [ws.MODULE, module_hash]))
+        ((migrated_topic,), encode(["address", "bytes32", "bytes32"], [ws.MODULE, module_hash, ws.ZERO]))
     ]
     assert [(log.topics, log.data) for log in result.events if log.topics[0] == REVERT_EVENT] == [
         (

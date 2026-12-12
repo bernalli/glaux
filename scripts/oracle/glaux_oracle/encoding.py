@@ -271,6 +271,9 @@ class UpdateBlock:
     new_key_ids: tuple[bytes, ...]
     old_pq_opening: PqOpening | None
     reserve_proofs: tuple[PqSig, ...]
+    module: bytes = consts.ZERO_ADDRESS
+    module_code_hash: bytes = consts.ZERO_WORD
+    init_policy_hash: bytes = consts.ZERO_WORD
 
     def __post_init__(self) -> None:
         """Check the field types."""
@@ -291,6 +294,9 @@ class UpdateBlock:
                 "new_key_ids": _TupleOf(bytes),
                 "old_pq_opening": _OneOf((PqOpening, None)),
                 "reserve_proofs": _TupleOf(PqSig),
+                "module": bytes,
+                "module_code_hash": bytes,
+                "init_policy_hash": bytes,
             },
         )
 
@@ -333,6 +339,9 @@ class BirthSegment:
     curve_proofs: tuple[BirthCurveProof, ...]
     pq_mask: int
     pq_proofs: tuple[PqSig, ...]
+    initial_module: bytes = consts.ZERO_ADDRESS
+    initial_module_code_hash: bytes = consts.ZERO_WORD
+    init_policy_hash: bytes = consts.ZERO_WORD
 
     def __post_init__(self) -> None:
         """Check the field types."""
@@ -343,6 +352,9 @@ class BirthSegment:
                 "curve_proofs": _TupleOf(BirthCurveProof),
                 "pq_mask": int,
                 "pq_proofs": _TupleOf(PqSig),
+                "initial_module": bytes,
+                "initial_module_code_hash": bytes,
+                "init_policy_hash": bytes,
             },
         )
 
@@ -463,7 +475,7 @@ class PqCert:
 
 @dataclass(frozen=True, slots=True)
 class Migra:
-    """`SEL_MIGRA` body: `k ‖ certificate × k ‖ PqOpening ‖ module ‖ moduleCodeHash ‖ PqPair`, `k` in [0, 4]."""
+    """Migration certificates followed by a reserve opening, module record and signature pair."""
 
     SELECTOR_NAME: ClassVar[str] = "SEL_MIGRA"
 
@@ -472,6 +484,7 @@ class Migra:
     module: bytes
     module_code_hash: bytes
     pair: PqPair
+    init_policy_hash: bytes = consts.ZERO_WORD
 
     def __post_init__(self) -> None:
         """Check the field types."""
@@ -482,6 +495,7 @@ class Migra:
                 "opening": PqOpening,
                 "module": bytes,
                 "module_code_hash": bytes,
+                "init_policy_hash": bytes,
                 "pair": PqPair,
             },
         )
@@ -505,7 +519,7 @@ class PqSpend:
 
 @dataclass(frozen=True, slots=True)
 class PqSetModule:
-    """`SEL_PQ_MODULE` body: `PqOpening ‖ module ‖ moduleCodeHash ‖ PqPair`."""
+    """`SEL_PQ_MODULE` body: `PqOpening ‖ module ‖ moduleCodeHash ‖ initPolicyHash ‖ PqPair`."""
 
     SELECTOR_NAME: ClassVar[str] = "SEL_PQ_MODULE"
 
@@ -513,10 +527,13 @@ class PqSetModule:
     module: bytes
     module_code_hash: bytes
     pair: PqPair
+    init_policy_hash: bytes = consts.ZERO_WORD
 
     def __post_init__(self) -> None:
         """Check the field types."""
-        _check_fields(self, {"opening": PqOpening, "module": bytes, "module_code_hash": bytes, "pair": PqPair})
+        _check_fields(self, {
+            "opening": PqOpening, "module": bytes, "module_code_hash": bytes, "init_policy_hash": bytes, "pair": PqPair,
+        })
 
 
 @dataclass(frozen=True, slots=True)
@@ -844,17 +861,19 @@ def _read_words(reader: _Reader, count: int, field: str) -> tuple[bytes, ...]:
     return tuple(reader.take(consts.WORD_LENGTH, f"{field}{index}") for index in range(count))
 
 
-def _read_update_block(reader: _Reader) -> UpdateBlock:
+def _read_update_block(reader: _Reader, *, allow_module: bool = True) -> UpdateBlock:
     """`CurveOpening ‖ CurveSig ‖ CurveSig ‖ op ‖ index ‖ pqRoot ‖ oldSalt ‖ newSalt ‖ tail`."""
     opening = _read_curve_opening(reader)
     sig0 = _read_curve_sig(reader, opening.kind0)
     sig1 = _read_curve_sig(reader, opening.kind1)
     op = reader.uint(1, "op")
+    if op == consts.OP_SET_MODULE and not allow_module:
+        raise _bad("SET_MODULE requires standalone CONFIG")
     if op not in consts.OPS:
         raise _bad(f"op {op} is not one of {consts.OPS}")
     index = reader.uint(1, "index")
-    if op == consts.OP_INIT_RESERVE and index != 0:
-        raise _bad(f"INIT_RESERVE requires index 0, got {index}")
+    if op in (consts.OP_INIT_RESERVE, consts.OP_SET_MODULE) and index != 0:
+        raise _bad(f"op {op} requires index 0, got {index}")
     pq_root = reader.take(consts.WORD_LENGTH, "pqRoot")
     old_salt = reader.take(consts.WORD_LENGTH, "oldSalt")
     new_salt = reader.take(consts.WORD_LENGTH, "newSalt")
@@ -862,7 +881,10 @@ def _read_update_block(reader: _Reader) -> UpdateBlock:
     new_key_ids: tuple[bytes, ...] = ()
     old_pq_opening: PqOpening | None = None
     reserve_proofs: tuple[PqSig, ...] = ()
-    if op in _UPDATE_TAIL_OPS:
+    module, code_hash, policy = consts.ZERO_ADDRESS, consts.ZERO_WORD, consts.ZERO_WORD
+    if op == consts.OP_SET_MODULE:
+        module, code_hash, policy = _read_module_triple(reader)
+    elif op in _UPDATE_TAIL_OPS:
         new_kind = _read_kind(reader, "newKind")
         new_key = reader.take(consts.key_length(new_kind), "newKey")
         possession = _read_curve_sig(reader, new_kind)
@@ -884,6 +906,9 @@ def _read_update_block(reader: _Reader) -> UpdateBlock:
         new_key_ids,
         old_pq_opening,
         reserve_proofs,
+        module,
+        code_hash,
+        policy,
     )
 
 
@@ -976,7 +1001,21 @@ def _read_birth_curve_proofs(reader: _Reader, n: int) -> tuple[BirthCurveProof, 
     return tuple(proofs)
 
 
-def _read_birth_segment(reader: _Reader) -> BirthSegment:
+def _read_birth_segment(reader: _Reader, *, v04: bool = False) -> BirthSegment:
+    if v04 or reader.data[reader.pos : reader.pos + 1] != b"\x00":
+        return _read_classical_birth(reader)
+    reader.uint(1, "n")
+    reserve = _read_pq_opening(reader)
+    salt = reader.take(32, "salt")
+    module, code_hash, policy = _read_module_triple(reader)
+    x = commitment.x_value(reserve.pq_root, salt)
+    c = commitment.pq_birth_commitment(x, module, code_hash, policy)
+    opening = HashOpening(0, (), reserve.pq_epoch, reserve.key_ids, salt, reserve.pq_root, x, c)
+    mask = nonzero_mask(reserve.key_ids)
+    return BirthSegment(opening, (), mask, _read_pq_proof_list(reader, mask), module, code_hash, policy)
+
+
+def _read_classical_birth(reader: _Reader) -> BirthSegment:
     """`HashOpening ‖ BirthCurveProofs(H.n) ‖ BirthPqProofs(nonzero_mask(H.keyIds))`."""
     opening = _read_hash_opening(reader)
     curve_proofs = _read_birth_curve_proofs(reader, opening.n)
@@ -984,7 +1023,7 @@ def _read_birth_segment(reader: _Reader) -> BirthSegment:
     return BirthSegment(opening, curve_proofs, mask, _read_pq_proof_list(reader, mask))
 
 
-def _read_entry_prefix(reader: _Reader) -> EntryPrefix:
+def _read_entry_prefix(reader: _Reader, *, v04: bool = False) -> EntryPrefix:
     """`c(32) ‖ birthLen(2)`, then a segment that lies inside the data and is exactly one BirthSegment.
 
     The segment is read with its own end as the limit: bytes after it (the account
@@ -998,7 +1037,7 @@ def _read_entry_prefix(reader: _Reader) -> EntryPrefix:
     birth = None
     if birth_len:
         inner = _Reader(reader.data[:segment_end], reader.pos)
-        birth = _read_birth_segment(inner)
+        birth = _read_birth_segment(inner, v04=v04)
         if inner.pos != segment_end:
             raise _bad(f"{segment_end - inner.pos} unconsumed bytes inside the birth segment")
     reader.pos = segment_end
@@ -1163,7 +1202,7 @@ def _read_count(reader: _Reader, low: int, high: int, field: str) -> int:
 def _read_update_and_spend(reader: _Reader) -> UpdateAndSpend:
     """`k ‖ UpdateBlock × k ‖ spend body`."""
     k = _read_count(reader, _MIN_UPDATE_BLOCKS, consts.MAX_UPDATE_BLOCKS, "k")
-    blocks = tuple(_read_update_block(reader) for _ in range(k))
+    blocks = tuple(_read_update_block(reader, allow_module=False) for _ in range(k))
     return UpdateAndSpend(blocks, _read_spend_body(reader))
 
 
@@ -1182,20 +1221,21 @@ def _read_pq_cert(reader: _Reader, mode_pq: bool) -> PqCert:
     return PqCert(tuple(_read_certificate(reader, mode_pq) for _ in range(k)))
 
 
-def _read_module_tail(reader: _Reader) -> tuple[bytes, bytes, PqPair]:
-    """`module(20) ‖ moduleCodeHash(32) ‖ PqPair`."""
+def _read_module_triple(reader: _Reader, *, v04: bool = False) -> tuple[bytes, bytes, bytes]:
+    """Read the fixed 84-byte module record."""
     module = reader.take(consts.ADDRESS_LENGTH, "module")
     code_hash = reader.take(consts.WORD_LENGTH, "moduleCodeHash")
-    return module, code_hash, _read_pq_pair(reader)
+    policy = consts.ZERO_WORD if v04 else reader.take(consts.WORD_LENGTH, "initPolicyHash")
+    return module, code_hash, policy
 
 
-def _read_migra(reader: _Reader) -> Migra:
-    """`k ‖ certificate(PqOpening) × k ‖ PqOpening ‖ module ‖ moduleCodeHash ‖ PqPair`, `k` in [0, 4]."""
+def _read_migra(reader: _Reader, *, v04: bool = False) -> Migra:
+    """Read zero to four certificates, the final reserve opening, module record and proof pair."""
     k = _read_count(reader, _MIN_MIGRA_CERT, _MAX_CERTIFICATES, "k")
     certificates = tuple(_read_certificate(reader, True) for _ in range(k))
     opening = _read_pq_opening(reader)
-    module, code_hash, pair = _read_module_tail(reader)
-    return Migra(certificates, opening, module, code_hash, pair)
+    module, code_hash, policy = _read_module_triple(reader, v04=v04)
+    return Migra(certificates, opening, module, code_hash, _read_pq_pair(reader), policy)
 
 
 def _read_pq_spend(reader: _Reader) -> PqSpend:
@@ -1206,11 +1246,11 @@ def _read_pq_spend(reader: _Reader) -> PqSpend:
     return PqSpend(valid_until, opening, pair, _read_calls(reader))
 
 
-def _read_pq_set_module(reader: _Reader) -> PqSetModule:
-    """`PqOpening ‖ module ‖ moduleCodeHash ‖ PqPair`."""
+def _read_pq_set_module(reader: _Reader, *, v04: bool = False) -> PqSetModule:
+    """`PqOpening ‖ module ‖ moduleCodeHash ‖ initPolicyHash ‖ PqPair`."""
     opening = _read_pq_opening(reader)
-    module, code_hash, pair = _read_module_tail(reader)
-    return PqSetModule(opening, module, code_hash, pair)
+    module, code_hash, policy = _read_module_triple(reader, v04=v04)
+    return PqSetModule(opening, module, code_hash, _read_pq_pair(reader), policy)
 
 
 def _read_execute4337(reader: _Reader) -> Execute4337:
@@ -1259,26 +1299,26 @@ def parse_upgrade_envelope(calldata: bytes) -> Upgrade | SchemeCall:
     return envelope
 
 
-def _read_body(name: str, reader: _Reader, mode_pq: bool) -> Operation:
+def _read_body(name: str, reader: _Reader, mode_pq: bool, v04: bool) -> Operation:
     """Dispatch the body reader of a compact selector."""
     if name == "SEL_SPEND":
         return _read_spend_body(reader)
     if name == "SEL_UPDATE_SPEND":
         return _read_update_and_spend(reader)
     if name == "SEL_CONFIG":
-        return Config(_read_update_block(reader))
+        return Config(_read_update_block(reader, allow_module=not v04))
     if name == "SEL_PQ_CERT":
         return _read_pq_cert(reader, mode_pq)
     if name == "SEL_MIGRA":
-        return _read_migra(reader)
+        return _read_migra(reader, v04=v04)
     if name == "SEL_PQ_SPEND":
         return _read_pq_spend(reader)
     if name == "SEL_PQ_MODULE":
-        return _read_pq_set_module(reader)
+        return _read_pq_set_module(reader, v04=v04)
     if name == "SEL_PUBLISH":
         return PublishConfig(_read_hash_opening(reader))
     if name == "SEL_INIT":
-        return Initialize(_read_birth_segment(reader))
+        return Initialize(_read_birth_segment(reader, v04=v04))
     if name == "SEL_EXEC4337":
         return _read_execute4337(reader)
     if name == "SEL_UPGRADE":
@@ -1292,7 +1332,7 @@ def _require_end(reader: _Reader) -> None:
         raise _bad(f"{len(reader.data) - reader.pos} unconsumed bytes after offset {reader.pos}")
 
 
-def parse_operation(calldata: bytes, *, mode_pq: bool = False) -> Operation:
+def parse_operation(calldata: bytes, *, mode_pq: bool = False, v04: bool = False) -> Operation:
     """Grammar verdict on compact calldata: the parsed operation, or BadEncoding.
 
     `mode_pq` selects the opening of the `SEL_PQ_CERT` certificates (HashOpening when
@@ -1309,7 +1349,7 @@ def parse_operation(calldata: bytes, *, mode_pq: bool = False) -> Operation:
     if name is None:
         raise ValueError(f"selector 0x{calldata[: consts.SELECTOR_LENGTH].hex()} is not a compact selector")
     reader = _Reader(calldata, consts.SELECTOR_LENGTH)
-    operation = _read_body(name, reader, mode_pq)
+    operation = _read_body(name, reader, mode_pq, v04)
     _require_end(reader)
     return operation
 
@@ -1342,7 +1382,7 @@ def parse_user_op_signature(signature: bytes) -> UserOpSignature:
     prefix = _read_wrapper_prefix(reader)
     birth = None
     if reader.pos != len(signature):
-        birth = _read_birth_segment(reader)
+        birth = _read_classical_birth(reader)
         _require_end(reader)
     return UserOpSignature(prefix, birth)
 
@@ -1455,6 +1495,8 @@ def _segments_update_block(value: UpdateBlock) -> list[Segment]:
             raise ValueError("REPLACE and ADD carry a possession signature")
         segments += [("new_kind", _uint_bytes("new_kind", value.new_kind, 1)), ("new_key", value.new_key)]
         segments += _prefixed("possession_sig", _segments_curve_sig(value.possession_sig))
+    elif value.op == consts.OP_SET_MODULE:
+        segments += _segments_module_triple(value.module, value.module_code_hash, value.init_policy_hash)
     elif value.op == consts.OP_INIT_RESERVE:
         if value.old_pq_opening is None:
             raise ValueError("INIT_RESERVE carries the old PQ opening")
@@ -1518,6 +1560,10 @@ def _segments_birth_curve_proofs(proofs: Sequence[BirthCurveProof]) -> list[Segm
 
 def _segments_birth_segment(value: BirthSegment) -> list[Segment]:
     segments = _prefixed("opening", _segments_hash_opening(value.opening))
+    if value.opening.n == 0:
+        segments += _segments_module_triple(
+            value.initial_module, value.initial_module_code_hash, value.init_policy_hash
+        )
     segments += _prefixed("curve_proofs", _segments_birth_curve_proofs(value.curve_proofs))
     return segments + _prefixed("pq_proofs", _segments_pq_proofs(value.pq_proofs))
 
@@ -1550,11 +1596,16 @@ def _segments_certificate(value: PqCertificate) -> list[Segment]:
     return segments + _prefixed("proofs", _segments_pq_proofs(value.proofs))
 
 
-def _segments_module_tail(module: bytes, code_hash: bytes, pair: PqPair) -> list[Segment]:
-    return [("module", module), ("module_code_hash", code_hash), *_prefixed("pair", _segments_pq_pair(pair))]
+def _segments_module_triple(module: bytes, code_hash: bytes, policy: bytes, *, v04: bool = False) -> list[Segment]:
+    fields = [("module", module), ("module_code_hash", code_hash)]
+    if v04:
+        if policy != consts.ZERO_WORD:
+            raise ValueError("the historical module record cannot bind a policy")
+        return fields
+    return fields + [("init_policy_hash", policy)]
 
 
-def _segments_body(value: Operation) -> list[Segment]:
+def _segments_body(value: Operation, *, v04: bool = False) -> list[Segment]:
     """Body fields of an operation, without the selector."""
     if type(value) is Spend:
         return _segments_spend_body(value)
@@ -1571,7 +1622,8 @@ def _segments_body(value: Operation) -> list[Segment]:
             segments += _prefixed(f"cert{index}", _segments_certificate(certificate))
         if type(value) is Migra:
             segments += _prefixed("opening", _segments_pq_opening(value.opening))
-            segments += _segments_module_tail(value.module, value.module_code_hash, value.pair)
+            segments += _segments_module_triple(value.module, value.module_code_hash, value.init_policy_hash, v04=v04)
+            segments += _prefixed("pair", _segments_pq_pair(value.pair))
         return segments
     if type(value) is PqSpend:
         segments = [("valid_until", _uint_bytes("valid_until", value.valid_until, consts.VALID_UNTIL_LENGTH))]
@@ -1580,7 +1632,8 @@ def _segments_body(value: Operation) -> list[Segment]:
         return segments + _prefixed("calls", _segments_calls(value.calls))
     if type(value) is PqSetModule:
         segments = _prefixed("opening", _segments_pq_opening(value.opening))
-        return segments + _segments_module_tail(value.module, value.module_code_hash, value.pair)
+        segments += _segments_module_triple(value.module, value.module_code_hash, value.init_policy_hash, v04=v04)
+        return segments + _prefixed("pair", _segments_pq_pair(value.pair))
     if type(value) is PublishConfig:
         return _prefixed("opening", _segments_hash_opening(value.opening))
     if type(value) is Initialize:
@@ -1655,7 +1708,7 @@ def layout_birth_curve_proofs(proofs: Sequence[BirthCurveProof]) -> tuple[Segmen
     return tuple(_segments_birth_curve_proofs(proofs))
 
 
-def layout(value: object) -> tuple[Segment, ...]:
+def layout(value: object, *, v04: bool = False) -> tuple[Segment, ...]:
     """The encoding of an element, operation or wrapper signature, split into named fields in byte order.
 
     An operation starts with the field `selector`. The concatenation of the bytes is
@@ -1664,7 +1717,7 @@ def layout(value: object) -> tuple[Segment, ...]:
     """
     if type(value) in _OPERATION_TYPES:
         name = value.SELECTOR_NAME  # type: ignore[attr-defined]
-        return (("selector", consts.SELECTORS_BY_NAME[name]), *_segments_body(value))  # type: ignore[arg-type]
+        return (("selector", consts.SELECTORS_BY_NAME[name]), *_segments_body(value, v04=v04))  # type: ignore[arg-type]
     builder = _ELEMENT_SEGMENTS.get(type(value))
     if builder is None:
         raise TypeError(f"no layout for {type(value).__name__}")
@@ -1845,15 +1898,15 @@ def operation_mode_pq(value: Operation) -> bool:
     return type(value) is PqCert and bool(value.certificates) and type(value.certificates[0].opening) is PqOpening
 
 
-def encode_operation(value: Operation | WrapperSignature) -> bytes:
+def encode_operation(value: Operation | WrapperSignature, *, v04: bool = False) -> bytes:
     """Encode an operation (selector included) or a wrapper signature; inverse of the two parsers."""
     if type(value) not in (*_OPERATION_TYPES, WrapperSignature):
         raise TypeError(f"value must be an operation or WrapperSignature, not {type(value).__name__}")
-    raw = b"".join(segment for _, segment in layout(value))
+    raw = b"".join(segment for _, segment in layout(value, v04=v04))
     if type(value) is WrapperSignature:
         return _round_trip(raw, lambda: parse_wrapper_signature(raw), value)
     mode_pq = operation_mode_pq(value)  # type: ignore[arg-type]
-    return _round_trip(raw, lambda: parse_operation(raw, mode_pq=mode_pq), value)
+    return _round_trip(raw, lambda: parse_operation(raw, mode_pq=mode_pq, v04=v04), value)
 
 
 # ---------------------------------------------------------------------------

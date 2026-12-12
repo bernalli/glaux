@@ -56,8 +56,11 @@ def compare(request):
         pq_fell = bool(before & (1 << 56)) and not (after & (1 << 56))
         core = profile is Profile.V04 and _v04_rules_fail(before, after, root)
         if profile is Profile.SPEC:
-            if before & w.LOCK:
-                fault = before != after
+            if not before & w.UPGRADED:
+                if before & w.LOCK:
+                    fault = before != after
+                else:
+                    fault = (before ^ after) >> 40 != 0 or not 0 <= after - before <= 255
             else:
                 pq_nonce_fault = bool(before & w.MODE_PQ) and (
                     (before ^ after) >> 40 != 0 or (after - before) % (1 << 40) > 255
@@ -107,7 +110,7 @@ def test_dispatch_gate_all_flag_bytes(profile: Profile) -> None:
         storage[w.MODULE_SLOT] = int.from_bytes(w.MODULE, "big") | (7 << 160)
         storage[w.MODULE_HASH_SLOT] = int.from_bytes(pre.accounts[w.MODULE].code_hash, "big")
         if profile is Profile.SPEC:
-            admitted = flags & 0x12 == 0x10 and bool(flags & 0x09)
+            admitted = flags & 0x12 == 0x10
         else:
             admitted = flags & 0x1B == 0x11
         if admitted:
@@ -120,4 +123,4 @@ def test_dispatch_gate_all_flag_bytes(profile: Profile) -> None:
         result = w.run(pre, b"unknown", profile=profile)
         w.assert_revert(result, pre, "NoModule")
         assert len(result.frames) == 1, hex(flags)
-    assert forwarded == (48 if profile is Profile.SPEC else 16)
+    assert forwarded == (64 if profile is Profile.SPEC else 16)

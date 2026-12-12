@@ -43,7 +43,7 @@ import {
   uintToBytes,
   utf8ToBytes,
 } from "./bytes.js";
-import { checkPqVector, pqRoot } from "./commitment.js";
+import { type ModuleTriple, assertModuleTriple, moduleConfigSubject, checkPqVector, pqRoot } from "./commitment.js";
 import {
   BIRTHPQ_TYPEHASH,
   BIRTH_TYPEHASH,
@@ -63,6 +63,8 @@ import {
   MESSAGE_TYPEHASH,
   MESSAGE_VOTE_TYPEHASH,
   MIGRA_TYPEHASH,
+  OP_SET_MODULE,
+  MODULE_CONFIG_VOTE_TYPEHASH,
   OP_ADD,
   OP_INIT_RESERVE,
   OP_REMOVE,
@@ -154,7 +156,7 @@ export function domainSeparator(verifyingContract: BytesLike): Hex32 {
 /**
  * `keccak256(0x19 || 0x01 || domainSeparator(account) || structHash)`: what a kind 4 key signs.
  *
- * `structHash` is the hash of one of the seven readable structs of `buildEip712TypedData`. It is never a digest
+ * `structHash` is the hash of one of the eight readable structs of `buildEip712TypedData`. It is never a digest
  * that hides the operation.
  */
 export function eip712TypedDigest(account: BytesLike, structHash: BytesLike): Hex32 {
@@ -517,6 +519,24 @@ export function configVoteStructHash(
   ]);
 }
 
+function moduleConfigWords(updateNonce: UintLike, triple: ModuleTriple, newSalt: BytesLike): Uint8Array[] {
+  assertModuleTriple(triple);
+  return [uintWord(updateNonce, 16, "updateNonce"), addressWord(triple.module, "module"),
+    word(triple.moduleCodeHash, "moduleCodeHash"), word(triple.initPolicyHash, "initPolicyHash"), word(newSalt, "newSalt")];
+}
+
+export function moduleConfigVoteStructHash(updateNonce: UintLike, triple: ModuleTriple, newSalt: BytesLike,
+  voterIndex: UintLike, voterSlotHash: BytesLike): Hex32 {
+  return structOf(MODULE_CONFIG_VOTE_TYPEHASH, [
+    ...moduleConfigWords(updateNonce, triple, newSalt), ...voterWords(voterIndex, voterSlotHash),
+  ]);
+}
+
+export function moduleConfigBallot(account: BytesLike, updateNonce: UintLike, triple: ModuleTriple, newSalt: BytesLike): Ballot {
+  const digest = configDigest(account, updateNonce, OP_SET_MODULE, 0, moduleConfigSubject(triple), newSalt);
+  return ballotOf(account, digest, MODULE_CONFIG_VOTE_TYPEHASH, moduleConfigWords(updateNonce, triple, newSalt));
+}
+
 function isOp(op: UintLike, ...allowed: readonly number[]): boolean {
   const value = toUint(op, 8, "op");
   return allowed.some((candidate) => value === BigInt(candidate));
@@ -679,13 +699,23 @@ export function pqcertkeyDigest(
   return wrap(account, pqcertkeyStructHash(oldPqRoot, newPqRoot, index, subject));
 }
 
-/** `keccak256(abi.encode(MIGRA_TYPEHASH, pqRoot, module, moduleCodeHash))`. */
-export function migraStructHash(pqRootValue: BytesLike, module: BytesLike, moduleCodeHash: BytesLike): Hex32 {
+/** `keccak256(abi.encode(MIGRA_TYPEHASH, pqRoot, module, moduleCodeHash, initPolicyHash))`. */
+export function migraStructHash(pqRootValue: BytesLike, module: BytesLike, moduleCodeHash: BytesLike, initPolicyHash: BytesLike): Hex32 {
   return structOf(MIGRA_TYPEHASH, [
     word(pqRootValue, "pqRoot"),
     addressWord(module, "module"),
     word(moduleCodeHash, "moduleCodeHash"),
+    word(initPolicyHash, "initPolicyHash"),
   ]);
+}
+
+const LEGACY_MIGRA_TYPEHASH = bytesToHex(keccak_256(utf8ToBytes("GlauxMigra(bytes32 pqRoot,address module,bytes32 moduleCodeHash)")));
+
+/** @internal Digest stored in recovery descriptors from before policy-bound migrations. */
+export function legacyMigraDigest(account: BytesLike, root: BytesLike, module: BytesLike, codeHash: BytesLike): Hex32 {
+  return wrap(account, structOf(LEGACY_MIGRA_TYPEHASH, [
+    word(root, "pqRoot"), addressWord(module, "module"), word(codeHash, "moduleCodeHash"),
+  ]));
 }
 
 /** Digest signed by two PQ keys for MIGRA. */
@@ -694,8 +724,9 @@ export function migraDigest(
   pqRootValue: BytesLike,
   module: BytesLike,
   moduleCodeHash: BytesLike,
+  initPolicyHash: BytesLike,
 ): Hex32 {
-  return wrap(account, migraStructHash(pqRootValue, module, moduleCodeHash));
+  return wrap(account, migraStructHash(pqRootValue, module, moduleCodeHash, initPolicyHash));
 }
 
 /** `keccak256(abi.encode(PQSPEND_TYPEHASH, pqRoot, chainId, uint64 nonce, uint40 validUntil, callsHash))`. */
@@ -747,18 +778,20 @@ export function upgradeDigestFor(
 /** Chain-independent core upgrade digest. The account address is explicit in the SDK. */
 export const upgradeDigest = upgradeDigestFor;
 
-/** `keccak256(abi.encode(PQMODULE_TYPEHASH, pqRoot, uint32 moduleEpoch, module, moduleCodeHash))`. */
+/** `keccak256(abi.encode(PQMODULE_TYPEHASH, pqRoot, uint32 moduleEpoch, module, moduleCodeHash, initPolicyHash))`. */
 export function pqmoduleStructHash(
   pqRootValue: BytesLike,
   moduleEpoch: UintLike,
   module: BytesLike,
   moduleCodeHash: BytesLike,
+  initPolicyHash: BytesLike,
 ): Hex32 {
   return structOf(PQMODULE_TYPEHASH, [
     word(pqRootValue, "pqRoot"),
     uintWord(moduleEpoch, 32, "moduleEpoch"),
     addressWord(module, "module"),
     word(moduleCodeHash, "moduleCodeHash"),
+    word(initPolicyHash, "initPolicyHash"),
   ]);
 }
 
@@ -769,8 +802,9 @@ export function pqmoduleDigest(
   moduleEpoch: UintLike,
   module: BytesLike,
   moduleCodeHash: BytesLike,
+  initPolicyHash: BytesLike,
 ): Hex32 {
-  return wrap(account, pqmoduleStructHash(pqRootValue, moduleEpoch, module, moduleCodeHash));
+  return wrap(account, pqmoduleStructHash(pqRootValue, moduleEpoch, module, moduleCodeHash, initPolicyHash));
 }
 
 /** `keccak256(abi.encode(PQRESERVEKEY_TYPEHASH, configDigest, oldPqRoot, newPqRoot, uint8 index, keyId))`. */
@@ -879,7 +913,13 @@ export interface VoterSeat {
 /** Fields of `GlauxConfigVote`: the vote of a kind 4 key on REPLACE, ADD or REMOVE. */
 export interface ConfigVoteMessage extends ConfigMessage, VoterSeat {}
 
-/** Fields of `GlauxReserveConfigVote`: the vote of a kind 4 key on INIT_RESERVE. */
+/** Fields signed by a kind 4 voter for SET_MODULE. */
+export interface ModuleConfigVoteMessage extends ModuleTriple, VoterSeat {
+  readonly updateNonce: UintLike;
+  readonly newSalt: BytesLike;
+}
+
+/** Fields of the readable INIT_RESERVE vote. */
 export interface ReserveConfigVoteMessage extends VoterSeat {
   readonly updateNonce: UintLike;
   readonly oldPqRoot: BytesLike;
@@ -909,17 +949,18 @@ export interface MessageVoteMessage extends VoterSeat {
   readonly validUntil: UintLike;
 }
 
-/** One of the seven readable structs that a kind 4 key signs. */
+/** One of the eight readable structs that a kind 4 key signs. */
 export type Eip712Request =
   | { readonly primaryType: "GlauxBirth"; readonly message: BirthMessage }
   | { readonly primaryType: "GlauxConfig"; readonly message: ConfigMessage }
   | { readonly primaryType: "GlauxConfigVote"; readonly message: ConfigVoteMessage }
+  | { readonly primaryType: "GlauxModuleConfigVote"; readonly message: ModuleConfigVoteMessage }
   | { readonly primaryType: "GlauxReserveConfigVote"; readonly message: ReserveConfigVoteMessage }
   | { readonly primaryType: "GlauxSpendVote"; readonly message: SpendVoteMessage }
   | { readonly primaryType: "GlauxUserOpVote"; readonly message: UserOpVoteMessage }
   | { readonly primaryType: "GlauxMessageVote"; readonly message: MessageVoteMessage };
 
-/** Name of one of the seven readable structs. */
+/** Name of one of the eight readable structs. */
 export type Eip712PrimaryType = Eip712Request["primaryType"];
 
 /** A member value in the JSON form wallets accept: hex text for bytes, decimal text for integers. */
@@ -950,10 +991,11 @@ export const EIP712_DOMAIN_FIELDS: readonly Eip712Field[] = fieldsOf(
 const VOTER_MEMBERS = "uint8 voterIndex,bytes32 voterSlotHash";
 const CONFIG_MEMBERS = "uint16 updateNonce,uint8 op,uint8 index,bytes32 subject,bytes32 newSalt";
 
-/** Members of the seven readable struct types, in order. Each list hashes to the typehash of its struct. */
+/** Members of the eight readable struct types, in order. Each list hashes to the typehash of its struct. */
 export const EIP712_TYPES: Readonly<Record<Eip712PrimaryType, readonly Eip712Field[]>> = Object.freeze({
   GlauxBirth: fieldsOf("bytes32 config,uint8 index,bytes32 subject"),
   GlauxConfig: fieldsOf(CONFIG_MEMBERS),
+  GlauxModuleConfigVote: fieldsOf(`uint16 updateNonce,address module,bytes32 moduleCodeHash,bytes32 initPolicyHash,bytes32 newSalt,${VOTER_MEMBERS}`),
   GlauxConfigVote: fieldsOf(`${CONFIG_MEMBERS},${VOTER_MEMBERS}`),
   GlauxReserveConfigVote: fieldsOf(
     `uint16 updateNonce,bytes32 oldPqRoot,uint32 newPqEpoch,bytes32[4] newKeyIds,bytes32 newSalt,${VOTER_MEMBERS}`,
@@ -996,6 +1038,9 @@ function checkRequest(request: Eip712Request): void {
         );
       }
       break;
+    case "GlauxModuleConfigVote":
+      assertModuleTriple(request.message);
+      break;
     case "GlauxReserveConfigVote":
       checkReserveInitVector(request.message.newPqEpoch, request.message.newKeyIds);
       break;
@@ -1023,6 +1068,10 @@ export function eip712StructHash(request: Eip712Request): Hex32 {
     case "GlauxConfigVote": {
       const m = request.message;
       return configVoteStructHash(m.updateNonce, m.op, m.index, m.subject, m.newSalt, m.voterIndex, m.voterSlotHash);
+    }
+    case "GlauxModuleConfigVote": {
+      const m = request.message;
+      return moduleConfigVoteStructHash(m.updateNonce, m, m.newSalt, m.voterIndex, m.voterSlotHash);
     }
     case "GlauxReserveConfigVote": {
       const m = request.message;
@@ -1059,6 +1108,7 @@ export function eip712SigningDigest(account: BytesLike, request: Eip712Request):
 }
 
 function memberValue(type: string, value: unknown, name: string): Eip712Value {
+  if (type === "address") return toHex(value, name, ADDRESS_LENGTH);
   if (type === "bytes32") {
     return toHex(value, name, WORD_LENGTH);
   }
@@ -1076,7 +1126,7 @@ function memberValue(type: string, value: unknown, name: string): Eip712Value {
 }
 
 /**
- * Build the `eth_signTypedData_v4` payload of one of the seven readable structs of kind 4.
+ * Build the `eth_signTypedData_v4` payload of one of the eight readable structs of kind 4.
  *
  * The domain is `{ name: "Glaux", version: "1", verifyingContract: account }`, with no `chainId`. Byte members are
  * lowercase hex text and integer members are decimal text. A wallet that signs the payload signs

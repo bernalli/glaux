@@ -36,12 +36,18 @@ TYPE_STRINGS = {
     "MESSAGE": "GlauxMessage(uint256 chainId,bytes32 hash,uint40 validUntil)",
     "CONFIG": "GlauxConfig(uint16 updateNonce,uint8 op,uint8 index,bytes32 subject,bytes32 newSalt)",
     "PQCERT": "GlauxPqCert(bytes32 oldPqRoot,bytes32 newPqRoot)",
-    "MIGRA": "GlauxMigra(bytes32 pqRoot,address module,bytes32 moduleCodeHash)",
+    "MIGRA": "GlauxMigra(bytes32 pqRoot,address module,bytes32 moduleCodeHash,bytes32 initPolicyHash)",
     "PQSPEND": "GlauxPqSpend(bytes32 pqRoot,uint256 chainId,uint64 nonce,uint40 validUntil,bytes32 callsHash)",
-    "PQMODULE": "GlauxPqModule(bytes32 pqRoot,uint32 moduleEpoch,address module,bytes32 moduleCodeHash)",
+    "PQMODULE": (
+        "GlauxPqModule(bytes32 pqRoot,uint32 moduleEpoch,address module,bytes32 moduleCodeHash,bytes32 initPolicyHash)"
+    ),
     "CONFIG_VOTE": (
         "GlauxConfigVote(uint16 updateNonce,uint8 op,uint8 index,bytes32 subject,bytes32 newSalt,"
         "uint8 voterIndex,bytes32 voterSlotHash)"
+    ),
+    "MODULE_CONFIG_VOTE": (
+        "GlauxModuleConfigVote(uint16 updateNonce,address module,bytes32 moduleCodeHash,bytes32 initPolicyHash,"
+        "bytes32 newSalt,uint8 voterIndex,bytes32 voterSlotHash)"
     ),
     "RESERVE_CONFIG_VOTE": (
         "GlauxReserveConfigVote(uint16 updateNonce,bytes32 oldPqRoot,uint32 newPqEpoch,bytes32[4] newKeyIds,"
@@ -352,6 +358,7 @@ def pq_operation_segments(
     valid_until: int = 1,
     module: bytes = ACCOUNT,
     module_hash: bytes = uint(9),
+    init_policy_hash: bytes = ZERO,
     rows: tuple[tuple[bytes, int, bytes], ...] = (),
     pair: bytes | None = None,
 ) -> tuple[tuple[str, bytes], ...]:
@@ -379,7 +386,8 @@ def pq_operation_segments(
             [("valid_until", uint(valid_until, 5)), ("opening", short), ("pair", proof), ("calls", calls(rows))]
         )
     elif name in ("MIGRA", "PQ_MODULE"):
-        parts.extend([("opening", short), ("module", module), ("module_hash", module_hash), ("pair", proof)])
+        parts.extend([("opening", short), ("module", module), ("module_hash", module_hash),
+                      ("init_policy_hash", init_policy_hash), ("pair", proof)])
     elif name != "PQ_CERT":
         raise ValueError("not a PQ operation")
     return tuple(parts)

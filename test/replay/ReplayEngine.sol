@@ -5,7 +5,13 @@ import {Vm, VmSafe} from "forge-std/Vm.sol";
 import {BirthKit} from "../base/BirthKit.sol";
 import {ReplayJson as J, JDoc, ReplayFormat} from "./ReplayJson.sol";
 import {CoreFrames} from "../lib/CoreFrames.sol";
-import {PQ_SCHEME_SLOT, PQ_SCHEME_HASH_SLOT, SEL_LAYOUT, SEL_UPGRADE} from "../../src/lib/GlauxConstants.sol";
+import {
+    PQ_SCHEME_SLOT,
+    PQ_SCHEME_HASH_SLOT,
+    INIT_POLICY_SLOT,
+    SEL_LAYOUT,
+    SEL_UPGRADE
+} from "../../src/lib/GlauxConstants.sol";
 
 /// @dev The replay could not rebuild the declared world: `cause` names the check, `account` the declared account.
 error ReplayReconstruction(string cause, address account);
@@ -649,8 +655,15 @@ abstract contract ReplayEngine is BirthKit {
                 return;
             }
         }
-        uint256[7] memory known = [
-            STATE_SLOT, PQ_ROOT_SLOT, MODULE_SLOT, MODULE_HASH_SLOT, PUBLISHED_SLOT, PQ_SCHEME_SLOT, PQ_SCHEME_HASH_SLOT
+        uint256[8] memory known = [
+            STATE_SLOT,
+            PQ_ROOT_SLOT,
+            MODULE_SLOT,
+            MODULE_HASH_SLOT,
+            PUBLISHED_SLOT,
+            PQ_SCHEME_SLOT,
+            PQ_SCHEME_HASH_SLOT,
+            INIT_POLICY_SLOT
         ];
         for (uint256 j; j < known.length; ++j) {
             if (_declaresSlot(d, slots, known[j])) continue;

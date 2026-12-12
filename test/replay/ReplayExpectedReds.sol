@@ -46,6 +46,9 @@ library ReplayExpectedReds {
     // Pin both hashes to select the empty list for the v0.5.0 replay base.
     bytes32 private constant V050_IMPLEMENTATION = 0xc6401ee6887542e541e87783c1e21b884dac49e24debb19100ea37f8b3665083;
     bytes32 private constant V050_CORPUS = 0xb69330d8a409931f613d9c0363524c15c076fc39ea3437dfbfce29c08f68c0da;
+    // Pin both hashes to select the empty list for the v0.6.0 replay base.
+    bytes32 private constant V060_IMPLEMENTATION = 0x52292de1d9ab80cf8039b63e7a5277b53b041ef2320ffd843a0480caa2ed8052;
+    bytes32 private constant V060_CORPUS = 0x6d9973d19d7ba8d74e2185c852e075ea57fc539bbc437b8b7deb151c19aa42f6;
 
     function text(bytes32 implementationHash, bytes32 corpusHash) external pure returns (string memory, uint256) {
         if (implementationHash == INITIAL_IMPLEMENTATION && corpusHash == INITIAL_CORPUS) {
@@ -60,7 +63,10 @@ library ReplayExpectedReds {
         if (implementationHash == PQ_BIRTH_IMPLEMENTATION && corpusHash == BUDGET_CORPUS) {
             return (ReplayPqBirthReds.text(), 108);
         }
-        if (_v040(implementationHash, corpusHash) || _v050(implementationHash, corpusHash)) {
+        if (
+            _v040(implementationHash, corpusHash) || _v050(implementationHash, corpusHash)
+                || _v060(implementationHash, corpusHash)
+        ) {
             return ("", 0);
         }
         revert UnknownReplayBase(implementationHash, corpusHash);
@@ -75,6 +81,11 @@ library ReplayExpectedReds {
     function _v050(bytes32 implementationHash, bytes32 corpusHash) private pure returns (bool) {
         if (V050_IMPLEMENTATION == bytes32(0) || V050_CORPUS == bytes32(0)) return false;
         return implementationHash == V050_IMPLEMENTATION && corpusHash == V050_CORPUS;
+    }
+
+    function _v060(bytes32 implementationHash, bytes32 corpusHash) private pure returns (bool) {
+        if (V060_IMPLEMENTATION == bytes32(0) || V060_CORPUS == bytes32(0)) return false;
+        return implementationHash == V060_IMPLEMENTATION && corpusHash == V060_CORPUS;
     }
 }
 

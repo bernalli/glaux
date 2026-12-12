@@ -8,6 +8,7 @@ import {
     MODULE_HASH_SLOT,
     PQ_SCHEME_SLOT,
     PQ_SCHEME_HASH_SLOT,
+    INIT_POLICY_SLOT,
     NONCE_MAX,
     UPDATE_NONCE_MAX,
     EPOCH_MAX,
@@ -163,5 +164,15 @@ library GlauxState {
     function validModulePair(address module, bytes32 moduleCodeHash) internal pure returns (bool) {
         if (module == address(0)) return moduleCodeHash == bytes32(0);
         return moduleCodeHash != bytes32(0) && moduleCodeHash != keccak256("");
+    }
+
+    function validModuleTriple(address module, bytes32 codeHash, bytes32 initPolicyHash) internal pure returns (bool) {
+        return validModulePair(module, codeHash) && (module != address(0) || initPolicyHash == bytes32(0));
+    }
+
+    function storeModulePolicy(address module, uint32 epoch, bytes32 codeHash, bytes32 initPolicyHash) internal {
+        storeModule(module, epoch, codeHash);
+        uint256 slot = INIT_POLICY_SLOT;
+        assembly ("memory-safe") { sstore(slot, initPolicyHash) }
     }
 }

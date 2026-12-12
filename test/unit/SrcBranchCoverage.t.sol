@@ -17,6 +17,7 @@ import {
     OP_ADD,
     OP_INIT_RESERVE,
     OP_REMOVE,
+    OP_SET_MODULE,
     PQ_OPENING_LEN,
     PQ_PAIR_LEN,
     PQ_PROOF_LEN,
@@ -129,8 +130,8 @@ contract SelfInitHashImpl {
 contract SrcBranchCoverageTest is Test {
     address internal constant P256_SOFT_ADDR = 0xA8Aa7d6525aB427D1A4a51cE2a4b2ad7D97d6EF3;
     address internal constant SLH_VERIFIER_ADDR = 0x8E54Ce06A80620061bf0c54251F5F888b800CAf9;
-    address internal constant CHECKS_ADDR = 0x7eeb55A568A267465A1744B24c2B7C78c388bE7C;
-    address internal constant COLD_ADDR = 0xF787C1aA21a75352B7F72Dba97bDbD3811db4a80;
+    address internal constant CHECKS_ADDR = 0xD09dfd9DAEF8A1c6b89b54c759351913917D3a2d;
+    address internal constant COLD_ADDR = 0x3b7A0Ba150d21F5081Ad382E325D26a9536882da;
 
     uint256 internal constant RESERVE_BODY_MAX = PQ_OPENING_LEN + 128 + 4 * PQ_PROOF_LEN;
 
@@ -174,8 +175,18 @@ contract SrcBranchCoverageTest is Test {
         vm.expectRevert(BadEncoding.selector);
         lib.readUint33(new bytes(64));
 
+        // v0.6.0: op 5 (OP_SET_MODULE) is a valid tail (84-byte module triple), so the first bad op is 6.
         vm.expectRevert(BadEncoding.selector);
-        lib.updateTailOp(5, new bytes(64));
+        lib.updateTailOp(6, new bytes(64));
+
+        vm.expectRevert(BadEncoding.selector);
+        lib.updateTailOp(0, new bytes(64));
+
+        // Op 5 reads exactly 84 bytes from the cursor (68) when they are there, and is BadEncoding when they are not.
+        // msg.data = selector(4) || op(32) || offset(32) || length(32) || 64 data bytes = 164 B.
+        assertEq(lib.updateTailOp(5, new bytes(64)), 68 + 84, "op 5 tail end");
+        vm.expectRevert(BadEncoding.selector);
+        lib.updateTailOp(5, "");
     }
 
     function test_verifyFor_keyLengths_and_p256RawExtras() public view {
@@ -224,15 +235,27 @@ contract SrcBranchCoverageTest is Test {
         bytes memory opening = abi.encodePacked(uint32(1), ids[0], ids[1], ids[2], ids[3]);
         bytes memory dummyPair = _dummyPqPair(0, bytes32(uint256(10)), 1, bytes32(uint256(20)));
 
-        // Trailing byte after valid-length moduleTail -> BadEncoding (GlauxChecks.sol:146).
-        bytes memory withTrailing = abi.encodePacked(opening, address(0), bytes32(0), dummyPair, uint8(0));
+        // v0.6.0: the module tail is the 84-byte triple module(20) || moduleCodeHash(32) || initPolicyHash(32).
+        // Trailing byte after valid-length moduleTail -> BadEncoding (GlauxChecks.sol:213).
+        bytes memory withTrailing = abi.encodePacked(opening, address(0), bytes32(0), bytes32(0), dummyPair, uint8(0));
         vm.expectRevert(BadEncoding.selector);
         GlauxChecks(CHECKS_ADDR).checkPqModule(0, root, 0, withTrailing);
 
-        // Invalid module pair (module == 0, codeHash != 0) -> BadConfig (GlauxChecks.sol:148).
-        bytes memory badPair = abi.encodePacked(opening, address(0), bytes32(uint256(1)), dummyPair);
+        // The pre-v0.6.0 52-byte tail is a short frame: the pair is read 32 bytes too early and the frame does not
+        // end where the grammar ends -> BadEncoding.
+        bytes memory legacy52 = abi.encodePacked(opening, address(0), bytes32(0), dummyPair);
+        vm.expectRevert(BadEncoding.selector);
+        GlauxChecks(CHECKS_ADDR).checkPqModule(0, root, 0, legacy52);
+
+        // Invalid module pair (module == 0, codeHash != 0) -> BadConfig (GlauxChecks.sol:215).
+        bytes memory badPair = abi.encodePacked(opening, address(0), bytes32(uint256(1)), bytes32(0), dummyPair);
         vm.expectRevert(BadConfig.selector);
         GlauxChecks(CHECKS_ADDR).checkPqModule(0, root, 0, badPair);
+
+        // Invalid module triple (module == 0, initPolicyHash != 0) -> BadConfig.
+        bytes memory badPolicy = abi.encodePacked(opening, address(0), bytes32(0), bytes32(uint256(1)), dummyPair);
+        vm.expectRevert(BadConfig.selector);
+        GlauxChecks(CHECKS_ADDR).checkPqModule(0, root, 0, badPolicy);
     }
 
     function test_checks_certificates_duplicateKeyId_underTwoKeys_badProofKey_and_trailingByte() public {
@@ -283,7 +306,10 @@ contract SrcBranchCoverageTest is Test {
     function test_cold_birthProofs_badVerdict_revertsBadState() public {
         ConfigurableChecksMock mock = _installChecksMock();
         mock.setReply(GlauxChecks.checkBirthProofs.selector, abi.encode(uint256(0)));
-        _expectColdBadState(abi.encodePacked(SEL_INIT, hex"00"));
+        // v0.6.0: the first byte after SEL_INIT is the opening count n. 0 selects the PQ birth (_initPqBirth), which
+        // parses a PQ birth segment and gives BadEncoding on this input. A non-zero first byte reaches _birthProofs
+        // and its verdict check.
+        _expectColdBadState(abi.encodePacked(SEL_INIT, hex"03"));
     }
 
     function test_cold_applyUpdate_replyMismatch_badIndexDomain_and_curveChangeMismatch() public {
@@ -508,14 +534,16 @@ contract SrcBranchCoverageTest is Test {
     function test_cold_pqSetModule_maxEpoch_and_wrongCalldataLength() public {
         ConfigurableChecksMock mock = _installChecksMock();
         vm.store(coldFrame, bytes32(STATE_SLOT), bytes32(ANCHORED | MODE_PQ));
-        mock.setReply(GlauxChecks.checkPqModule.selector, new bytes(96));
+        mock.setReply(GlauxChecks.checkPqModule.selector, new bytes(128));
 
-        // 1. epoch == type(uint32).max (GlauxCold.sol:416).
+        // 1. epoch == type(uint32).max: checked increment reverts with arithmetic overflow Panic(0x11).
         uint256 maxEpochWord = GlauxState.packModule(address(0x1234), type(uint32).max);
         vm.store(coldFrame, bytes32(MODULE_SLOT), bytes32(maxEpochWord));
-        _expectColdBadState(abi.encodePacked(SEL_PQ_MODULE, new bytes(10)));
+        (bool ok, bytes memory ret) = coldFrame.call(abi.encodePacked(SEL_PQ_MODULE, new bytes(10)));
+        assertFalse(ok, "expected arithmetic overflow panic");
+        assertEq(ret, abi.encodeWithSignature("Panic(uint256)", 0x11), "expected Panic(0x11)");
 
-        // 2. msg.data.length != 4 + PQ_OPENING_LEN + 52 + PQ_PAIR_LEN (GlauxCold.sol:419).
+        // 2. msg.data.length != 4 + PQ_OPENING_LEN + 84 + PQ_PAIR_LEN.
         uint256 epoch1Word = GlauxState.packModule(address(0x1234), 1);
         vm.store(coldFrame, bytes32(MODULE_SLOT), bytes32(epoch1Word));
         _expectColdBadState(abi.encodePacked(SEL_PQ_MODULE, new bytes(10)));
@@ -540,7 +568,7 @@ contract SrcBranchCoverageTest is Test {
         GlauxChecks(CHECKS_ADDR).checkUpgrade(0, root, 0, trailingBody);
 
         vm.expectRevert(BadEncoding.selector);
-        GlauxChecks(CHECKS_ADDR).relaySignature(hex"deadbeef");
+        GlauxChecks(CHECKS_ADDR).relaySignature(hex"deadbeef", address(this));
     }
 
     function test_cold_v050_unknownUpgradeTag_and_classifyBadVerdict() public {
@@ -551,6 +579,37 @@ contract SrcBranchCoverageTest is Test {
         ConfigurableChecksMock mock = _installChecksMock();
         mock.setReply(GlauxChecks.classify.selector, abi.encode(uint256(2)));
         _expectColdBadState(abi.encodePacked(SEL_UPGRADE, uint8(1), hex"deadbeef"));
+    }
+
+    function test_v060_checksCommitAndSetModuleBadTriple() public {
+        // 1. GlauxCommit.checkCommitmentFor: ROTATED clear -> BadConfig.
+        (uint256 st, bytes memory opening, bytes memory dummySigs) = _secpCurveFixture(3);
+        bytes memory badTripleTail = abi.encodePacked(address(0), bytes32(uint256(1)), bytes32(0));
+        bytes memory setModBody = abi.encodePacked(
+            opening, dummySigs, OP_SET_MODULE, uint8(0), bytes32(0), bytes32(0), bytes32(0), badTripleTail
+        );
+        vm.expectRevert(BadConfig.selector);
+        GlauxChecks(CHECKS_ADDR).checkChange(ANCHORED, bytes32(0), creationHash, setModBody);
+
+        // 2. GlauxChecks._curveChange OP_SET_MODULE invalid module triple -> BadConfig.
+        vm.expectRevert(BadConfig.selector);
+        GlauxChecks(CHECKS_ADDR).checkChange(st, bytes32(0), creationHash, setModBody);
+    }
+
+    function test_v060_coldPqBirthTrailingAndWrongCreate2() public {
+        // GlauxCold._initPqBirth trailing byte -> BadEncoding; wrong CREATE2 address -> BadConfig.
+        bytes32 pk0 = bytes32(uint256(0xB1));
+        bytes32 pk1 = bytes32(uint256(0xB2));
+        bytes memory head =
+            abi.encodePacked(uint8(0), uint32(1), GlauxCommit.keyId(pk0), GlauxCommit.keyId(pk1), new bytes(180));
+        bytes memory pqBirth = bytes.concat(head, _dummyPqPair(0, pk0, 1, pk1));
+        (bool ok, bytes memory ret) = coldFrame.call(abi.encodePacked(SEL_INIT, pqBirth, hex"00"));
+        assertFalse(ok, "expected trailing byte rejection");
+        assertEq(ret, abi.encodePacked(BadEncoding.selector), "expected BadEncoding");
+
+        (ok, ret) = coldFrame.call(abi.encodePacked(SEL_INIT, pqBirth));
+        assertFalse(ok, "expected wrong CREATE2 address rejection");
+        assertEq(ret, abi.encodePacked(BadConfig.selector), "expected BadConfig");
     }
 
     // --------------------------------------------------------------------------- helpers

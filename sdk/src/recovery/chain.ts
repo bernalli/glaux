@@ -10,12 +10,14 @@
  * descriptor and ends in the state the clone holds.
  */
 
+import { birthCommitment as computeBirth } from "../codec/operations.js";
 import { type Address, type BytesLike, type Hex, type Hex32, ADDRESS_LENGTH, WORD_LENGTH, toHex, toUint } from "../bytes.js";
-import { type BirthSegment, type UpdateBlock, encodePqCertificate, hashOpeningCommitment } from "../codec/index.js";
-import { commitC, commitX, create2Address, pqRoot, slotHash } from "../commitment.js";
+import { type BirthSegment, type UpdateBlock, encodePqCertificate } from "../codec/index.js";
+import { moduleConfigSubject, commitC, commitX, create2Address, pqRoot, slotHash } from "../commitment.js";
 import {
   ENTRYPOINT,
   EVENT_UPGRADED,
+  OP_SET_MODULE,
   OP_REMOVE,
   TOPIC_CONFIGURED,
   TOPIC_DISCOVER,
@@ -23,7 +25,7 @@ import {
   TOPIC_PQ_CHANGED,
   ZERO_WORD,
 } from "../constants.js";
-import { type DeploymentManifest, V040_CANDIDATE_INIT_HASH } from "../deployments.js";
+import { type DeploymentManifest, V040_CANDIDATE_INIT_HASH, V050_CANDIDATE_INIT_HASH } from "../deployments.js";
 import { CodecError, CommitmentError, EquivocationError, GlauxError } from "../errors.js";
 import type { Eip1193Provider } from "../signers/types.js";
 import {
@@ -176,7 +178,7 @@ const SCAN_KEYS = ["provider", "deployment", "trustedManifest", "fromBlock", "to
 const DISCOVER_KEYS = [...SCAN_KEYS, "slotHashes", "maxCandidates"];
 const DEFAULT_CHUNK_SIZE = 10_000;
 const OP_INIT_RESERVE = 4;
-const OP_NAMES: Readonly<Record<number, UpdateOpName>> = { 1: "REPLACE", 2: "ADD", 3: "REMOVE", 4: "INIT_RESERVE" };
+const OP_NAMES: Readonly<Record<number, UpdateOpName>> = { 1: "REPLACE", 2: "ADD", 3: "REMOVE", 4: "INIT_RESERVE", 5: "SET_MODULE" };
 
 /** The checked options every scan shares and the block the run is pinned to. */
 interface Scan {
@@ -469,6 +471,7 @@ const sameWord = (a: string, b: string): boolean => a.toLowerCase() === b.toLowe
  * the zero word for REMOVE, and the new PQ root for INIT_RESERVE.
  */
 function updateSubject(block: UpdateBlock): Hex32 {
+  if (block.op === OP_SET_MODULE) return moduleConfigSubject(block);
   if (block.op === OP_INIT_RESERVE) {
     return pqRoot(block.oldPqOpening.pqEpoch + 1, block.newKeyIds);
   }
@@ -617,7 +620,7 @@ async function readHistory(
   for (const tx of txs.values()) {
     const found = tx.artifacts.birth;
     if (found !== undefined) {
-      birthCommitment = word(hashOpeningCommitment(found.segment.opening), "birth commitment");
+      birthCommitment = word(computeBirth(found.segment), "birth commitment");
       if (address(create2Address(birthCommitment, deployment.init_hash), "birth address") !== account) {
         throw new CommitmentError("the birth segment does not open the address of the account");
       }
@@ -772,7 +775,7 @@ async function readHistory(
   const history = {
     schema: DESCRIPTOR_SCHEMA,
     protocol_version: deployment.init_hash === V040_CANDIDATE_INIT_HASH
-      ? "0.4.0" : DEFAULT_PROTOCOL_VERSION,
+      ? "0.4.0" : deployment.init_hash === V050_CANDIDATE_INIT_HASH ? "0.5.0" : DEFAULT_PROTOCOL_VERSION,
     account,
     deployment,
     birth: { commitment: birthCommitment, segment_bytes: birth.bytes, anchor: birth.anchor },

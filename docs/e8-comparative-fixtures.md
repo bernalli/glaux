@@ -2,7 +2,7 @@
 
 This page records live two-chain local Anvil comparative measurements for four pinned smart-account stacks executing two untouched-network recovery scenarios: three-key sequential key retirement and four-key simultaneous loss of two initial keys ([comparison](comparison.md#common-untouched-network-recovery-scenario), [evidence](evidence.md)). Two single-chain sub-scenarios complete the harness: WebAuthn P-256 accounts on both P-256 backends, and an ERC-4337 value transfer to an empty recipient.
 
-> **Status:** glaux is an unaudited reference implementation. Release `v0.5.0` is an unbroadcast candidate for the local test bench only. The computed manifest in `deploy/glaux-k1-testnet-candidate.json` and the pins in `codehash.lock` are marked `canonical: false`. There are no chain deployment records (`chains: {}`). The 2026-12-10 broadcasts on Arbitrum Sepolia, Base Sepolia, and Ethereum Sepolia deployed `v0.4.0`. Do not use the candidate to hold real funds. No network is qualified yet. The comparative tables below were measured on v0.1.1 bytecode in local Anvil.
+> **Status:** glaux is an unaudited reference implementation. Release `v0.6.0` is an unbroadcast candidate for the local test bench only. The computed manifest in `deploy/glaux-k1-testnet-candidate.json` and the pins in `codehash.lock` are marked `canonical: false`. There are no chain deployment records (`chains: {}`). The 2026-12-10 broadcasts on Arbitrum Sepolia, Base Sepolia, and Ethereum Sepolia deployed `v0.4.0`. Do not use the candidate to hold real funds. No network is qualified yet. The comparative tables below were measured on v0.1.1 bytecode in local Anvil.
 
 ## Pinned configurations and out-of-tree build boundary
 
@@ -10,33 +10,33 @@ All third-party upstream repositories are cloned and compiled strictly outside t
 
 | Stack | Repository / source | Pinned ref / commit | Compiler | Upstream licence | Key setup |
 |---|---|---|---|---|---|
-| **Glaux (`v0.5.0`)** | `src/`, built with `forge build` | `v0.5.0` `codehash.lock` keccak256 pins and six-node Nick CREATE2 DAG (`scripts/e8/manifest.json`) | `solc 0.8.28` (`P256Verifier`: `0.8.21`) | MIT | `2-of-3` / `2-of-4` (`SECP256K1_RAW`); WebAuthn `2-of-3` / `2-of-4` (`P256_WEBAUTHN`) sub-scenario |
+| **Glaux (`v0.6.0`)** | `src/`, built with `forge build` | `v0.6.0` `codehash.lock` keccak256 pins and six-node Nick CREATE2 DAG (`scripts/e8/manifest.json`) | `solc 0.8.28` (`P256Verifier`: `0.8.21`) | MIT | `2-of-3` / `2-of-4` (`SECP256K1_RAW`); WebAuthn `2-of-3` / `2-of-4` (`P256_WEBAUTHN`) sub-scenario |
 | **Sequence v3** | `0xsequence/wallet-contracts-v3` | `e20df65d993ddf4b12346a99a845fce8ff7b7c53` | `solc 0.8.28` (`via-ir`, `paris`) | Apache-2.0 | `2-of-3` / `2-of-4` equal-weight tree, local state (no Key Machine) |
 | **Safe Smart Account** | `safe-global/safe-smart-account` | `v1.5.0` (`dc437e8fba8b4805d76bcbd1c668c9fd3d1e83be`) | `solc 0.7.6` | LGPL-3.0 (out-of-tree only) | `2-of-3` / `2-of-4` base `Safe` + `SafeProxyFactory`, no custom module ([version alignment](#safe-version-alignment)) |
 | **Coinbase Smart Wallet** | `coinbase/smart-wallet` | `v1.1.0` (`a8c6456f3a6d5d2dea08d6336b3be13395cacd42`) | `solc 0.8.23` (`via-ir`, `prague`) | MIT | `1-of-3` / `1-of-4` (`MultiOwnable`, fixed threshold `1`) + canonical EntryPoint v0.6; passkey `1-of-3` / `1-of-4` sub-scenario |
 
-`scripts/e8/manifest.json` (schema `glaux.e8-manifest.v2`) pins all six Glaux contracts by keccak256: for each node of the deployment DAG it records the `runtime_keccak` / `initcode_keccak` of the `v0.5.0` lock, the salt `keccak256("glaux/deploy/v1/" || role)`, the roles passed to the constructor, the CREATE2 address, the keccak256 of the initcode with its constructor arguments, and the runtime code hash once immutables are materialized. The loader recomputes every salt and CREATE2 address, and requires `P256_SOFT_HASH`, `SLH_VERIFIER_HASH`, `CHECKS_HASH`, and `COLD_HASH` to equal the runtime code hash of nodes `F`, `V`, `C`, and `R`. [`scripts/e8/tests/test_manifest_fetch.py`](../scripts/e8/tests/test_manifest_fetch.py) cross-checks the harness pins against the lock and deployment manifest from a matching checkout. For the upstream stacks the manifest pins creation and deployed bytecode SHA-256 digests of the three contract sets and of the EntryPoint v0.6 bytecode blob (`0x5FF137D4b0FDCD49DcA30c7CF57E578a026d2789`) extracted from upstream `Static.sol`.
+`scripts/e8/manifest.json` (schema `glaux.e8-manifest.v2`) pins all six Glaux contracts by keccak256: for each node of the deployment DAG it records the `runtime_keccak` / `initcode_keccak` of the `v0.6.0` lock, the salt `keccak256("glaux/deploy/v1/" || role)`, the roles passed to the constructor, the CREATE2 address, the keccak256 of the initcode with its constructor arguments, and the runtime code hash once immutables are materialized. The loader recomputes every salt and CREATE2 address, and requires `P256_SOFT_HASH`, `SLH_VERIFIER_HASH`, `CHECKS_HASH`, and `COLD_HASH` to equal the runtime code hash of nodes `F`, `V`, `C`, and `R`. [`scripts/e8/tests/test_manifest_fetch.py`](../scripts/e8/tests/test_manifest_fetch.py) cross-checks the harness pins against the lock and deployment manifest from a matching checkout. For the upstream stacks the manifest pins creation and deployed bytecode SHA-256 digests of the three contract sets and of the EntryPoint v0.6 bytecode blob (`0x5FF137D4b0FDCD49DcA30c7CF57E578a026d2789`) extracted from upstream `Static.sol`.
 
 Since `v0.4.0` no Glaux contract is loaded unpinned: the former `pins.glaux_unpinned_support` report section (SHA-256 digests of `GlauxChecks`, `P256Verifier`, and `GlauxSlhVerifier` read from the build directory) is removed, and the JSON report (schema `glaux.e8-report.v2`) lists the six pinned nodes under `pins.glaux.dag`.
 
-### Current v0.5.0 CREATE2 candidate DAG
+### Current v0.6.0 CREATE2 candidate DAG
 
-The current [candidate manifest](../deploy/glaux-k1-testnet-candidate.json) computes the nodes below. The six deployment steps carry `salt || initcode` to NICK. Its pins and clone creation hash are in the [candidate record](evidence.md#v050-pre-canonical-candidate).
+The current [candidate manifest](../deploy/glaux-k1-testnet-candidate.json) computes the nodes below. The six deployment steps carry `salt || initcode` to NICK. Its pins and clone creation hash are in the [candidate record](evidence.md#v060-pre-canonical-candidate).
 
 | Role | Contract | Constructor arguments | Address |
 |---|---|---|---|
 | `F` | `P256Verifier` | — | `0xA8Aa7d6525aB427D1A4a51cE2a4b2ad7D97d6EF3` |
 | `V` | `GlauxSlhVerifier` | — | `0x8E54Ce06A80620061bf0c54251F5F888b800CAf9` |
-| `C` | `GlauxChecks` | `F`, `V` | `0x7eeb55A568A267465A1744B24c2B7C78c388bE7C` |
-| `R` | `GlauxCold` | `F`, `C` | `0xF787C1aA21a75352B7F72Dba97bDbD3811db4a80` |
-| `I` | `GlauxAccount` | `F`, `R`, `C` | `0x00f477C6169B84121A27A1E79c17Ba127f370576` |
-| `E` | `GlauxEntry` | `I` | `0xf383e8D0C2ECEF63454F75f27b69086c3fC8DE0B` |
+| `C` | `GlauxChecks` | `F`, `V` | `0xD09dfd9DAEF8A1c6b89b54c759351913917D3a2d` |
+| `R` | `GlauxCold` | `F`, `C` | `0x3b7A0Ba150d21F5081Ad382E325D26a9536882da` |
+| `I` | `GlauxAccount` | `F`, `R`, `C` | `0x91cc8B13A3860F6b35DDb2E6860825E833b0dC06` |
+| `E` | `GlauxEntry` | `I` | `0x1338667649bBfb818ee6d9F938CF34C3f722b79f` |
 
 Before any Anvil process starts, the runner hashes every compiled artifact against its pin and rebuilds each constructor-argument initcode and CREATE2 address. After each deployment it compares the runtime code hash at the address with the manifest, and after the last one it checks `GlauxAccount.initHash()` against the clone init hash of the implementation. The DAG gas is one-time infrastructure and is reported in the result notes, not in the Chain B totals.
 
 ## How to reproduce
 
-Use a `v0.5.0` checkout for the checked-in harness pins. Run from a clean checkout after building the local Glaux contracts (`forge build`). The WebAuthn sub-scenario launches Anvil with `--hardfork prague` and `--hardfork osaka`, so the installed Anvil must support both forks.
+Use a `v0.6.0` checkout for the checked-in harness pins. Run from a clean checkout after building the local Glaux contracts (`forge build`). The WebAuthn sub-scenario launches Anvil with `--hardfork prague` and `--hardfork osaka`, so the installed Anvil must support both forks.
 
 ```bash
 # 1. Clone, checkout exact commits, compile out-of-tree, and verify SHA-256 and keccak256 pins

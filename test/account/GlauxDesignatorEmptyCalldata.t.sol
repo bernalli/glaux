@@ -22,8 +22,8 @@ contract MarkerModule {
 contract GlauxDesignatorEmptyCalldataTest is Test {
     address private constant P256_SOFT_ADDR = 0xA8Aa7d6525aB427D1A4a51cE2a4b2ad7D97d6EF3;
     address private constant SLH_VERIFIER_ADDR = 0x8E54Ce06A80620061bf0c54251F5F888b800CAf9;
-    address private constant CHECKS_ADDR = 0x7eeb55A568A267465A1744B24c2B7C78c388bE7C;
-    address private constant COLD_ADDR = 0xF787C1aA21a75352B7F72Dba97bDbD3811db4a80;
+    address private constant CHECKS_ADDR = 0xD09dfd9DAEF8A1c6b89b54c759351913917D3a2d;
+    address private constant COLD_ADDR = 0x3b7A0Ba150d21F5081Ad382E325D26a9536882da;
     address private constant MODULE_ADDR = address(0xB012);
     address private constant HOLDER = address(0xB020);
     address private constant CLONE = address(0xB021);
@@ -78,22 +78,25 @@ contract GlauxDesignatorEmptyCalldataTest is Test {
         assertEq(writes.length, 0);
         assertEq(vm.load(HOLDER, MARKER_SLOT), bytes32(0));
 
-        // Positive write control for the same holder and recording session.
+        // Positive write control for the same holder and recording session. Since v0.6.0 only nonempty calldata
+        // forwards to a module, so the control sends one byte.
         _seedForwardingStorage(HOLDER);
-        (ok,) = HOLDER.call{value: 0}("");
+        (ok,) = HOLDER.call{value: 0}(hex"00");
         assertTrue(ok);
         (, writes) = vm.accesses(HOLDER);
         assertEq(writes.length, 1);
         assertEq(writes[0], MARKER_SLOT);
     }
 
-    function test_designatorWithForwardingStorage_emptyCalldataReachesModule() public {
+    /// @notice v0.6.0: empty calldata never forwards to a module, even on a designator with forwarding storage. It
+    /// reverts NoModule and leaves the marker slot untouched; one byte of calldata does forward (next test).
+    function test_designatorWithForwardingStorage_emptyCalldataRevertsNoModule() public {
         _seedForwardingStorage(HOLDER);
 
         (bool ok, bytes memory result) = HOLDER.call{value: 0}("");
-        assertTrue(ok);
-        assertEq(result.length, 0);
-        assertEq(vm.load(HOLDER, MARKER_SLOT), bytes32(uint256(1)));
+        assertFalse(ok);
+        assertEq(result, abi.encodePacked(G.NoModule.selector));
+        assertEq(vm.load(HOLDER, MARKER_SLOT), bytes32(0));
         assertEq(vm.load(MODULE_ADDR, MARKER_SLOT), bytes32(0));
     }
 

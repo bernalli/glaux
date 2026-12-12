@@ -2,13 +2,13 @@
 
 This page tracks what is specified, what has been exercised in the local test bench, and which real-world demonstrations and measurements are still required before claiming production readiness.
 
-> **Status:** glaux is an unaudited reference implementation. Release `v0.5.0` is an unbroadcast candidate for the local test bench only. The computed manifest in `deploy/glaux-k1-testnet-candidate.json` and the pins in `codehash.lock` are marked `canonical: false`. There are no chain deployment records (`chains: {}`). The 2026-12-10 broadcasts on Arbitrum Sepolia, Base Sepolia, and Ethereum Sepolia deployed `v0.4.0`. Do not use the candidate to hold real funds. No network is qualified yet. See the [deployment record](#public-testnet-candidate-deployment-canonical-false) for the live checks and open qualification work.
+> **Status:** glaux is an unaudited reference implementation. Release `v0.6.0` is an unbroadcast candidate for the local test bench only. The computed manifest in `deploy/glaux-k1-testnet-candidate.json` and the pins in `codehash.lock` are marked `canonical: false`. There are no chain deployment records (`chains: {}`). The 2026-12-10 broadcasts on Arbitrum Sepolia, Base Sepolia, and Ethereum Sepolia deployed `v0.4.0`. Do not use the candidate to hold real funds. No network is qualified yet. See the [deployment record](#public-testnet-candidate-deployment-canonical-false) for the live checks and open qualification work.
 
 ## Evidence levels
 
 | Level | Meaning |
 |---|---|
-| **Specified** | Defined in the normative [Specification](spec/README.md) for the `v0.5.0` candidate. |
+| **Specified** | Defined in the normative [Specification](spec/README.md) for the `v0.6.0` candidate. |
 | **Exercised in local test bench** | Compiled and tested in Foundry/Python with constructor pins that bind the deterministic NICK CREATE2 addresses of a testnet-qualification candidate (`deploy/glaux-k1-testnet-candidate.json`; `codehash.lock` records `canonical: false`; this is not a canonical deployment), subject to documented CI exclusions. |
 | **Reproduced independently** | Demonstrated end to end from a clean environment by a separately implemented client or external comparison fixture with pinned commit and inputs. |
 | **Qualified on real devices/networks** | Measured and verified on real commercial signing hardware, public networks, and bundlers under the release qualification criteria ([Specification §4.4](spec/spec-part-01.md#44-network-and-release-qualification), [§9](spec/spec-part-03.md#9-device-compatibility)). |
@@ -18,7 +18,7 @@ This page tracks what is specified, what has been exercised in the local test be
 Every acceptance item below states a core protocol or ownership claim, the test required to prove it, and its recorded qualification status. Failed or partial configurations are recorded openly alongside passing ones.
 
 | Claim to establish | Required test protocol and preconditions | Recorded qualification status |
-|---|---|
+|---|---|---|
 | Daily mobile convenience and real prompts | Enroll a device-bound P-256 key and a synchronized passkey; record actual OS prompts, confirmation counts, supported OS versions, and observed failure modes. | Open (unverified on real devices) |
 | Reversible dependency (`A+B` to `C+D` exit) | Create a 4-key account, spend with `A+B`, lose access to `A`, `B`, and the original app, recover with `C+D` in a separately written client, execute two sequential `REPLACE` transitions, and spend from the same address. | Independent local CLI prototype (`scripts/recovery/`, zero oracle imports) with EntryPoint v0.7 unwrapping and offline signature verification exercised on two local Anvil instances (`v0.3.0`: `73/73` unit tests and `1/1` live two-chain Anvil E2E pass); real-device and multi-testnet exit pending ([Issue #5](https://github.com/glaux-eth/glaux/issues/5)) |
 | Future-network continuity | Retire initial keys after two valid rotations; initialize and operate an untouched eligible network (including receive-only deposits) using `BirthSegment` and signed history without retired private keys. | Local two-chain Anvil E2E test (including pre-creation receive-only deposit via `scripts/recovery/`) passes; multi-testnet demo pending ([Issue #3](https://github.com/glaux-eth/glaux/issues/3)) |
@@ -26,15 +26,47 @@ Every acceptance item below states a core protocol or ownership claim, the test 
 | Credential and RP ID portability | Test platform passkeys and roaming FIDO2 keys (via CTAP with the original RP ID) after removing the original app and domain; publish passing and failing authenticator profiles separately. | Open (unverified on real authenticators; [Issue #5](https://github.com/glaux-eth/glaux/issues/5)) |
 | Immediate vs deferred delivery | Test immediate delivery and delayed catch-up of classical blocks (`config`, `updateAndSpend`) and reserve certificates (`pqCert`, or leading `MIGRA` certificates) across multiple networks, including interrupted delivery and resume; verify exact per-network cutoff of old keys. | Contract behavior tested locally; multi-testnet delivery pending ([Issue #3](https://github.com/glaux-eth/glaux/issues/3)) |
 | Submitter and RPC independence | Execute native and recovery transactions through alternative RPC endpoints and submitters (no project backend), including native batch gas reimbursement and token-only recovery funding. | Contract path tested locally; live endpoint tests pending ([Issue #4](https://github.com/glaux-eth/glaux/issues/4)) |
-| Honest comparative fixtures | Run the identical birth, two-rotation, key-retirement, and untouched-network recovery scenario on pinned configurations of glaux, Sequence v3, standard Safe, and Coinbase Smart Wallet; publish setups, services required, costs, and equivalent or negative results. | Local two-chain Anvil fixtures (`scripts/e8/`, out-of-tree pinned builds) reproduced across Glaux `v0.1.1`, Sequence v3 (`e20df65d`), Safe `v1.5.0`, and Coinbase Smart Wallet `v1.1.0` for 3-key sequential retirement and 4-key simultaneous `A+B` loss in [`e8-comparative-fixtures.md`](e8-comparative-fixtures.md). Closed in `v0.2.0` for the ERC-4337/ERC-1271 gap tracked under [Issue #14](https://github.com/glaux-eth/glaux/issues/14): after MIGRA (`MODE_PQ`), ERC-4337 validation/execution and ERC-1271 forward to the admissible post-quantum module (`ModePqForward4337And1271` passes). The published figures use `v0.1.1` bytecode. The current harness deploys the pinned `v0.5.0` NICK CREATE2 DAG. Repeating the measurements on the current bytecode, public multi-testnet runs, rollup L1 data fees, non-`secp256k1` comparators, and external Safe fork cells remain pending |
+| Honest comparative fixtures | Run the identical birth, two-rotation, key-retirement, and untouched-network recovery scenario on pinned configurations of glaux, Sequence v3, standard Safe, and Coinbase Smart Wallet; publish setups, services required, costs, and equivalent or negative results. | Local two-chain Anvil fixtures (`scripts/e8/`, out-of-tree pinned builds) reproduced across Glaux `v0.1.1`, Sequence v3 (`e20df65d`), Safe `v1.5.0`, and Coinbase Smart Wallet `v1.1.0` for 3-key sequential retirement and 4-key simultaneous `A+B` loss in [`e8-comparative-fixtures.md`](e8-comparative-fixtures.md). Closed in `v0.2.0` for the ERC-4337/ERC-1271 gap tracked under [Issue #14](https://github.com/glaux-eth/glaux/issues/14): after MIGRA (`MODE_PQ`), ERC-4337 validation/execution and ERC-1271 forward to the admissible post-quantum module (`ModePqForward4337And1271` passes). The published figures use `v0.1.1` bytecode. The v0.5.0 harness deployed the pinned NICK CREATE2 DAG. Repeating the measurements on the current bytecode, public multi-testnet runs, rollup L1 data fees, non-`secp256k1` comparators, and external Safe fork cells remain pending |
 | Long-history replay cost curve | Measure calldata size, gas, rollup L1 data fees, and transaction splitting for `1`, `10`, `50`, `100`, and `255` rotations on an untouched copy (both with `0x100` and `P256SoftVerifier`), plus recovery without archive nodes. | Local Foundry calldata, execution-gas, EIP-7623 floor, and multi-tx split curves (`k` = `1`–`255`) measured on Prague (`P256SoftVerifier`) and Osaka (`0x100`) on an already-anchored clone in [`replay-cost-curve.md`](replay-cost-curve.md); birth cost on an untouched copy (`BirthSegment`), live rollup L1 data fees, and public-network archive-free recovery remain open ([Issue #8](https://github.com/glaux-eth/glaux/issues/8)) |
 | Per-network `MIGRA` and post-quantum continuity | On a reserve with two or more tested SLH-DSA signers, deliver `MIGRA` on one copy while leaving another classical, verify classical rejection (`ecrecover`/`0x100`/ERC-4337/ERC-1271) on the migrated copy, and execute `pqSpend`. | Tested in local test bench; real signer and multi-testnet qualification pending ([Issue #7](https://github.com/glaux-eth/glaux/issues/7)) |
 | External assurance and pre-mainnet gates | Resolve excluded mutation coverage (`132` `PqbProps` / `3,262` cases), correlated-key quorum assurance, red-team review, independent external security audit, and the post-audit canonical ceremony (canonical salts, literals, and addresses). | Open pre-mainnet work. The `132` `PqbProps` (`3,262` signature mutation cases) address-collision blocker is resolved locally against the testnet-candidate pins: all `136` `PqbProps` tests pass locally once the untracked PQB corpus is generated, while CI still excludes `PqbPropsTest` ([CI scope](#current-ci-scope-and-exclusions)). Correlated-key quorum assurance, red-team review, the external security audit, and the post-audit canonical ceremony remain open ([Issue #6](https://github.com/glaux-eth/glaux/issues/6)) |
 | Unassisted user recovery drill | Observe independent users completing setup, backup export, and recovery drills without developer help; measure completion, errors, and abandonment. | Open |
 
+## v0.6.0 pre-canonical candidate
+
+The v0.6.0 deployment manifest records the six-node NICK CREATE2 DAG with `canonical: false` and no chain deployment entries (`chains: {}`). The salts are `keccak256("glaux/deploy/v1/" || role)`. The supporting `F` and `V` addresses carry forward from the historical DAG. The other four nodes have new addresses. `Glaux7579Adapter` and `FalconSessionValidator` are optional modules outside the six-node core DAG (their bytecode hashes are recorded in [`codehash.lock`](../codehash.lock)), and `CompactModule v2` lives in its companion repository.
+
+| Role | Contract | Candidate address |
+|---|---|---|
+| `F` | `P256Verifier` | `0xA8Aa7d6525aB427D1A4a51cE2a4b2ad7D97d6EF3` |
+| `V` | `GlauxSlhVerifier` | `0x8E54Ce06A80620061bf0c54251F5F888b800CAf9` |
+| `C` | `GlauxChecks` | `0xD09dfd9DAEF8A1c6b89b54c759351913917D3a2d` |
+| `R` | `GlauxCold` | `0x3b7A0Ba150d21F5081Ad382E325D26a9536882da` |
+| `I` | `GlauxAccount` | `0x91cc8B13A3860F6b35DDb2E6860825E833b0dC06` |
+| `Entry` | `GlauxEntry` | `0x1338667649bBfb818ee6d9F938CF34C3f722b79f` |
+
+`initHash(I) = 0xbd6395082d01ccc117201e039861fec195ca8abc740682d61df84285839a6ce6`.
+
+Constructor pins for the materialized candidate runtime are `CHECKS_HASH = 0xb08ebf8c79fb1ce79dd4013face5b96bc148674ab6a6b3a09df7d916bb5ec351`, `COLD_HASH = 0x52d43c7c23cb019b86bef9188ba50fcb8cdc098f630e9a5214e6647b273a4cba`, `P256_SOFT_HASH = 0x861fcab33b8882c3e9d109fdeaf29d2c8b62a06079561b1c0b106c1ce04575f4`, `SLH_VERIFIER_HASH = 0xe12f569992d5fe0c2c122e12f661ee1af45c14df882f3c4f37258f42b4207039`.
+
+### Candidate contract sizes
+
+The v0.6.0 runtime and unlinked initcode below are measured from pinned compiler output (`solc 0.8.28+commit.7893614a`, `optimizer_runs = 10000`, `via_ir = false`, `bytecode_hash = "none"`, identical under Prague and Osaka; `P256Verifier` with `solc 0.8.21`, `via_ir = true`). The [candidate manifest](../deploy/glaux-k1-testnet-candidate.json) records deployment inputs and hashes after constructor arguments and immutables are materialized.
+
+| Contract | Runtime | Margin below EIP-170 (24,576 B) | Initcode before arguments | Margin below EIP-3860 (49,152 B), including arguments |
+|---|---:|---:|---:|---:|
+| `GlauxAccount` | 22,956 B | 1,620 B | 23,552 B | 25,504 B |
+| `GlauxChecks` | 21,687 B | 2,889 B | 21,994 B | 27,094 B |
+| `GlauxCold` | 20,794 B | 3,782 B | 21,128 B | 27,960 B |
+| `GlauxEntry` | 6,250 B | 18,326 B | 6,595 B | 42,525 B |
+| `GlauxSlhVerifier` | 2,058 B | 22,518 B | 2,086 B | 47,066 B |
+| `P256Verifier` | 3,470 B | 21,106 B | 3,497 B | 45,655 B |
+| `Glaux7579Adapter` (optional) | 20,567 B | 4,009 B | 20,785 B | 28,335 B |
+| `FalconSessionValidator` (optional) | 10,699 B | 13,877 B | 11,006 B | 38,082 B |
+
 ## v0.5.0 pre-canonical candidate
 
-The [computed deployment manifest](../deploy/glaux-k1-testnet-candidate.json) records the six-node NICK CREATE2 DAG with `canonical: false` and no chain deployment entries. The salts are `keccak256("glaux/deploy/v1/" || role)`. The supporting `F` and `V` addresses carry forward from the historical DAG. The other four nodes have new addresses.
+The v0.5.0 deployment manifest recorded the six-node NICK CREATE2 DAG with `canonical: false` and no chain deployment entries. The salts are `keccak256("glaux/deploy/v1/" || role)`. The supporting `F` and `V` addresses carry forward from the historical DAG. The other four nodes have new addresses.
 
 | Role | Contract | Candidate address |
 |---|---|---|
@@ -49,9 +81,9 @@ The [computed deployment manifest](../deploy/glaux-k1-testnet-candidate.json) re
 
 Constructor pins for the materialized candidate runtime are `CHECKS_HASH = 0x67fcb4dcdadac063835a74bc844ccae382dcc45c937a212eb34b4e02d6f2cce2`, `COLD_HASH = 0x091784fbcb8b821c9caef395cc47eee0a963516eee4cba6379a9ed6b4aaa1f00`, `P256_SOFT_HASH = 0x861fcab33b8882c3e9d109fdeaf29d2c8b62a06079561b1c0b106c1ce04575f4`, `SLH_VERIFIER_HASH = 0xe12f569992d5fe0c2c122e12f661ee1af45c14df882f3c4f37258f42b4207039`.
 
-### Candidate contract sizes
+### Historical v0.5.0 candidate contract sizes
 
-The runtime and unlinked initcode below are measured from the pinned compiler output whose hashes match [codehash.lock](../codehash.lock). The candidate manifest separately records deployment inputs and hashes after constructor arguments and immutables are materialized.
+The v0.5.0 runtime and unlinked initcode below were measured from pinned compiler output. Its candidate manifest recorded deployment inputs and hashes after constructor arguments and immutables were materialized.
 
 | Contract | Runtime | Margin below EIP-170 (24,576 B) | Initcode before arguments | Margin below EIP-3860 (49,152 B), including arguments |
 |---|---:|---:|---:|---:|
@@ -118,7 +150,7 @@ These six transactions completed the historical `v0.4.0` DAG on the three testne
 
 On 2026-12-10, the manifest check reported `6/6` DAG nodes `deployed` on each network. Each live `GlauxAccount.initHash()` matched `0xe69d9c52a1a0b2399091e19a04441cd563c78e1dba278dd28cebdb5b5e428952`. Both `call_overhead` and `p256_precompile` passed on all three networks.
 
-The live verification used `scripts.testnet.qualify_network --manifest` with the historical deployment manifest. The manifest in this checkout describes the unbroadcast v0.5.0 DAG.
+The live verification used `scripts.testnet.qualify_network --manifest` with the historical deployment manifest. The manifest in this checkout describes the unbroadcast v0.6.0 DAG.
 
 With live RPCs, the [SDK multi-testnet demo](../sdk/examples/multi-testnet-demo.ts) matched `18/18` runtime code hashes. Its read-only ERC-6492 counterfactual signature probe returned `valid` on `3/3` networks using the deployed `GlauxEntry` address, live chain data, and local signature verification. The SDK adapter reported `supported` for EIP-5792 `wallet_getCapabilities` on `3/3` networks.
 
@@ -140,8 +172,8 @@ Read-only ERC-6492 counterfactual `eth_call` probes against the earlier pre-`v0.
 
 The current [CI workflow](../.github/workflows/ci.yml) verifies reproducible `src/` bytecode (`codehash_lock.py`, identical across Prague and Osaka), runs the Python oracle and tool tests across four shards, checks documentation separately, and runs the offline Foundry test suite with explicit exclusions documented in [`test/pq/README.md`](../test/pq/README.md#expected-failures):
 
-- **Branch coverage and parity.** The v0.5.0 Prague coverage run passed 3,498 of 3,498 tests. LCOV recorded 356/356 branches across 11 executable `src/` files outside inline assembly. The committed parity manifest lists 64 parity files with 15,005 vectors for the Prague and Osaka runs and 12 machine files, for 76 files total. See [build and test instructions](../BUILDING.md#run-the-tests).
-- **Excluded Solidity tests:** `543` test methods on Prague and `618` on Osaka, including `132` `PqbProps` negative mutation tests (`3,262` signature mutation cases), `13` `-vvv` trace tests (the `2` return-guard tests pass separately at `-vvv`), `CorpusReplayTest` and `2` `PqaWorldsTest` cases listed in [`test/tools/glaux_expected_reds.txt`](../test/tools/glaux_expected_reds.txt) (`65` closed keys), and the Solidity-to-oracle parity writer (`ParityRead` runs in full). The former `PqbProps` fixture-address collision on `0xa005`/`0xa006` is resolved now that `GlauxChecks` and `GlauxCold` sit at their deterministic NICK CREATE2 testnet-candidate addresses: locally, `PqbProps` runs `136/136` tests and all `3,262` signature mutation cases once the untracked PQB corpus is generated, while CI still excludes `PqbPropsTest` because the 7,585-file PQB corpus is untracked.
+- **Branch coverage and parity.** The v0.6.0 Prague coverage run passed 3,582 of 3,582 tests. LCOV recorded 485/485 branches across 13 executable `src/` files outside inline assembly. The committed parity manifest lists 64 parity files with 15,057 vectors for the Prague and Osaka runs and 12 machine files, for 76 files total. See [build and test instructions](../BUILDING.md#run-the-tests).
+- **Solidity exclusions recorded for v0.5.0.** `543` test methods on Prague and `618` on Osaka, including `132` `PqbProps` negative mutation tests (`3,262` signature mutation cases), `13` `-vvv` trace tests (the `2` return-guard tests pass separately at `-vvv`), `CorpusReplayTest` and `2` `PqaWorldsTest` cases listed in [`test/tools/glaux_expected_reds.txt`](../test/tools/glaux_expected_reds.txt) (`65` closed keys), and the Solidity-to-oracle parity writer (`ParityRead` runs in full). The former `PqbProps` fixture-address collision on `0xa005`/`0xa006` is resolved now that `GlauxChecks` and `GlauxCold` sit at their deterministic NICK CREATE2 testnet-candidate addresses: locally, `PqbProps` runs `136/136` tests and all `3,262` signature mutation cases once the untracked PQB corpus is generated, while CI still excludes `PqbPropsTest` because the 7,585-file PQB corpus is untracked.
 - **Live Anvil recovery and comparative tests:** CI runs `scripts/recovery/tests/test_e2e_anvil.py` (recovery prototype evidence) live in the Solidity job after the full build, with `GLAUX_OUT_DIR=out`. In that run a missing `anvil` binary or missing artifacts fail the test instead of skipping it ([build instructions](../BUILDING.md#run-the-live-anvil-recovery-test)). The same file skips in the Python job, which has neither `anvil` nor compiled artifacts. The live test cases in `scripts/e8/tests/` (comparative fixtures) skip in CI because they also need out-of-tree upstream clones. The offline `scripts/e8/tests/` unit tests run in CI, and the live comparative suite runs locally when `GLAUX_OUT_DIR` and `E8_UPSTREAM_DIR` are provided.
 - **Leak scan coverage:** CI runs `gitleaks` and `tree_scan.py` on test fixtures; `check_docs_consistency.py` checks root and `docs/` Markdown files for stale status banners, broken links/anchors, unlinked specification references, factual regressions, and forbidden internal tokens.
 

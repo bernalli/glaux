@@ -22,8 +22,8 @@ contract GlauxSizeTest is Test {
     address internal constant IMPL_ADDR = address(0xA001);
     address internal constant P256_SOFT_ADDR = 0xA8Aa7d6525aB427D1A4a51cE2a4b2ad7D97d6EF3;
     address internal constant SLH_VERIFIER_ADDR = 0x8E54Ce06A80620061bf0c54251F5F888b800CAf9;
-    address internal constant CHECKS_ADDR = 0x7eeb55A568A267465A1744B24c2B7C78c388bE7C;
-    address internal constant COLD_ADDR = 0xF787C1aA21a75352B7F72Dba97bDbD3811db4a80;
+    address internal constant CHECKS_ADDR = 0xD09dfd9DAEF8A1c6b89b54c759351913917D3a2d;
+    address internal constant COLD_ADDR = 0x3b7A0Ba150d21F5081Ad382E325D26a9536882da;
 
     string internal constant ACCOUNT_ARTIFACT = "GlauxAccount.sol:GlauxAccount";
     string internal constant COLD_ARTIFACT = "GlauxCold.sol:GlauxCold";

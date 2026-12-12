@@ -71,6 +71,9 @@ struct UpdateBlockOut {
     bytes newKey; // REPLACE/ADD only; empty otherwise
     CurveSigOut newSig; // REPLACE/ADD only; every field zero/empty otherwise (end = 0)
     bytes32[4] newKeyIds; // INIT_RESERVE only; zero otherwise
+    address module; // SET_MODULE only; zero otherwise
+    bytes32 moduleCodeHash; // SET_MODULE only; zero otherwise
+    bytes32 initPolicyHash; // SET_MODULE only; zero otherwise
     uint256 end;
 }
 
@@ -165,11 +168,17 @@ interface ILibHarness {
         view
         returns (bytes32);
     function pqCertDigest(bytes32 oldPqRoot, bytes32 newPqRoot) external view returns (bytes32);
-    function migraDigest(bytes32 pqRoot, address module, bytes32 moduleCodeHash) external view returns (bytes32);
-    function pqModuleDigest(bytes32 pqRoot, uint32 moduleEpoch, address module, bytes32 moduleCodeHash)
+    function migraDigest(bytes32 pqRoot, address module, bytes32 moduleCodeHash, bytes32 initPolicyHash)
         external
         view
         returns (bytes32);
+    function pqModuleDigest(
+        bytes32 pqRoot,
+        uint32 moduleEpoch,
+        address module,
+        bytes32 moduleCodeHash,
+        bytes32 initPolicyHash
+    ) external view returns (bytes32);
     function domainSeparator() external view returns (bytes32);
     function eip712TypedDigest(bytes32 structHash) external view returns (bytes32);
 
@@ -194,8 +203,9 @@ interface ILibHarness {
     function emitExecuted(bytes32 digest) external;
     function emitKeyChanged(uint16 updateNonce, uint8 op, uint8 index, bytes32 subject, bytes32 newSalt) external;
     function emitPqChanged(uint32 pqEpoch, bytes32[4] calldata keyIds) external;
-    function emitMigrated(address module, bytes32 moduleCodeHash) external;
-    function emitModuleChanged(uint32 moduleEpoch, address module, bytes32 moduleCodeHash) external;
+    function emitMigrated(address module, bytes32 moduleCodeHash, bytes32 initPolicyHash) external;
+    function emitModuleChanged(uint32 moduleEpoch, address module, bytes32 moduleCodeHash, bytes32 initPolicyHash)
+        external;
     function emitConfigured(
         uint8 n,
         bytes32[4] calldata slotHashes,

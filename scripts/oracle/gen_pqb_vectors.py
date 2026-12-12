@@ -457,14 +457,14 @@ class History[Bank: ProofSource]:
         """Authorize migration, spend or module change on the supplied root."""
         root, opening = cfg.pq_root, w.pq_opening(cfg)
         if role == "migra":
-            d = digest.migra_digest(self.account, root, module, code)
+            d = digest.migra_digest(self.account, root, module, code, v04=True)
             prefix, suffix, family = opening + module + code, b"", "MIGRA"
         elif role == "spend":
             d = digest.pqspend_digest(self.account, root, self.chain, nonce, w.DEADLINE, w.calls_hash(calls))
             prefix = consts.SEL_PQ_SPEND + w.DEADLINE.to_bytes(5, "big") + opening
             suffix, family = w.calls_bytes(calls), "PQSPEND"
         elif role == "module":
-            d = digest.pqmodule_digest(self.account, root, epoch, module, code)
+            d = digest.pqmodule_digest(self.account, root, epoch, module, code, v04=True)
             prefix, suffix, family = consts.SEL_PQ_MODULE + opening + module + code, b"", "PQMODULE"
         else:
             raise ValueError("unknown operation")
@@ -819,7 +819,7 @@ def _origin_message(role: str, cfg: w.Config, account: bytes, seat: int) -> byte
         fields = [config, ZERO, new_root, w.word(seat), ids[seat]]
     else:
         raise ValueError("unknown source family")
-    return getattr(consts, role + "_TYPEHASH") + b"".join(fields)
+    return digest.keccak(text=TYPE_TEXT[role]) + b"".join(fields)
 
 
 EXCHANGE_TARGETS = tuple(f for f in FAMILIES if f != "PQRESERVEKEY")
@@ -1025,7 +1025,7 @@ class _WireEvidence:
 
 
 def _case_material(wire: bytes, pq: bool) -> tuple[Ids, tuple[encoding.PqSig, ...]]:
-    op = encoding.parse_operation(wire, mode_pq=pq)
+    op = encoding.parse_operation(wire, mode_pq=pq, v04=True)
     if isinstance(op, encoding.Initialize):
         return op.segment.opening.key_ids, op.segment.pq_proofs
     if isinstance(op, encoding.PqCert) and len(op.certificates) == 1:
@@ -1271,7 +1271,7 @@ def mutation_vectors(bank: Signer, mode: str, *, small: bool = False) -> Iterato
         good = h.fork()
         good.step(packet)
         control = good.document("VS-9", f"control-{role}")
-        parts = encoding.layout(encoding.parse_operation(packet.data, mode_pq=role == "pq"))
+        parts = encoding.layout(encoding.parse_operation(packet.data, mode_pq=role == "pq", v04=True), v04=True)
         cursor = 0
         for field, part in parts:
             if not part:
@@ -1536,7 +1536,7 @@ def _curve(c: Any, before: Doc, account: bytes) -> None:
         raise ValueError("curve.action: unknown action")
     if shape == "config":
         shape = c.get("op")
-        if type(shape) is not int or shape not in consts.OPS:
+        if type(shape) is not int or shape not in (1, 2, 3, 4):
             raise ValueError("curve.op: invalid config operation")
     fields = set(f"{CURVE_COMMON} {CURVE_SHAPES[shape]}".split())
     if set(c) != fields:
@@ -1631,7 +1631,7 @@ def _replay_step(
             raise ValueError("world.echoModule: forwarding does not match the outcome")
     targets = {module}
     try:
-        op = encoding.parse_operation(wire, mode_pq=bool(held.storage[consts.STATE_SLOT] & consts.MODE_PQ))
+        op = encoding.parse_operation(wire, mode_pq=bool(held.storage[consts.STATE_SLOT] & consts.MODE_PQ), v04=True)
     except (GlauxError, ValueError):
         pass  # The oracle decides which guard runs before a malformed wire is decoded.
     else:

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""The two oracle profiles: `Profile.SPEC` (the v0.5.0 runtime) and `Profile.V04` (the v0.4.0 runtime).
+"""The two oracle profiles: `Profile.SPEC` (the current runtime) and `Profile.V04` (the v0.4.0 runtime).
 
 Every entry takes the profile as a mandatory keyword argument with no default, and no module holds a default one.
 The v0.4.0 rules checked here, against `GlauxAccount`:
@@ -303,6 +303,8 @@ def test_module_frame_writes(case: str, profile: Profile) -> None:
     slot, value, admitted = WRITES[case](pre)
     pre.accounts[w.MODULE].fixture.update(slot=slot, value=value)
     result = w.run(pre, UNKNOWN, profile=profile)
+    if profile is Profile.SPEC:
+        admitted = case in ("nonce+1", "nonce+255")
     if admitted:
         assert (result.status, result.returndata) == ("success", b"")
         address = w.Config().address
@@ -315,11 +317,16 @@ def test_module_frame_writes(case: str, profile: Profile) -> None:
 
 @PROFILES
 @pytest.mark.parametrize("behavior", ["echo", "revert"])
-def test_zero_pq_root_refuses_every_module_frame(behavior: str, profile: Profile) -> None:
-    """Rule R1 runs after the frame, whether the module returned or reverted."""
+def test_unchanged_zero_root_after_base_module_frame(behavior: str, profile: Profile) -> None:
+    """The historical profile requires a nonzero root; the current base frame preserves the root."""
     pre = _module_world(behavior, root=0)
     result = w.run(pre, UNKNOWN, profile=profile)
-    w.assert_revert(result, pre, "BadState")
+    if profile is Profile.V04:
+        w.assert_revert(result, pre, "BadState")
+    elif behavior == "revert":
+        assert (result.status, result.returndata) == ("revert", b"module revert")
+    else:
+        assert (result.status, result.returndata) == ("success", UNKNOWN)
 
 
 def test_upgraded_closes_the_gate_before_any_frame() -> None:
@@ -395,11 +402,13 @@ def test_stop_on_pq_reads_the_state_before_each_later_call(mode_pq: bool, stop_o
     assert ex.account(w.RECIPIENT).balance == 7
 
 
-def _migrating_batch(signer: w.PqSigner, migrate_first: bool) -> tuple[w.Config, world.WorldState, bytes, bytes]:
+def _migrating_batch(
+    signer: w.PqSigner, migrate_first: bool, profile: Profile
+) -> tuple[w.Config, world.WorldState, bytes, bytes]:
     """An EXEC4337 batch of a curve account: a self-call MIGRA (no module) and a payment, in either order."""
     cfg = w.pq_config(signer)
     pre = w.make_world(cfg)
-    migra = w.pq_migra(cfg, signer)
+    migra = w.pq_migra(cfg, signer, v04=profile is Profile.V04)
     migration = (cfg.address, 0, migra)
     payment = (w.RECIPIENT, 3, b"")
     calls = (migration, payment) if migrate_first else (payment, migration)
@@ -409,7 +418,7 @@ def _migrating_batch(signer: w.PqSigner, migrate_first: bool) -> tuple[w.Config,
 @PROFILES
 def test_stop_on_pq_after_an_intra_batch_migration(pq_signer: w.PqSigner, profile: Profile) -> None:
     """MIGRA as the first call of an EXEC4337 batch: the v0.4.0 runtime refuses the second call and the batch."""
-    cfg, pre, data, migra = _migrating_batch(pq_signer, migrate_first=True)
+    cfg, pre, data, migra = _migrating_batch(pq_signer, migrate_first=True, profile=profile)
     result = w.run(pre, data, sender=w.EP, profile=profile)
     migrations = [f for f in result.frames if f.to == cfg.address and f.input == migra]
     assert [(f.sender, f.status) for f in migrations] == [(cfg.address, "success")]
@@ -421,7 +430,7 @@ def test_stop_on_pq_after_an_intra_batch_migration(pq_signer: w.PqSigner, profil
 @PROFILES
 def test_a_migration_as_the_last_call_completes(pq_signer: w.PqSigner, profile: Profile) -> None:
     """STOP_ON_PQ stops only later calls: a batch that migrates in its last call succeeds under both profiles."""
-    cfg, pre, data, _ = _migrating_batch(pq_signer, migrate_first=False)
+    cfg, pre, data, _ = _migrating_batch(pq_signer, migrate_first=False, profile=profile)
     result = w.run(pre, data, sender=w.EP, profile=profile)
     assert (result.status, result.returndata) == ("success", b"")
     assert result.world.accounts[cfg.address].storage[w.STATE_SLOT] & w.MODE_PQ
@@ -465,3 +474,69 @@ def test_the_new_account_overhead_reads_the_target_as_the_call_finds_it() -> Non
         machine.call_gas_threshold(BUDGET, machine.CALL_OVERHEAD_NEW_ACCOUNT),
         machine.call_gas_threshold(BUDGET),
     ]
+
+
+@pytest.mark.parametrize("module_change", [False, True])
+def test_module_wire_formats_and_digests_are_revision_specific(module_change):
+    from scripts.oracle.glaux_oracle import consts, digest
+
+    root = keccak(b"root")
+    module_hash = keccak(b"module")
+    opening = encoding.build_pq_opening(1, (root, module_hash, bytes(32), bytes(32)))
+    leg = encoding.PqSig(0, bytes(32), bytes(7856))
+    pair = encoding.PqPair(leg, replace(leg, index=1))
+    if module_change:
+        body = encoding.PqSetModule(opening, w.MODULE, module_hash, pair)
+        old_type = "GlauxPqModule(bytes32 pqRoot,uint32 moduleEpoch,address module,bytes32 moduleCodeHash)"
+        fields = root + w.word(1) + w.MODULE.rjust(32, b"\x00") + module_hash
+        struct = digest.pqmodule_struct_hash
+        args = (root, 1, w.MODULE, module_hash)
+    else:
+        body = encoding.Migra((), opening, w.MODULE, module_hash, pair)
+        old_type = "GlauxMigra(bytes32 pqRoot,address module,bytes32 moduleCodeHash)"
+        fields = root + w.MODULE.rjust(32, b"\x00") + module_hash
+        struct = digest.migra_struct_hash
+        args = (root, w.MODULE, module_hash)
+    assert struct(*args, v04=True) == keccak(keccak(text=old_type) + fields)
+    assert struct(*args) != struct(*args, v04=True)
+    old = encoding.encode_operation(body, v04=True)
+    current = encoding.encode_operation(body)
+    assert len(current) == len(old) + 32
+    assert encoding.parse_operation(old, v04=True) == body == encoding.parse_operation(current)
+    for data, v04 in ((old, False), (current, True)):
+        with pytest.raises(GlauxError) as error:
+            encoding.parse_operation(data, v04=v04)
+        assert error.value.code is ErrorCode.BAD_ENCODING
+    with pytest.raises(ValueError):
+        encoding.encode_operation(replace(body, init_policy_hash=consts.EMPTY_CODE_HASH), v04=True)
+
+
+def test_historical_migration_and_module_revocation_preserve_original_logs_and_slots(pq_signer):
+    from scripts.oracle.glaux_oracle import consts
+
+    cfg = w.pq_config(pq_signer)
+    pre = w.make_world(cfg)
+    policy = 1234
+    pre.accounts[cfg.address].storage[consts.INIT_POLICY_SLOT] = policy
+    code_hash = keccak(b"module")
+    wire = w.pq_migra(cfg, pq_signer, module=w.MODULE, module_hash=code_hash, v04=True)
+    migrated = w.run(pre, wire, profile=Profile.V04)
+    assert migrated.status == "success"
+    assert {(log.topics, log.data) for log in migrated.events} == {
+        ((keccak(text="Migrated(address,bytes32)"),), w.MODULE.rjust(32, b"\x00") + code_hash)
+    }
+    assert migrated.world.accounts[cfg.address].storage[w.MODULE_SLOT] == (1 << 160) | int.from_bytes(w.MODULE)
+    old_type = "GlauxPqModule(bytes32 pqRoot,uint32 moduleEpoch,address module,bytes32 moduleCodeHash)"
+    d = w.digest(old_type, cfg.address, ["bytes32", "uint32", "address", "bytes32"],
+                 [cfg.pq_root, 2, bytes(20), bytes(32)])
+    wire = w.sel("pqSetModule") + w.pq_opening(cfg) + bytes(52) + pq_signer.pair(d)
+    revoked = w.run(migrated.world, wire, profile=Profile.V04)
+    assert revoked.status == "success"
+    assert revoked.world.accounts[cfg.address].storage[consts.INIT_POLICY_SLOT] == policy
+    assert {write.slot for write in revoked.writes} == {w.MODULE_SLOT, w.MODULE_HASH_SLOT}
+    assert [(log.topics, log.data) for log in revoked.events] == [
+        ((keccak(text="ModuleChanged(uint32,address,bytes32)"),), w.word(2) + bytes(64))
+    ]
+    pre = migrated.world
+    pre.accounts[cfg.address].storage[w.MODULE_SLOT] = ((1 << 32) - 1) << 160
+    w.assert_revert(w.run(pre, wire, profile=Profile.V04), pre, "Overflow")

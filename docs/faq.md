@@ -2,7 +2,7 @@
 
 Short answers to the questions people ask when learning how glaux works. For fuller explanations, follow the section link at the end of each answer or read the [overview](overview.md), [concepts](concepts.md), and [glossary](glossary.md).
 
-> **Status:** glaux is an unaudited reference implementation. Release `v0.5.0` is an unbroadcast candidate for the local test bench only. The computed manifest in `deploy/glaux-k1-testnet-candidate.json` and the pins in `codehash.lock` are marked `canonical: false`. There are no chain deployment records (`chains: {}`). The 2026-12-10 broadcasts on Arbitrum Sepolia, Base Sepolia, and Ethereum Sepolia deployed `v0.4.0`. Do not use the candidate to hold real funds. No network is qualified yet.
+> **Status:** glaux is an unaudited reference implementation. Release `v0.6.0` is an unbroadcast candidate for the local test bench only. The computed manifest in `deploy/glaux-k1-testnet-candidate.json` and the pins in `codehash.lock` are marked `canonical: false`. There are no chain deployment records (`chains: {}`). The 2026-12-10 broadcasts on Arbitrum Sepolia, Base Sepolia, and Ethereum Sepolia deployed `v0.4.0`. Do not use the candidate to hold real funds. No network is qualified yet.
 
 ## Purpose and ownership
 
@@ -54,7 +54,7 @@ Yes. Before MIGRA, two valid signatures from current classical keys can authoriz
 
 ### What exactly does a hardware wallet sign for a `SECP256K1_EIP712` key?
 
-A `kind = 4` key signs one flat, readable EIP-712 struct for its role, signed directly with no opaque wrapper. The former blind `GlauxAuthorize(bytes32 digest)` wrapper is removed, and a signature over it fails with `BadAuth`. The structs are `GlauxBirth` (creation proof), `GlauxConfig` (incoming key on `REPLACE` or `ADD`), `GlauxConfigVote` (voter on `REPLACE`, `ADD`, or `REMOVE`), `GlauxReserveConfigVote` (voter on `INIT_RESERVE`), `GlauxSpendVote` (native spend), `GlauxUserOpVote` (ERC-4337 user operation), and `GlauxMessageVote` (ERC-1271 message). Every vote struct carries `voterIndex` and `voterSlotHash`, so each vote stays bound to its own slot. All of them use one chain-agnostic EIP-712 domain: `name = "Glaux"`, `version = "1"`, `verifyingContract` = the account address, and no `chainId`. Spend and message votes carry `chainId` as a struct field, and user-operation votes bind it through `userOpHash`. The fixed array `bytes32[4] newKeyIds` in `GlauxReserveConfigVote` is encoded as `keccak256(abi.encodePacked(newKeyIds[0], newKeyIds[1], newKeyIds[2], newKeyIds[3]))` ([Specification §5.2](spec/spec-part-02.md#52-key-types), [§5.7](spec/spec-part-02.md#57-signature-domains)). Hash-valued fields such as `callsHash`, `subject`, `userOpHash`, and `hash` still hide what lies behind them, so the client must decode and show it. See [Readable EIP-712](keys-and-signatures.md#secp256k1-raw-secp256k1_raw-and-readable-eip-712-secp256k1_eip712).
+A `kind = 4` key signs one flat, readable EIP-712 struct for its role, signed directly with no opaque wrapper. The former blind `GlauxAuthorize(bytes32 digest)` wrapper is removed, and a signature over it fails with `BadAuth`. The structs are `GlauxBirth` (creation proof), `GlauxConfig` (incoming key on `REPLACE` or `ADD`), `GlauxConfigVote` (voter on `REPLACE`, `ADD`, or `REMOVE`), `GlauxModuleConfigVote` (voter on `SET_MODULE`), `GlauxReserveConfigVote` (voter on `INIT_RESERVE`), `GlauxSpendVote` (native spend), `GlauxUserOpVote` (ERC-4337 user operation), and `GlauxMessageVote` (ERC-1271 message). Every vote struct carries `voterIndex` and `voterSlotHash`, so each vote stays bound to its own slot. All of them use one chain-agnostic EIP-712 domain: `name = "Glaux"`, `version = "1"`, `verifyingContract` = the account address, and no `chainId`. Spend and message votes carry `chainId` as a struct field, and user-operation votes bind it through `userOpHash`. The fixed array `bytes32[4] newKeyIds` in `GlauxReserveConfigVote` is encoded as `keccak256(abi.encodePacked(newKeyIds[0], newKeyIds[1], newKeyIds[2], newKeyIds[3]))` ([Specification §5.2](spec/spec-part-02.md#52-key-types), [§5.7](spec/spec-part-02.md#57-signature-domains)). Hash-valued fields such as `callsHash`, `subject`, `userOpHash`, and `hash` still hide what lies behind them, so the client must decode and show it. See [Readable EIP-712](keys-and-signatures.md#secp256k1-raw-secp256k1_raw-and-readable-eip-712-secp256k1_eip712).
 
 ### Do key changes revoke existing ERC-20 token approvals or signed ERC-1271 messages?
 
@@ -252,7 +252,7 @@ The specified route uses a different address. The glaux address derives from the
 
 ### Is glaux audited? Can I use it with real funds?
 
-No. The `v0.5.0` candidate is unaudited, unbroadcast, and for testing only. Do not use it to hold real funds. An external security audit and an end-to-end multi-testnet recovery demonstration are planned, seeking funding, with no fixed dates, and no bug bounty exists. Before any mainnet use, the project requires closing open assurance items (including correlated-key quorum assurance), network qualification, canonical deployment, red-team review, and an external audit. Vulnerability reporting instructions live in `SECURITY.md` in the repository (`https://github.com/glaux-eth/glaux`). See [Open items after v0.1.0](milestones.md#open-items-after-v010) and [Open questions and proof obligations](threat-model.md#open-questions-and-proof-obligations).
+No. The `v0.6.0` candidate is unaudited, unbroadcast, and for testing only. Do not use it to hold real funds. An external security audit and an end-to-end multi-testnet recovery demonstration are planned, seeking funding, with no fixed dates, and no bug bounty exists. Before any mainnet use, the project requires closing open assurance items (including correlated-key quorum assurance), network qualification, canonical deployment, red-team review, and an external audit. Vulnerability reporting instructions live in `SECURITY.md` in the repository (`https://github.com/glaux-eth/glaux`). See [Open items after v0.1.0](milestones.md#open-items-after-v010) and [Open questions and proof obligations](threat-model.md#open-questions-and-proof-obligations).
 
 ### What does glaux intentionally leave out?
 
@@ -262,7 +262,7 @@ By design, the contracts exclude on-chain spending limits, biometrics, phone-lev
 
 The immutable core and entry contract have no administrator. A holder can authorize a replacement core by using two current PQ reserve keys. [Specification §8](spec/spec-part-03.md#8-code-upgrades)
 
-### What remains open after `v0.5.0`?
+### What remains open for `v0.6.0`?
 
 Before relying on a device, network, or wallet integration, check its status in [open items after v0.1.0](milestones.md#open-items-after-v010).
 

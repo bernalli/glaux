@@ -1,20 +1,20 @@
 # TypeScript SDK
 
-> **Status.** glaux is an unaudited reference implementation. Release `v0.5.0` is an unbroadcast candidate for the local test bench only. The computed manifest in `deploy/glaux-k1-testnet-candidate.json` and the pins in `codehash.lock` are marked `canonical: false`. There are no chain deployment records (`chains: {}`). The 2026-12-10 broadcasts on Arbitrum Sepolia, Base Sepolia, and Ethereum Sepolia deployed `v0.4.0`. Do not use the candidate to hold real funds. No network is qualified yet.
+> **Status.** glaux is an unaudited reference implementation. Release `v0.6.0` is an unbroadcast candidate for the local test bench only. The computed manifest in `deploy/glaux-k1-testnet-candidate.json` and the pins in `codehash.lock` are marked `canonical: false`. There are no chain deployment records (`chains: {}`). The 2026-12-10 broadcasts on Arbitrum Sepolia, Base Sepolia, and Ethereum Sepolia deployed `v0.4.0`. Do not use the candidate to hold real funds. No network is qualified yet.
 
 This page is the technical reference for `@glaux-eth/sdk`, the TypeScript client library in [sdk/](../sdk/README.md). It covers the public interface exported from `sdk/src/index.ts`, the embedded testnet candidate manifest, the runnable multi-network example, and the CI job that guards the package. For the operational rules every wallet must follow, read [client guidance](client-guidance.md) first. This page describes the tools, and that page defines how to use them safely.
 
 ## Package
 
-The MIT-licensed `0.1.0-alpha.0` package was published to npm under the `alpha` tag for `v0.4.0`. Build the SDK from this checkout for the `v0.5.0` interfaces and candidate pins. See [Development](#development).
+The MIT-licensed `@glaux-eth/sdk` package in this checkout is version `0.6.0` (an earlier alpha was published to npm under the `alpha` tag for `v0.4.0`). The examples and addresses on this page describe the `v0.6.0` SDK interface. See the [v0.6.0 specification](spec/README.md) for the candidate wire formats. See [Development](#development).
 
 ```bash
-npm install @glaux-eth/sdk@0.1.0-alpha.0
+npm --prefix sdk run build
 ```
 
 | Property | Value |
 | --- | --- |
-| Name and version | `@glaux-eth/sdk` `0.1.0-alpha.0` (MIT) |
+| Name and version | `@glaux-eth/sdk` `0.6.0` (MIT) |
 | Runtime | Node.js 20 or later, or any modern bundler. ESM (`dist/esm`), CommonJS (`dist/cjs`), and declarations (`dist/types`). `sideEffects: false`. |
 | Runtime dependencies | `@noble/hashes` and `@noble/curves` only |
 | Compiler settings | `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `verbatimModuleSyntax`, target ES2022, `NodeNext` modules |
@@ -40,24 +40,24 @@ Verification helpers do not throw on invalid signatures: `verifyErc1271Onchain` 
 
 A manifest is a JSON document of schema `create2-dag-manifest/1` (`DEPLOYMENT_MANIFEST_SCHEMA`) that lists the six contracts of one deployment, created in order by the deterministic deployment proxy `NICK`:
 
-| Role | Contract | v0.5.0 candidate address |
+| Role | Contract | v0.6.0 candidate address |
 | --- | --- | --- |
 | `F` | `P256Verifier` | `0xA8Aa7d6525aB427D1A4a51cE2a4b2ad7D97d6EF3` |
 | `V` | `GlauxSlhVerifier` | `0x8E54Ce06A80620061bf0c54251F5F888b800CAf9` |
-| `C` | `GlauxChecks` | `0x7eeb55A568A267465A1744B24c2B7C78c388bE7C` |
-| `R` | `GlauxCold` | `0xF787C1aA21a75352B7F72Dba97bDbD3811db4a80` |
-| `I` | `GlauxAccount` | `0x00f477C6169B84121A27A1E79c17Ba127f370576` |
-| `Entry` | `GlauxEntry` | `0xf383e8D0C2ECEF63454F75f27b69086c3fC8DE0B` |
+| `C` | `GlauxChecks` | `0xD09dfd9DAEF8A1c6b89b54c759351913917D3a2d` |
+| `R` | `GlauxCold` | `0x3b7A0Ba150d21F5081Ad382E325D26a9536882da` |
+| `I` | `GlauxAccount` | `0x91cc8B13A3860F6b35DDb2E6860825E833b0dC06` |
+| `Entry` | `GlauxEntry` | `0x1338667649bBfb818ee6d9F938CF34C3f722b79f` |
 
 `loadDeploymentManifest(raw, options)` accepts JSON text or a parsed value. It does not trust the document. It re-derives each node address from its salt and creation-code hash under `NICK`, checks constructor arguments against earlier nodes, checks the four code-hash pins (`CHECKS_HASH`, `COLD_HASH`, `P256_SOFT_HASH`, `SLH_VERIFIER_HASH`) against the runtime code hashes, checks every per-network `init_hash` against `initHash(addresses.I)`, and checks any creation calldata it carries. The `chains` member is optional: a manifest without it, or with an empty object, records no deployed network. `nick_dag.salt_scheme` is optional and kept only when present. Addresses are accepted in lowercase or valid EIP-55 form and returned in lowercase. The result is deeply frozen.
 
 The two outcomes have distinct static types. A call without options returns `CanonicalDeploymentManifest` and throws `NonCanonicalManifestError` for a test deployment. A call with `{ allowNonCanonical: true }` returns `DeploymentManifest`, whose `canonical` member must be checked before its addresses are treated as canonical.
 
-The [v0.5.0 deployment manifest](../deploy/glaux-k1-testnet-candidate.json) is pre-canonical and has no `chains` entries. Load it explicitly with `loadDeploymentManifest(raw, { allowNonCanonical: true })`. Its pins are `CHECKS_HASH = 0x67fcb4dcdadac063835a74bc844ccae382dcc45c937a212eb34b4e02d6f2cce2`, `COLD_HASH = 0x091784fbcb8b821c9caef395cc47eee0a963516eee4cba6379a9ed6b4aaa1f00`, `P256_SOFT_HASH = 0x861fcab33b8882c3e9d109fdeaf29d2c8b62a06079561b1c0b106c1ce04575f4`, `SLH_VERIFIER_HASH = 0xe12f569992d5fe0c2c122e12f661ee1af45c14df882f3c4f37258f42b4207039`.
+The [v0.6.0 deployment manifest](../deploy/glaux-k1-testnet-candidate.json) is pre-canonical and has no `chains` entries. Load it explicitly with `loadDeploymentManifest(raw, { allowNonCanonical: true })`. Its pins are `CHECKS_HASH = 0xb08ebf8c79fb1ce79dd4013face5b96bc148674ab6a6b3a09df7d916bb5ec351`, `COLD_HASH = 0x52d43c7c23cb019b86bef9188ba50fcb8cdc098f630e9a5214e6647b273a4cba`, `P256_SOFT_HASH = 0x861fcab33b8882c3e9d109fdeaf29d2c8b62a06079561b1c0b106c1ce04575f4`, `SLH_VERIFIER_HASH = 0xe12f569992d5fe0c2c122e12f661ee1af45c14df882f3c4f37258f42b4207039`.
 
-`TESTNET_CANDIDATE_K1_MANIFEST` has type `NonCanonicalDeploymentManifest` and contains the v0.5.0 pins with `canonical: false` and `chains: {}`. Use `TESTNET_CANDIDATE_MANIFESTS["0.4.0"]` for the historical DAG and the 2026-12-10 deployments on Arbitrum Sepolia, Base Sepolia, and Ethereum Sepolia. [Historical receipts and checks](evidence.md#public-testnet-candidate-deployment-canonical-false)
+`TESTNET_CANDIDATE_K1_MANIFEST` has type `NonCanonicalDeploymentManifest` and contains the v0.6.0 pins with `canonical: false` and `chains: {}`. Use `TESTNET_CANDIDATE_MANIFESTS["0.5.0"]` for the historical v0.5.0 candidate DAG and `TESTNET_CANDIDATE_MANIFESTS["0.4.0"]` for the historical v0.4.0 DAG and the 2026-12-10 deployments on Arbitrum Sepolia, Base Sepolia, and Ethereum Sepolia. [Historical receipts and checks](evidence.md#public-testnet-candidate-deployment-canonical-false)
 
-`deploymentInitHash(manifest)` derives the clone creation hash for the supplied manifest. For v0.5.0, `I` is `0x00f477C6169B84121A27A1E79c17Ba127f370576` and `initHash(I)` is `0xe7aa4c93f7865c4eabfa5d1c7c58b2daea3024f58bb060142f3e83c6b274bd7a`.
+`deploymentInitHash(manifest)` derives the clone creation hash for the supplied manifest. For v0.6.0, `I` is `0x91cc8B13A3860F6b35DDb2E6860825E833b0dC06` and `initHash(I)` is `0xbd6395082d01ccc117201e039861fec195ca8abc740682d61df84285839a6ce6`.
 
 ## Account identity and commitments
 
@@ -80,7 +80,7 @@ The `BirthSegment` of an account is its opening plus one proof of possession per
 `digests.ts` reproduces every digest the contracts verify ([Specification §5.7](spec/spec-part-02.md#57-signature-domains)):
 
 - **Ballots and votes.** `spendBallot`, `configBallot`, `useropBallot`, `messageBallot`, `reserveConfigBallot`, then `voteDigest` / `voterSigningHash` for one seat. Kinds 1 to 3 sign these 32-byte digests.
-- **Readable typed data (kind 4).** `buildEip712TypedData`, `eip712TypedDigest`, `EIP712_TYPES` and `domainSeparator` build the seven readable structs (`GlauxSpendVote`, `GlauxConfigVote`, `GlauxUserOpVote`, `GlauxMessageVote`, `GlauxReserveConfigVote`, `GlauxBirth`, `GlauxConfig`). The domain carries no `chainId`. The network is a field of the struct where it applies.
+- **Readable typed data (kind 4).** `buildEip712TypedData`, `eip712TypedDigest`, `EIP712_TYPES` and `domainSeparator` build the eight readable structs (`GlauxSpendVote`, `GlauxConfigVote`, `GlauxModuleConfigVote`, `GlauxUserOpVote`, `GlauxMessageVote`, `GlauxReserveConfigVote`, `GlauxBirth`, `GlauxConfig`). The domain carries no `chainId`. The network is a field of the struct where it applies.
 - **Proofs and post-quantum families.** `birthDigest`, `birthpqDigest`, `configDigest`, `pqcertDigest`, `pqcertkeyDigest`, `pqreservekeyDigest`, `migraDigest`, `pqspendDigest`, `pqmoduleDigest`, `upgradeDigest`, plus the matching `*StructHash` functions.
 - **WebAuthn.** `webAuthnChallengeBase64Url` and `buildWebAuthnClientDataJson` produce the challenge and `clientDataJSON` an authenticator must sign.
 
@@ -146,7 +146,8 @@ The SDK targets EntryPoint v0.7 (`ENTRYPOINT`) ([Specification §7.2](spec/spec-
 | `signUserOperation` | Collect two curve votes on `GlauxUserOp(userOpHash, validUntil)` and encode the signature |
 | `computeUserOpHash`, `hashPackedUserOperation` | The EntryPoint v0.7 `userOpHash` |
 | `packAccountGasLimits` / `unpackAccountGasLimits`, `packGasFees` / `unpackGasFees` | The packed 32-byte gas words |
-| `encodePackedUserOpForRpc` | The packed JSON-RPC form (`nonce` and `preVerificationGas` as hex quantities) |
+| `encodePackedUserOpForRpc` | The on-chain packed JSON-RPC form (`nonce` and `preVerificationGas` as hex quantities) |
+| `encodeUserOpForBundlerRpc` | The ERC-4337 v0.7 bundler JSON-RPC form with split `factory`/`factoryData`, gas, fee, and `paymaster*` fields |
 | `buildGlauxInitCode` | `entry ‖ c ‖ birthLen ‖ BirthSegment` for an undeployed account |
 | `recoverFromAA10` | After an `AA10` ("sender already constructed") rejection, classify the account as `undeployed`, `deployed_unanchored`, `anchored`, or `blocked_state` and rebuild the operation accordingly |
 
@@ -156,7 +157,7 @@ Only an account with no post-quantum fingerprint (`m = 0`) can be created by a u
 
 A message signature is `validUntil ‖ CurveOpening ‖ CurveSig ‖ CurveSig`: two current keys vote on `GlauxMessage(chainId, hash, validUntil)` ([Specification §7.3](spec/spec-part-03.md#73-message-signatures)). It is bound to one network and leaves no nonce on chain, so it remains an authorization until it expires.
 
-- `signErc1271Message` produces it. `verifyErc1271Onchain` asks a deployed account through a zero-value `eth_call` and accepts only the exact `ERC1271_MAGIC` word. `encodeIsValidSignatureCalldata` exposes the calldata.
+- `signErc1271Message` produces it. `verifyErc1271Onchain` asks a deployed account through a zero-value `eth_call` (with optional `options.from` for sender-aware `isValidSignatureWithSender` modules) and accepts only the exact `ERC1271_MAGIC` word. `encodeIsValidSignatureCalldata` exposes the calldata.
 - `buildGlauxErc6492Signature(entry, birth, innerSignature)` wraps it for an account that does not exist yet: the factory is the entry contract and the factory calldata is `c ‖ birthLen ‖ BirthSegment`. Only `m = 0` births with a zero salt are accepted, and the inner signature must carry a non-zero `validUntil`.
 - `verifyErc6492Offchain(provider, signer, hash, signature, options)` takes one of three paths. For a deployed account, a malformed ERC-6492 wrapper fails with `MALFORMED_ERC6492_WRAPPER`, while a valid wrapper is unwrapped and its factory ignored before passing `innerSignature` to `verifyErc1271Onchain`. With `validatorAddress`, an ERC-6492 validator contract is asked. Otherwise, the signature is verified locally, which requires `initHash` or `impl`, because the creation hash is what binds the keys of the birth to the address. Pin `entry` to refuse foreign factories.
 - `wrapErc6492Signature`, `unwrapErc6492Signature`, and `isErc6492Signature` handle the canonical `abi.encode(address, bytes, bytes) ‖ ERC6492_MAGIC` wrapper strictly.
@@ -171,7 +172,7 @@ An `UpgradeJournalRecord` uses `kind: "upgrade"` and records `account`, proposed
 
 `GlauxEip5792Adapter` implements `wallet_getCapabilities`, `wallet_sendCalls`, and `wallet_getCallsStatus` at `EIP5792_VERSION` `2.0.0` for the accounts of one integrator. Every option is explicit:
 
-- `chains`: per network, a `chainId`, an EIP-1193 `provider` (its `eth_chainId` is checked before each use), a `manifest` that records a deployment on that network (`allowNonCanonical: true` is required for a non-canonical manifest), and optionally a paymaster. A manifest whose `chains` does not name the `chainId` is refused with `CodecError`. The v0.5.0 candidate has `chains: {}`, so it cannot configure a live adapter. The historical v0.4.0 manifest records chain IDs `421614`, `84532`, and `11155111`.
+- `chains`: per network, a `chainId`, an EIP-1193 `provider` (its `eth_chainId` is checked before each use), a `manifest` that records a deployment on that network (`allowNonCanonical: true` is required for a non-canonical manifest), and optionally a paymaster. A manifest whose `chains` does not name the `chainId` is refused with `CodecError`. The v0.6.0 candidate has `chains: {}`, so it cannot configure a live adapter. The historical v0.4.0 manifest records chain IDs `421614`, `84532`, and `11155111`.
 - `getAccountStatus(account, chainId)`: whether the account is anchored, how many post-quantum fingerprints its birth holds, and whether the network lags the signing configuration. It also supplies `qualifiedCoreHash` and `qualifiedSchemeHash` for supported replacement cores and PQ schemes. It returns `undefined` for accounts the adapter does not act for.
 - `sendNativeSpend`, `sendUpdateAndSpend`, `sendUserOperation`: integrator callbacks that sign and submit. At least one is required. The adapter itself holds no key and sends nothing.
 
@@ -269,7 +270,7 @@ The result includes `displayLines`, `risks`, the ordered `digests`, and `callsHa
 3. For each network, it signs a fixed message hash with two keys, wraps it as ERC-6492, decodes the wrapper, entry calldata, and inner signature, and verifies it locally against a simulated provider. It then shows that the signature for one network is refused on another.
 4. It prints an EOA sweep plan without a provider, and it prints `wallet_getCapabilities` from an adapter whose senders always refuse. The adapter uses an in-memory copy of the manifest with simulated network records.
 
-The unbroadcast v0.5.0 manifest skips live mode. With deployment records present, setting `GLAUX_RPC_421614`, `GLAUX_RPC_84532`, or `GLAUX_RPC_11155111` (or `GLAUX_TESTNET_RPCS="421614=https://…,84532=https://…"`, where a per-network variable wins) adds read-only checks for the recorded networks. The checks confirm the endpoint's chain id, compare the runtime code hash of every manifest contract with its pin, run the sweep planner's on-chain clone inspection, check the live entry contract's deployed code, chain id, and block timestamp over RPC before running the local ERC-6492 cryptographic check (`{ initHash, entry }`), and query `wallet_getCapabilities` through live providers. The example uses throwaway keys and sends no transactions. Endpoint URLs are never echoed, only their host. A failed live check sets a non-zero exit code.
+The unbroadcast v0.6.0 manifest skips live mode. With deployment records present, setting `GLAUX_RPC_421614`, `GLAUX_RPC_84532`, or `GLAUX_RPC_11155111` (or `GLAUX_TESTNET_RPCS="421614=https://…,84532=https://…"`, where a per-network variable wins) adds read-only checks for the recorded networks. The checks confirm the endpoint's chain id, compare the runtime code hash of every manifest contract with its pin, run the sweep planner's on-chain clone inspection, check the live entry contract's deployed code, chain id, and block timestamp over RPC before running the local ERC-6492 cryptographic check (`{ initHash, entry }`), and query `wallet_getCapabilities` through live providers. The example uses throwaway keys and sends no transactions. Endpoint URLs are never echoed, only their host. A failed live check sets a non-zero exit code.
 
 ## Continuous integration
 
@@ -279,7 +280,7 @@ The `sdk` job in `.github/workflows/ci.yml` runs on Node.js 22 from `sdk/`, with
 2. `npm ci --ignore-scripts`, then `npm run typecheck`, which runs `tsc` on the library and on the library plus tests.
 3. It type-checks the example with the compiler settings of `sdk/tsconfig.json`.
 4. `npm run build` produces the ESM, CommonJS, and declaration outputs.
-5. `npm test` runs `node --import tsx --test` over every file in `sdk/test/`. The v0.5.0 release check recorded 501/501 tests across 53 suites. This covers the codecs against `test/vectors/codec/`, constants and deployment parity against the Solidity sources and the candidate manifest, the ESM and CommonJS builds (hence the build first), signers and SLH-DSA vectors, ERC-4337, ERC-1271, ERC-6492, the journal, EIP-5792, and recovery (descriptors, chain reconstruction, and discovery). `sdk/test/cross-language.test.ts` pipes TypeScript encodings through the Python oracle and recovery codecs. It finds the interpreter through `GLAUX_PYTHON`, which the job points at `.venv`. A missing package fails the test instead of skipping it.
+5. `npm test` runs `node --import tsx --test` over every file in `sdk/test/`. The v0.6.0 release check recorded 532/532 tests across 53 suites. This covers the codecs against `test/vectors/codec/`, constants and deployment parity against the Solidity sources and the candidate manifest, the ESM and CommonJS builds (hence the build first), signers and SLH-DSA vectors, ERC-4337, ERC-1271, ERC-6492, the journal, EIP-5792, and recovery (descriptors, chain reconstruction, and discovery). `sdk/test/cross-language.test.ts` pipes TypeScript encodings through the Python oracle and recovery codecs. It finds the interpreter through `GLAUX_PYTHON`, which the job points at `.venv`. A missing package fails the test instead of skipping it.
 6. It runs the multi-testnet example offline with simulated providers.
 7. It checks the files in the npm tarball and loads the package from an external consumer directory.
 

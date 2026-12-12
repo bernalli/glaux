@@ -46,8 +46,7 @@ contract GlauxChecks {
         CertificateChange[4] changes;
     }
 
-    /// @dev Reply of checkMigra, with the layout of CertificateBatch: the first word is zero and the two words
-    /// before the count carry the module pair.
+    /// @dev The certificate prefix is followed by the authenticated module policy hash.
     struct MigraReply {
         uint256 reserved;
         bytes32 root;
@@ -55,6 +54,7 @@ contract GlauxChecks {
         bytes32 moduleCodeHash;
         uint256 count;
         CertificateChange[4] changes;
+        bytes32 initPolicyHash;
     }
 
     /// @dev Reply of checkChange. Full-width fields let the account reject dirty high bits.
@@ -113,7 +113,10 @@ contract GlauxChecks {
         for (uint256 i; i < count; ++i) {
             (p, reply.changes[i]) = _applyCertificate(batch, p);
         }
-        (reply.module, reply.moduleCodeHash) = _migraTail(batch, p);
+        GlauxCodec.ModulePolicy memory m = _migraTail(batch, p);
+        reply.module = m.module;
+        reply.moduleCodeHash = m.codeHash;
+        reply.initPolicyHash = m.initPolicyHash;
         reply.root = batch.root;
     }
 
@@ -184,12 +187,13 @@ contract GlauxChecks {
     }
 
     /// @notice Re-enter the calling account with the static flag set, preserving its raw ERC-1271 outcome.
-    function relaySignature(bytes calldata payload) external view {
+    function relaySignature(bytes calldata payload, address sender) external view {
         if (bytes4(payload) != GlauxAccount.isValidSignature.selector) revert G.BadEncoding();
         assembly ("memory-safe") {
             let buf := mload(0x40)
             calldatacopy(buf, payload.offset, payload.length)
-            let ok := staticcall(gas(), caller(), buf, payload.length, 0, 0)
+            mstore(add(buf, payload.length), shl(96, sender))
+            let ok := staticcall(gas(), caller(), buf, add(payload.length, 20), 0, 0)
             returndatacopy(buf, 0, returndatasize())
             if iszero(ok) { revert(buf, returndatasize()) }
             return(buf, returndatasize())
@@ -200,18 +204,20 @@ contract GlauxChecks {
     function checkPqModule(uint256 schema, bytes32 root, bytes32, bytes calldata body)
         external
         view
-        returns (uint32 nextEpoch, address module, bytes32 moduleCodeHash)
+        returns (uint32 nextEpoch, GlauxCodec.ModulePolicy memory m)
     {
         (uint256 from, uint256 limit) = _bodyBounds(body);
         GlauxCodec.PqOpening memory opening = GlauxCodec.pqOpening(from, limit);
-        GlauxCodec.PqPair memory pair;
-        (module, moduleCodeHash, pair) = GlauxCodec.moduleTail(opening.end, limit);
+        m = GlauxCodec.modulePolicy(opening.end, limit);
+        GlauxCodec.PqPair memory pair = GlauxCodec.pqPair(opening.end + 84, limit);
         if (pair.end != limit) revert G.BadEncoding();
         GlauxCommit.requirePqRoot(opening.pqRoot, root);
-        if (!GlauxState.validModulePair(module, moduleCodeHash)) revert G.BadConfig();
+        if (!GlauxState.validModuleTriple(m.module, m.codeHash, m.initPolicyHash)) revert G.BadConfig();
         (, uint32 epoch) = GlauxState.unpackModule(schema);
-        nextEpoch = GlauxState.bumpEpoch(epoch);
-        bytes32 digest = GlauxDigest.pqModuleDigestFor(msg.sender, root, nextEpoch, module, moduleCodeHash);
+        if (epoch == type(uint32).max) revert G.BadState();
+        nextEpoch = epoch + 1;
+        bytes32 digest =
+            GlauxDigest.pqModuleDigestFor(msg.sender, root, nextEpoch, m.module, m.codeHash, m.initPolicyHash);
         _requirePqPair(pair, opening.keyIds, digest, limit);
     }
 
@@ -314,15 +320,15 @@ contract GlauxChecks {
 
     /// @dev The tail of MIGRA, in the order of spec §7.8: the opening of the staged root comes before any other
     /// field is read, the exact end before the module pair rule, and the pair of signatures last.
-    function _migraTail(Batch memory batch, uint256 p) private view returns (address module, bytes32 moduleCodeHash) {
+    function _migraTail(Batch memory batch, uint256 p) private view returns (GlauxCodec.ModulePolicy memory m) {
         GlauxCodec.PqOpening memory o = GlauxCodec.pqOpening(p, batch.limit);
         GlauxCommit.requirePqRoot(o.pqRoot, batch.root);
-        GlauxCodec.PqPair memory pair;
-        (module, moduleCodeHash, pair) = GlauxCodec.moduleTail(o.end, batch.limit);
+        m = GlauxCodec.modulePolicy(o.end, batch.limit);
+        GlauxCodec.PqPair memory pair = GlauxCodec.pqPair(o.end + 84, batch.limit);
         if (pair.end != batch.limit) revert G.BadEncoding();
-        if (!GlauxState.validModulePair(module, moduleCodeHash)) revert G.BadConfig();
+        if (!GlauxState.validModuleTriple(m.module, m.codeHash, m.initPolicyHash)) revert G.BadConfig();
         bytes32 digest = GlauxDigest.wrapFor(
-            msg.sender, keccak256(abi.encode(G.MIGRA_TYPEHASH, batch.root, module, moduleCodeHash))
+            msg.sender, keccak256(abi.encode(G.MIGRA_TYPEHASH, batch.root, m.module, m.codeHash, m.initPolicyHash))
         );
         _requirePqPair(pair, o.keyIds, digest, batch.limit);
     }
@@ -345,7 +351,7 @@ contract GlauxChecks {
         if (mask == 0) revert G.BadConfig();
     }
 
-    /// @dev REPLACE, ADD and REMOVE from the block tail to the new commitment, in the order of spec §7.4.
+    /// @dev Authenticate the classical update tail and recompute its commitment.
     function _curveChange(uint256 state, GlauxCodec.UpdateHead memory head, uint256 limit, ChangeReply memory reply)
         private
         view
@@ -356,6 +362,13 @@ contract GlauxChecks {
         GlauxCodec.UpdateTail memory tail;
         if (f.op == G.OP_REMOVE) {
             n = 3;
+        } else if (f.op == G.OP_SET_MODULE) {
+            tail = GlauxCodec.updateTail(f.op, f.end, limit);
+            if (tail.end != limit) revert G.BadEncoding();
+            GlauxCodec.ModulePolicy memory m = tail.policy;
+            if (!GlauxState.validModuleTriple(m.module, m.codeHash, m.initPolicyHash)) revert G.BadConfig();
+            reply.subject = keccak256(abi.encodePacked(m.module, m.codeHash, m.initPolicyHash));
+            reply.consumed += 84;
         } else {
             if (f.op == G.OP_ADD) n = 4;
             tail = GlauxCodec.updateTail(f.op, f.end, limit);
@@ -377,10 +390,10 @@ contract GlauxChecks {
         bytes32 digest = GlauxDigest.wrapFor(
             msg.sender, keccak256(abi.encode(G.CONFIG_TYPEHASH, updateNonce, f.op, f.index, reply.subject, f.newSalt))
         );
-        _requireCurrentPair(head, reply, digest, limit);
+        _requireCurrentPair(head, reply, digest, limit, tail.policy);
         if (f.op == G.OP_REMOVE) {
             o.slotHashes[3] = 0;
-        } else {
+        } else if (f.op != G.OP_SET_MODULE) {
             // A kind 4 candidate signs the readable GlauxConfig struct, not its wrapped digest.
             if (tail.newKey.kind == G.KIND_SECP256K1_EIP712) {
                 digest = GlauxDigest.configStructHash(updateNonce, f.op, f.index, reply.subject, f.newSalt);
@@ -411,24 +424,39 @@ contract GlauxChecks {
         GlauxCodec.UpdateHead memory head,
         ChangeReply memory reply,
         bytes32 digest,
-        uint256 limit
+        uint256 limit,
+        GlauxCodec.ModulePolicy memory m
     ) private view {
         if (GlauxCodec.sameKey(head.opening.key0, head.opening.key1, limit)) revert G.BadAuth();
-        _requireVote(head.opening.key0, head.sig0, head.opening.header.i0, reply, digest, limit);
-        _requireVote(head.opening.key1, head.sig1, head.opening.header.i1, reply, digest, limit);
+        _requireVote(head.opening.key0, head.sig0, head.opening.header.i0, reply, digest, limit, m);
+        _requireVote(head.opening.key1, head.sig1, head.opening.header.i1, reply, digest, limit, m);
     }
 
     /// @dev Kinds 1 to 3 sign the wrapped vote over the CONFIG digest. A kind 4 seat signs the readable
-    /// GlauxConfigVote struct instead: the fields of the change, then its own index and slot hash.
+    /// configuration fields, including the module address, code hash and policy when installing a module.
     function _requireVote(
         GlauxCodec.Key memory key,
         GlauxCodec.CurveSig memory sig,
         uint256 index,
         ChangeReply memory reply,
         bytes32 digest,
-        uint256 limit
+        uint256 limit,
+        GlauxCodec.ModulePolicy memory m
     ) private view {
-        if (key.kind == G.KIND_SECP256K1_EIP712) {
+        if (key.kind == G.KIND_SECP256K1_EIP712 && reply.op == G.OP_SET_MODULE) {
+            digest = keccak256(
+                abi.encode(
+                    G.MODULE_CONFIG_VOTE_TYPEHASH,
+                    uint16(reply.updateNonce),
+                    m.module,
+                    m.codeHash,
+                    m.initPolicyHash,
+                    reply.newSalt,
+                    uint8(index),
+                    key.hash
+                )
+            );
+        } else if (key.kind == G.KIND_SECP256K1_EIP712) {
             digest = GlauxDigest.configVoteStructHash(
                 uint16(reply.updateNonce),
                 uint8(reply.op),

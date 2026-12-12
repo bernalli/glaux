@@ -88,8 +88,11 @@ abstract contract MigraKit is PqaKit {
     string internal constant MIGRA_VECTORS = "test/vectors/migra/migra-conformance.json";
     /// @dev checkMigra(uint256,bytes32,bytes32,bytes) (spec §5.6).
     bytes4 internal constant CHECK_MIGRA = 0xe1d5d0b5;
-    uint256 internal constant MIGRA_REPLY_WORDS = 25;
-    bytes32 internal constant MIGRATED_TOPIC = keccak256("Migrated(address,bytes32)");
+    /// @dev v0.6.0: word 0 reserved, root, module, moduleCodeHash, k, four records of five words (words 5..24), and
+    /// word 25 = initPolicyHash. 26 words = 832 bytes.
+    uint256 internal constant MIGRA_REPLY_WORDS = 26;
+    uint256 internal constant MIGRA_REPLY_POLICY_WORD = 25;
+    bytes32 internal constant MIGRATED_TOPIC = keccak256("Migrated(address,bytes32,bytes32)");
     bytes32 internal constant PQ_CHANGED_TOPIC = keccak256("PqChanged(uint32,bytes32[4])");
     bytes32 internal constant EMPTY_CODE_HASH = keccak256("");
 
@@ -135,13 +138,27 @@ abstract contract MigraKit is PqaKit {
 
     // ------------------------------------------------------------------------------------------------ digests
 
-    /// @dev Spec §5.7: wrap(MIGRA_TYPEHASH, pqRoot, module, moduleCodeHash), with neither chainId nor expiry.
+    /// @dev Spec §5.7 (v0.6.0): wrap(MIGRA_TYPEHASH, pqRoot, module, moduleCodeHash, initPolicyHash = 0), with neither
+    /// chainId nor expiry.
     function migraDigest(address account, bytes32 root, address module, bytes32 moduleCodeHash)
         internal
         pure
         returns (bytes32)
     {
-        return wrapFor(account, keccak256(abi.encode(MIGRA_TYPEHASH, root, module, moduleCodeHash)));
+        return migraDigest(account, root, module, moduleCodeHash, bytes32(0));
+    }
+
+    bytes32 internal constant V060_MIGRA_TYPEHASH =
+        keccak256("GlauxMigra(bytes32 pqRoot,address module,bytes32 moduleCodeHash,bytes32 initPolicyHash)");
+
+    /// @dev Spec §5.7 (v0.6.0): wrap(V060_MIGRA_TYPEHASH, pqRoot, module, moduleCodeHash, initPolicyHash).
+    function migraDigest(address account, bytes32 root, address module, bytes32 moduleCodeHash, bytes32 initPolicyHash)
+        internal
+        pure
+        returns (bytes32)
+    {
+        return
+            wrapFor(account, keccak256(abi.encode(V060_MIGRA_TYPEHASH, root, module, moduleCodeHash, initPolicyHash)));
     }
 
     /// @dev Spec §5.7: wrap(PQCERT_TYPEHASH, oldPqRoot, newPqRoot).
@@ -278,9 +295,7 @@ abstract contract MigraKit is PqaKit {
 
     // -------------------------------------------------------------------------------- reply of the checks contract
 
-    /// @notice The reply of port 2 (spec §5.6): the word 0, the final root, the module, its code hash, the number k
-    /// of certificates, then four records (pqEpoch, keyIds[4]), the first k in the order of the certificates and the
-    /// others zero. 25 words.
+    /// @notice The reply of port 2 (spec §5.6) with initPolicyHash = 0: see the overload with the policy word.
     function migraReply(
         bytes32 root,
         address module,
@@ -289,7 +304,23 @@ abstract contract MigraKit is PqaKit {
         uint32[4] memory epochs,
         bytes32[4][4] memory vectors
     ) internal pure returns (bytes memory) {
+        return migraReply(root, module, moduleCodeHash, bytes32(0), k, epochs, vectors);
+    }
+
+    /// @notice The reply of port 2 (spec §5.6): the word 0, the final root, the module, its code hash, the number k
+    /// of certificates, then four records (pqEpoch, keyIds[4]), the first k in the order of the certificates and the
+    /// others zero, then the initPolicyHash (word 25). 26 words.
+    function migraReply(
+        bytes32 root,
+        address module,
+        bytes32 moduleCodeHash,
+        bytes32 initPolicyHash,
+        uint256 k,
+        uint32[4] memory epochs,
+        bytes32[4][4] memory vectors
+    ) internal pure returns (bytes memory) {
         bytes32[MIGRA_REPLY_WORDS] memory words;
+        words[MIGRA_REPLY_POLICY_WORD] = initPolicyHash;
         words[1] = root;
         words[2] = bytes32(uint256(uint160(module)));
         words[3] = moduleCodeHash;
@@ -394,12 +425,24 @@ abstract contract MigraKit is PqaKit {
         assertEq(log.data, abi.encode(epoch, ids), "PqChanged data");
     }
 
-    /// @notice Log `i` is Migrated(module, moduleCodeHash) from `acct` (spec §7.10).
+    /// @notice Log `i` is Migrated(module, moduleCodeHash, initPolicyHash = 0) from `acct` (spec §7.10).
     function assertMigratedLog(Vm.Log memory log, address acct, address module, bytes32 moduleCodeHash) internal pure {
+        assertMigratedLog(log, acct, module, moduleCodeHash, bytes32(0));
+    }
+
+    /// @notice Log `i` is Migrated(module, moduleCodeHash, initPolicyHash) from `acct` (spec §7.10, v0.6.0): the data
+    /// are three words, 96 bytes.
+    function assertMigratedLog(
+        Vm.Log memory log,
+        address acct,
+        address module,
+        bytes32 moduleCodeHash,
+        bytes32 initPolicyHash
+    ) internal pure {
         assertEq(log.emitter, acct, "Migrated emitter");
         assertEq(log.topics.length, 1, "Migrated has no indexed field");
         assertEq(log.topics[0], MIGRATED_TOPIC, "Migrated topic");
-        assertEq(log.data, abi.encode(module, moduleCodeHash), "Migrated data");
+        assertEq(log.data, abi.encode(module, moduleCodeHash, initPolicyHash), "Migrated data");
     }
 
     /// @dev How many of the recorded writes target `slot`.

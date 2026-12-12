@@ -459,8 +459,8 @@ contract GlauxPublishTest is BirthKit {
     }
 
     /// @dev I-07 (spec §5.5): every surviving write is on the account at PUBLISHED_SLOT, and there is exactly one, from
-    /// `old` to `key`; only the clone, the implementation, the caller, this contract and the cheatcode address appear
-    /// (no external call from the account).
+    /// `old` to `key`; only the clone, the implementation, the cold runtime (v0.6.0: SEL_PUBLISH is delegated to
+    /// COLD), the caller, this contract and the cheatcode address appear (no other external call from the account).
     function _assertOnlyPublishedWriteNoCall(
         Vm.AccountAccess[] memory a,
         address acct,
@@ -481,12 +481,13 @@ contract GlauxPublishTest is BirthKit {
             }
         }
         assertEq(n, 1, "publishConfig: exactly one surviving storage write (PUBLISHED_SLOT) expected");
-        address[] memory allowed = new address[](5);
+        address[] memory allowed = new address[](6);
         allowed[0] = acct;
         allowed[1] = IMPL_ADDR;
         allowed[2] = address(this);
         allowed[3] = address(vm);
         allowed[4] = caller;
+        allowed[5] = COLD_ADDR;
         assertAccessedSubset(a, allowed);
     }
 
